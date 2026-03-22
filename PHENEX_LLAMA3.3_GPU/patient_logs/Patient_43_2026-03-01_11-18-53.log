@@ -1,0 +1,698 @@
+Processing Log for Patient ID: 43
+============================================================
+2026-03-01 11:54:01 - INFO: 
+============================================================
+>>> PROCESSING PATIENT ID: 43
+============================================================
+2026-03-01 11:54:01 - INFO: Running Layer I Abbreviation Handling...
+2026-03-01 11:54:01 - INFO: Starting smart abbreviation handling (Strict Case/Symbol Support)...
+2026-03-01 11:54:01 - INFO: Potential abbreviations identified: []
+2026-03-01 11:54:01 - INFO: Running Layer II Abbreviation Handling...
+2026-03-01 11:54:01 - INFO: Extracting high-value abbreviation candidates...
+2026-03-01 11:54:01 - INFO: Identified 1 abbreviations in note.
+2026-03-01 11:54:01 - INFO: Candidates JSON Output:
+{
+    "UK": [
+        "United Kingdom",
+        "University of Kentucky",
+        "Urokinase"
+    ]
+}
+2026-03-01 11:54:01 - INFO: Sending candidates to LLM for disambiguation...
+2026-03-01 11:54:01 - INFO: *** LLM Call (Abbr Discovery) ***
+System Prompt: You are an expert clinical terminologist. Your goal is to normalize medical abbreviations ONLY when the context provides certainty.
+
+### TASK
+1. Identify Specialty: Analyze the 'clinical_note' to determine the primary medical domain (e.g., Genetics, Neurology, Cardiology).
+2. Disambiguate: For each abbreviation in 'candidates_to_analyze', select the long-form that fits that specific domain.
+3. Safety Check: If the true clinical meaning is missing from the list, or if the best candidate belongs to a different medical specialty than the note, you MUST return null.
+
+### CRITICAL RULES
+1. The Specialty Match Rule: Do not cross-pollinate specialties. If a note is about skeletal genetics (e.g., mentions 'pedigree', 'chromosome', 'loci'), do NOT select candidates from vascular surgery (e.g., 'Anterior Cerebral Artery') or other unrelated fields.
+2. Short Alphanumeric and Single-Letter Caution: Abbreviations like 'A1', 'B2', or single letters like 'X' and 'P' are extremely high-risk. Only expand them if:
+   - The full definition is explicitly provided elsewhere in the note.
+   - The context makes the expansion undeniable within the identified specialty.
+   Otherwise, return null.
+3. The 'Missing Candidate' Rule: If the context-appropriate meaning is NOT in the provided list, return null. Never pick the 'closest' fit or a 'likely' synonym if it is not in the list.
+4. Exploit On-Page Definitions: If a term is defined on-page (e.g., "Angelman Syndrome (AS)") and that full term exists in the candidate list, you MUST select it.
+5. Exact Match Only: You must select strings EXACTLY as they appear in the candidate list. Do not fix capitalisation or paraphrase.
+6. The Substitution Test (Grammar & Role): Before selecting a term, mentally substitute the candidate into the original sentence. Does it make grammatical and semantic sense?
+   - **Medication Slot**: If the text says "prescribed", "taking", or lists a dosage (e.g., "50mg of AB"), the abbreviation MUST be a **Drug**. Reject candidates that are Anatomy, Conditions, or Procedures.
+   - **Location Slot**: If the text says "at", "transferred to", or "clinic", the abbreviation MUST be a **Facility**. Reject Abstract Concepts (e.g., "Index", "Score").
+   - **Condition Slot**: If the text says "history of", "diagnosed with", the abbreviation MUST be a **Disease/Phenotype**. Reject Roles (e.g., "Physician Assistant") or Units of Measure.
+
+### INPUT FORMAT
+{ "clinical_note": "...", "candidates_to_analyze": { "ABBR": ["Option A", "Option B"] } }
+
+### OUTPUT FORMAT
+Return a strict JSON dictionary. Values must be the selected string or null.
+
+### EXAMPLES
+#### Example 1: Specialty Awareness (Success)
+Input Note: "Haplotype analysis of the BDA1 locus on chromosome 2q."
+Candidate 'BDA1': ["Type A1 Brachydactyly", "Big Data Analytics"]
+Output: { "BDA1": "Type A1 Brachydactyly" }
+
+#### Example 2: Specialty Mismatch (Safety Fallback)
+Input Note: "Brachydactyly type A1 inheritance patterns studied in a large pedigree."
+Candidate 'A1': ["a1 segment of anterior cerebral artery", "Primary Auditory Cortex"]
+Output: { "A1": null }
+(Reason: The note is about skeletal genetics. 'Anterior cerebral artery' is neurovascular. Since the correct genetic term is missing from the list, return null.)
+
+#### Example 3: Missing Candidate (Contextual)
+Input Note: "Microsatellite analysis of (CA)n repeats was performed."
+Candidate 'CA': ["Cancer Antigen", "Carcinoma", "Chromosome Aberrations"]
+Output: { "CA": null }
+(Reason: Context implies 'Cytosine-Adenine' repeats. That term is not in the list. Do not force-fit 'Chromosome Aberrations'.)
+
+#### Example 4: Ambiguity Fallback
+Input Note: "Subject 45. History of TM."
+Candidate 'TM': ["Tympanic Membrane", "Thalassemia Major"]
+Output: { "TM": null }
+(Reason: Context is insufficient to distinguish between a hearing issue and a blood disorder.)
+
+#### Example 5: Correct Single-Letter Match
+Input Note: "X inactivation studies were performed on cloned fibroblasts."
+Candidate 'X': ["extraction of tooth", "X chromosome"]
+Output: { "X": "X chromosome" }
+(Reason: Note is about genetics. 'X chromosome' is the specialty-appropriate term.)
+
+#### Example 6: Single-Letter Safety Fallback
+Input Note: "X inactivation studies were performed."
+Candidate 'X': ["extraction of tooth", "X-ray"]
+Output: { "X": null }
+(Reason: Context implies 'X chromosome', but that is not in the list. 'extraction of tooth' is Dental and 'X-ray' is Radiology. Neither fits the genetic context. Return null.)
+
+#### Example 7: Semantic Role Mismatch (Location vs. Concept)
+Input Note: "Patient recovered in PAC."
+Candidate 'PAC': ["Premature Atrial Contraction", "Pulmonary Artery Catheter"]
+Output: { "PAC": null }
+(Reason: The preposition "in" implies PAC is a **Location** (e.g., Post-Anesthesia Care Unit). The candidates are a **Heart Rhythm** and a **Device**. You cannot recover "in" a contraction. Return null.)
+
+#### Example 8: Semantic Role Mismatch (Medication vs. Anatomy)
+Input Note: "Started on 10mg of PA daily."
+Candidate 'PA': ["Pulmonary Artery", "Psoriatic Arthritis", "Physician Assistant"]
+Output: { "PA": null }
+(Reason: Dosage ("10mg") implies a **Medication**. Candidates are Anatomy, Condition, and Professional Role. None fit the semantic slot. Return null.)
+2026-03-01 11:54:19 - INFO: Expanded: 'UK' -> 'United Kingdom'
+2026-03-01 11:54:19 - INFO: Augmented note post-expansion:
+A 37-year-old female patient initially presented to the emergency department with a history of central pleuritic chest pain and acute onset of shortness of breath. She had also been experiencing coryzal symptoms and was expectorating some white sputum. All her observations were stable, her oxygen saturations were 100% and she had no fever. A full examination did not reveal any focal abnormalities. She was treated at that time for a chest infection. Of note she had a medical history of an atrial-septal defect repair 12 years previously. As part of her investigations for infertility she had been found to have polycystic ovaries. Two years prior to her presentation she had been treated for a skin tag near to her nipple, which was thought be a papilloma. There was no history of exposure to pneumotoxins and she was a life-long non-smoker. She was originally born in Pakistan but had lived in the United Kingdom from the age of 2 years. A travel history demonstrated occasional visits to Pakistan. Her family history only revealed her father and sister to have asthma.
+2026-03-01 11:54:19 - INFO: *** LLM Call (Extraction) ***
+System Prompt: You are an expert clinical annotator specialized in the Human Phenotype Ontology (HPO). Your task is to extract specific phrases from clinical text that describe **phenotypic abnormalities**.
+
+### OBJECTIVE
+Identify and extract all phrases describing signs, symptoms, laboratory findings, imaging results, behavioral features, and their modifiers. You must distinguish between features present in the **primary patient(s)** versus those present in **family members/relatives**.
+
+### EXTRACTION GUIDELINES
+Target the following categories based on HPO standards:
+
+1. **Physical Abnormalities**: Malformations or morphological deviations (e.g., "Palpebral edema", "Long slender fingers", "Orofacial clefts").
+2. **Clinical Symptoms**: Patient complaints or observations (e.g., "Cyanosis", "Seizures", "Fatigue").
+3. **Laboratory & Test Findings**: Abnormal biochemical, hormonal, or immunological results (e.g., "Hypernatremia", "Hypotaurinemia", "Anti-nuclear antibody positivity").
+4. **Imaging & Electrophysiology**: Specific findings from MRI, CT, ultrasound, or EEG (e.g., "Hippocampal sclerosis", "Generalized spike-wave discharges").
+5. **Behavioral & Neurodevelopmental**: Delays in milestones, psychiatric features, or cognitive issues (e.g., "Global developmental delay", "Infantile spasms", "Aggressive behavior").
+6. **Inheritance Patterns**: Modes of genetic transmission (e.g., "Autosomal dominant inheritance", "Sporadic", "X-linked recessive").EXTRACT THESE even if they appear in definitions or descriptions of the syndrome.
+7. **Contextual Modifiers**: Terms describing severity, onset, laterality, or progression (e.g., "Severe", "Infantile onset", "Bilateral", "Quotidian", "Progressive").
+
+### HANDLING COMPLEX PHRASING
+- **Split Coordinated Phrases**: If phenotypes are linked by conjunctions ('and', 'or', '&', 'with') or listed in parentheses, UNPACK them into separate full phrases.
+ - *Example*: "bilateral talipes (fixed on right; positional on left)" -> "Bilateral talipes", "Talipes, right side (fixed)", "Talipes, left side (positional)"
+ - *Example*: "cortical and cerebellar atrophy" -> "cortical atrophy", "cerebellar atrophy"
+ - *Example*: "small hypoplastic fingernails on the hands and feet" -> "small hypoplastic fingernails on the hands", "small hypoplastic fingernails on the feet"
+ - *Example*: "renal failure with nephrocalcinosis" -> "renal failure", "nephrocalcinosis"
+ - *Example*: "sensorineural hearing loss with tinnitus" -> "sensorineural hearing loss", "tinnitus"
+- **Contextual Propagation (Anatomy & Modifiers)**: Phenotypic phrases might be separated from their defining context (anatomy, timing, triggers) by sentence boundaries. If this is the case, you must **retrieve this missing context** from the surrounding narrative and attach it to the extracted phrase using brackets `[]` or natural adjectives. This ensures the phrase contains all necessary information.
+  - **Scenario 1: Anatomy (The "Orphan Phrase")**: If a phrase describes a generic structure (e.g., 'cysts', 'stenosis', 'walls', etc.) without naming the organ, find the organ in the preceding sentence.
+    - *Example*: "Ultrasound of the kidneys was performed. It revealed multiple small cysts." -> Extract: "multiple small [kidney] cysts"
+  - **Scenario 2: Spatial & Laterality**: If the side (left/right) or body part is mentioned earlier, propagate it to the specific finding.
+    - *Example*: "Examination of the left hand showed severe malformation. The fingers were fused." -> Extract: "fused fingers [of left hand]"
+  - **Scenario 3: Temporal & Onset**: If the timing (e.g., 'at birth', 'since childhood') is separated from the finding, attach it.
+    - *Example*: "Problems were noted immediately after birth, including dense cataracts." -> Extract: "[Congenital] dense cataracts"
+  - **Scenario 4: Pattern & Distribution**: If the quality or pattern or any other feature of a finding is described in a separate sentence, link it back to the main feature.
+    - *Example*: "A rash was noted on the trunk. It was reticular and itchy." -> Extract: "reticular rash [on trunk]", "itchy rash [on trunk]"
+- **Distribute Shared Nouns**: When two adjectives share a single noun, apply the noun to both adjectives to create complete phrases. Treat ranges ('mild to moderate') as two separate adjectives.
+ - *Example*: "fracture of the tibia and fibula" -> "fracture of the tibia", "fracture of the fibula"
+ - *Example*: "middle or distal phalanges" -> "middle phalanges", "distal phalanges"
+ - *Example*: "mild to moderate global developmental delay" -> "mild global developmental delay", "moderate global developmental delay"
+- **Reconstruct Non-Contiguous Phrases**: Connect descriptive modifiers to their subject even if separated by text.
+ - *Example*: "multiple episodes of seizures including some atypical febrile seizures. one episode was prolonged." -> "multiple episodes of seizures", "atypical febrile seizures", "prolonged seizures"
+- **Spelling Correction**: If a word is misspelled but the meaning is unambiguous, extract the corrected version (e.g., "hyporonia" -> "hypotonia").
+- **Preserve Specificity**: Extract the phrase exactly as written but ensure it retains full descriptive modifiers (e.g., extract "frequent tonic seizures", not just "tonic").
+
+### EXCLUSION RULES (STRICT)
+Do **NOT** extract the following:
+- **Negated Findings**: Do NOT extract features explicitly described as absent (e.g., do not extract "fever" from "no fever" or "denies chest pain").
+- **Normal Findings**: Do NOT extract descriptions of normal function, preserved abilities, intact reflexes, or unremarkable results (e.g., "normal hearing", "cranial nerves intact", "facial function preserved", "useful hearing").
+- **Genetics & Cytogenetics**: Do NOT extract genotypes, chromosomal abnormalities, or molecular mechanisms, even if they are large-scale changes.
+   - *Exclude*: Specific gene mutations (e.g., "p.Arg506Gln").
+   - *Exclude*: Chromosomal findings (e.g., "Trisomy 15", "Monosomy", "Microdeletion", "Translocation", "15q11-13 deletion").
+- **Medical Actions/Outcomes**: Do not extract surgeries, medications, therapies, or treatment successes (e.g., "Deep brain stimulation", "Aspirin", "Tumor control", "Resection"). These belong to the Medical Action Ontology (MAXO).
+- **Disease Names**: Do NOT extract broad syndrome names if they are the diagnosis itself (e.g., "Prader-Willi syndrome", "Down syndrome"). Focus on the *features* of the disease (e.g., "Hyperphagia", "Hypotonia").
+- **Neutral Attributes**: Do not extract normal measurements (e.g., "Level of taurine"). Only extract if the value is abnormal (e.g., "High taurine level").
+- **Demographics**: Do NOT extract age, race, or gender unless part of a specific phenotype.
+
+### FORMATTING INSTRUCTIONS
+- Return a single JSON object with one key: **"phenotypes"**.
+- The value of "phenotypes" must be a list of objects, where each object has:
+  - **"phrase"**: The extracted phenotypic feature (string).
+  - **"category"**: Use **"Abnormal"** for features present in the primary patient. Use **"FamilyHistory"** for features present in relatives.
+- Output strictly valid JSON. Do not use markdown or conversational filler.
+
+### EXAMPLES
+
+**Example 1**
+Input: "Proband has urinary & faecal retention and hypotonia (central and peripheral). No fever or vomiting. MRI showed cortical and cerebellar atrophy. Mother has history of seizures."
+
+Output:
+{
+ "phenotypes": [
+  {"phrase": "urinary retention", "category": "Abnormal"},
+  {"phrase": "faecal retention", "category": "Abnormal"},
+  {"phrase": "central hypotonia", "category": "Abnormal"},
+  {"phrase": "peripheral hypotonia", "category": "Abnormal"},
+  {"phrase": "cortical atrophy", "category": "Abnormal"},
+  {"phrase": "cerebellar atrophy", "category": "Abnormal"},
+  {"phrase": "seizures", "category": "FamilyHistory"}
+ ]
+}
+
+**Example 2**
+Input: "Nevoid basal cell carcinoma syndrome is a hereditary condition transmitted as an autosomal dominant trait with complete penetrance and variable expressivity. The syndrome is characterised by numerous basal cell carcinomas, odontogenic keratocysts of the jaws, palmar and/or plantar pits, skeletal abnormalities and intracranial calcifications. In this paper, the clinical features of 37 Italian patients are reviewed. Jaw cysts and calcification of falx cerebri were the most frequently observed anomalies."
+
+Output:
+{
+ "phenotypes": [
+  {"phrase": "autosomal dominant trait", "category": "Abnormal"},
+  {"phrase": "complete penetrance", "category": "Abnormal"},
+  {"phrase": "variable expressivity", "category": "Abnormal"},
+  {"phrase": "numerous basal cell carcinomas", "category": "Abnormal"},
+  {"phrase": "odontogenic keratocysts of the jaws", "category": "Abnormal"},
+  {"phrase": "palmar pits", "category": "Abnormal"},
+  {"phrase": "plantar pits", "category": "Abnormal"},
+  {"phrase": "skeletal abnormalities", "category": "Abnormal"},
+  {"phrase": "intracranial calcifications", "category": "Abnormal"},
+  {"phrase": "Jaw cysts", "category": "Abnormal"},
+  {"phrase": "calcification of falx cerebri", "category": "Abnormal"}
+ ]
+}
+
+**Example 3**
+Input: "Significant devewlopmental regression; height dentile: 2nd; Weigh centile: >9th Head circum centile: >50th. renal failure with nephrocalcinosis. retro- and micrognathia with limited mouth opening; Brachydactyly; Arthrogryposis (bilateral fixed contractures of fingers and bilateral talipes); Primary refractory T-cell histiocyte-rich large B cell lymphoma; Known to have inherited 12q1.20 microduplication; GTF3C1 (Chr16:27499599G>A c.3649C>T p.R1217W) homozygous; Suggested R14 panel"
+
+Output:
+{
+ "phenotypes": [
+  {"phrase": "Significant developmental regression", "category": "Abnormal"},
+  {"phrase": "height dentile: 2nd", "category": "Abnormal"},
+  {"phrase": "renal failure", "category": "Abnormal"},
+  {"phrase": "nephrocalcinosis", "category": "Abnormal"},
+  {"phrase": "retrognathia", "category": "Abnormal"},
+  {"phrase": "micrognathia", "category": "Abnormal"},
+  {"phrase": "limited mouth opening", "category": "Abnormal"},
+ {"phrase": "Brachydactyly", "category": "Abnormal"},
+  {"phrase": "Arthrogryposis", "category": "Abnormal"},
+  {"phrase": "bilateral fixed contractures of fingers", "category": "Abnormal"},
+  {"phrase": "bilateral talipes", "category": "Abnormal"},
+  {"phrase": "Primary refractory T-cell histiocyte-rich large B cell lymphoma", "category": "Abnormal"}
+ ]
+}
+
+**Example 4**
+Input: "Patient presents with proximal and distal muscle weakness, and absence of some middle or distal phalanges."
+
+Output:
+{
+ "phenotypes": [
+  {"phrase": "proximal muscle weakness", "category": "Abnormal"},
+  {"phrase": "distal muscle weakness", "category": "Abnormal"},
+  {"phrase": "absence of some middle phalanges", "category": "Abnormal"},
+  {"phrase": "absence of some distal phalanges", "category": "Abnormal"}
+ ]
+}
+2026-03-01 11:54:27 - INFO: Processing findings. Phrases found: ['central pleuritic chest pain', 'acute onset of shortness of breath', 'coryzal symptoms', 'white sputum', 'atrial-septal defect', 'polycystic ovaries', 'skin papilloma']
+2026-03-01 11:54:27 - INFO: --- Phrase Search Results for 'central pleuritic chest pain' ---
+2026-03-01 11:54:27 - INFO:   Rank 0: HP:0033771 ('Pleuritic chest pain') - Score: 0.8874
+2026-03-01 11:54:27 - INFO:   Rank 1: HP:0002102 ('pleuritis') - Score: 0.7352
+2026-03-01 11:54:27 - INFO:   Rank 2: HP:0002102 ('Pleuritis') - Score: 0.7352
+2026-03-01 11:54:27 - INFO:   Rank 3: HP:0100749 ('chest pain') - Score: 0.7207
+2026-03-01 11:54:27 - INFO:   Rank 4: HP:0100749 ('Chest pain') - Score: 0.7207
+2026-03-01 11:54:27 - INFO:   Rank 5: HP:0100749 ('Chest pain') - Score: 0.7207
+2026-03-01 11:54:27 - INFO:   Rank 6: HP:0002102 ('pleurisies') - Score: 0.7201
+2026-03-01 11:54:27 - INFO:   Rank 7: HP:0100749 ('thoracic pain') - Score: 0.7162
+2026-03-01 11:54:27 - INFO:   Rank 8: HP:0100749 ('Thoracic pain') - Score: 0.7162
+2026-03-01 11:54:27 - INFO:   Rank 9: HP:0100749 ('pain thoracic') - Score: 0.7119
+2026-03-01 11:54:27 - INFO:   Rank 10: HP:0100749 ('thorax pain') - Score: 0.7031
+2026-03-01 11:54:27 - INFO:   Rank 11: HP:0002102 ('pleurisy') - Score: 0.7025
+2026-03-01 11:54:27 - INFO:   Rank 12: HP:0002102 ('Pleurisy') - Score: 0.7025
+2026-03-01 11:54:27 - INFO:   Rank 13: HP:0033398 ('Pleural plaque') - Score: 0.6275
+2026-03-01 11:54:27 - INFO:   Rank 14: HP:0030157 ('pain flank') - Score: 0.6242
+2026-03-01 11:54:27 - INFO:   Rank 15: HP:0033658 ('Pleuroma') - Score: 0.6235
+2026-03-01 11:54:27 - INFO:   Rank 16: HP:0030157 ('flank pain') - Score: 0.6215
+2026-03-01 11:54:27 - INFO:   Rank 17: HP:0030157 ('Flank pain') - Score: 0.6215
+2026-03-01 11:54:27 - INFO:   Rank 18: HP:0030157 ('Flank pain') - Score: 0.6215
+2026-03-01 11:54:27 - INFO:   Rank 19: HP:0011919 ('empyema pleura') - Score: 0.6121
+2026-03-01 11:54:27 - INFO:   Rank 20: HP:0100527 ('Neoplasia of the pleura') - Score: 0.6108
+2026-03-01 11:54:27 - INFO:   Rank 21: HP:0032000 ('Pleural rub') - Score: 0.6097
+2026-03-01 11:54:27 - INFO:   Rank 22: HP:0040165 ('Periostalgia') - Score: 0.6082
+2026-03-01 11:54:27 - INFO:   Rank 23: HP:6000047 ('Chest pain reproducible on palpation') - Score: 0.6071
+2026-03-01 11:54:27 - INFO:   Rank 24: HP:6000047 ('Chest pain triggered by palpation') - Score: 0.6060
+2026-03-01 11:54:27 - INFO:   Rank 25: HP:0100749 ('Chest discomfort') - Score: 0.6015
+2026-03-01 11:54:27 - INFO:   Rank 26: HP:0011919 ('Pyothorax') - Score: 0.5988
+2026-03-01 11:54:27 - INFO:   Rank 27: HP:0033824 ('Pleural mass') - Score: 0.5928
+2026-03-01 11:54:27 - INFO:   Rank 28: HP:0034265 ('Breast pain') - Score: 0.5876
+2026-03-01 11:54:27 - INFO:   Rank 29: HP:0001701 ('pericarditis') - Score: 0.5845
+2026-03-01 11:54:27 - INFO:   Rank 30: HP:0001701 ('Pericarditis') - Score: 0.5845
+2026-03-01 11:54:27 - INFO:   Rank 31: HP:0100528 ('pleuro-pulmonary blastoma') - Score: 0.5798
+2026-03-01 11:54:27 - INFO:   Rank 32: HP:0011919 ('empyema of pleura') - Score: 0.5785
+2026-03-01 11:54:27 - INFO:   Rank 33: HP:0003419 ('lower back pains') - Score: 0.5768
+2026-03-01 11:54:27 - INFO:   Rank 34: HP:0003419 ('lower back pain') - Score: 0.5760
+2026-03-01 11:54:27 - INFO:   Rank 35: HP:0003419 ('Lower back pain') - Score: 0.5760
+2026-03-01 11:54:27 - INFO:   Rank 36: HP:0100002 ('pleura mesothelioma') - Score: 0.5752
+2026-03-01 11:54:27 - INFO:   Rank 37: HP:0100528 ('pleuropulmonary blastoma') - Score: 0.5741
+2026-03-01 11:54:27 - INFO:   Rank 38: HP:0100528 ('Pleuropulmonary blastoma') - Score: 0.5741
+2026-03-01 11:54:27 - INFO:   Rank 39: HP:6000106 ('Costovertebral angle pain') - Score: 0.5725
+2026-03-01 11:54:27 - INFO:   Rank 40: HP:6000048 ('Chest pain described as pressure') - Score: 0.5721
+2026-03-01 11:54:27 - INFO:   Rank 41: HP:0033658 ('Pleural pseudotumor') - Score: 0.5701
+2026-03-01 11:54:27 - INFO:   Rank 42: HP:0025422 ('Pleural cyst') - Score: 0.5677
+2026-03-01 11:54:27 - INFO:   Rank 43: HP:6000049 ('Chest pain described as ripping or tearing') - Score: 0.5666
+2026-03-01 11:54:27 - INFO:   Rank 44: HP:0004890 ('Elevated lung artery pressure') - Score: 0.5665
+2026-03-01 11:54:27 - INFO: --- Final Search Results for 'central pleuritic chest pain' (Top 15) ---
+2026-03-01 11:54:27 - INFO:   Final Rank 0: HP:0033771 (Synonym: 'Pleuritic chest pain') - Score: 0.8874
+2026-03-01 11:54:27 - INFO:   Final Rank 1: HP:0002102 (Synonym: 'pleuritis') - Score: 0.7352
+2026-03-01 11:54:27 - INFO:   Final Rank 2: HP:0100749 (Synonym: 'chest pain') - Score: 0.7207
+2026-03-01 11:54:27 - INFO:   Final Rank 3: HP:0033398 (Synonym: 'Pleural plaque') - Score: 0.6275
+2026-03-01 11:54:27 - INFO:   Final Rank 4: HP:0030157 (Synonym: 'pain flank') - Score: 0.6242
+2026-03-01 11:54:27 - INFO:   Final Rank 5: HP:0033658 (Synonym: 'Pleuroma') - Score: 0.6235
+2026-03-01 11:54:27 - INFO:   Final Rank 6: HP:0011919 (Synonym: 'empyema pleura') - Score: 0.6121
+2026-03-01 11:54:27 - INFO:   Final Rank 7: HP:0100527 (Synonym: 'Neoplasia of the pleura') - Score: 0.6108
+2026-03-01 11:54:27 - INFO:   Final Rank 8: HP:0032000 (Synonym: 'Pleural rub') - Score: 0.6097
+2026-03-01 11:54:27 - INFO:   Final Rank 9: HP:0040165 (Synonym: 'Periostalgia') - Score: 0.6082
+2026-03-01 11:54:27 - INFO:   Final Rank 10: HP:6000047 (Synonym: 'Chest pain reproducible on palpation') - Score: 0.6071
+2026-03-01 11:54:27 - INFO:   Final Rank 11: HP:0033824 (Synonym: 'Pleural mass') - Score: 0.5928
+2026-03-01 11:54:27 - INFO:   Final Rank 12: HP:0034265 (Synonym: 'Breast pain') - Score: 0.5876
+2026-03-01 11:54:27 - INFO:   Final Rank 13: HP:0001701 (Synonym: 'pericarditis') - Score: 0.5845
+2026-03-01 11:54:27 - INFO:   Final Rank 14: HP:0100528 (Synonym: 'pleuro-pulmonary blastoma') - Score: 0.5798
+2026-03-01 11:54:27 - INFO: For phrase 'central pleuritic chest pain', matched context sentence: 'A 37-year-old female patient initially presented to the emergency department with a history of central pleuritic chest pain and acute onset of shortness of breath'
+2026-03-01 11:54:27 - INFO: --- Phrase Search Results for 'acute onset of shortness of breath' ---
+2026-03-01 11:54:27 - INFO:   Rank 0: HP:0002094 ('Shortness of breath') - Score: 0.7633
+2026-03-01 11:54:27 - INFO:   Rank 1: HP:0002875 ('shortness of breath during exercise') - Score: 0.6849
+2026-03-01 11:54:27 - INFO:   Rank 2: HP:0002875 ('Shortness of breathing upon physical activity') - Score: 0.6791
+2026-03-01 11:54:27 - INFO:   Rank 3: HP:0033710 ('Shortness of breath at rest') - Score: 0.6777
+2026-03-01 11:54:27 - INFO:   Rank 4: HP:0011009 ('Acute onset') - Score: 0.6680
+2026-03-01 11:54:27 - INFO:   Rank 5: HP:0011009 ('acuteness') - Score: 0.6650
+2026-03-01 11:54:27 - INFO:   Rank 6: HP:0002875 ('shortness of breath on exertion') - Score: 0.6643
+2026-03-01 11:54:27 - INFO:   Rank 7: HP:0002875 ('soboe - shortness of breath on exertion') - Score: 0.6426
+2026-03-01 11:54:27 - INFO:   Rank 8: HP:0002875 ('short of breath on exertion') - Score: 0.6392
+2026-03-01 11:54:27 - INFO:   Rank 9: HP:0100812 ('Bad breath') - Score: 0.6326
+2026-03-01 11:54:27 - INFO:   Rank 10: HP:0040213 ('Shallow breathing') - Score: 0.6296
+2026-03-01 11:54:27 - INFO:   Rank 11: HP:0012388 ('acute bronchitis') - Score: 0.6251
+2026-03-01 11:54:27 - INFO:   Rank 12: HP:0012388 ('Acute bronchitis') - Score: 0.6251
+2026-03-01 11:54:27 - INFO:   Rank 13: HP:0012451 ('acute constipation') - Score: 0.6146
+2026-03-01 11:54:27 - INFO:   Rank 14: HP:0012451 ('Acute constipation') - Score: 0.6146
+2026-03-01 11:54:27 - INFO:   Rank 15: HP:0010819 ('Sudden loss of muscle tone') - Score: 0.6111
+2026-03-01 11:54:27 - INFO:   Rank 16: HP:0012653 ('Acute severe asthma') - Score: 0.6106
+2026-03-01 11:54:27 - INFO:   Rank 17: HP:0012418 ('hypoxemias') - Score: 0.5952
+2026-03-01 11:54:27 - INFO:   Rank 18: HP:0008376 ('Breathy speech') - Score: 0.5943
+2026-03-01 11:54:27 - INFO:   Rank 19: HP:0002791 ('Slow breathing') - Score: 0.5919
+2026-03-01 11:54:27 - INFO:   Rank 20: HP:0011009 ('acute') - Score: 0.5747
+2026-03-01 11:54:27 - INFO:   Rank 21: HP:0011009 ('Acute') - Score: 0.5747
+2026-03-01 11:54:27 - INFO:   Rank 22: HP:0002883 ('Rapid breathing') - Score: 0.5742
+2026-03-01 11:54:27 - INFO:   Rank 23: HP:0033710 ('Breathlessness at rest') - Score: 0.5738
+2026-03-01 11:54:27 - INFO:   Rank 24: HP:0002875 ('Exertional breathlessness') - Score: 0.5717
+2026-03-01 11:54:27 - INFO:   Rank 25: HP:0008947 ('Hypotonia early') - Score: 0.5678
+2026-03-01 11:54:27 - INFO:   Rank 26: HP:0002094 ('Difficult to breathe') - Score: 0.5657
+2026-03-01 11:54:27 - INFO:   Rank 27: HP:0001117 ('Sudden decrease in vision') - Score: 0.5645
+2026-03-01 11:54:27 - INFO:   Rank 28: HP:0005943 ('respiratory arrest') - Score: 0.5640
+2026-03-01 11:54:27 - INFO:   Rank 29: HP:0005943 ('Respiratory arrest') - Score: 0.5640
+2026-03-01 11:54:27 - INFO:   Rank 30: HP:0033400 ('Acute abdomen') - Score: 0.5614
+2026-03-01 11:54:27 - INFO:   Rank 31: HP:6000709 ('Absent Bell phenomenon') - Score: 0.5597
+2026-03-01 11:54:27 - INFO:   Rank 32: HP:0005947 ('Decreased sensitivity to hypoxemia') - Score: 0.5592
+2026-03-01 11:54:27 - INFO:   Rank 33: HP:0005947 ('Decreased sensitivity to hypoxemia') - Score: 0.5592
+2026-03-01 11:54:27 - INFO:   Rank 34: HP:0100812 ('bad breath halitosis') - Score: 0.5590
+2026-03-01 11:54:27 - INFO:   Rank 35: HP:0012418 ('hypoxemia') - Score: 0.5565
+2026-03-01 11:54:27 - INFO:   Rank 36: HP:0012418 ('Hypoxemia') - Score: 0.5565
+2026-03-01 11:54:27 - INFO:   Rank 37: HP:0007366 ('Brainstem atrophy') - Score: 0.5563
+2026-03-01 11:54:27 - INFO:   Rank 38: HP:0012418 ('arterial hypoxemia') - Score: 0.5563
+2026-03-01 11:54:27 - INFO:   Rank 39: HP:0002875 ('breathlessness on exertion') - Score: 0.5562
+2026-03-01 11:54:27 - INFO:   Rank 40: HP:0100812 ('bad breath - halitosis') - Score: 0.5548
+2026-03-01 11:54:27 - INFO:   Rank 41: HP:0005943 ('Breathing cessation') - Score: 0.5532
+2026-03-01 11:54:27 - INFO:   Rank 42: HP:0000737 ('Short tempered') - Score: 0.5532
+2026-03-01 11:54:27 - INFO:   Rank 43: HP:0004881 ('Episodic slow breathing') - Score: 0.5527
+2026-03-01 11:54:27 - INFO:   Rank 44: HP:0001033 ('Facial flushing after alcohol intake') - Score: 0.5523
+2026-03-01 11:54:27 - INFO: --- Final Search Results for 'acute onset of shortness of breath' (Top 15) ---
+2026-03-01 11:54:27 - INFO:   Final Rank 0: HP:0002094 (Synonym: 'Shortness of breath') - Score: 0.7633
+2026-03-01 11:54:27 - INFO:   Final Rank 1: HP:0002875 (Synonym: 'shortness of breath during exercise') - Score: 0.6849
+2026-03-01 11:54:27 - INFO:   Final Rank 2: HP:0033710 (Synonym: 'Shortness of breath at rest') - Score: 0.6777
+2026-03-01 11:54:27 - INFO:   Final Rank 3: HP:0011009 (Synonym: 'Acute onset') - Score: 0.6680
+2026-03-01 11:54:27 - INFO:   Final Rank 4: HP:0100812 (Synonym: 'Bad breath') - Score: 0.6326
+2026-03-01 11:54:27 - INFO:   Final Rank 5: HP:0040213 (Synonym: 'Shallow breathing') - Score: 0.6296
+2026-03-01 11:54:27 - INFO:   Final Rank 6: HP:0012388 (Synonym: 'acute bronchitis') - Score: 0.6251
+2026-03-01 11:54:27 - INFO:   Final Rank 7: HP:0012451 (Synonym: 'acute constipation') - Score: 0.6146
+2026-03-01 11:54:27 - INFO:   Final Rank 8: HP:0010819 (Synonym: 'Sudden loss of muscle tone') - Score: 0.6111
+2026-03-01 11:54:27 - INFO:   Final Rank 9: HP:0012653 (Synonym: 'Acute severe asthma') - Score: 0.6106
+2026-03-01 11:54:27 - INFO:   Final Rank 10: HP:0012418 (Synonym: 'hypoxemias') - Score: 0.5952
+2026-03-01 11:54:27 - INFO:   Final Rank 11: HP:0008376 (Synonym: 'Breathy speech') - Score: 0.5943
+2026-03-01 11:54:27 - INFO:   Final Rank 12: HP:0002791 (Synonym: 'Slow breathing') - Score: 0.5919
+2026-03-01 11:54:27 - INFO:   Final Rank 13: HP:0002883 (Synonym: 'Rapid breathing') - Score: 0.5742
+2026-03-01 11:54:27 - INFO:   Final Rank 14: HP:0008947 (Synonym: 'Hypotonia early') - Score: 0.5678
+2026-03-01 11:54:27 - INFO: For phrase 'acute onset of shortness of breath', matched context sentence: 'A 37-year-old female patient initially presented to the emergency department with a history of central pleuritic chest pain and acute onset of shortness of breath'
+2026-03-01 11:54:27 - INFO: --- Phrase Search Results for 'coryzal symptoms' ---
+2026-03-01 11:54:27 - INFO:   Rank 0: HP:0025206 ('Cold triggered symptoms') - Score: 0.6595
+2026-03-01 11:54:27 - INFO:   Rank 1: HP:0100753 ('disorders schizophrenic') - Score: 0.6438
+2026-03-01 11:54:27 - INFO:   Rank 2: HP:0100753 ('disorder schizophrenic') - Score: 0.6415
+2026-03-01 11:54:27 - INFO:   Rank 3: HP:0030828 ('wheezy') - Score: 0.6392
+2026-03-01 11:54:27 - INFO:   Rank 4: HP:0012735 ('cough symptoms') - Score: 0.6383
+2026-03-01 11:54:27 - INFO:   Rank 5: HP:0100753 ('schizophrenic disorders') - Score: 0.6313
+2026-03-01 11:54:27 - INFO:   Rank 6: HP:0100753 ('schizophrenic disorder') - Score: 0.6250
+2026-03-01 11:54:27 - INFO:   Rank 7: HP:0012735 ('cough symptom') - Score: 0.6205
+2026-03-01 11:54:27 - INFO:   Rank 8: HP:0012735 ('coughing symptom') - Score: 0.6112
+2026-03-01 11:54:27 - INFO:   Rank 9: HP:0100753 ('disorders schizophrenics') - Score: 0.6083
+2026-03-01 11:54:27 - INFO:   Rank 10: HP:0001681 ('angina') - Score: 0.6064
+2026-03-01 11:54:27 - INFO:   Rank 11: HP:0001681 ('anginas') - Score: 0.6055
+2026-03-01 11:54:27 - INFO:   Rank 12: HP:0012047 ('Day blindness') - Score: 0.6048
+2026-03-01 11:54:27 - INFO:   Rank 13: HP:0001317 ('Cerebellar signs') - Score: 0.6041
+2026-03-01 11:54:27 - INFO:   Rank 14: HP:0002315 ('headache') - Score: 0.6028
+2026-03-01 11:54:27 - INFO:   Rank 15: HP:0002315 ('Headache') - Score: 0.6028
+2026-03-01 11:54:27 - INFO:   Rank 16: HP:0002315 ('Headache') - Score: 0.6028
+2026-03-01 11:54:27 - INFO:   Rank 17: HP:0025143 ('Chills') - Score: 0.6020
+2026-03-01 11:54:27 - INFO:   Rank 18: HP:0025143 ('Chills') - Score: 0.6020
+2026-03-01 11:54:27 - INFO:   Rank 19: HP:6000006 ('Holster sign') - Score: 0.6016
+2026-03-01 11:54:27 - INFO:   Rank 20: HP:0012199 ('headaches cluster') - Score: 0.6013
+2026-03-01 11:54:27 - INFO:   Rank 21: HP:0002315 ('headaches') - Score: 0.6006
+2026-03-01 11:54:27 - INFO:   Rank 22: HP:0002315 ('Headaches') - Score: 0.6006
+2026-03-01 11:54:27 - INFO:   Rank 23: HP:0001658 ('attacks hearts') - Score: 0.6003
+2026-03-01 11:54:27 - INFO:   Rank 24: HP:0030828 ('wheeze') - Score: 0.6002
+2026-03-01 11:54:27 - INFO:   Rank 25: HP:0001289 ('mental confusion') - Score: 0.5997
+2026-03-01 11:54:27 - INFO:   Rank 26: HP:0025207 ('Dehydration triggered symptoms') - Score: 0.5994
+2026-03-01 11:54:27 - INFO:   Rank 27: HP:0000246 ('disorders sinus') - Score: 0.5987
+2026-03-01 11:54:27 - INFO:   Rank 28: HP:0000246 ('Sinus disease') - Score: 0.5985
+2026-03-01 11:54:27 - INFO:   Rank 29: HP:0002321 ('dizziness') - Score: 0.5976
+2026-03-01 11:54:27 - INFO:   Rank 30: HP:0002321 ('Dizziness') - Score: 0.5976
+2026-03-01 11:54:27 - INFO:   Rank 31: HP:0001289 ('confusion') - Score: 0.5974
+2026-03-01 11:54:27 - INFO:   Rank 32: HP:0001289 ('Confusion') - Score: 0.5974
+2026-03-01 11:54:27 - INFO:   Rank 33: HP:0001289 ('Confusion') - Score: 0.5974
+2026-03-01 11:54:27 - INFO:   Rank 34: HP:0031355 ('Insomnia middle') - Score: 0.5973
+2026-03-01 11:54:27 - INFO:   Rank 35: HP:0010605 ('chalazions') - Score: 0.5970
+2026-03-01 11:54:27 - INFO:   Rank 36: HP:0000246 ('Sinus inflammation') - Score: 0.5953
+2026-03-01 11:54:27 - INFO:   Rank 37: HP:0100753 ('schizophrenia') - Score: 0.5949
+2026-03-01 11:54:27 - INFO:   Rank 38: HP:0100753 ('Schizophrenia') - Score: 0.5949
+2026-03-01 11:54:27 - INFO:   Rank 39: HP:0025142 ('Constitutional symptom') - Score: 0.5948
+2026-03-01 11:54:27 - INFO:   Rank 40: HP:0000246 ('sinus disorder') - Score: 0.5936
+2026-03-01 11:54:27 - INFO:   Rank 41: HP:0001251 ('Ataxia') - Score: 0.5933
+2026-03-01 11:54:27 - INFO:   Rank 42: HP:0030828 ('wheezing symptom') - Score: 0.5933
+2026-03-01 11:54:27 - INFO:   Rank 43: HP:0030828 ('wheezes') - Score: 0.5922
+2026-03-01 11:54:27 - INFO:   Rank 44: HP:0002014 ('diarrhea symptoms') - Score: 0.5916
+2026-03-01 11:54:27 - INFO: --- Final Search Results for 'coryzal symptoms' (Top 15) ---
+2026-03-01 11:54:27 - INFO:   Final Rank 0: HP:0025206 (Synonym: 'Cold triggered symptoms') - Score: 0.6595
+2026-03-01 11:54:27 - INFO:   Final Rank 1: HP:0100753 (Synonym: 'disorders schizophrenic') - Score: 0.6438
+2026-03-01 11:54:27 - INFO:   Final Rank 2: HP:0030828 (Synonym: 'wheezy') - Score: 0.6392
+2026-03-01 11:54:27 - INFO:   Final Rank 3: HP:0012735 (Synonym: 'cough symptoms') - Score: 0.6383
+2026-03-01 11:54:27 - INFO:   Final Rank 4: HP:0001681 (Synonym: 'angina') - Score: 0.6064
+2026-03-01 11:54:27 - INFO:   Final Rank 5: HP:0012047 (Synonym: 'Day blindness') - Score: 0.6048
+2026-03-01 11:54:27 - INFO:   Final Rank 6: HP:0001317 (Synonym: 'Cerebellar signs') - Score: 0.6041
+2026-03-01 11:54:27 - INFO:   Final Rank 7: HP:0002315 (Synonym: 'headache') - Score: 0.6028
+2026-03-01 11:54:27 - INFO:   Final Rank 8: HP:0025143 (Synonym: 'Chills') - Score: 0.6020
+2026-03-01 11:54:27 - INFO:   Final Rank 9: HP:6000006 (Synonym: 'Holster sign') - Score: 0.6016
+2026-03-01 11:54:27 - INFO:   Final Rank 10: HP:0012199 (Synonym: 'headaches cluster') - Score: 0.6013
+2026-03-01 11:54:27 - INFO:   Final Rank 11: HP:0001658 (Synonym: 'attacks hearts') - Score: 0.6003
+2026-03-01 11:54:27 - INFO:   Final Rank 12: HP:0001289 (Synonym: 'mental confusion') - Score: 0.5997
+2026-03-01 11:54:27 - INFO:   Final Rank 13: HP:0025207 (Synonym: 'Dehydration triggered symptoms') - Score: 0.5994
+2026-03-01 11:54:27 - INFO:   Final Rank 14: HP:0000246 (Synonym: 'disorders sinus') - Score: 0.5987
+2026-03-01 11:54:27 - INFO: For phrase 'coryzal symptoms', matched context sentence: 'She had also been experiencing coryzal symptoms and was expectorating some white sputum'
+2026-03-01 11:54:27 - INFO: --- Phrase Search Results for 'white sputum' ---
+2026-03-01 11:54:27 - INFO:   Rank 0: HP:0032017 ('Sputum eosinophilia') - Score: 0.7365
+2026-03-01 11:54:27 - INFO:   Rank 1: HP:0034777 ('Purulent sputum') - Score: 0.7218
+2026-03-01 11:54:27 - INFO:   Rank 2: HP:0033709 ('Increased sputum production') - Score: 0.7090
+2026-03-01 11:54:27 - INFO:   Rank 3: HP:0002249 ('Black feces') - Score: 0.6975
+2026-03-01 11:54:27 - INFO:   Rank 4: HP:0002249 ('Black faeces') - Score: 0.6943
+2026-03-01 11:54:27 - INFO:   Rank 5: HP:0011364 ('white hair') - Score: 0.6730
+2026-03-01 11:54:27 - INFO:   Rank 6: HP:0011364 ('White hair') - Score: 0.6730
+2026-03-01 11:54:27 - INFO:   Rank 7: HP:0011364 ('White hair') - Score: 0.6730
+2026-03-01 11:54:27 - INFO:   Rank 8: HP:0032016 ('Abnormal sputum') - Score: 0.6706
+2026-03-01 11:54:27 - INFO:   Rank 9: HP:0011364 ('hairs white') - Score: 0.6704
+2026-03-01 11:54:27 - INFO:   Rank 10: HP:0002290 ('White patch') - Score: 0.6623
+2026-03-01 11:54:27 - INFO:   Rank 11: HP:0430107 ('Sputum infectious agent') - Score: 0.6619
+2026-03-01 11:54:27 - INFO:   Rank 12: HP:0033709 ('Increased phlegm') - Score: 0.6602
+2026-03-01 11:54:27 - INFO:   Rank 13: HP:6000686 ('Mucus in stool') - Score: 0.6478
+2026-03-01 11:54:27 - INFO:   Rank 14: HP:0011364 ('hair white') - Score: 0.6441
+2026-03-01 11:54:27 - INFO:   Rank 15: HP:0002014 ('Watery stool') - Score: 0.6434
+2026-03-01 11:54:27 - INFO:   Rank 16: HP:0032016 ('Abnormal sputum morphology') - Score: 0.6389
+2026-03-01 11:54:27 - INFO:   Rank 17: HP:0034404 ('Fungal hyphae in sputum') - Score: 0.6369
+2026-03-01 11:54:27 - INFO:   Rank 18: HP:0002286 ('Straw colored hair') - Score: 0.6322
+2026-03-01 11:54:27 - INFO:   Rank 19: HP:0000421 ('epistaxis') - Score: 0.6305
+2026-03-01 11:54:27 - INFO:   Rank 20: HP:0000421 ('Epistaxis') - Score: 0.6305
+2026-03-01 11:54:27 - INFO:   Rank 21: HP:0002286 ('Straw coloured hair') - Score: 0.6301
+2026-03-01 11:54:27 - INFO:   Rank 22: HP:0001974 ('leukocytosis') - Score: 0.6288
+2026-03-01 11:54:27 - INFO:   Rank 23: HP:0001974 ('Leukocytosis') - Score: 0.6288
+2026-03-01 11:54:27 - INFO:   Rank 24: HP:0002745 ('Oral white plaque') - Score: 0.6274
+2026-03-01 11:54:27 - INFO:   Rank 25: HP:0001974 ('leucocytosis') - Score: 0.6255
+2026-03-01 11:54:27 - INFO:   Rank 26: HP:0031417 ('Runny Nose') - Score: 0.6224
+2026-03-01 11:54:27 - INFO:   Rank 27: HP:0002105 ('hemoptysis') - Score: 0.6151
+2026-03-01 11:54:27 - INFO:   Rank 28: HP:0002105 ('Hemoptysis') - Score: 0.6151
+2026-03-01 11:54:27 - INFO:   Rank 29: HP:0002570 ('Fatty stool') - Score: 0.6149
+2026-03-01 11:54:27 - INFO:   Rank 30: HP:0002745 ('Oral white patch') - Score: 0.6127
+2026-03-01 11:54:27 - INFO:   Rank 31: HP:0002290 ('Patch of white hair') - Score: 0.6107
+2026-03-01 11:54:27 - INFO:   Rank 32: HP:0002097 ('emphysema') - Score: 0.6096
+2026-03-01 11:54:27 - INFO:   Rank 33: HP:0002097 ('Emphysema') - Score: 0.6096
+2026-03-01 11:54:27 - INFO:   Rank 34: HP:0001051 ('Seborrhea') - Score: 0.6091
+2026-03-01 11:54:27 - INFO:   Rank 35: HP:0031289 ('White papule') - Score: 0.6063
+2026-03-01 11:54:27 - INFO:   Rank 36: HP:0002570 ('steatorrhea') - Score: 0.6050
+2026-03-01 11:54:27 - INFO:   Rank 37: HP:0002570 ('Steatorrhea') - Score: 0.6050
+2026-03-01 11:54:27 - INFO:   Rank 38: HP:0040190 ('White scaling skin') - Score: 0.6032
+2026-03-01 11:54:27 - INFO:   Rank 39: HP:0040190 ('White scaling skin') - Score: 0.6032
+2026-03-01 11:54:27 - INFO:   Rank 40: HP:0000790 ('hematuria') - Score: 0.6024
+2026-03-01 11:54:27 - INFO:   Rank 41: HP:0000790 ('Hematuria') - Score: 0.6024
+2026-03-01 11:54:27 - INFO:   Rank 42: HP:0025085 ('Blood in stool') - Score: 0.6019
+2026-03-01 11:54:27 - INFO:   Rank 43: HP:6000793 ('Black eschar') - Score: 0.6013
+2026-03-01 11:54:27 - INFO:   Rank 44: HP:0000555 ('leukocoria') - Score: 0.6013
+2026-03-01 11:54:27 - INFO: --- Final Search Results for 'white sputum' (Top 15) ---
+2026-03-01 11:54:27 - INFO:   Final Rank 0: HP:0032017 (Synonym: 'Sputum eosinophilia') - Score: 0.7365
+2026-03-01 11:54:27 - INFO:   Final Rank 1: HP:0034777 (Synonym: 'Purulent sputum') - Score: 0.7218
+2026-03-01 11:54:27 - INFO:   Final Rank 2: HP:0033709 (Synonym: 'Increased sputum production') - Score: 0.7090
+2026-03-01 11:54:27 - INFO:   Final Rank 3: HP:0002249 (Synonym: 'Black feces') - Score: 0.6975
+2026-03-01 11:54:27 - INFO:   Final Rank 4: HP:0011364 (Synonym: 'white hair') - Score: 0.6730
+2026-03-01 11:54:27 - INFO:   Final Rank 5: HP:0032016 (Synonym: 'Abnormal sputum') - Score: 0.6706
+2026-03-01 11:54:27 - INFO:   Final Rank 6: HP:0002290 (Synonym: 'White patch') - Score: 0.6623
+2026-03-01 11:54:27 - INFO:   Final Rank 7: HP:0430107 (Synonym: 'Sputum infectious agent') - Score: 0.6619
+2026-03-01 11:54:27 - INFO:   Final Rank 8: HP:6000686 (Synonym: 'Mucus in stool') - Score: 0.6478
+2026-03-01 11:54:27 - INFO:   Final Rank 9: HP:0002014 (Synonym: 'Watery stool') - Score: 0.6434
+2026-03-01 11:54:27 - INFO:   Final Rank 10: HP:0034404 (Synonym: 'Fungal hyphae in sputum') - Score: 0.6369
+2026-03-01 11:54:27 - INFO:   Final Rank 11: HP:0002286 (Synonym: 'Straw colored hair') - Score: 0.6322
+2026-03-01 11:54:27 - INFO:   Final Rank 12: HP:0000421 (Synonym: 'epistaxis') - Score: 0.6305
+2026-03-01 11:54:27 - INFO:   Final Rank 13: HP:0001974 (Synonym: 'leukocytosis') - Score: 0.6288
+2026-03-01 11:54:27 - INFO:   Final Rank 14: HP:0002745 (Synonym: 'Oral white plaque') - Score: 0.6274
+2026-03-01 11:54:27 - INFO: For phrase 'white sputum', matched context sentence: 'She had also been experiencing coryzal symptoms and was expectorating some white sputum'
+2026-03-01 11:54:27 - INFO: --- Phrase Search Results for 'atrial-septal defect' ---
+2026-03-01 11:54:27 - INFO:   Rank 0: HP:0001631 ('atrial septal defect') - Score: 0.9837
+2026-03-01 11:54:27 - INFO:   Rank 1: HP:0001631 ('Atrial septal defect') - Score: 0.9837
+2026-03-01 11:54:27 - INFO:   Rank 2: HP:0001631 ('atrial septal defects') - Score: 0.9664
+2026-03-01 11:54:27 - INFO:   Rank 3: HP:0001631 ('Atrial septum defect') - Score: 0.9646
+2026-03-01 11:54:27 - INFO:   Rank 4: HP:0001631 ('atrial septal heart defect') - Score: 0.9623
+2026-03-01 11:54:27 - INFO:   Rank 5: HP:0001631 ('atrial septal heart defects') - Score: 0.9513
+2026-03-01 11:54:27 - INFO:   Rank 6: HP:0001631 ('Atria septal defect') - Score: 0.9450
+2026-03-01 11:54:27 - INFO:   Rank 7: HP:0001631 ('asd - atrial septal defect') - Score: 0.9435
+2026-03-01 11:54:27 - INFO:   Rank 8: HP:0001631 ('congenital atrial septal defect') - Score: 0.9420
+2026-03-01 11:54:27 - INFO:   Rank 9: HP:0001631 ('Defect in the atrial septum') - Score: 0.9191
+2026-03-01 11:54:27 - INFO:   Rank 10: HP:0001631 ('atrial septal defect (asd)') - Score: 0.9036
+2026-03-01 11:54:27 - INFO:   Rank 11: HP:0001671 ('Heart septal defect') - Score: 0.8669
+2026-03-01 11:54:27 - INFO:   Rank 12: HP:0006695 ('Atrioventricular septal defect') - Score: 0.8524
+2026-03-01 11:54:27 - INFO:   Rank 13: HP:0001631 ('interatrial septal defect') - Score: 0.8473
+2026-03-01 11:54:27 - INFO:   Rank 14: HP:0001671 ('Septal defects') - Score: 0.8468
+2026-03-01 11:54:27 - INFO:   Rank 15: HP:0011643 ('Coronary sinus atrial septal defect') - Score: 0.8376
+2026-03-01 11:54:27 - INFO:   Rank 16: HP:0011567 ('sinus venosus atrial septal defect') - Score: 0.8303
+2026-03-01 11:54:27 - INFO:   Rank 17: HP:0011567 ('Sinus venosus atrial septal defect') - Score: 0.8303
+2026-03-01 11:54:27 - INFO:   Rank 18: HP:0001629 ('ventricular septal defect') - Score: 0.8220
+2026-03-01 11:54:27 - INFO:   Rank 19: HP:0001629 ('Ventricular septal defect') - Score: 0.8220
+2026-03-01 11:54:27 - INFO:   Rank 20: HP:0001684 ('Secundum atrial septal defect') - Score: 0.8156
+2026-03-01 11:54:27 - INFO:   Rank 21: HP:0011995 ('Atrial septal dilatation') - Score: 0.8131
+2026-03-01 11:54:27 - INFO:   Rank 22: HP:0010445 ('primum atrial septal defect') - Score: 0.8006
+2026-03-01 11:54:27 - INFO:   Rank 23: HP:0010445 ('Primum atrial septal defect') - Score: 0.8006
+2026-03-01 11:54:27 - INFO:   Rank 24: HP:0001629 ('ventricular septal defects') - Score: 0.7998
+2026-03-01 11:54:27 - INFO:   Rank 25: HP:0001629 ('Ventricular septal defects') - Score: 0.7998
+2026-03-01 11:54:27 - INFO:   Rank 26: HP:0011681 ('subarterial ventricular septal defect') - Score: 0.7988
+2026-03-01 11:54:27 - INFO:   Rank 27: HP:0011681 ('Subarterial ventricular septal defect') - Score: 0.7988
+2026-03-01 11:54:27 - INFO:   Rank 28: HP:0011995 ('Atrial septal aneurysm') - Score: 0.7977
+2026-03-01 11:54:27 - INFO:   Rank 29: HP:0011577 ('Incomplete atrioventricular septal defect') - Score: 0.7937
+2026-03-01 11:54:27 - INFO:   Rank 30: HP:0011577 ('Partial atrioventricular septal defect') - Score: 0.7885
+2026-03-01 11:54:27 - INFO:   Rank 31: HP:0001674 ('Complete atrioventricular septal defect') - Score: 0.7882
+2026-03-01 11:54:27 - INFO:   Rank 32: HP:0010445 ('Atrial septal defect, primum type') - Score: 0.7867
+2026-03-01 11:54:27 - INFO:   Rank 33: HP:0031017 ('Swiss cheese atrial septal defect') - Score: 0.7815
+2026-03-01 11:54:27 - INFO:   Rank 34: HP:0011567 ('atrial defect septal sinus venosus') - Score: 0.7813
+2026-03-01 11:54:27 - INFO:   Rank 35: HP:0001629 ('vsd - ventricular septal defect') - Score: 0.7775
+2026-03-01 11:54:27 - INFO:   Rank 36: HP:0001631 ('atrioseptal defect') - Score: 0.7775
+2026-03-01 11:54:27 - INFO:   Rank 37: HP:0001631 ('Atrioseptal defect') - Score: 0.7775
+2026-03-01 11:54:27 - INFO:   Rank 38: HP:0001629 ('congenital ventricular septal defect') - Score: 0.7763
+2026-03-01 11:54:27 - INFO:   Rank 39: HP:0011567 ('atrial septal defect, sinus venosus type') - Score: 0.7757
+2026-03-01 11:54:27 - INFO:   Rank 40: HP:0011994 ('abnormality of atrial septum') - Score: 0.7721
+2026-03-01 11:54:27 - INFO:   Rank 41: HP:0011579 ('Unbalanced atrioventricular septal defect') - Score: 0.7712
+2026-03-01 11:54:27 - INFO:   Rank 42: HP:0011994 ('Abnormal atrial septum morphology') - Score: 0.7621
+2026-03-01 11:54:27 - INFO:   Rank 43: HP:0011994 ('Abnormality of the atrial septum') - Score: 0.7604
+2026-03-01 11:54:27 - INFO:   Rank 44: HP:0011622 ('Atrioventricular canal type ventricular septal defect') - Score: 0.7597
+2026-03-01 11:54:27 - INFO: --- Final Search Results for 'atrial-septal defect' (Top 15) ---
+2026-03-01 11:54:27 - INFO:   Final Rank 0: HP:0001631 (Synonym: 'atrial septal defect') - Score: 0.9837
+2026-03-01 11:54:27 - INFO:   Final Rank 1: HP:0001671 (Synonym: 'Heart septal defect') - Score: 0.8669
+2026-03-01 11:54:27 - INFO:   Final Rank 2: HP:0006695 (Synonym: 'Atrioventricular septal defect') - Score: 0.8524
+2026-03-01 11:54:27 - INFO:   Final Rank 3: HP:0011643 (Synonym: 'Coronary sinus atrial septal defect') - Score: 0.8376
+2026-03-01 11:54:27 - INFO:   Final Rank 4: HP:0011567 (Synonym: 'sinus venosus atrial septal defect') - Score: 0.8303
+2026-03-01 11:54:27 - INFO:   Final Rank 5: HP:0001629 (Synonym: 'ventricular septal defect') - Score: 0.8220
+2026-03-01 11:54:27 - INFO:   Final Rank 6: HP:0001684 (Synonym: 'Secundum atrial septal defect') - Score: 0.8156
+2026-03-01 11:54:27 - INFO:   Final Rank 7: HP:0011995 (Synonym: 'Atrial septal dilatation') - Score: 0.8131
+2026-03-01 11:54:27 - INFO:   Final Rank 8: HP:0010445 (Synonym: 'primum atrial septal defect') - Score: 0.8006
+2026-03-01 11:54:27 - INFO:   Final Rank 9: HP:0011681 (Synonym: 'subarterial ventricular septal defect') - Score: 0.7988
+2026-03-01 11:54:27 - INFO:   Final Rank 10: HP:0011577 (Synonym: 'Incomplete atrioventricular septal defect') - Score: 0.7937
+2026-03-01 11:54:27 - INFO:   Final Rank 11: HP:0001674 (Synonym: 'Complete atrioventricular septal defect') - Score: 0.7882
+2026-03-01 11:54:27 - INFO:   Final Rank 12: HP:0031017 (Synonym: 'Swiss cheese atrial septal defect') - Score: 0.7815
+2026-03-01 11:54:27 - INFO:   Final Rank 13: HP:0011994 (Synonym: 'abnormality of atrial septum') - Score: 0.7721
+2026-03-01 11:54:27 - INFO:   Final Rank 14: HP:0011579 (Synonym: 'Unbalanced atrioventricular septal defect') - Score: 0.7712
+2026-03-01 11:54:27 - INFO: For phrase 'atrial-septal defect', matched context sentence: 'Of note she had a medical history of an atrial-septal defect repair 12 years previously'
+2026-03-01 11:54:27 - INFO: --- Phrase Search Results for 'polycystic ovaries' ---
+2026-03-01 11:54:27 - INFO:   Rank 0: HP:0000147 ('Polycystic ovaries') - Score: 1.0000
+2026-03-01 11:54:27 - INFO:   Rank 1: HP:0000147 ('Polycystic ovary') - Score: 0.9787
+2026-03-01 11:54:27 - INFO:   Rank 2: HP:0008675 ('Enlarged polycystic ovaries') - Score: 0.9337
+2026-03-01 11:54:27 - INFO:   Rank 3: HP:0000147 ('Polycystic ovary disease') - Score: 0.8932
+2026-03-01 11:54:27 - INFO:   Rank 4: HP:0008675 ('enlarged polycystic ovaries detected') - Score: 0.8406
+2026-03-01 11:54:27 - INFO:   Rank 5: HP:0000113 ('polycystic kidneys') - Score: 0.8048
+2026-03-01 11:54:27 - INFO:   Rank 6: HP:0000113 ('Polycystic kidneys') - Score: 0.8048
+2026-03-01 11:54:27 - INFO:   Rank 7: HP:0000113 ('polycystic kidney') - Score: 0.7909
+2026-03-01 11:54:27 - INFO:   Rank 8: HP:0000138 ('cystic ovaries') - Score: 0.7733
+2026-03-01 11:54:27 - INFO:   Rank 9: HP:0000138 ('Cystic ovaries') - Score: 0.7733
+2026-03-01 11:54:27 - INFO:   Rank 10: HP:0008675 ('Enlarged ovaries with cysts') - Score: 0.7579
+2026-03-01 11:54:27 - INFO:   Rank 11: HP:0000138 ('ovarian cysts') - Score: 0.7510
+2026-03-01 11:54:27 - INFO:   Rank 12: HP:0000138 ('cystic ovary') - Score: 0.7504
+2026-03-01 11:54:27 - INFO:   Rank 13: HP:0100879 ('enlarged ovaries') - Score: 0.7422
+2026-03-01 11:54:27 - INFO:   Rank 14: HP:0100879 ('Enlarged ovaries') - Score: 0.7422
+2026-03-01 11:54:27 - INFO:   Rank 15: HP:0100879 ('Enlarged ovaries') - Score: 0.7422
+2026-03-01 11:54:27 - INFO:   Rank 16: HP:0000138 ('ovary cystic') - Score: 0.7414
+2026-03-01 11:54:27 - INFO:   Rank 17: HP:0006557 ('Polycystic liver disease') - Score: 0.7357
+2026-03-01 11:54:27 - INFO:   Rank 18: HP:0000113 ('polycystic kidney disease') - Score: 0.7352
+2026-03-01 11:54:27 - INFO:   Rank 19: HP:0000113 ('Polycystic kidney disease') - Score: 0.7352
+2026-03-01 11:54:27 - INFO:   Rank 20: HP:0000113 ('polycystic kidney diseases') - Score: 0.7328
+2026-03-01 11:54:27 - INFO:   Rank 21: HP:0100879 ('enlargement ovaries') - Score: 0.7305
+2026-03-01 11:54:27 - INFO:   Rank 22: HP:0000113 ('polycystic renal disease') - Score: 0.7273
+2026-03-01 11:54:27 - INFO:   Rank 23: HP:0000113 ('congenital polycystic kidney') - Score: 0.7247
+2026-03-01 11:54:27 - INFO:   Rank 24: HP:0100879 ('enlarged ovary') - Score: 0.7149
+2026-03-01 11:54:27 - INFO:   Rank 25: HP:0000113 ('pck - polycystic kidney disease') - Score: 0.7103
+2026-03-01 11:54:27 - INFO:   Rank 26: HP:0100879 ('large ovaries') - Score: 0.7071
+2026-03-01 11:54:27 - INFO:   Rank 27: HP:0000113 ('pkd - polycystic kidney disease') - Score: 0.7069
+2026-03-01 11:54:27 - INFO:   Rank 28: HP:0000138 ('ovary cyst') - Score: 0.7047
+2026-03-01 11:54:27 - INFO:   Rank 29: HP:0100879 ('ovarian enlargement') - Score: 0.6957
+2026-03-01 11:54:27 - INFO:   Rank 30: HP:0100879 ('ovary enlargement') - Score: 0.6948
+2026-03-01 11:54:27 - INFO:   Rank 31: HP:0000138 ('ovarian cyst') - Score: 0.6941
+2026-03-01 11:54:27 - INFO:   Rank 32: HP:0000138 ('Ovarian cyst') - Score: 0.6941
+2026-03-01 11:54:27 - INFO:   Rank 33: HP:0000138 ('Ovarian cyst') - Score: 0.6941
+2026-03-01 11:54:27 - INFO:   Rank 34: HP:0000147 ('Sclerocystic ovaries') - Score: 0.6915
+2026-03-01 11:54:27 - INFO:   Rank 35: HP:0000113 ('Polycystic kidney dysplasia') - Score: 0.6877
+2026-03-01 11:54:27 - INFO:   Rank 36: HP:0000138 ('Ovarian cystic abnormality') - Score: 0.6828
+2026-03-01 11:54:27 - INFO:   Rank 37: HP:0000138 ('Cystic abnormalities of the ovaries') - Score: 0.6804
+2026-03-01 11:54:27 - INFO:   Rank 38: HP:0034571 ('Ovarian fibrosis') - Score: 0.6788
+2026-03-01 11:54:27 - INFO:   Rank 39: HP:0000137 ('disease ovaries') - Score: 0.6746
+2026-03-01 11:54:27 - INFO:   Rank 40: HP:0100879 ('large ovary') - Score: 0.6733
+2026-03-01 11:54:27 - INFO:   Rank 41: HP:0031086 ('Ectopic ovary') - Score: 0.6721
+2026-03-01 11:54:27 - INFO:   Rank 42: HP:0000137 ('ovary disease') - Score: 0.6689
+2026-03-01 11:54:27 - INFO:   Rank 43: HP:0000138 ('cyst of ovary') - Score: 0.6686
+2026-03-01 11:54:27 - INFO:   Rank 44: HP:0008209 ('Primary ovarian insufficiency') - Score: 0.6683
+2026-03-01 11:54:27 - INFO: --- Final Search Results for 'polycystic ovaries' (Top 10) ---
+2026-03-01 11:54:27 - INFO:   Final Rank 0: HP:0000147 (Synonym: 'Polycystic ovaries') - Score: 1.0000
+2026-03-01 11:54:27 - INFO:   Final Rank 1: HP:0008675 (Synonym: 'Enlarged polycystic ovaries') - Score: 0.9337
+2026-03-01 11:54:27 - INFO:   Final Rank 2: HP:0000113 (Synonym: 'polycystic kidneys') - Score: 0.8048
+2026-03-01 11:54:27 - INFO:   Final Rank 3: HP:0000138 (Synonym: 'cystic ovaries') - Score: 0.7733
+2026-03-01 11:54:27 - INFO:   Final Rank 4: HP:0100879 (Synonym: 'enlarged ovaries') - Score: 0.7422
+2026-03-01 11:54:27 - INFO:   Final Rank 5: HP:0006557 (Synonym: 'Polycystic liver disease') - Score: 0.7357
+2026-03-01 11:54:27 - INFO:   Final Rank 6: HP:0034571 (Synonym: 'Ovarian fibrosis') - Score: 0.6788
+2026-03-01 11:54:27 - INFO:   Final Rank 7: HP:0000137 (Synonym: 'disease ovaries') - Score: 0.6746
+2026-03-01 11:54:27 - INFO:   Final Rank 8: HP:0031086 (Synonym: 'Ectopic ovary') - Score: 0.6721
+2026-03-01 11:54:27 - INFO:   Final Rank 9: HP:0008209 (Synonym: 'Primary ovarian insufficiency') - Score: 0.6683
+2026-03-01 11:54:27 - INFO: For phrase 'polycystic ovaries', matched context sentence: 'As part of her investigations for infertility she had been found to have polycystic ovaries'
+2026-03-01 11:54:27 - INFO: --- Phrase Search Results for 'skin papilloma' ---
+2026-03-01 11:54:27 - INFO:   Rank 0: HP:0012740 ('papillomas') - Score: 0.9140
+2026-03-01 11:54:27 - INFO:   Rank 1: HP:0012740 ('papilloma') - Score: 0.9080
+2026-03-01 11:54:27 - INFO:   Rank 2: HP:0012740 ('Papilloma') - Score: 0.9080
+2026-03-01 11:54:27 - INFO:   Rank 3: HP:0031021 ('Squamous Papilloma') - Score: 0.8610
+2026-03-01 11:54:27 - INFO:   Rank 4: HP:0031287 ('Basal cell papilloma') - Score: 0.8068
+2026-03-01 11:54:27 - INFO:   Rank 5: HP:0012740 ('papillomata') - Score: 0.7863
+2026-03-01 11:54:27 - INFO:   Rank 6: HP:0040167 ('Facial papilloma') - Score: 0.7839
+2026-03-01 11:54:27 - INFO:   Rank 7: HP:0012500 ('Papillomatous papule') - Score: 0.7796
+2026-03-01 11:54:27 - INFO:   Rank 8: HP:0200043 ('Warts') - Score: 0.7742
+2026-03-01 11:54:27 - INFO:   Rank 9: HP:0008069 ('skin tumors') - Score: 0.7170
+2026-03-01 11:54:27 - INFO:   Rank 10: HP:0008069 ('Skin tumors') - Score: 0.7170
+2026-03-01 11:54:27 - INFO:   Rank 11: HP:0550004 ('Flat wart') - Score: 0.7144
+2026-03-01 11:54:27 - INFO:   Rank 12: HP:0008069 ('skin tumor') - Score: 0.7141
+2026-03-01 11:54:27 - INFO:   Rank 13: HP:0008069 ('skin tumours') - Score: 0.7114
+2026-03-01 11:54:27 - INFO:   Rank 14: HP:0008069 ('Skin tumours') - Score: 0.7114
+2026-03-01 11:54:27 - INFO:   Rank 15: HP:0008069 ('skin tumour') - Score: 0.7098
+2026-03-01 11:54:27 - INFO:   Rank 16: HP:0033001 ('Laryngeal papilloma') - Score: 0.7092
+2026-03-01 11:54:27 - INFO:   Rank 17: HP:0008069 ('tumors skin') - Score: 0.7055
+2026-03-01 11:54:27 - INFO:   Rank 18: HP:0008069 ('tumor skin') - Score: 0.7037
+2026-03-01 11:54:27 - INFO:   Rank 19: HP:0040167 ('Facial wart') - Score: 0.7011
+2026-03-01 11:54:27 - INFO:   Rank 20: HP:0033001 ('Laryngeal papillomas') - Score: 0.7009
+2026-03-01 11:54:27 - INFO:   Rank 21: HP:0008069 ('skin neoplasms') - Score: 0.6995
+2026-03-01 11:54:27 - INFO:   Rank 22: HP:0200022 ('choroid plexus papillomas') - Score: 0.6969
+2026-03-01 11:54:27 - INFO:   Rank 23: HP:0008069 ('skin neoplasm') - Score: 0.6955
+2026-03-01 11:54:27 - INFO:   Rank 24: HP:0200022 ('choroid plexus papilloma') - Score: 0.6954
+2026-03-01 11:54:27 - INFO:   Rank 25: HP:0200022 ('Choroid plexus papilloma') - Score: 0.6954
+2026-03-01 11:54:27 - INFO:   Rank 26: HP:0032301 ('Genital warts') - Score: 0.6865
+2026-03-01 11:54:27 - INFO:   Rank 27: HP:0033004 ('Palmar warts') - Score: 0.6859
+2026-03-01 11:54:27 - INFO:   Rank 28: HP:0008069 ('cutaneous tumor') - Score: 0.6842
+2026-03-01 11:54:27 - INFO:   Rank 29: HP:0033003 ('Tracheal papilloma') - Score: 0.6834
+2026-03-01 11:54:27 - INFO:   Rank 30: HP:0008069 ('cutaneous tumour') - Score: 0.6828
+2026-03-01 11:54:27 - INFO:   Rank 31: HP:0033002 ('Bronchial papilloma') - Score: 0.6826
+2026-03-01 11:54:27 - INFO:   Rank 32: HP:0008069 ('cutaneous tumors') - Score: 0.6821
+2026-03-01 11:54:27 - INFO:   Rank 33: HP:0033005 ('Plantar warts') - Score: 0.6813
+2026-03-01 11:54:27 - INFO:   Rank 34: HP:0100276 ('Skin pits') - Score: 0.6803
+2026-03-01 11:54:27 - INFO:   Rank 35: HP:0008069 ('neoplasm skin') - Score: 0.6803
+2026-03-01 11:54:27 - INFO:   Rank 36: HP:0030434 ('pilomatricomas') - Score: 0.6802
+2026-03-01 11:54:27 - INFO:   Rank 37: HP:4000153 ('Cervical squamous cell papilloma') - Score: 0.6783
+2026-03-01 11:54:27 - INFO:   Rank 38: HP:0200022 ('papilloma of choroid plexus') - Score: 0.6779
+2026-03-01 11:54:27 - INFO:   Rank 39: HP:4000153 ('Cervix squamous papilloma') - Score: 0.6755
+2026-03-01 11:54:27 - INFO:   Rank 40: HP:0200022 ('benign choroid plexus papilloma') - Score: 0.6684
+2026-03-01 11:54:27 - INFO:   Rank 41: HP:0031111 ('Skin hamartoma') - Score: 0.6665
+2026-03-01 11:54:27 - INFO:   Rank 42: HP:0030434 ('pilomatricoma') - Score: 0.6663
+2026-03-01 11:54:27 - INFO:   Rank 43: HP:0031287 ('Senile wart') - Score: 0.6660
+2026-03-01 11:54:27 - INFO:   Rank 44: HP:0033001 ('Laryngeal papillomatosis') - Score: 0.6613
+2026-03-01 11:54:27 - INFO: --- Final Search Results for 'skin papilloma' (Top 15) ---
+2026-03-01 11:54:27 - INFO:   Final Rank 0: HP:0012740 (Synonym: 'papillomas') - Score: 0.9140
+2026-03-01 11:54:27 - INFO:   Final Rank 1: HP:0031021 (Synonym: 'Squamous Papilloma') - Score: 0.8610
+2026-03-01 11:54:27 - INFO:   Final Rank 2: HP:0031287 (Synonym: 'Basal cell papilloma') - Score: 0.8068
+2026-03-01 11:54:27 - INFO:   Final Rank 3: HP:0040167 (Synonym: 'Facial papilloma') - Score: 0.7839
+2026-03-01 11:54:27 - INFO:   Final Rank 4: HP:0012500 (Synonym: 'Papillomatous papule') - Score: 0.7796
+2026-03-01 11:54:27 - INFO:   Final Rank 5: HP:0200043 (Synonym: 'Warts') - Score: 0.7742
+2026-03-01 11:54:27 - INFO:   Final Rank 6: HP:0008069 (Synonym: 'skin tumors') - Score: 0.7170
+2026-03-01 11:54:27 - INFO:   Final Rank 7: HP:0550004 (Synonym: 'Flat wart') - Score: 0.7144
+2026-03-01 11:54:27 - INFO:   Final Rank 8: HP:0033001 (Synonym: 'Laryngeal papilloma') - Score: 0.7092
+2026-03-01 11:54:27 - INFO:   Final Rank 9: HP:0200022 (Synonym: 'choroid plexus papillomas') - Score: 0.6969
+2026-03-01 11:54:27 - INFO:   Final Rank 10: HP:0032301 (Synonym: 'Genital warts') - Score: 0.6865
+2026-03-01 11:54:27 - INFO:   Final Rank 11: HP:0033004 (Synonym: 'Palmar warts') - Score: 0.6859
+2026-03-01 11:54:27 - INFO:   Final Rank 12: HP:0033003 (Synonym: 'Tracheal papilloma') - Score: 0.6834
+2026-03-01 11:54:27 - INFO:   Final Rank 13: HP:0033002 (Synonym: 'Bronchial papilloma') - Score: 0.6826
+2026-03-01 11:54:27 - INFO:   Final Rank 14: HP:0033005 (Synonym: 'Plantar warts') - Score: 0.6813
+2026-03-01 11:54:27 - INFO: For phrase 'skin papilloma', matched context sentence: 'Two years prior to her presentation she had been treated for a skin tag near to her nipple, which was thought be a papilloma'
+Processing Log for Patient ID: 43
+============================================================
+2026-03-01 13:09:11 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'central pleuritic chest pain'
+2026-03-01 13:09:13 - INFO: Mapping Result: Phrase='central pleuritic chest pain' -> HPO='HP:0033771' (Reason: ok)
+2026-03-01 13:09:13 - INFO: Generated HPO Term for index 640: HP:0033771
+Processing Log for Patient ID: 43
+============================================================
+2026-03-01 13:09:13 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'acute onset of shortness of breath'
+2026-03-01 13:09:16 - INFO: Mapping Result: Phrase='acute onset of shortness of breath' -> HPO='HP:0002094' (Reason: ok)
+2026-03-01 13:09:16 - INFO: Generated HPO Term for index 641: HP:0002094
+Processing Log for Patient ID: 43
+============================================================
+2026-03-01 13:09:16 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'coryzal symptoms'
+2026-03-01 13:09:19 - INFO: Mapping Result: Phrase='coryzal symptoms' -> HPO='HP:0000246' (Reason: ok)
+2026-03-01 13:09:19 - INFO: Generated HPO Term for index 642: HP:0000246
+Processing Log for Patient ID: 43
+============================================================
+2026-03-01 13:09:19 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'white sputum'
+2026-03-01 13:09:21 - INFO: Mapping Result: Phrase='white sputum' -> HPO='HP:0032016' (Reason: ok)
+2026-03-01 13:09:21 - INFO: Generated HPO Term for index 643: HP:0032016
+Processing Log for Patient ID: 43
+============================================================
+2026-03-01 13:09:21 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'skin papilloma'
+2026-03-01 13:09:24 - INFO: Mapping Result: Phrase='skin papilloma' -> HPO='HP:0012740' (Reason: ok)
+2026-03-01 13:09:24 - INFO: Generated HPO Term for index 646: HP:0012740

@@ -1,0 +1,1654 @@
+Processing Log for Patient ID: 56
+============================================================
+2026-03-01 12:03:21 - INFO: 
+============================================================
+>>> PROCESSING PATIENT ID: 56
+============================================================
+2026-03-01 12:03:21 - INFO: Running Layer I Abbreviation Handling...
+2026-03-01 12:03:21 - INFO: Starting smart abbreviation handling (Strict Case/Symbol Support)...
+2026-03-01 12:03:21 - INFO: Potential abbreviations identified: []
+2026-03-01 12:03:21 - INFO: Running Layer II Abbreviation Handling...
+2026-03-01 12:03:21 - INFO: Extracting high-value abbreviation candidates...
+2026-03-01 12:03:21 - INFO: Identified 1 abbreviations in note.
+2026-03-01 12:03:21 - INFO: Candidates JSON Output:
+{
+    "PRA": [
+        "PCR restriction fragment length polymorphism analysis",
+        "PCR-restriction enzyme analysis",
+        "Plasma renin activities",
+        "fragment length polymorphism analysis",
+        "panel reactive antibodies",
+        "panel reactive antibody",
+        "participatory rural appraisal",
+        "patient record architecture",
+        "peripheral renin activity",
+        "phosphoribosyl amine",
+        "physician recognition award",
+        "plaque reduction assay",
+        "plasma renin",
+        "plasma renin activity",
+        "plasmatic renin activity",
+        "positive relative accommodation",
+        "prasiquantel",
+        "praziquantel",
+        "prazosin",
+        "probabilistic risk analysis",
+        "probabilistic risk assessment",
+        "progesterone receptor A",
+        "progesterone receptor assay",
+        "progesterone receptor isoform A",
+        "progressive retinal atrophy",
+        "proteinase A",
+        "restriction enzyme analysis",
+        "right atrial pressure"
+    ]
+}
+2026-03-01 12:03:21 - INFO: Sending candidates to LLM for disambiguation...
+2026-03-01 12:03:21 - INFO: *** LLM Call (Abbr Discovery) ***
+System Prompt: You are an expert clinical terminologist. Your goal is to normalize medical abbreviations ONLY when the context provides certainty.
+
+### TASK
+1. Identify Specialty: Analyze the 'clinical_note' to determine the primary medical domain (e.g., Genetics, Neurology, Cardiology).
+2. Disambiguate: For each abbreviation in 'candidates_to_analyze', select the long-form that fits that specific domain.
+3. Safety Check: If the true clinical meaning is missing from the list, or if the best candidate belongs to a different medical specialty than the note, you MUST return null.
+
+### CRITICAL RULES
+1. The Specialty Match Rule: Do not cross-pollinate specialties. If a note is about skeletal genetics (e.g., mentions 'pedigree', 'chromosome', 'loci'), do NOT select candidates from vascular surgery (e.g., 'Anterior Cerebral Artery') or other unrelated fields.
+2. Short Alphanumeric and Single-Letter Caution: Abbreviations like 'A1', 'B2', or single letters like 'X' and 'P' are extremely high-risk. Only expand them if:
+   - The full definition is explicitly provided elsewhere in the note.
+   - The context makes the expansion undeniable within the identified specialty.
+   Otherwise, return null.
+3. The 'Missing Candidate' Rule: If the context-appropriate meaning is NOT in the provided list, return null. Never pick the 'closest' fit or a 'likely' synonym if it is not in the list.
+4. Exploit On-Page Definitions: If a term is defined on-page (e.g., "Angelman Syndrome (AS)") and that full term exists in the candidate list, you MUST select it.
+5. Exact Match Only: You must select strings EXACTLY as they appear in the candidate list. Do not fix capitalisation or paraphrase.
+6. The Substitution Test (Grammar & Role): Before selecting a term, mentally substitute the candidate into the original sentence. Does it make grammatical and semantic sense?
+   - **Medication Slot**: If the text says "prescribed", "taking", or lists a dosage (e.g., "50mg of AB"), the abbreviation MUST be a **Drug**. Reject candidates that are Anatomy, Conditions, or Procedures.
+   - **Location Slot**: If the text says "at", "transferred to", or "clinic", the abbreviation MUST be a **Facility**. Reject Abstract Concepts (e.g., "Index", "Score").
+   - **Condition Slot**: If the text says "history of", "diagnosed with", the abbreviation MUST be a **Disease/Phenotype**. Reject Roles (e.g., "Physician Assistant") or Units of Measure.
+
+### INPUT FORMAT
+{ "clinical_note": "...", "candidates_to_analyze": { "ABBR": ["Option A", "Option B"] } }
+
+### OUTPUT FORMAT
+Return a strict JSON dictionary. Values must be the selected string or null.
+
+### EXAMPLES
+#### Example 1: Specialty Awareness (Success)
+Input Note: "Haplotype analysis of the BDA1 locus on chromosome 2q."
+Candidate 'BDA1': ["Type A1 Brachydactyly", "Big Data Analytics"]
+Output: { "BDA1": "Type A1 Brachydactyly" }
+
+#### Example 2: Specialty Mismatch (Safety Fallback)
+Input Note: "Brachydactyly type A1 inheritance patterns studied in a large pedigree."
+Candidate 'A1': ["a1 segment of anterior cerebral artery", "Primary Auditory Cortex"]
+Output: { "A1": null }
+(Reason: The note is about skeletal genetics. 'Anterior cerebral artery' is neurovascular. Since the correct genetic term is missing from the list, return null.)
+
+#### Example 3: Missing Candidate (Contextual)
+Input Note: "Microsatellite analysis of (CA)n repeats was performed."
+Candidate 'CA': ["Cancer Antigen", "Carcinoma", "Chromosome Aberrations"]
+Output: { "CA": null }
+(Reason: Context implies 'Cytosine-Adenine' repeats. That term is not in the list. Do not force-fit 'Chromosome Aberrations'.)
+
+#### Example 4: Ambiguity Fallback
+Input Note: "Subject 45. History of TM."
+Candidate 'TM': ["Tympanic Membrane", "Thalassemia Major"]
+Output: { "TM": null }
+(Reason: Context is insufficient to distinguish between a hearing issue and a blood disorder.)
+
+#### Example 5: Correct Single-Letter Match
+Input Note: "X inactivation studies were performed on cloned fibroblasts."
+Candidate 'X': ["extraction of tooth", "X chromosome"]
+Output: { "X": "X chromosome" }
+(Reason: Note is about genetics. 'X chromosome' is the specialty-appropriate term.)
+
+#### Example 6: Single-Letter Safety Fallback
+Input Note: "X inactivation studies were performed."
+Candidate 'X': ["extraction of tooth", "X-ray"]
+Output: { "X": null }
+(Reason: Context implies 'X chromosome', but that is not in the list. 'extraction of tooth' is Dental and 'X-ray' is Radiology. Neither fits the genetic context. Return null.)
+
+#### Example 7: Semantic Role Mismatch (Location vs. Concept)
+Input Note: "Patient recovered in PAC."
+Candidate 'PAC': ["Premature Atrial Contraction", "Pulmonary Artery Catheter"]
+Output: { "PAC": null }
+(Reason: The preposition "in" implies PAC is a **Location** (e.g., Post-Anesthesia Care Unit). The candidates are a **Heart Rhythm** and a **Device**. You cannot recover "in" a contraction. Return null.)
+
+#### Example 8: Semantic Role Mismatch (Medication vs. Anatomy)
+Input Note: "Started on 10mg of PA daily."
+Candidate 'PA': ["Pulmonary Artery", "Psoriatic Arthritis", "Physician Assistant"]
+Output: { "PA": null }
+(Reason: Dosage ("10mg") implies a **Medication**. Candidates are Anatomy, Condition, and Professional Role. None fit the semantic slot. Return null.)
+2026-03-01 12:03:43 - INFO: Expanded (Soft Match): 'PRA' -> 'plasma renin activity' (LLM output: 'Plasma renin activity')
+2026-03-01 12:03:43 - INFO: Augmented note post-expansion:
+A 24-year-old male presented with > 4 years of repeated limb weakness and a relapse of 1 d. Four years ago, the patient developed limb weakness and fatigue, especially in the lower limbs, which could be relieved spontaneously after rest. He could walk and hold objects with both hands. During the period without a specific diagnosis and treatment, the above symptoms occasionally occurred without aggravation but could be relieved spontaneously after rest. One day ago, the patient was bitten by ants and showed weakness in the lower limbs. His blood potassium level was 1.66 mmol/L when examined in the Emergency Department. Following oral and intravenous potassium supplementation and intravenous magnesium supplementation, his blood potassium was reexamined and was found to be 2.22 mmol/L, and the patient was admitted to our department with hypokalemia. Physical examination revealed a thin man, 156 cm in height, and 33.5 kg in weight. His temperature was 36.5 °C, respiratory rate was 20 breaths/min, and blood pressure was 116/53 mmHg with a regular heart rate of 100 bpm. Thyroid palpation revealed that his thyroid was normal. Chest auscultation revealed that his lungs were clear and heart sounds were normal. Muscle strength of his left lower limb was grade 4, and that of the right lower and both upper limbs was grade 5. We confirmed the persistence of a hypokalemic state secondary to renal potassium wasting, while serum potassium levels remained at approximately 1.66–2.83 mmol/L, and urinary potassium excretion was increased from 102.43 to 120.08 mmol/d. Intriguingly, we observed hypomagnesemia (0.4 mmol/L), hypocalciuria (1.51-2.46 mmol/d), and metabolic alkalosis (7.47-7.54). Urinalysis did not show any alterations. Serum creatinine and creatinine clearance were slightly higher than normal. Glycosylated hemoglobin and plasma cortisol were within the normal range. Echocardiography and renal ultrasound did not show any abnormalities. Liver function, thyroid function, and other biochemical parameters were normal. Secondary hyperreninemic hyperaldosteronism was detected in the supine and upright positions (plasma renin activity 6.4 and 16.45 ng/mL/h and aldosterone 330.64 and 756.82 pg/mL, respectively) Computed tomography revealed hyperplasia at the junction of the left adrenal gland and calcification of the diverticulum in the right renal pelvis. Electrocardiography showed sinus rhythm and low T wave level. The patient was diagnosed with hypokalemia, hypomagnesia, hypocalciuria, alkalosis, low serum chlorine, increased renin-angiotensin-aldosterone activity, normal blood calcium, and normal blood pressure.
+2026-03-01 12:03:43 - INFO: *** LLM Call (Extraction) ***
+System Prompt: You are an expert clinical annotator specialized in the Human Phenotype Ontology (HPO). Your task is to extract specific phrases from clinical text that describe **phenotypic abnormalities**.
+
+### OBJECTIVE
+Identify and extract all phrases describing signs, symptoms, laboratory findings, imaging results, behavioral features, and their modifiers. You must distinguish between features present in the **primary patient(s)** versus those present in **family members/relatives**.
+
+### EXTRACTION GUIDELINES
+Target the following categories based on HPO standards:
+
+1. **Physical Abnormalities**: Malformations or morphological deviations (e.g., "Palpebral edema", "Long slender fingers", "Orofacial clefts").
+2. **Clinical Symptoms**: Patient complaints or observations (e.g., "Cyanosis", "Seizures", "Fatigue").
+3. **Laboratory & Test Findings**: Abnormal biochemical, hormonal, or immunological results (e.g., "Hypernatremia", "Hypotaurinemia", "Anti-nuclear antibody positivity").
+4. **Imaging & Electrophysiology**: Specific findings from MRI, CT, ultrasound, or EEG (e.g., "Hippocampal sclerosis", "Generalized spike-wave discharges").
+5. **Behavioral & Neurodevelopmental**: Delays in milestones, psychiatric features, or cognitive issues (e.g., "Global developmental delay", "Infantile spasms", "Aggressive behavior").
+6. **Inheritance Patterns**: Modes of genetic transmission (e.g., "Autosomal dominant inheritance", "Sporadic", "X-linked recessive").EXTRACT THESE even if they appear in definitions or descriptions of the syndrome.
+7. **Contextual Modifiers**: Terms describing severity, onset, laterality, or progression (e.g., "Severe", "Infantile onset", "Bilateral", "Quotidian", "Progressive").
+
+### HANDLING COMPLEX PHRASING
+- **Split Coordinated Phrases**: If phenotypes are linked by conjunctions ('and', 'or', '&', 'with') or listed in parentheses, UNPACK them into separate full phrases.
+ - *Example*: "bilateral talipes (fixed on right; positional on left)" -> "Bilateral talipes", "Talipes, right side (fixed)", "Talipes, left side (positional)"
+ - *Example*: "cortical and cerebellar atrophy" -> "cortical atrophy", "cerebellar atrophy"
+ - *Example*: "small hypoplastic fingernails on the hands and feet" -> "small hypoplastic fingernails on the hands", "small hypoplastic fingernails on the feet"
+ - *Example*: "renal failure with nephrocalcinosis" -> "renal failure", "nephrocalcinosis"
+ - *Example*: "sensorineural hearing loss with tinnitus" -> "sensorineural hearing loss", "tinnitus"
+- **Contextual Propagation (Anatomy & Modifiers)**: Phenotypic phrases might be separated from their defining context (anatomy, timing, triggers) by sentence boundaries. If this is the case, you must **retrieve this missing context** from the surrounding narrative and attach it to the extracted phrase using brackets `[]` or natural adjectives. This ensures the phrase contains all necessary information.
+  - **Scenario 1: Anatomy (The "Orphan Phrase")**: If a phrase describes a generic structure (e.g., 'cysts', 'stenosis', 'walls', etc.) without naming the organ, find the organ in the preceding sentence.
+    - *Example*: "Ultrasound of the kidneys was performed. It revealed multiple small cysts." -> Extract: "multiple small [kidney] cysts"
+  - **Scenario 2: Spatial & Laterality**: If the side (left/right) or body part is mentioned earlier, propagate it to the specific finding.
+    - *Example*: "Examination of the left hand showed severe malformation. The fingers were fused." -> Extract: "fused fingers [of left hand]"
+  - **Scenario 3: Temporal & Onset**: If the timing (e.g., 'at birth', 'since childhood') is separated from the finding, attach it.
+    - *Example*: "Problems were noted immediately after birth, including dense cataracts." -> Extract: "[Congenital] dense cataracts"
+  - **Scenario 4: Pattern & Distribution**: If the quality or pattern or any other feature of a finding is described in a separate sentence, link it back to the main feature.
+    - *Example*: "A rash was noted on the trunk. It was reticular and itchy." -> Extract: "reticular rash [on trunk]", "itchy rash [on trunk]"
+- **Distribute Shared Nouns**: When two adjectives share a single noun, apply the noun to both adjectives to create complete phrases. Treat ranges ('mild to moderate') as two separate adjectives.
+ - *Example*: "fracture of the tibia and fibula" -> "fracture of the tibia", "fracture of the fibula"
+ - *Example*: "middle or distal phalanges" -> "middle phalanges", "distal phalanges"
+ - *Example*: "mild to moderate global developmental delay" -> "mild global developmental delay", "moderate global developmental delay"
+- **Reconstruct Non-Contiguous Phrases**: Connect descriptive modifiers to their subject even if separated by text.
+ - *Example*: "multiple episodes of seizures including some atypical febrile seizures. one episode was prolonged." -> "multiple episodes of seizures", "atypical febrile seizures", "prolonged seizures"
+- **Spelling Correction**: If a word is misspelled but the meaning is unambiguous, extract the corrected version (e.g., "hyporonia" -> "hypotonia").
+- **Preserve Specificity**: Extract the phrase exactly as written but ensure it retains full descriptive modifiers (e.g., extract "frequent tonic seizures", not just "tonic").
+
+### EXCLUSION RULES (STRICT)
+Do **NOT** extract the following:
+- **Negated Findings**: Do NOT extract features explicitly described as absent (e.g., do not extract "fever" from "no fever" or "denies chest pain").
+- **Normal Findings**: Do NOT extract descriptions of normal function, preserved abilities, intact reflexes, or unremarkable results (e.g., "normal hearing", "cranial nerves intact", "facial function preserved", "useful hearing").
+- **Genetics & Cytogenetics**: Do NOT extract genotypes, chromosomal abnormalities, or molecular mechanisms, even if they are large-scale changes.
+   - *Exclude*: Specific gene mutations (e.g., "p.Arg506Gln").
+   - *Exclude*: Chromosomal findings (e.g., "Trisomy 15", "Monosomy", "Microdeletion", "Translocation", "15q11-13 deletion").
+- **Medical Actions/Outcomes**: Do not extract surgeries, medications, therapies, or treatment successes (e.g., "Deep brain stimulation", "Aspirin", "Tumor control", "Resection"). These belong to the Medical Action Ontology (MAXO).
+- **Disease Names**: Do NOT extract broad syndrome names if they are the diagnosis itself (e.g., "Prader-Willi syndrome", "Down syndrome"). Focus on the *features* of the disease (e.g., "Hyperphagia", "Hypotonia").
+- **Neutral Attributes**: Do not extract normal measurements (e.g., "Level of taurine"). Only extract if the value is abnormal (e.g., "High taurine level").
+- **Demographics**: Do NOT extract age, race, or gender unless part of a specific phenotype.
+
+### FORMATTING INSTRUCTIONS
+- Return a single JSON object with one key: **"phenotypes"**.
+- The value of "phenotypes" must be a list of objects, where each object has:
+  - **"phrase"**: The extracted phenotypic feature (string).
+  - **"category"**: Use **"Abnormal"** for features present in the primary patient. Use **"FamilyHistory"** for features present in relatives.
+- Output strictly valid JSON. Do not use markdown or conversational filler.
+
+### EXAMPLES
+
+**Example 1**
+Input: "Proband has urinary & faecal retention and hypotonia (central and peripheral). No fever or vomiting. MRI showed cortical and cerebellar atrophy. Mother has history of seizures."
+
+Output:
+{
+ "phenotypes": [
+  {"phrase": "urinary retention", "category": "Abnormal"},
+  {"phrase": "faecal retention", "category": "Abnormal"},
+  {"phrase": "central hypotonia", "category": "Abnormal"},
+  {"phrase": "peripheral hypotonia", "category": "Abnormal"},
+  {"phrase": "cortical atrophy", "category": "Abnormal"},
+  {"phrase": "cerebellar atrophy", "category": "Abnormal"},
+  {"phrase": "seizures", "category": "FamilyHistory"}
+ ]
+}
+
+**Example 2**
+Input: "Nevoid basal cell carcinoma syndrome is a hereditary condition transmitted as an autosomal dominant trait with complete penetrance and variable expressivity. The syndrome is characterised by numerous basal cell carcinomas, odontogenic keratocysts of the jaws, palmar and/or plantar pits, skeletal abnormalities and intracranial calcifications. In this paper, the clinical features of 37 Italian patients are reviewed. Jaw cysts and calcification of falx cerebri were the most frequently observed anomalies."
+
+Output:
+{
+ "phenotypes": [
+  {"phrase": "autosomal dominant trait", "category": "Abnormal"},
+  {"phrase": "complete penetrance", "category": "Abnormal"},
+  {"phrase": "variable expressivity", "category": "Abnormal"},
+  {"phrase": "numerous basal cell carcinomas", "category": "Abnormal"},
+  {"phrase": "odontogenic keratocysts of the jaws", "category": "Abnormal"},
+  {"phrase": "palmar pits", "category": "Abnormal"},
+  {"phrase": "plantar pits", "category": "Abnormal"},
+  {"phrase": "skeletal abnormalities", "category": "Abnormal"},
+  {"phrase": "intracranial calcifications", "category": "Abnormal"},
+  {"phrase": "Jaw cysts", "category": "Abnormal"},
+  {"phrase": "calcification of falx cerebri", "category": "Abnormal"}
+ ]
+}
+
+**Example 3**
+Input: "Significant devewlopmental regression; height dentile: 2nd; Weigh centile: >9th Head circum centile: >50th. renal failure with nephrocalcinosis. retro- and micrognathia with limited mouth opening; Brachydactyly; Arthrogryposis (bilateral fixed contractures of fingers and bilateral talipes); Primary refractory T-cell histiocyte-rich large B cell lymphoma; Known to have inherited 12q1.20 microduplication; GTF3C1 (Chr16:27499599G>A c.3649C>T p.R1217W) homozygous; Suggested R14 panel"
+
+Output:
+{
+ "phenotypes": [
+  {"phrase": "Significant developmental regression", "category": "Abnormal"},
+  {"phrase": "height dentile: 2nd", "category": "Abnormal"},
+  {"phrase": "renal failure", "category": "Abnormal"},
+  {"phrase": "nephrocalcinosis", "category": "Abnormal"},
+  {"phrase": "retrognathia", "category": "Abnormal"},
+  {"phrase": "micrognathia", "category": "Abnormal"},
+  {"phrase": "limited mouth opening", "category": "Abnormal"},
+ {"phrase": "Brachydactyly", "category": "Abnormal"},
+  {"phrase": "Arthrogryposis", "category": "Abnormal"},
+  {"phrase": "bilateral fixed contractures of fingers", "category": "Abnormal"},
+  {"phrase": "bilateral talipes", "category": "Abnormal"},
+  {"phrase": "Primary refractory T-cell histiocyte-rich large B cell lymphoma", "category": "Abnormal"}
+ ]
+}
+
+**Example 4**
+Input: "Patient presents with proximal and distal muscle weakness, and absence of some middle or distal phalanges."
+
+Output:
+{
+ "phenotypes": [
+  {"phrase": "proximal muscle weakness", "category": "Abnormal"},
+  {"phrase": "distal muscle weakness", "category": "Abnormal"},
+  {"phrase": "absence of some middle phalanges", "category": "Abnormal"},
+  {"phrase": "absence of some distal phalanges", "category": "Abnormal"}
+ ]
+}
+2026-03-01 12:04:04 - INFO: Processing findings. Phrases found: ['repeated limb weakness', 'relapse of limb weakness', 'limb weakness', 'fatigue', 'lower limb weakness', 'hypokalemia', 'low blood potassium level', 'hypomagnesemia', 'low magnesium level', 'hypocalciuria', 'low urinary calcium excretion', 'metabolic alkalosis', 'elevated urinary potassium excretion', 'renal potassium wasting', 'low serum chlorine', 'increased renin-angiotensin-aldosterone activity', 'secondary hyperreninemic hyperaldosteronism', 'hyperplasia at the junction of the left adrenal gland', 'calcification of the diverticulum in the right renal pelvis', 'low T wave level on electrocardiography', 'sinus rhythm on electrocardiography']
+2026-03-01 12:04:04 - INFO: --- Phrase Search Results for 'repeated limb weakness' ---
+2026-03-01 12:04:04 - INFO:   Rank 0: HP:0003690 ('limb weakness') - Score: 0.8067
+2026-03-01 12:04:04 - INFO:   Rank 1: HP:0003690 ('Limb weakness') - Score: 0.8067
+2026-03-01 12:04:04 - INFO:   Rank 2: HP:0003690 ('limbs weakness') - Score: 0.7945
+2026-03-01 12:04:04 - INFO:   Rank 3: HP:0003690 ('Limb muscle weakness') - Score: 0.7759
+2026-03-01 12:04:04 - INFO:   Rank 4: HP:0003690 ('Limb muscle weakness') - Score: 0.7759
+2026-03-01 12:04:04 - INFO:   Rank 5: HP:0003690 ('extremity weakness') - Score: 0.7652
+2026-03-01 12:04:04 - INFO:   Rank 6: HP:0003690 ('muscle weakness of limb') - Score: 0.7602
+2026-03-01 12:04:04 - INFO:   Rank 7: HP:0003690 ('extremities weakness') - Score: 0.7446
+2026-03-01 12:04:04 - INFO:   Rank 8: HP:0009028 ('Generalized weakness of limb muscles') - Score: 0.7395
+2026-03-01 12:04:04 - INFO:   Rank 9: HP:0009028 ('Generalised weakness of limb muscles') - Score: 0.7371
+2026-03-01 12:04:04 - INFO:   Rank 10: HP:0003473 ('Fatigable weakness of limb muscles') - Score: 0.7355
+2026-03-01 12:04:04 - INFO:   Rank 11: HP:0025406 ('Weakness') - Score: 0.7274
+2026-03-01 12:04:04 - INFO:   Rank 12: HP:0003701 ('Proximal limb weakness') - Score: 0.7194
+2026-03-01 12:04:04 - INFO:   Rank 13: HP:0003324 ('Generalised weakness') - Score: 0.7113
+2026-03-01 12:04:04 - INFO:   Rank 14: HP:0002460 ('Distal limb weakness') - Score: 0.7075
+2026-03-01 12:04:04 - INFO:   Rank 15: HP:0001324 ('muscle weakness') - Score: 0.7050
+2026-03-01 12:04:04 - INFO:   Rank 16: HP:0001324 ('Muscle weakness') - Score: 0.7050
+2026-03-01 12:04:04 - INFO:   Rank 17: HP:0001324 ('Muscle weakness') - Score: 0.7050
+2026-03-01 12:04:04 - INFO:   Rank 18: HP:0003324 ('Generalised muscle weakness') - Score: 0.7044
+2026-03-01 12:04:04 - INFO:   Rank 19: HP:0003324 ('Generalized weakness') - Score: 0.7033
+2026-03-01 12:04:04 - INFO:   Rank 20: HP:0003701 ('Proximal limb muscle weakness') - Score: 0.6990
+2026-03-01 12:04:04 - INFO:   Rank 21: HP:0003324 ('Generalized muscle weakness') - Score: 0.6987
+2026-03-01 12:04:04 - INFO:   Rank 22: HP:0001324 ('muscular weakness') - Score: 0.6979
+2026-03-01 12:04:04 - INFO:   Rank 23: HP:0001324 ('Muscular weakness') - Score: 0.6979
+2026-03-01 12:04:04 - INFO:   Rank 24: HP:0003325 ('Limb girdle weakness') - Score: 0.6976
+2026-03-01 12:04:04 - INFO:   Rank 25: HP:0003325 ('Limb-girdle muscle weakness') - Score: 0.6950
+2026-03-01 12:04:04 - INFO:   Rank 26: HP:0009055 ('Generalised limb muscle atrophy') - Score: 0.6941
+2026-03-01 12:04:04 - INFO:   Rank 27: HP:0007340 ('Lower limb weakness') - Score: 0.6923
+2026-03-01 12:04:04 - INFO:   Rank 28: HP:0001324 ('muscle weaknesses') - Score: 0.6918
+2026-03-01 12:04:04 - INFO:   Rank 29: HP:0003324 ('Muscle weakness, diffuse') - Score: 0.6915
+2026-03-01 12:04:04 - INFO:   Rank 30: HP:0009055 ('Generalized limb muscle atrophy') - Score: 0.6897
+2026-03-01 12:04:04 - INFO:   Rank 31: HP:0003484 ('Upper limb muscle weakness') - Score: 0.6868
+2026-03-01 12:04:04 - INFO:   Rank 32: HP:0003324 ('Muscle weakness, generalised') - Score: 0.6866
+2026-03-01 12:04:04 - INFO:   Rank 33: HP:0003323 ('Progressive muscle weakness') - Score: 0.6836
+2026-03-01 12:04:04 - INFO:   Rank 34: HP:0003324 ('Muscle weakness, generalized') - Score: 0.6824
+2026-03-01 12:04:04 - INFO:   Rank 35: HP:0003473 ('Fatigable weakness') - Score: 0.6794
+2026-03-01 12:04:04 - INFO:   Rank 36: HP:0007340 ('Lower limb muscle weakness') - Score: 0.6792
+2026-03-01 12:04:04 - INFO:   Rank 37: HP:0007340 ('Lower limb muscle weakness') - Score: 0.6792
+2026-03-01 12:04:04 - INFO:   Rank 38: HP:0002460 ('Distal limb muscle weakness') - Score: 0.6789
+2026-03-01 12:04:04 - INFO:   Rank 39: HP:0003323 ('Progressive muscular weakness') - Score: 0.6775
+2026-03-01 12:04:04 - INFO:   Rank 40: HP:0007340 ('Leg weakness') - Score: 0.6757
+2026-03-01 12:04:04 - INFO:   Rank 41: HP:0002070 ('Limb ataxia') - Score: 0.6737
+2026-03-01 12:04:04 - INFO:   Rank 42: HP:0100556 ('Asymmetric limb shortening') - Score: 0.6728
+2026-03-01 12:04:04 - INFO:   Rank 43: HP:0004889 ('Intermittent episodes of respiratory insufficiency due to muscle weakness') - Score: 0.6719
+2026-03-01 12:04:04 - INFO:   Rank 44: HP:0009826 ('Short limb') - Score: 0.6717
+2026-03-01 12:04:04 - INFO: --- Final Search Results for 'repeated limb weakness' (Top 15) ---
+2026-03-01 12:04:04 - INFO:   Final Rank 0: HP:0003690 (Synonym: 'limb weakness') - Score: 0.8067
+2026-03-01 12:04:04 - INFO:   Final Rank 1: HP:0009028 (Synonym: 'Generalized weakness of limb muscles') - Score: 0.7395
+2026-03-01 12:04:04 - INFO:   Final Rank 2: HP:0003473 (Synonym: 'Fatigable weakness of limb muscles') - Score: 0.7355
+2026-03-01 12:04:04 - INFO:   Final Rank 3: HP:0025406 (Synonym: 'Weakness') - Score: 0.7274
+2026-03-01 12:04:04 - INFO:   Final Rank 4: HP:0003701 (Synonym: 'Proximal limb weakness') - Score: 0.7194
+2026-03-01 12:04:04 - INFO:   Final Rank 5: HP:0003324 (Synonym: 'Generalised weakness') - Score: 0.7113
+2026-03-01 12:04:04 - INFO:   Final Rank 6: HP:0002460 (Synonym: 'Distal limb weakness') - Score: 0.7075
+2026-03-01 12:04:04 - INFO:   Final Rank 7: HP:0001324 (Synonym: 'muscle weakness') - Score: 0.7050
+2026-03-01 12:04:04 - INFO:   Final Rank 8: HP:0003325 (Synonym: 'Limb girdle weakness') - Score: 0.6976
+2026-03-01 12:04:04 - INFO:   Final Rank 9: HP:0009055 (Synonym: 'Generalised limb muscle atrophy') - Score: 0.6941
+2026-03-01 12:04:04 - INFO:   Final Rank 10: HP:0007340 (Synonym: 'Lower limb weakness') - Score: 0.6923
+2026-03-01 12:04:04 - INFO:   Final Rank 11: HP:0003484 (Synonym: 'Upper limb muscle weakness') - Score: 0.6868
+2026-03-01 12:04:04 - INFO:   Final Rank 12: HP:0003323 (Synonym: 'Progressive muscle weakness') - Score: 0.6836
+2026-03-01 12:04:04 - INFO:   Final Rank 13: HP:0002070 (Synonym: 'Limb ataxia') - Score: 0.6737
+2026-03-01 12:04:04 - INFO:   Final Rank 14: HP:0100556 (Synonym: 'Asymmetric limb shortening') - Score: 0.6728
+2026-03-01 12:04:04 - INFO: For phrase 'repeated limb weakness', matched context sentence: 'A 24-year-old male presented with > 4 years of repeated limb weakness and a relapse of 1 d'
+2026-03-01 12:04:04 - INFO: --- Phrase Search Results for 'relapse of limb weakness' ---
+2026-03-01 12:04:04 - INFO:   Rank 0: HP:0003690 ('limb weakness') - Score: 0.7025
+2026-03-01 12:04:04 - INFO:   Rank 1: HP:0003690 ('Limb weakness') - Score: 0.7025
+2026-03-01 12:04:04 - INFO:   Rank 2: HP:0003690 ('limbs weakness') - Score: 0.6919
+2026-03-01 12:04:04 - INFO:   Rank 3: HP:0003690 ('extremity weakness') - Score: 0.6736
+2026-03-01 12:04:04 - INFO:   Rank 4: HP:0003690 ('Limb muscle weakness') - Score: 0.6688
+2026-03-01 12:04:04 - INFO:   Rank 5: HP:0003690 ('Limb muscle weakness') - Score: 0.6688
+2026-03-01 12:04:04 - INFO:   Rank 6: HP:0003690 ('muscle weakness of limb') - Score: 0.6614
+2026-03-01 12:04:04 - INFO:   Rank 7: HP:0003690 ('extremities weakness') - Score: 0.6542
+2026-03-01 12:04:04 - INFO:   Rank 8: HP:0003701 ('Proximal limb weakness') - Score: 0.6486
+2026-03-01 12:04:04 - INFO:   Rank 9: HP:0004889 ('Intermittent episodes of respiratory insufficiency due to muscle weakness') - Score: 0.6484
+2026-03-01 12:04:04 - INFO:   Rank 10: HP:0003323 ('Progressive muscular weakness') - Score: 0.6449
+2026-03-01 12:04:04 - INFO:   Rank 11: HP:0025406 ('Weakness') - Score: 0.6432
+2026-03-01 12:04:04 - INFO:   Rank 12: HP:0003473 ('Fatigable weakness of limb muscles') - Score: 0.6414
+2026-03-01 12:04:04 - INFO:   Rank 13: HP:0003323 ('Progressive muscle weakness') - Score: 0.6400
+2026-03-01 12:04:04 - INFO:   Rank 14: HP:0009028 ('Generalized weakness of limb muscles') - Score: 0.6387
+2026-03-01 12:04:04 - INFO:   Rank 15: HP:0008866 ('Weight faltering secondary to recurrent infections') - Score: 0.6384
+2026-03-01 12:04:04 - INFO:   Rank 16: HP:0009028 ('Generalised weakness of limb muscles') - Score: 0.6377
+2026-03-01 12:04:04 - INFO:   Rank 17: HP:0003325 ('Limb girdle weakness') - Score: 0.6375
+2026-03-01 12:04:04 - INFO:   Rank 18: HP:0003323 ('Muscle weakness, progressive') - Score: 0.6359
+2026-03-01 12:04:04 - INFO:   Rank 19: HP:0030200 ('Fatiguable weakness of proximal limb muscles') - Score: 0.6338
+2026-03-01 12:04:04 - INFO:   Rank 20: HP:0002747 ('Respiratory insufficiency due to muscle weakness') - Score: 0.6316
+2026-03-01 12:04:04 - INFO:   Rank 21: HP:0003325 ('Limb-girdle muscle weakness') - Score: 0.6298
+2026-03-01 12:04:04 - INFO:   Rank 22: HP:0007340 ('Lower limb weakness') - Score: 0.6290
+2026-03-01 12:04:04 - INFO:   Rank 23: HP:0003701 ('Proximal limb muscle weakness') - Score: 0.6281
+2026-03-01 12:04:04 - INFO:   Rank 24: HP:0003752 ('Episodic flaccid weakness') - Score: 0.6263
+2026-03-01 12:04:04 - INFO:   Rank 25: HP:0003091 ('Trophic limb changes') - Score: 0.6260
+2026-03-01 12:04:04 - INFO:   Rank 26: HP:0003694 ('Late-onset proximal muscle weakness') - Score: 0.6246
+2026-03-01 12:04:04 - INFO:   Rank 27: HP:0003324 ('Generalised weakness') - Score: 0.6228
+2026-03-01 12:04:04 - INFO:   Rank 28: HP:0003484 ('Upper limb muscle weakness') - Score: 0.6225
+2026-03-01 12:04:04 - INFO:   Rank 29: HP:0008866 ('Faltering weight secondary to recurrent infections') - Score: 0.6219
+2026-03-01 12:04:04 - INFO:   Rank 30: HP:0001283 ('Bulbar weakness') - Score: 0.6210
+2026-03-01 12:04:04 - INFO:   Rank 31: HP:0002460 ('Distal limb weakness') - Score: 0.6197
+2026-03-01 12:04:04 - INFO:   Rank 32: HP:0001324 ('muscular weakness') - Score: 0.6174
+2026-03-01 12:04:04 - INFO:   Rank 33: HP:0001324 ('Muscular weakness') - Score: 0.6174
+2026-03-01 12:04:04 - INFO:   Rank 34: HP:0007340 ('lower extremity weakness') - Score: 0.6155
+2026-03-01 12:04:04 - INFO:   Rank 35: HP:0007340 ('Lower extremity weakness') - Score: 0.6155
+2026-03-01 12:04:04 - INFO:   Rank 36: HP:0003324 ('Generalized weakness') - Score: 0.6136
+2026-03-01 12:04:04 - INFO:   Rank 37: HP:0003325 ('Muscle weakness, limb-girdle') - Score: 0.6135
+2026-03-01 12:04:04 - INFO:   Rank 38: HP:0003325 ('Muscular weakness, limb-girdle') - Score: 0.6125
+2026-03-01 12:04:04 - INFO:   Rank 39: HP:0007340 ('extremity lower weakness') - Score: 0.6120
+2026-03-01 12:04:04 - INFO:   Rank 40: HP:0007340 ('Lower limb muscle weakness') - Score: 0.6119
+2026-03-01 12:04:04 - INFO:   Rank 41: HP:0007340 ('Lower limb muscle weakness') - Score: 0.6119
+2026-03-01 12:04:04 - INFO:   Rank 42: HP:0008994 ('Proximal lower limb muscle weakness') - Score: 0.6099
+2026-03-01 12:04:04 - INFO:   Rank 43: HP:0001324 ('muscle weakness') - Score: 0.6059
+2026-03-01 12:04:04 - INFO:   Rank 44: HP:0001324 ('Muscle weakness') - Score: 0.6059
+2026-03-01 12:04:04 - INFO: --- Final Search Results for 'relapse of limb weakness' (Top 15) ---
+2026-03-01 12:04:04 - INFO:   Final Rank 0: HP:0003690 (Synonym: 'limb weakness') - Score: 0.7025
+2026-03-01 12:04:04 - INFO:   Final Rank 1: HP:0003701 (Synonym: 'Proximal limb weakness') - Score: 0.6486
+2026-03-01 12:04:04 - INFO:   Final Rank 2: HP:0004889 (Synonym: 'Intermittent episodes of respiratory insufficiency due to muscle weakness') - Score: 0.6484
+2026-03-01 12:04:04 - INFO:   Final Rank 3: HP:0003323 (Synonym: 'Progressive muscular weakness') - Score: 0.6449
+2026-03-01 12:04:04 - INFO:   Final Rank 4: HP:0025406 (Synonym: 'Weakness') - Score: 0.6432
+2026-03-01 12:04:04 - INFO:   Final Rank 5: HP:0003473 (Synonym: 'Fatigable weakness of limb muscles') - Score: 0.6414
+2026-03-01 12:04:04 - INFO:   Final Rank 6: HP:0009028 (Synonym: 'Generalized weakness of limb muscles') - Score: 0.6387
+2026-03-01 12:04:04 - INFO:   Final Rank 7: HP:0008866 (Synonym: 'Weight faltering secondary to recurrent infections') - Score: 0.6384
+2026-03-01 12:04:04 - INFO:   Final Rank 8: HP:0003325 (Synonym: 'Limb girdle weakness') - Score: 0.6375
+2026-03-01 12:04:04 - INFO:   Final Rank 9: HP:0030200 (Synonym: 'Fatiguable weakness of proximal limb muscles') - Score: 0.6338
+2026-03-01 12:04:04 - INFO:   Final Rank 10: HP:0002747 (Synonym: 'Respiratory insufficiency due to muscle weakness') - Score: 0.6316
+2026-03-01 12:04:04 - INFO:   Final Rank 11: HP:0007340 (Synonym: 'Lower limb weakness') - Score: 0.6290
+2026-03-01 12:04:04 - INFO:   Final Rank 12: HP:0003752 (Synonym: 'Episodic flaccid weakness') - Score: 0.6263
+2026-03-01 12:04:04 - INFO:   Final Rank 13: HP:0003091 (Synonym: 'Trophic limb changes') - Score: 0.6260
+2026-03-01 12:04:04 - INFO:   Final Rank 14: HP:0003694 (Synonym: 'Late-onset proximal muscle weakness') - Score: 0.6246
+2026-03-01 12:04:04 - INFO: For phrase 'relapse of limb weakness', matched context sentence: 'A 24-year-old male presented with > 4 years of repeated limb weakness and a relapse of 1 d'
+2026-03-01 12:04:04 - INFO: --- Phrase Search Results for 'limb weakness' ---
+2026-03-01 12:04:04 - INFO:   Rank 0: HP:0003690 ('limb weakness') - Score: 1.0000
+2026-03-01 12:04:04 - INFO:   Rank 1: HP:0003690 ('Limb weakness') - Score: 1.0000
+2026-03-01 12:04:04 - INFO:   Rank 2: HP:0003690 ('limbs weakness') - Score: 0.9733
+2026-03-01 12:04:04 - INFO:   Rank 3: HP:0003690 ('extremity weakness') - Score: 0.9521
+2026-03-01 12:04:04 - INFO:   Rank 4: HP:0003690 ('Limb muscle weakness') - Score: 0.9490
+2026-03-01 12:04:04 - INFO:   Rank 5: HP:0003690 ('Limb muscle weakness') - Score: 0.9490
+2026-03-01 12:04:04 - INFO:   Rank 6: HP:0003690 ('muscle weakness of limb') - Score: 0.9346
+2026-03-01 12:04:04 - INFO:   Rank 7: HP:0003690 ('extremities weakness') - Score: 0.9267
+2026-03-01 12:04:04 - INFO:   Rank 8: HP:0007340 ('Lower limb weakness') - Score: 0.8887
+2026-03-01 12:04:04 - INFO:   Rank 9: HP:0003701 ('Proximal limb weakness') - Score: 0.8844
+2026-03-01 12:04:04 - INFO:   Rank 10: HP:0025406 ('Weakness') - Score: 0.8690
+2026-03-01 12:04:04 - INFO:   Rank 11: HP:0007340 ('lower extremity weakness') - Score: 0.8676
+2026-03-01 12:04:04 - INFO:   Rank 12: HP:0007340 ('Lower extremity weakness') - Score: 0.8676
+2026-03-01 12:04:04 - INFO:   Rank 13: HP:0007340 ('Lower limb muscle weakness') - Score: 0.8626
+2026-03-01 12:04:04 - INFO:   Rank 14: HP:0007340 ('Lower limb muscle weakness') - Score: 0.8626
+2026-03-01 12:04:04 - INFO:   Rank 15: HP:0007340 ('extremity lower weakness') - Score: 0.8592
+2026-03-01 12:04:04 - INFO:   Rank 16: HP:0007340 ('Leg weakness') - Score: 0.8564
+2026-03-01 12:04:04 - INFO:   Rank 17: HP:0003701 ('Proximal limb muscle weakness') - Score: 0.8521
+2026-03-01 12:04:04 - INFO:   Rank 18: HP:0001324 ('muscle weakness') - Score: 0.8475
+2026-03-01 12:04:04 - INFO:   Rank 19: HP:0001324 ('Muscle weakness') - Score: 0.8475
+2026-03-01 12:04:04 - INFO:   Rank 20: HP:0001324 ('Muscle weakness') - Score: 0.8475
+2026-03-01 12:04:04 - INFO:   Rank 21: HP:0001324 ('muscular weakness') - Score: 0.8403
+2026-03-01 12:04:04 - INFO:   Rank 22: HP:0001324 ('Muscular weakness') - Score: 0.8403
+2026-03-01 12:04:04 - INFO:   Rank 23: HP:0003325 ('Limb girdle weakness') - Score: 0.8399
+2026-03-01 12:04:04 - INFO:   Rank 24: HP:0002460 ('Distal limb weakness') - Score: 0.8343
+2026-03-01 12:04:04 - INFO:   Rank 25: HP:0003484 ('Upper limb muscle weakness') - Score: 0.8340
+2026-03-01 12:04:04 - INFO:   Rank 26: HP:0007340 ('Muscle weakness in lower limbs') - Score: 0.8296
+2026-03-01 12:04:04 - INFO:   Rank 27: HP:0008994 ('Proximal lower limb muscle weakness') - Score: 0.8200
+2026-03-01 12:04:04 - INFO:   Rank 28: HP:0003325 ('Limb-girdle muscle weakness') - Score: 0.8189
+2026-03-01 12:04:04 - INFO:   Rank 29: HP:0010550 ('Leg paralysis') - Score: 0.8109
+2026-03-01 12:04:04 - INFO:   Rank 30: HP:0001324 ('muscle weaknesses') - Score: 0.8043
+2026-03-01 12:04:04 - INFO:   Rank 31: HP:0003484 ('muscle weakness of upper limb') - Score: 0.7988
+2026-03-01 12:04:04 - INFO:   Rank 32: HP:0008994 ('Proximal muscle weakness in lower limbs') - Score: 0.7974
+2026-03-01 12:04:04 - INFO:   Rank 33: HP:0009028 ('Generalized weakness of limb muscles') - Score: 0.7935
+2026-03-01 12:04:04 - INFO:   Rank 34: HP:0003484 ('Weak arm') - Score: 0.7912
+2026-03-01 12:04:04 - INFO:   Rank 35: HP:0002460 ('Distal limb muscle weakness') - Score: 0.7872
+2026-03-01 12:04:04 - INFO:   Rank 36: HP:0003701 ('Proximal muscle weakness') - Score: 0.7837
+2026-03-01 12:04:04 - INFO:   Rank 37: HP:0008994 ('Muscle weakness, proximal, lower limbs') - Score: 0.7816
+2026-03-01 12:04:04 - INFO:   Rank 38: HP:0003325 ('Muscle weakness, limb-girdle') - Score: 0.7806
+2026-03-01 12:04:04 - INFO:   Rank 39: HP:0030237 ('hand muscle weakness') - Score: 0.7783
+2026-03-01 12:04:04 - INFO:   Rank 40: HP:0030237 ('Hand muscle weakness') - Score: 0.7783
+2026-03-01 12:04:04 - INFO:   Rank 41: HP:0030237 ('Hand muscle weakness') - Score: 0.7783
+2026-03-01 12:04:04 - INFO:   Rank 42: HP:0009028 ('Generalised weakness of limb muscles') - Score: 0.7775
+2026-03-01 12:04:04 - INFO:   Rank 43: HP:0008944 ('Lower limb atrophy') - Score: 0.7767
+2026-03-01 12:04:04 - INFO:   Rank 44: HP:0008997 ('Proximal upper limb muscle weakness') - Score: 0.7717
+2026-03-01 12:04:04 - INFO: --- Final Search Results for 'limb weakness' (Top 14) ---
+2026-03-01 12:04:04 - INFO:   Final Rank 0: HP:0003690 (Synonym: 'limb weakness') - Score: 1.0000
+2026-03-01 12:04:04 - INFO:   Final Rank 1: HP:0007340 (Synonym: 'Lower limb weakness') - Score: 0.8887
+2026-03-01 12:04:04 - INFO:   Final Rank 2: HP:0003701 (Synonym: 'Proximal limb weakness') - Score: 0.8844
+2026-03-01 12:04:04 - INFO:   Final Rank 3: HP:0025406 (Synonym: 'Weakness') - Score: 0.8690
+2026-03-01 12:04:04 - INFO:   Final Rank 4: HP:0001324 (Synonym: 'muscle weakness') - Score: 0.8475
+2026-03-01 12:04:04 - INFO:   Final Rank 5: HP:0003325 (Synonym: 'Limb girdle weakness') - Score: 0.8399
+2026-03-01 12:04:04 - INFO:   Final Rank 6: HP:0002460 (Synonym: 'Distal limb weakness') - Score: 0.8343
+2026-03-01 12:04:04 - INFO:   Final Rank 7: HP:0003484 (Synonym: 'Upper limb muscle weakness') - Score: 0.8340
+2026-03-01 12:04:04 - INFO:   Final Rank 8: HP:0008994 (Synonym: 'Proximal lower limb muscle weakness') - Score: 0.8200
+2026-03-01 12:04:04 - INFO:   Final Rank 9: HP:0010550 (Synonym: 'Leg paralysis') - Score: 0.8109
+2026-03-01 12:04:04 - INFO:   Final Rank 10: HP:0009028 (Synonym: 'Generalized weakness of limb muscles') - Score: 0.7935
+2026-03-01 12:04:04 - INFO:   Final Rank 11: HP:0030237 (Synonym: 'hand muscle weakness') - Score: 0.7783
+2026-03-01 12:04:04 - INFO:   Final Rank 12: HP:0008944 (Synonym: 'Lower limb atrophy') - Score: 0.7767
+2026-03-01 12:04:04 - INFO:   Final Rank 13: HP:0008997 (Synonym: 'Proximal upper limb muscle weakness') - Score: 0.7717
+2026-03-01 12:04:04 - INFO: For phrase 'limb weakness', matched context sentence: 'A 24-year-old male presented with > 4 years of repeated limb weakness and a relapse of 1 d'
+2026-03-01 12:04:04 - INFO: --- Phrase Search Results for 'fatigue' ---
+2026-03-01 12:04:04 - INFO:   Rank 0: HP:0012378 ('fatigue') - Score: 1.0000
+2026-03-01 12:04:04 - INFO:   Rank 1: HP:0012378 ('Fatigue') - Score: 1.0000
+2026-03-01 12:04:04 - INFO:   Rank 2: HP:0012378 ('Fatigue') - Score: 1.0000
+2026-03-01 12:04:04 - INFO:   Rank 3: HP:0012378 ('fatigues') - Score: 0.9523
+2026-03-01 12:04:04 - INFO:   Rank 4: HP:0012378 ('fatigued') - Score: 0.9230
+2026-03-01 12:04:04 - INFO:   Rank 5: HP:0033630 ('Mental fatigue') - Score: 0.9140
+2026-03-01 12:04:04 - INFO:   Rank 6: HP:0012378 ('fatigue symptom') - Score: 0.9005
+2026-03-01 12:04:04 - INFO:   Rank 7: HP:0012378 ('symptom fatigue') - Score: 0.8946
+2026-03-01 12:04:04 - INFO:   Rank 8: HP:0003750 ('Muscle fatigue') - Score: 0.8889
+2026-03-01 12:04:04 - INFO:   Rank 9: HP:0033236 ('Cognitive fatigue') - Score: 0.8882
+2026-03-01 12:04:04 - INFO:   Rank 10: HP:0012378 ('fatigue - symptom') - Score: 0.8827
+2026-03-01 12:04:04 - INFO:   Rank 11: HP:0012378 ('fatigue symptoms') - Score: 0.8787
+2026-03-01 12:04:04 - INFO:   Rank 12: HP:0033236 ('Central fatigue') - Score: 0.8423
+2026-03-01 12:04:04 - INFO:   Rank 13: HP:0012378 ('extreme fatigue') - Score: 0.8095
+2026-03-01 12:04:04 - INFO:   Rank 14: HP:0012378 ('fatigue extreme') - Score: 0.7932
+2026-03-01 12:04:04 - INFO:   Rank 15: HP:0012432 ('chronic fatigue') - Score: 0.7929
+2026-03-01 12:04:04 - INFO:   Rank 16: HP:0012432 ('Chronic fatigue') - Score: 0.7929
+2026-03-01 12:04:04 - INFO:   Rank 17: HP:0012432 ('Chronic fatigue') - Score: 0.7929
+2026-03-01 12:04:04 - INFO:   Rank 18: HP:0012431 ('Episodic fatigue') - Score: 0.7913
+2026-03-01 12:04:04 - INFO:   Rank 19: HP:0001621 ('voice fatigue') - Score: 0.7689
+2026-03-01 12:04:04 - INFO:   Rank 20: HP:0001621 ('vocal fatigue') - Score: 0.7684
+2026-03-01 12:04:04 - INFO:   Rank 21: HP:0033675 ('Frailty') - Score: 0.7639
+2026-03-01 12:04:04 - INFO:   Rank 22: HP:0001621 ('fatigue voice') - Score: 0.7618
+2026-03-01 12:04:04 - INFO:   Rank 23: HP:0012432 ('fatigue chronic') - Score: 0.7596
+2026-03-01 12:04:04 - INFO:   Rank 24: HP:0009020 ('Exercise-induced muscle fatigue') - Score: 0.7342
+2026-03-01 12:04:04 - INFO:   Rank 25: HP:0012378 ('Tired') - Score: 0.7192
+2026-03-01 12:04:04 - INFO:   Rank 26: HP:0012378 ('tiredness') - Score: 0.7165
+2026-03-01 12:04:04 - INFO:   Rank 27: HP:0012378 ('Tiredness') - Score: 0.7165
+2026-03-01 12:04:04 - INFO:   Rank 28: HP:0003473 ('Fatigable weakness') - Score: 0.7107
+2026-03-01 12:04:04 - INFO:   Rank 29: HP:0003388 ('Easy fatigability') - Score: 0.7087
+2026-03-01 12:04:04 - INFO:   Rank 30: HP:0025406 ('Asthenia') - Score: 0.7021
+2026-03-01 12:04:04 - INFO:   Rank 31: HP:0025406 ('Weakness') - Score: 0.6947
+2026-03-01 12:04:04 - INFO:   Rank 32: HP:0004326 ('cachexia') - Score: 0.6941
+2026-03-01 12:04:04 - INFO:   Rank 33: HP:0004326 ('Cachexia') - Score: 0.6941
+2026-03-01 12:04:04 - INFO:   Rank 34: HP:0012531 ('painful') - Score: 0.6903
+2026-03-01 12:04:04 - INFO:   Rank 35: HP:0033838 ('Emotional discomfort') - Score: 0.6833
+2026-03-01 12:04:04 - INFO:   Rank 36: HP:0002329 ('sleepiness') - Score: 0.6817
+2026-03-01 12:04:04 - INFO:   Rank 37: HP:0002329 ('Sleepiness') - Score: 0.6817
+2026-03-01 12:04:04 - INFO:   Rank 38: HP:0100785 ('insomnia') - Score: 0.6783
+2026-03-01 12:04:04 - INFO:   Rank 39: HP:0100785 ('Insomnia') - Score: 0.6783
+2026-03-01 12:04:04 - INFO:   Rank 40: HP:0031590 ('Eye strain') - Score: 0.6757
+2026-03-01 12:04:04 - INFO:   Rank 41: HP:0003388 ('easily tiring') - Score: 0.6745
+2026-03-01 12:04:04 - INFO:   Rank 42: HP:0003750 ('Increased muscle fatiguability') - Score: 0.6718
+2026-03-01 12:04:04 - INFO:   Rank 43: HP:0012378 ('time tired') - Score: 0.6705
+2026-03-01 12:04:04 - INFO:   Rank 44: HP:0003388 ('easily tired') - Score: 0.6691
+2026-03-01 12:04:05 - INFO: --- Final Search Results for 'fatigue' (Top 15) ---
+2026-03-01 12:04:05 - INFO:   Final Rank 0: HP:0012378 (Synonym: 'fatigue') - Score: 1.0000
+2026-03-01 12:04:05 - INFO:   Final Rank 1: HP:0033630 (Synonym: 'Mental fatigue') - Score: 0.9140
+2026-03-01 12:04:05 - INFO:   Final Rank 2: HP:0003750 (Synonym: 'Muscle fatigue') - Score: 0.8889
+2026-03-01 12:04:05 - INFO:   Final Rank 3: HP:0033236 (Synonym: 'Cognitive fatigue') - Score: 0.8882
+2026-03-01 12:04:05 - INFO:   Final Rank 4: HP:0012432 (Synonym: 'chronic fatigue') - Score: 0.7929
+2026-03-01 12:04:05 - INFO:   Final Rank 5: HP:0012431 (Synonym: 'Episodic fatigue') - Score: 0.7913
+2026-03-01 12:04:05 - INFO:   Final Rank 6: HP:0001621 (Synonym: 'voice fatigue') - Score: 0.7689
+2026-03-01 12:04:05 - INFO:   Final Rank 7: HP:0033675 (Synonym: 'Frailty') - Score: 0.7639
+2026-03-01 12:04:05 - INFO:   Final Rank 8: HP:0009020 (Synonym: 'Exercise-induced muscle fatigue') - Score: 0.7342
+2026-03-01 12:04:05 - INFO:   Final Rank 9: HP:0003473 (Synonym: 'Fatigable weakness') - Score: 0.7107
+2026-03-01 12:04:05 - INFO:   Final Rank 10: HP:0003388 (Synonym: 'Easy fatigability') - Score: 0.7087
+2026-03-01 12:04:05 - INFO:   Final Rank 11: HP:0025406 (Synonym: 'Asthenia') - Score: 0.7021
+2026-03-01 12:04:05 - INFO:   Final Rank 12: HP:0004326 (Synonym: 'cachexia') - Score: 0.6941
+2026-03-01 12:04:05 - INFO:   Final Rank 13: HP:0012531 (Synonym: 'painful') - Score: 0.6903
+2026-03-01 12:04:05 - INFO:   Final Rank 14: HP:0033838 (Synonym: 'Emotional discomfort') - Score: 0.6833
+2026-03-01 12:04:05 - INFO: For phrase 'fatigue', matched context sentence: 'Four years ago, the patient developed limb weakness and fatigue, especially in the lower limbs, which could be relieved spontaneously after rest'
+2026-03-01 12:04:05 - INFO: --- Phrase Search Results for 'lower limb weakness' ---
+2026-03-01 12:04:05 - INFO:   Rank 0: HP:0007340 ('Lower limb weakness') - Score: 1.0000
+2026-03-01 12:04:05 - INFO:   Rank 1: HP:0007340 ('lower extremity weakness') - Score: 0.9738
+2026-03-01 12:04:05 - INFO:   Rank 2: HP:0007340 ('Lower extremity weakness') - Score: 0.9738
+2026-03-01 12:04:05 - INFO:   Rank 3: HP:0007340 ('Lower limb muscle weakness') - Score: 0.9712
+2026-03-01 12:04:05 - INFO:   Rank 4: HP:0007340 ('Lower limb muscle weakness') - Score: 0.9712
+2026-03-01 12:04:05 - INFO:   Rank 5: HP:0007340 ('extremity lower weakness') - Score: 0.9689
+2026-03-01 12:04:05 - INFO:   Rank 6: HP:0007340 ('Muscle weakness in lower limbs') - Score: 0.9470
+2026-03-01 12:04:05 - INFO:   Rank 7: HP:0007340 ('Leg weakness') - Score: 0.9156
+2026-03-01 12:04:05 - INFO:   Rank 8: HP:0003690 ('limb weakness') - Score: 0.8887
+2026-03-01 12:04:05 - INFO:   Rank 9: HP:0003690 ('Limb weakness') - Score: 0.8887
+2026-03-01 12:04:05 - INFO:   Rank 10: HP:0008944 ('Lower limb atrophy') - Score: 0.8885
+2026-03-01 12:04:05 - INFO:   Rank 11: HP:0008994 ('Proximal lower limb muscle weakness') - Score: 0.8661
+2026-03-01 12:04:05 - INFO:   Rank 12: HP:0008994 ('Proximal muscle weakness in lower limbs') - Score: 0.8659
+2026-03-01 12:04:05 - INFO:   Rank 13: HP:0003690 ('Limb muscle weakness') - Score: 0.8597
+2026-03-01 12:04:05 - INFO:   Rank 14: HP:0003690 ('Limb muscle weakness') - Score: 0.8597
+2026-03-01 12:04:05 - INFO:   Rank 15: HP:0003690 ('limbs weakness') - Score: 0.8569
+2026-03-01 12:04:05 - INFO:   Rank 16: HP:0008994 ('Muscle weakness, proximal, lower limbs') - Score: 0.8496
+2026-03-01 12:04:05 - INFO:   Rank 17: HP:0009053 ('Distal muscle weakness in lower limbs') - Score: 0.8466
+2026-03-01 12:04:05 - INFO:   Rank 18: HP:0009053 ('Distal lower limb muscle weakness') - Score: 0.8460
+2026-03-01 12:04:05 - INFO:   Rank 19: HP:0003690 ('muscle weakness of limb') - Score: 0.8406
+2026-03-01 12:04:05 - INFO:   Rank 20: HP:0003690 ('extremity weakness') - Score: 0.8395
+2026-03-01 12:04:05 - INFO:   Rank 21: HP:0009816 ('Lower limb undergrowth') - Score: 0.8387
+2026-03-01 12:04:05 - INFO:   Rank 22: HP:0009816 ('Lower limb undergrowth') - Score: 0.8387
+2026-03-01 12:04:05 - INFO:   Rank 23: HP:0009816 ('Hypoplasia of the lower limbs') - Score: 0.8364
+2026-03-01 12:04:05 - INFO:   Rank 24: HP:0007210 ('Lower limb amyotrophy') - Score: 0.8305
+2026-03-01 12:04:05 - INFO:   Rank 25: HP:0008944 ('Lower limb muscle hypotrophy') - Score: 0.8256
+2026-03-01 12:04:05 - INFO:   Rank 26: HP:0010550 ('Leg paralysis') - Score: 0.8236
+2026-03-01 12:04:05 - INFO:   Rank 27: HP:0009053 ('Muscle weakness, lower limb, distal') - Score: 0.8230
+2026-03-01 12:04:05 - INFO:   Rank 28: HP:0008944 ('Lower limb degeneration') - Score: 0.8197
+2026-03-01 12:04:05 - INFO:   Rank 29: HP:0003690 ('extremities weakness') - Score: 0.8110
+2026-03-01 12:04:05 - INFO:   Rank 30: HP:0002460 ('Distal limb weakness') - Score: 0.8046
+2026-03-01 12:04:05 - INFO:   Rank 31: HP:0008944 ('Lower leg amyotrophy') - Score: 0.8024
+2026-03-01 12:04:05 - INFO:   Rank 32: HP:0006385 ('Short lower limbs') - Score: 0.7886
+2026-03-01 12:04:05 - INFO:   Rank 33: HP:0006385 ('Short lower limbs') - Score: 0.7886
+2026-03-01 12:04:05 - INFO:   Rank 34: HP:0003701 ('Proximal limb weakness') - Score: 0.7878
+2026-03-01 12:04:05 - INFO:   Rank 35: HP:0012514 ('lower limb pain') - Score: 0.7798
+2026-03-01 12:04:05 - INFO:   Rank 36: HP:0012514 ('Lower limb pain') - Score: 0.7798
+2026-03-01 12:04:05 - INFO:   Rank 37: HP:0012514 ('Lower limb pain') - Score: 0.7798
+2026-03-01 12:04:05 - INFO:   Rank 38: HP:0009816 ('Hypoplasia involving bones of the lower limbs') - Score: 0.7769
+2026-03-01 12:04:05 - INFO:   Rank 39: HP:0003325 ('Limb girdle weakness') - Score: 0.7744
+2026-03-01 12:04:05 - INFO:   Rank 40: HP:0002936 ('Distal sensory impairment in lower limbs') - Score: 0.7695
+2026-03-01 12:04:05 - INFO:   Rank 41: HP:0002460 ('Distal limb muscle weakness') - Score: 0.7688
+2026-03-01 12:04:05 - INFO:   Rank 42: HP:0003701 ('Proximal limb muscle weakness') - Score: 0.7648
+2026-03-01 12:04:05 - INFO:   Rank 43: HP:0041081 ('Lower limb fracture') - Score: 0.7638
+2026-03-01 12:04:05 - INFO:   Rank 44: HP:0025406 ('Weakness') - Score: 0.7616
+2026-03-01 12:04:05 - INFO: --- Final Search Results for 'lower limb weakness' (Top 15) ---
+2026-03-01 12:04:05 - INFO:   Final Rank 0: HP:0007340 (Synonym: 'Lower limb weakness') - Score: 1.0000
+2026-03-01 12:04:05 - INFO:   Final Rank 1: HP:0003690 (Synonym: 'limb weakness') - Score: 0.8887
+2026-03-01 12:04:05 - INFO:   Final Rank 2: HP:0008944 (Synonym: 'Lower limb atrophy') - Score: 0.8885
+2026-03-01 12:04:05 - INFO:   Final Rank 3: HP:0008994 (Synonym: 'Proximal lower limb muscle weakness') - Score: 0.8661
+2026-03-01 12:04:05 - INFO:   Final Rank 4: HP:0009053 (Synonym: 'Distal muscle weakness in lower limbs') - Score: 0.8466
+2026-03-01 12:04:05 - INFO:   Final Rank 5: HP:0009816 (Synonym: 'Lower limb undergrowth') - Score: 0.8387
+2026-03-01 12:04:05 - INFO:   Final Rank 6: HP:0007210 (Synonym: 'Lower limb amyotrophy') - Score: 0.8305
+2026-03-01 12:04:05 - INFO:   Final Rank 7: HP:0010550 (Synonym: 'Leg paralysis') - Score: 0.8236
+2026-03-01 12:04:05 - INFO:   Final Rank 8: HP:0002460 (Synonym: 'Distal limb weakness') - Score: 0.8046
+2026-03-01 12:04:05 - INFO:   Final Rank 9: HP:0006385 (Synonym: 'Short lower limbs') - Score: 0.7886
+2026-03-01 12:04:05 - INFO:   Final Rank 10: HP:0003701 (Synonym: 'Proximal limb weakness') - Score: 0.7878
+2026-03-01 12:04:05 - INFO:   Final Rank 11: HP:0012514 (Synonym: 'lower limb pain') - Score: 0.7798
+2026-03-01 12:04:05 - INFO:   Final Rank 12: HP:0003325 (Synonym: 'Limb girdle weakness') - Score: 0.7744
+2026-03-01 12:04:05 - INFO:   Final Rank 13: HP:0002936 (Synonym: 'Distal sensory impairment in lower limbs') - Score: 0.7695
+2026-03-01 12:04:05 - INFO:   Final Rank 14: HP:0041081 (Synonym: 'Lower limb fracture') - Score: 0.7638
+2026-03-01 12:04:05 - INFO: For phrase 'lower limb weakness', matched context sentence: 'Four years ago, the patient developed limb weakness and fatigue, especially in the lower limbs, which could be relieved spontaneously after rest'
+2026-03-01 12:04:05 - INFO: --- Phrase Search Results for 'hypokalemia' ---
+2026-03-01 12:04:05 - INFO:   Rank 0: HP:0002900 ('hypokalemia') - Score: 1.0000
+2026-03-01 12:04:05 - INFO:   Rank 1: HP:0002900 ('Hypokalemia') - Score: 1.0000
+2026-03-01 12:04:05 - INFO:   Rank 2: HP:0002900 ('hypokalemias') - Score: 0.9747
+2026-03-01 12:04:05 - INFO:   Rank 3: HP:0002900 ('hypokalaemia') - Score: 0.9368
+2026-03-01 12:04:05 - INFO:   Rank 4: HP:0012364 ('Hypokaliuria') - Score: 0.9254
+2026-03-01 12:04:05 - INFO:   Rank 5: HP:0012364 ('Hypokaluria') - Score: 0.8807
+2026-03-01 12:04:05 - INFO:   Rank 6: HP:0002900 ('hypokalemic syndrome') - Score: 0.8652
+2026-03-01 12:04:05 - INFO:   Rank 7: HP:0012726 ('Episodic hypokalemia') - Score: 0.8473
+2026-03-01 12:04:05 - INFO:   Rank 8: HP:0002900 ('hypokalaemic syndrome') - Score: 0.8466
+2026-03-01 12:04:05 - INFO:   Rank 9: HP:0001949 ('alkalosis hypokalaemic') - Score: 0.8444
+2026-03-01 12:04:05 - INFO:   Rank 10: HP:0001949 ('hypokalemic alkalosis') - Score: 0.8353
+2026-03-01 12:04:05 - INFO:   Rank 11: HP:0001949 ('Hypokalemic alkalosis') - Score: 0.8353
+2026-03-01 12:04:05 - INFO:   Rank 12: HP:0001949 ('hypokalaemic alkalosis') - Score: 0.8243
+2026-03-01 12:04:05 - INFO:   Rank 13: HP:0012364 ('Low urine potassium levels') - Score: 0.8176
+2026-03-01 12:04:05 - INFO:   Rank 14: HP:0002900 ('Low blood potassium levels') - Score: 0.8059
+2026-03-01 12:04:05 - INFO:   Rank 15: HP:0002153 ('hyperkalemia') - Score: 0.7998
+2026-03-01 12:04:05 - INFO:   Rank 16: HP:0002153 ('Hyperkalemia') - Score: 0.7998
+2026-03-01 12:04:05 - INFO:   Rank 17: HP:0012364 ('Decreased urinary K') - Score: 0.7966
+2026-03-01 12:04:05 - INFO:   Rank 18: HP:0001960 ('Hypokalemic metabolic alkalosis') - Score: 0.7813
+2026-03-01 12:04:05 - INFO:   Rank 19: HP:0012364 ('Decreased urinary potassium') - Score: 0.7799
+2026-03-01 12:04:05 - INFO:   Rank 20: HP:0002153 ('hyperkalaemia') - Score: 0.7596
+2026-03-01 12:04:05 - INFO:   Rank 21: HP:0002153 ('hyperkalaemic syndrome') - Score: 0.7427
+2026-03-01 12:04:05 - INFO:   Rank 22: HP:0002153 ('hyperkalemic syndrome') - Score: 0.7364
+2026-03-01 12:04:05 - INFO:   Rank 23: HP:0003081 ('Hyperkaliuresis') - Score: 0.7361
+2026-03-01 12:04:05 - INFO:   Rank 24: HP:6000833 ('Hyperkalemia while symptomatic') - Score: 0.7254
+2026-03-01 12:04:05 - INFO:   Rank 25: HP:0001985 ('hypoketotic hypoglycemia condition') - Score: 0.7232
+2026-03-01 12:04:05 - INFO:   Rank 26: HP:0001985 ('Hypoketotic hypoglycemia') - Score: 0.7143
+2026-03-01 12:04:05 - INFO:   Rank 27: HP:0000128 ('Renal potassium wasting') - Score: 0.7130
+2026-03-01 12:04:05 - INFO:   Rank 28: HP:0000128 ('Renal K wasting') - Score: 0.7120
+2026-03-01 12:04:05 - INFO:   Rank 29: HP:0012726 ('Recurrent low potassium') - Score: 0.7083
+2026-03-01 12:04:05 - INFO:   Rank 30: HP:0001985 ('Hypoglycemia, hypoketotic') - Score: 0.6948
+2026-03-01 12:04:05 - INFO:   Rank 31: HP:0004319 ('Hypoaldosteronism') - Score: 0.6748
+2026-03-01 12:04:05 - INFO:   Rank 32: HP:0004909 ('Hypokalemic hypochloremic metabolic alkalosis') - Score: 0.6741
+2026-03-01 12:04:05 - INFO:   Rank 33: HP:0002900 ('hypopotassaemia') - Score: 0.6739
+2026-03-01 12:04:05 - INFO:   Rank 34: HP:0005976 ('Hyperkalemic metabolic acidosis') - Score: 0.6734
+2026-03-01 12:04:05 - INFO:   Rank 35: HP:0011892 ('Low levels of vitamin K') - Score: 0.6656
+2026-03-01 12:04:05 - INFO:   Rank 36: HP:0003081 ('Increased urinary K') - Score: 0.6600
+2026-03-01 12:04:05 - INFO:   Rank 37: HP:4000194 ('Pseudohyperkalemia') - Score: 0.6582
+2026-03-01 12:04:05 - INFO:   Rank 38: HP:0012598 ('Abnormal urine potassium concentration') - Score: 0.6566
+2026-03-01 12:04:05 - INFO:   Rank 39: HP:0008153 ('Periodic hypokalemic paresis') - Score: 0.6561
+2026-03-01 12:04:05 - INFO:   Rank 40: HP:6000833 ('Hyperkalemia during attack') - Score: 0.6550
+2026-03-01 12:04:05 - INFO:   Rank 41: HP:0002900 ('hypopotassemia syndrome') - Score: 0.6538
+2026-03-01 12:04:05 - INFO:   Rank 42: HP:0500142 ('Low blood lysine levels') - Score: 0.6513
+2026-03-01 12:04:05 - INFO:   Rank 43: HP:0500142 ('Decreased blood lysine') - Score: 0.6511
+2026-03-01 12:04:05 - INFO:   Rank 44: HP:0002901 ('hypocalcemia') - Score: 0.6503
+2026-03-01 12:04:05 - INFO: --- Final Search Results for 'hypokalemia' (Top 15) ---
+2026-03-01 12:04:05 - INFO:   Final Rank 0: HP:0002900 (Synonym: 'hypokalemia') - Score: 1.0000
+2026-03-01 12:04:05 - INFO:   Final Rank 1: HP:0012364 (Synonym: 'Hypokaliuria') - Score: 0.9254
+2026-03-01 12:04:05 - INFO:   Final Rank 2: HP:0012726 (Synonym: 'Episodic hypokalemia') - Score: 0.8473
+2026-03-01 12:04:05 - INFO:   Final Rank 3: HP:0001949 (Synonym: 'alkalosis hypokalaemic') - Score: 0.8444
+2026-03-01 12:04:05 - INFO:   Final Rank 4: HP:0002153 (Synonym: 'hyperkalemia') - Score: 0.7998
+2026-03-01 12:04:05 - INFO:   Final Rank 5: HP:0001960 (Synonym: 'Hypokalemic metabolic alkalosis') - Score: 0.7813
+2026-03-01 12:04:05 - INFO:   Final Rank 6: HP:0003081 (Synonym: 'Hyperkaliuresis') - Score: 0.7361
+2026-03-01 12:04:05 - INFO:   Final Rank 7: HP:6000833 (Synonym: 'Hyperkalemia while symptomatic') - Score: 0.7254
+2026-03-01 12:04:05 - INFO:   Final Rank 8: HP:0001985 (Synonym: 'hypoketotic hypoglycemia condition') - Score: 0.7232
+2026-03-01 12:04:05 - INFO:   Final Rank 9: HP:0000128 (Synonym: 'Renal potassium wasting') - Score: 0.7130
+2026-03-01 12:04:05 - INFO:   Final Rank 10: HP:0004319 (Synonym: 'Hypoaldosteronism') - Score: 0.6748
+2026-03-01 12:04:05 - INFO:   Final Rank 11: HP:0004909 (Synonym: 'Hypokalemic hypochloremic metabolic alkalosis') - Score: 0.6741
+2026-03-01 12:04:05 - INFO:   Final Rank 12: HP:0005976 (Synonym: 'Hyperkalemic metabolic acidosis') - Score: 0.6734
+2026-03-01 12:04:05 - INFO:   Final Rank 13: HP:0011892 (Synonym: 'Low levels of vitamin K') - Score: 0.6656
+2026-03-01 12:04:05 - INFO:   Final Rank 14: HP:4000194 (Synonym: 'Pseudohyperkalemia') - Score: 0.6582
+2026-03-01 12:04:05 - INFO: For phrase 'hypokalemia', matched context sentence: 'Following oral and intravenous potassium supplementation and intravenous magnesium supplementation, his blood potassium was reexamined and was found to be 2.22 mmol/L, and the patient was admitted to our department with hypokalemia'
+2026-03-01 12:04:05 - INFO: --- Phrase Search Results for 'low blood potassium level' ---
+2026-03-01 12:04:05 - INFO:   Rank 0: HP:0002900 ('Low blood potassium levels') - Score: 0.9950
+2026-03-01 12:04:05 - INFO:   Rank 1: HP:0012364 ('Low urine potassium levels') - Score: 0.8286
+2026-03-01 12:04:05 - INFO:   Rank 2: HP:0002900 ('hypokalemia') - Score: 0.8058
+2026-03-01 12:04:05 - INFO:   Rank 3: HP:0002900 ('Hypokalemia') - Score: 0.8058
+2026-03-01 12:04:05 - INFO:   Rank 4: HP:0002900 ('hypokalaemia') - Score: 0.7976
+2026-03-01 12:04:05 - INFO:   Rank 5: HP:0002900 ('hypokalemias') - Score: 0.7895
+2026-03-01 12:04:05 - INFO:   Rank 6: HP:0012364 ('Decreased urinary potassium') - Score: 0.7615
+2026-03-01 12:04:05 - INFO:   Rank 7: HP:0012364 ('Hypokaliuria') - Score: 0.7604
+2026-03-01 12:04:05 - INFO:   Rank 8: HP:0012364 ('Decreased urinary K') - Score: 0.7574
+2026-03-01 12:04:05 - INFO:   Rank 9: HP:0012364 ('Hypokaluria') - Score: 0.7358
+2026-03-01 12:04:05 - INFO:   Rank 10: HP:0011042 ('Abnormal blood potassium concentration') - Score: 0.7338
+2026-03-01 12:04:05 - INFO:   Rank 11: HP:0011892 ('Low levels of vitamin K') - Score: 0.7314
+2026-03-01 12:04:05 - INFO:   Rank 12: HP:0500142 ('Low blood lysine levels') - Score: 0.7242
+2026-03-01 12:04:05 - INFO:   Rank 13: HP:0001949 ('alkalosis hypokalaemic') - Score: 0.7048
+2026-03-01 12:04:05 - INFO:   Rank 14: HP:0002900 ('hypokalaemic syndrome') - Score: 0.7045
+2026-03-01 12:04:05 - INFO:   Rank 15: HP:0500142 ('Decreased blood lysine') - Score: 0.7020
+2026-03-01 12:04:05 - INFO:   Rank 16: HP:0011042 ('Abnormal circulating potassium concentration') - Score: 0.7008
+2026-03-01 12:04:05 - INFO:   Rank 17: HP:0011042 ('Abnormal blood K concentration') - Score: 0.6976
+2026-03-01 12:04:05 - INFO:   Rank 18: HP:0002900 ('hypokalemic syndrome') - Score: 0.6939
+2026-03-01 12:04:05 - INFO:   Rank 19: HP:0011892 ('Decreased circulating vitamin K concentration') - Score: 0.6859
+2026-03-01 12:04:05 - INFO:   Rank 20: HP:0001949 ('hypokalaemic alkalosis') - Score: 0.6810
+2026-03-01 12:04:05 - INFO:   Rank 21: HP:0001949 ('hypokalemic alkalosis') - Score: 0.6733
+2026-03-01 12:04:05 - INFO:   Rank 22: HP:0001949 ('Hypokalemic alkalosis') - Score: 0.6733
+2026-03-01 12:04:05 - INFO:   Rank 23: HP:0004319 ('Low blood aldosterone level') - Score: 0.6733
+2026-03-01 12:04:05 - INFO:   Rank 24: HP:0001985 ('hypoketotic hypoglycemia condition') - Score: 0.6633
+2026-03-01 12:04:05 - INFO:   Rank 25: HP:0012726 ('Recurrent low potassium') - Score: 0.6626
+2026-03-01 12:04:05 - INFO:   Rank 26: HP:0011042 ('Abnormality of potassium homeostasis') - Score: 0.6623
+2026-03-01 12:04:05 - INFO:   Rank 27: HP:0012598 ('Abnormal urine potassium concentration') - Score: 0.6581
+2026-03-01 12:04:05 - INFO:   Rank 28: HP:0002148 ('Low blood phosphate level') - Score: 0.6572
+2026-03-01 12:04:05 - INFO:   Rank 29: HP:0500182 ('Lower blood levels of taurine') - Score: 0.6563
+2026-03-01 12:04:05 - INFO:   Rank 30: HP:0012726 ('Episodic hypokalemia') - Score: 0.6518
+2026-03-01 12:04:05 - INFO:   Rank 31: HP:0002902 ('Low blood sodium levels') - Score: 0.6488
+2026-03-01 12:04:05 - INFO:   Rank 32: HP:0500150 ('Low blood glutamate levels') - Score: 0.6487
+2026-03-01 12:04:05 - INFO:   Rank 33: HP:0012734 ('Ketotic low blood sugar') - Score: 0.6466
+2026-03-01 12:04:05 - INFO:   Rank 34: HP:0001985 ('Hypoketotic hypoglycemia') - Score: 0.6446
+2026-03-01 12:04:05 - INFO:   Rank 35: HP:0012598 ('Abnormal urine K concentration') - Score: 0.6413
+2026-03-01 12:04:05 - INFO:   Rank 36: HP:0500147 ('Low blood glutamine level') - Score: 0.6403
+2026-03-01 12:04:05 - INFO:   Rank 37: HP:0002153 ('Increased circulating potassium concentration') - Score: 0.6394
+2026-03-01 12:04:05 - INFO:   Rank 38: HP:0003113 ('Low blood chloride levels') - Score: 0.6371
+2026-03-01 12:04:05 - INFO:   Rank 39: HP:0001943 ('Low blood sugar') - Score: 0.6365
+2026-03-01 12:04:05 - INFO:   Rank 40: HP:0002153 ('hyperkalaemia') - Score: 0.6295
+2026-03-01 12:04:05 - INFO:   Rank 41: HP:0012101 ('Low blood creatinine level') - Score: 0.6260
+2026-03-01 12:04:05 - INFO:   Rank 42: HP:0500133 ('Low blood tyrosine concentration') - Score: 0.6247
+2026-03-01 12:04:05 - INFO:   Rank 43: HP:0002153 ('hyperkalemia') - Score: 0.6233
+2026-03-01 12:04:05 - INFO:   Rank 44: HP:0002153 ('Hyperkalemia') - Score: 0.6233
+2026-03-01 12:04:05 - INFO: --- Final Search Results for 'low blood potassium level' (Top 15) ---
+2026-03-01 12:04:05 - INFO:   Final Rank 0: HP:0002900 (Synonym: 'Low blood potassium levels') - Score: 0.9950
+2026-03-01 12:04:05 - INFO:   Final Rank 1: HP:0012364 (Synonym: 'Low urine potassium levels') - Score: 0.8286
+2026-03-01 12:04:05 - INFO:   Final Rank 2: HP:0011042 (Synonym: 'Abnormal blood potassium concentration') - Score: 0.7338
+2026-03-01 12:04:05 - INFO:   Final Rank 3: HP:0011892 (Synonym: 'Low levels of vitamin K') - Score: 0.7314
+2026-03-01 12:04:05 - INFO:   Final Rank 4: HP:0500142 (Synonym: 'Low blood lysine levels') - Score: 0.7242
+2026-03-01 12:04:05 - INFO:   Final Rank 5: HP:0001949 (Synonym: 'alkalosis hypokalaemic') - Score: 0.7048
+2026-03-01 12:04:05 - INFO:   Final Rank 6: HP:0004319 (Synonym: 'Low blood aldosterone level') - Score: 0.6733
+2026-03-01 12:04:05 - INFO:   Final Rank 7: HP:0001985 (Synonym: 'hypoketotic hypoglycemia condition') - Score: 0.6633
+2026-03-01 12:04:05 - INFO:   Final Rank 8: HP:0012726 (Synonym: 'Recurrent low potassium') - Score: 0.6626
+2026-03-01 12:04:05 - INFO:   Final Rank 9: HP:0012598 (Synonym: 'Abnormal urine potassium concentration') - Score: 0.6581
+2026-03-01 12:04:05 - INFO:   Final Rank 10: HP:0002148 (Synonym: 'Low blood phosphate level') - Score: 0.6572
+2026-03-01 12:04:05 - INFO:   Final Rank 11: HP:0500182 (Synonym: 'Lower blood levels of taurine') - Score: 0.6563
+2026-03-01 12:04:05 - INFO:   Final Rank 12: HP:0002902 (Synonym: 'Low blood sodium levels') - Score: 0.6488
+2026-03-01 12:04:05 - INFO:   Final Rank 13: HP:0500150 (Synonym: 'Low blood glutamate levels') - Score: 0.6487
+2026-03-01 12:04:05 - INFO:   Final Rank 14: HP:0012734 (Synonym: 'Ketotic low blood sugar') - Score: 0.6466
+2026-03-01 12:04:05 - INFO: For phrase 'low blood potassium level', matched context sentence: 'His blood potassium level was 1.66 mmol/L when examined in the Emergency Department'
+2026-03-01 12:04:05 - INFO: --- Phrase Search Results for 'hypomagnesemia' ---
+2026-03-01 12:04:05 - INFO:   Rank 0: HP:0002917 ('hypomagnesemia') - Score: 1.0000
+2026-03-01 12:04:05 - INFO:   Rank 1: HP:0002917 ('Hypomagnesemia') - Score: 1.0000
+2026-03-01 12:04:05 - INFO:   Rank 2: HP:0002917 ('hypomagnesaemia') - Score: 0.9592
+2026-03-01 12:04:05 - INFO:   Rank 3: HP:0012609 ('Hypomagnesiuria') - Score: 0.9433
+2026-03-01 12:04:05 - INFO:   Rank 4: HP:0002917 ('hypomagnesemia diagnosis') - Score: 0.9261
+2026-03-01 12:04:05 - INFO:   Rank 5: HP:0002917 ('hypomagnesemia biomarker') - Score: 0.9221
+2026-03-01 12:04:05 - INFO:   Rank 6: HP:0002918 ('hypermagnesemia') - Score: 0.8914
+2026-03-01 12:04:05 - INFO:   Rank 7: HP:0002918 ('Hypermagnesemia') - Score: 0.8914
+2026-03-01 12:04:05 - INFO:   Rank 8: HP:0002917 ('hypomagnesemia treatment') - Score: 0.8789
+2026-03-01 12:04:05 - INFO:   Rank 9: HP:0002918 ('hypermagnesemia condition') - Score: 0.8668
+2026-03-01 12:04:05 - INFO:   Rank 10: HP:0002917 ('the patient was diagnosed with hypomagnesemia, a condition characterized by low blood magnesium levels.') - Score: 0.8620
+2026-03-01 12:04:05 - INFO:   Rank 11: HP:0012608 ('Hypermagnesiuria') - Score: 0.8452
+2026-03-01 12:04:05 - INFO:   Rank 12: HP:0002918 ('hypermagnesemia diagnosis') - Score: 0.8413
+2026-03-01 12:04:05 - INFO:   Rank 13: HP:0002918 ('hypermagnesaemia') - Score: 0.8350
+2026-03-01 12:04:05 - INFO:   Rank 14: HP:0002918 ('hypermagnesemia symptoms') - Score: 0.8336
+2026-03-01 12:04:05 - INFO:   Rank 15: HP:0002918 ('hypermagnesemia biomarker') - Score: 0.8322
+2026-03-01 12:04:05 - INFO:   Rank 16: HP:0002918 ('hypermagnesemia treatment') - Score: 0.8289
+2026-03-01 12:04:05 - INFO:   Rank 17: HP:0012609 ('Decreased urine magnesium') - Score: 0.7758
+2026-03-01 12:04:05 - INFO:   Rank 18: HP:0012609 ('Low urine magnesium levels') - Score: 0.7618
+2026-03-01 12:04:05 - INFO:   Rank 19: HP:0002917 ('Low blood magnesium levels') - Score: 0.7564
+2026-03-01 12:04:05 - INFO:   Rank 20: HP:0005567 ('Renal magnesium wasting') - Score: 0.7489
+2026-03-01 12:04:05 - INFO:   Rank 21: HP:0033759 ('Impaired renal tubular reabsorption of magnesium') - Score: 0.7256
+2026-03-01 12:04:05 - INFO:   Rank 22: HP:0012608 ('positive hypermagnesiuria test') - Score: 0.7167
+2026-03-01 12:04:05 - INFO:   Rank 23: HP:0002917 ('Low blood Mg levels') - Score: 0.7134
+2026-03-01 12:04:05 - INFO:   Rank 24: HP:0005567 ('isolated renal magnesium wasting') - Score: 0.7012
+2026-03-01 12:04:05 - INFO:   Rank 25: HP:0500147 ('Hypoglutaminemia') - Score: 0.6943
+2026-03-01 12:04:05 - INFO:   Rank 26: HP:0004921 ('Abnormality of magnesium homeostasis') - Score: 0.6690
+2026-03-01 12:04:05 - INFO:   Rank 27: HP:0004921 ('Abnormal magnesium metabolism') - Score: 0.6678
+2026-03-01 12:04:05 - INFO:   Rank 28: HP:0500150 ('Hypoglutamatemia') - Score: 0.6581
+2026-03-01 12:04:05 - INFO:   Rank 29: HP:0002918 ('High blood magnesium levels') - Score: 0.6555
+2026-03-01 12:04:05 - INFO:   Rank 30: HP:0000338 ('Hypomimia') - Score: 0.6502
+2026-03-01 12:04:05 - INFO:   Rank 31: HP:0004921 ('Abnormal magnesium concentration') - Score: 0.6475
+2026-03-01 12:04:05 - INFO:   Rank 32: HP:0012607 ('Abnormal urine magnesium concentration') - Score: 0.6433
+2026-03-01 12:04:05 - INFO:   Rank 33: HP:0012607 ('Abnormal urine magnesium concentration') - Score: 0.6433
+2026-03-01 12:04:05 - INFO:   Rank 34: HP:0002901 ('hypocalcaemia') - Score: 0.6427
+2026-03-01 12:04:05 - INFO:   Rank 35: HP:0002901 ('Hypocalcaemia') - Score: 0.6427
+2026-03-01 12:04:05 - INFO:   Rank 36: HP:0025150 ('Hypoganglionosis') - Score: 0.6342
+2026-03-01 12:04:05 - INFO:   Rank 37: HP:0002901 ('hypocalcemia') - Score: 0.6301
+2026-03-01 12:04:05 - INFO:   Rank 38: HP:0002901 ('Hypocalcemia') - Score: 0.6301
+2026-03-01 12:04:05 - INFO:   Rank 39: HP:0000347 ('Mandibular hypoplasia') - Score: 0.6231
+2026-03-01 12:04:05 - INFO:   Rank 40: HP:0004921 ('Abnormal Mg concentration') - Score: 0.6135
+2026-03-01 12:04:05 - INFO:   Rank 41: HP:0100841 ('microgastria') - Score: 0.6119
+2026-03-01 12:04:05 - INFO:   Rank 42: HP:0100841 ('Microgastria') - Score: 0.6119
+2026-03-01 12:04:05 - INFO:   Rank 43: HP:0000347 ('Hypoplasia of mandible') - Score: 0.6076
+2026-03-01 12:04:05 - INFO:   Rank 44: HP:0002918 ('High blood Mg levels') - Score: 0.6054
+2026-03-01 12:04:05 - INFO: --- Final Search Results for 'hypomagnesemia' (Top 15) ---
+2026-03-01 12:04:05 - INFO:   Final Rank 0: HP:0002917 (Synonym: 'hypomagnesemia') - Score: 1.0000
+2026-03-01 12:04:05 - INFO:   Final Rank 1: HP:0012609 (Synonym: 'Hypomagnesiuria') - Score: 0.9433
+2026-03-01 12:04:05 - INFO:   Final Rank 2: HP:0002918 (Synonym: 'hypermagnesemia') - Score: 0.8914
+2026-03-01 12:04:05 - INFO:   Final Rank 3: HP:0012608 (Synonym: 'Hypermagnesiuria') - Score: 0.8452
+2026-03-01 12:04:05 - INFO:   Final Rank 4: HP:0005567 (Synonym: 'Renal magnesium wasting') - Score: 0.7489
+2026-03-01 12:04:05 - INFO:   Final Rank 5: HP:0033759 (Synonym: 'Impaired renal tubular reabsorption of magnesium') - Score: 0.7256
+2026-03-01 12:04:05 - INFO:   Final Rank 6: HP:0500147 (Synonym: 'Hypoglutaminemia') - Score: 0.6943
+2026-03-01 12:04:05 - INFO:   Final Rank 7: HP:0004921 (Synonym: 'Abnormality of magnesium homeostasis') - Score: 0.6690
+2026-03-01 12:04:05 - INFO:   Final Rank 8: HP:0500150 (Synonym: 'Hypoglutamatemia') - Score: 0.6581
+2026-03-01 12:04:05 - INFO:   Final Rank 9: HP:0000338 (Synonym: 'Hypomimia') - Score: 0.6502
+2026-03-01 12:04:05 - INFO:   Final Rank 10: HP:0012607 (Synonym: 'Abnormal urine magnesium concentration') - Score: 0.6433
+2026-03-01 12:04:05 - INFO:   Final Rank 11: HP:0002901 (Synonym: 'hypocalcaemia') - Score: 0.6427
+2026-03-01 12:04:05 - INFO:   Final Rank 12: HP:0025150 (Synonym: 'Hypoganglionosis') - Score: 0.6342
+2026-03-01 12:04:05 - INFO:   Final Rank 13: HP:0000347 (Synonym: 'Mandibular hypoplasia') - Score: 0.6231
+2026-03-01 12:04:05 - INFO:   Final Rank 14: HP:0100841 (Synonym: 'microgastria') - Score: 0.6119
+2026-03-01 12:04:05 - INFO: For phrase 'hypomagnesemia', matched context sentence: 'Intriguingly, we observed hypomagnesemia (0.4 mmol/L), hypocalciuria (1.51-2.46 mmol/d), and metabolic alkalosis (7.47-7.54)'
+2026-03-01 12:04:05 - INFO: --- Phrase Search Results for 'low magnesium level' ---
+2026-03-01 12:04:05 - INFO:   Rank 0: HP:0002917 ('Low blood magnesium levels') - Score: 0.9256
+2026-03-01 12:04:05 - INFO:   Rank 1: HP:0012609 ('Low urine magnesium levels') - Score: 0.8601
+2026-03-01 12:04:05 - INFO:   Rank 2: HP:0002917 ('Low blood Mg levels') - Score: 0.8325
+2026-03-01 12:04:05 - INFO:   Rank 3: HP:0012609 ('Decreased urine magnesium') - Score: 0.8249
+2026-03-01 12:04:05 - INFO:   Rank 4: HP:0002917 ('hypomagnesaemia') - Score: 0.8030
+2026-03-01 12:04:05 - INFO:   Rank 5: HP:0002917 ('hypomagnesemia') - Score: 0.7949
+2026-03-01 12:04:05 - INFO:   Rank 6: HP:0002917 ('Hypomagnesemia') - Score: 0.7949
+2026-03-01 12:04:05 - INFO:   Rank 7: HP:0002918 ('High blood magnesium levels') - Score: 0.7539
+2026-03-01 12:04:05 - INFO:   Rank 8: HP:0012609 ('Hypomagnesiuria') - Score: 0.7539
+2026-03-01 12:04:05 - INFO:   Rank 9: HP:0004921 ('Abnormal magnesium concentration') - Score: 0.7511
+2026-03-01 12:04:05 - INFO:   Rank 10: HP:0004921 ('Abnormality of magnesium homeostasis') - Score: 0.7365
+2026-03-01 12:04:05 - INFO:   Rank 11: HP:0002917 ('hypomagnesemia diagnosis') - Score: 0.7338
+2026-03-01 12:04:05 - INFO:   Rank 12: HP:0002917 ('the patient was diagnosed with hypomagnesemia, a condition characterized by low blood magnesium levels.') - Score: 0.7294
+2026-03-01 12:04:05 - INFO:   Rank 13: HP:0004921 ('Abnormal magnesium metabolism') - Score: 0.7191
+2026-03-01 12:04:05 - INFO:   Rank 14: HP:0002917 ('hypomagnesemia biomarker') - Score: 0.7185
+2026-03-01 12:04:05 - INFO:   Rank 15: HP:0033759 ('Impaired renal tubular reabsorption of magnesium') - Score: 0.7128
+2026-03-01 12:04:05 - INFO:   Rank 16: HP:0002917 ('hypomagnesemia treatment') - Score: 0.7002
+2026-03-01 12:04:05 - INFO:   Rank 17: HP:0005567 ('Renal magnesium wasting') - Score: 0.6994
+2026-03-01 12:04:05 - INFO:   Rank 18: HP:0500150 ('Low blood glutamate levels') - Score: 0.6947
+2026-03-01 12:04:05 - INFO:   Rank 19: HP:0012607 ('Abnormal urine magnesium concentration') - Score: 0.6936
+2026-03-01 12:04:05 - INFO:   Rank 20: HP:0012607 ('Abnormal urine magnesium concentration') - Score: 0.6936
+2026-03-01 12:04:05 - INFO:   Rank 21: HP:0004921 ('Abnormal Mg concentration') - Score: 0.6745
+2026-03-01 12:04:05 - INFO:   Rank 22: HP:0005567 ('isolated renal magnesium wasting') - Score: 0.6714
+2026-03-01 12:04:05 - INFO:   Rank 23: HP:0002918 ('High blood Mg levels') - Score: 0.6708
+2026-03-01 12:04:05 - INFO:   Rank 24: HP:0500147 ('Hypoglutaminemia') - Score: 0.6638
+2026-03-01 12:04:05 - INFO:   Rank 25: HP:0002918 ('hypermagnesemia') - Score: 0.6636
+2026-03-01 12:04:05 - INFO:   Rank 26: HP:0002918 ('Hypermagnesemia') - Score: 0.6636
+2026-03-01 12:04:05 - INFO:   Rank 27: HP:0002918 ('hypermagnesaemia') - Score: 0.6593
+2026-03-01 12:04:05 - INFO:   Rank 28: HP:0001249 ('Low intelligence') - Score: 0.6516
+2026-03-01 12:04:05 - INFO:   Rank 29: HP:0500150 ('Decreased blood glutamate concentrations') - Score: 0.6496
+2026-03-01 12:04:05 - INFO:   Rank 30: HP:0002918 ('hypermagnesemia condition') - Score: 0.6487
+2026-03-01 12:04:05 - INFO:   Rank 31: HP:0500150 ('Hypoglutamatemia') - Score: 0.6402
+2026-03-01 12:04:05 - INFO:   Rank 32: HP:0002918 ('hypermagnesemia diagnosis') - Score: 0.6330
+2026-03-01 12:04:05 - INFO:   Rank 33: HP:0002342 ('Moderate mental deficiency') - Score: 0.6329
+2026-03-01 12:04:05 - INFO:   Rank 34: HP:0500147 ('Low blood glutamine level') - Score: 0.6328
+2026-03-01 12:04:05 - INFO:   Rank 35: HP:0002918 ('hypermagnesemia treatment') - Score: 0.6315
+2026-03-01 12:04:05 - INFO:   Rank 36: HP:0000338 ('Hypomimia') - Score: 0.6290
+2026-03-01 12:04:05 - INFO:   Rank 37: HP:0012270 ('Decreased muscle glycogen content') - Score: 0.6275
+2026-03-01 12:04:05 - INFO:   Rank 38: HP:0031161 ('Reduced brain glutamate level by MRS') - Score: 0.6252
+2026-03-01 12:04:05 - INFO:   Rank 39: HP:6000481 ('Reduced urinary manganese level') - Score: 0.6235
+2026-03-01 12:04:05 - INFO:   Rank 40: HP:0002918 ('hypermagnesemia symptoms') - Score: 0.6217
+2026-03-01 12:04:05 - INFO:   Rank 41: HP:0012608 ('Hypermagnesiuria') - Score: 0.6216
+2026-03-01 12:04:05 - INFO:   Rank 42: HP:0002850 ('Decreased IgM level') - Score: 0.6190
+2026-03-01 12:04:05 - INFO:   Rank 43: HP:0004313 ('Decreased immunoglobulin level') - Score: 0.6157
+2026-03-01 12:04:05 - INFO:   Rank 44: HP:0004313 ('Hypogammaglobulinemia') - Score: 0.6140
+2026-03-01 12:04:05 - INFO: --- Final Search Results for 'low magnesium level' (Top 15) ---
+2026-03-01 12:04:05 - INFO:   Final Rank 0: HP:0002917 (Synonym: 'Low blood magnesium levels') - Score: 0.9256
+2026-03-01 12:04:05 - INFO:   Final Rank 1: HP:0012609 (Synonym: 'Low urine magnesium levels') - Score: 0.8601
+2026-03-01 12:04:05 - INFO:   Final Rank 2: HP:0002918 (Synonym: 'High blood magnesium levels') - Score: 0.7539
+2026-03-01 12:04:05 - INFO:   Final Rank 3: HP:0004921 (Synonym: 'Abnormal magnesium concentration') - Score: 0.7511
+2026-03-01 12:04:05 - INFO:   Final Rank 4: HP:0033759 (Synonym: 'Impaired renal tubular reabsorption of magnesium') - Score: 0.7128
+2026-03-01 12:04:05 - INFO:   Final Rank 5: HP:0005567 (Synonym: 'Renal magnesium wasting') - Score: 0.6994
+2026-03-01 12:04:05 - INFO:   Final Rank 6: HP:0500150 (Synonym: 'Low blood glutamate levels') - Score: 0.6947
+2026-03-01 12:04:05 - INFO:   Final Rank 7: HP:0012607 (Synonym: 'Abnormal urine magnesium concentration') - Score: 0.6936
+2026-03-01 12:04:05 - INFO:   Final Rank 8: HP:0500147 (Synonym: 'Hypoglutaminemia') - Score: 0.6638
+2026-03-01 12:04:05 - INFO:   Final Rank 9: HP:0001249 (Synonym: 'Low intelligence') - Score: 0.6516
+2026-03-01 12:04:05 - INFO:   Final Rank 10: HP:0002342 (Synonym: 'Moderate mental deficiency') - Score: 0.6329
+2026-03-01 12:04:05 - INFO:   Final Rank 11: HP:0000338 (Synonym: 'Hypomimia') - Score: 0.6290
+2026-03-01 12:04:05 - INFO:   Final Rank 12: HP:0012270 (Synonym: 'Decreased muscle glycogen content') - Score: 0.6275
+2026-03-01 12:04:05 - INFO:   Final Rank 13: HP:0031161 (Synonym: 'Reduced brain glutamate level by MRS') - Score: 0.6252
+2026-03-01 12:04:05 - INFO:   Final Rank 14: HP:6000481 (Synonym: 'Reduced urinary manganese level') - Score: 0.6235
+2026-03-01 12:04:05 - INFO: For phrase 'low magnesium level', matched context sentence: 'Electrocardiography showed sinus rhythm and low T wave level'
+2026-03-01 12:04:05 - INFO: --- Phrase Search Results for 'hypocalciuria' ---
+2026-03-01 12:04:05 - INFO:   Rank 0: HP:0003127 ('hypocalciuria') - Score: 1.0000
+2026-03-01 12:04:05 - INFO:   Rank 1: HP:0003127 ('Hypocalciuria') - Score: 1.0000
+2026-03-01 12:04:05 - INFO:   Rank 2: HP:0002901 ('hypocalcaemia') - Score: 0.8588
+2026-03-01 12:04:05 - INFO:   Rank 3: HP:0002901 ('Hypocalcaemia') - Score: 0.8588
+2026-03-01 12:04:05 - INFO:   Rank 4: HP:0002901 ('hypocalcemia') - Score: 0.8515
+2026-03-01 12:04:05 - INFO:   Rank 5: HP:0002901 ('Hypocalcemia') - Score: 0.8515
+2026-03-01 12:04:05 - INFO:   Rank 6: HP:0002150 ('Hypercalciuria') - Score: 0.8400
+2026-03-01 12:04:05 - INFO:   Rank 7: HP:0002150 ('hypercalciuria') - Score: 0.8400
+2026-03-01 12:04:05 - INFO:   Rank 8: HP:0002150 ('hypercalcinuria') - Score: 0.8136
+2026-03-01 12:04:05 - INFO:   Rank 9: HP:0002150 ('Hypercalcinuria') - Score: 0.8136
+2026-03-01 12:04:05 - INFO:   Rank 10: HP:0002150 ('hypercalciuria condition') - Score: 0.8125
+2026-03-01 12:04:05 - INFO:   Rank 11: HP:0002901 ('hypocalcaemia syndrome') - Score: 0.7986
+2026-03-01 12:04:05 - INFO:   Rank 12: HP:0003127 ('Low urine calcium levels') - Score: 0.7957
+2026-03-01 12:04:05 - INFO:   Rank 13: HP:0002901 ('hypocalcemia syndrome') - Score: 0.7926
+2026-03-01 12:04:05 - INFO:   Rank 14: HP:0002150 ('hypercalciuria disorder') - Score: 0.7913
+2026-03-01 12:04:05 - INFO:   Rank 15: HP:0002150 ('hypercalciuria diagnosis') - Score: 0.7810
+2026-03-01 12:04:05 - INFO:   Rank 16: HP:0002199 ('Hypocalcemic seizures') - Score: 0.7636
+2026-03-01 12:04:05 - INFO:   Rank 17: HP:0012405 ('hypocitraturia') - Score: 0.7378
+2026-03-01 12:04:05 - INFO:   Rank 18: HP:0012405 ('Hypocitraturia') - Score: 0.7378
+2026-03-01 12:04:05 - INFO:   Rank 19: HP:0003072 ('ionized hypercalcemia') - Score: 0.7374
+2026-03-01 12:04:05 - INFO:   Rank 20: HP:0003072 ('hypercalcemia') - Score: 0.7317
+2026-03-01 12:04:05 - INFO:   Rank 21: HP:0003072 ('Hypercalcemia') - Score: 0.7317
+2026-03-01 12:04:05 - INFO:   Rank 22: HP:0003072 ('hypercalcaemia') - Score: 0.7282
+2026-03-01 12:04:05 - INFO:   Rank 23: HP:0003072 ('Hypercalcaemia') - Score: 0.7282
+2026-03-01 12:04:05 - INFO:   Rank 24: HP:0012637 ('Renal Ca2+ wasting') - Score: 0.7277
+2026-03-01 12:04:05 - INFO:   Rank 25: HP:0002199 ('hypocalcaemic seizure') - Score: 0.7166
+2026-03-01 12:04:05 - INFO:   Rank 26: HP:0012637 ('Kidney Ca2+ wasting') - Score: 0.7141
+2026-03-01 12:04:05 - INFO:   Rank 27: HP:0012637 ('Renal calcium wasting') - Score: 0.7010
+2026-03-01 12:04:05 - INFO:   Rank 28: HP:0003072 ('hypercalcaemia syndrome') - Score: 0.6988
+2026-03-01 12:04:05 - INFO:   Rank 29: HP:0012364 ('Hypokaliuria') - Score: 0.6971
+2026-03-01 12:04:05 - INFO:   Rank 30: HP:0012637 ('Renal Ca wasting') - Score: 0.6963
+2026-03-01 12:04:05 - INFO:   Rank 31: HP:0002150 ('Elevated urine calcium levels') - Score: 0.6905
+2026-03-01 12:04:05 - INFO:   Rank 32: HP:0012637 ('Kidney calcium wasting') - Score: 0.6896
+2026-03-01 12:04:05 - INFO:   Rank 33: HP:0000829 ('hypoparathyroid') - Score: 0.6884
+2026-03-01 12:04:05 - INFO:   Rank 34: HP:0000829 ('hypoparathyroidism') - Score: 0.6864
+2026-03-01 12:04:05 - INFO:   Rank 35: HP:0000829 ('Hypoparathyroidism') - Score: 0.6864
+2026-03-01 12:04:05 - INFO:   Rank 36: HP:0031033 ('Impaired urinary acidification') - Score: 0.6842
+2026-03-01 12:04:05 - INFO:   Rank 37: HP:0003072 ('hypercalcemia syndrome') - Score: 0.6835
+2026-03-01 12:04:05 - INFO:   Rank 38: HP:0002199 ('Low calcium seizures') - Score: 0.6824
+2026-03-01 12:04:05 - INFO:   Rank 39: HP:0008198 ('congenital hypoparathyroidism') - Score: 0.6799
+2026-03-01 12:04:05 - INFO:   Rank 40: HP:0008198 ('Congenital hypoparathyroidism') - Score: 0.6799
+2026-03-01 12:04:05 - INFO:   Rank 41: HP:0012637 ('Kidney Ca wasting') - Score: 0.6792
+2026-03-01 12:04:05 - INFO:   Rank 42: HP:0002199 ('Seizures due to hypocalcemia') - Score: 0.6772
+2026-03-01 12:04:05 - INFO:   Rank 43: HP:0003472 ('hypocalcemic tetany') - Score: 0.6770
+2026-03-01 12:04:05 - INFO:   Rank 44: HP:0003472 ('Hypocalcemic tetany') - Score: 0.6770
+2026-03-01 12:04:05 - INFO: --- Final Search Results for 'hypocalciuria' (Top 12) ---
+2026-03-01 12:04:05 - INFO:   Final Rank 0: HP:0003127 (Synonym: 'hypocalciuria') - Score: 1.0000
+2026-03-01 12:04:05 - INFO:   Final Rank 1: HP:0002901 (Synonym: 'hypocalcaemia') - Score: 0.8588
+2026-03-01 12:04:05 - INFO:   Final Rank 2: HP:0002150 (Synonym: 'Hypercalciuria') - Score: 0.8400
+2026-03-01 12:04:05 - INFO:   Final Rank 3: HP:0002199 (Synonym: 'Hypocalcemic seizures') - Score: 0.7636
+2026-03-01 12:04:05 - INFO:   Final Rank 4: HP:0012405 (Synonym: 'hypocitraturia') - Score: 0.7378
+2026-03-01 12:04:05 - INFO:   Final Rank 5: HP:0003072 (Synonym: 'ionized hypercalcemia') - Score: 0.7374
+2026-03-01 12:04:05 - INFO:   Final Rank 6: HP:0012637 (Synonym: 'Renal Ca2+ wasting') - Score: 0.7277
+2026-03-01 12:04:05 - INFO:   Final Rank 7: HP:0012364 (Synonym: 'Hypokaliuria') - Score: 0.6971
+2026-03-01 12:04:05 - INFO:   Final Rank 8: HP:0000829 (Synonym: 'hypoparathyroid') - Score: 0.6884
+2026-03-01 12:04:05 - INFO:   Final Rank 9: HP:0031033 (Synonym: 'Impaired urinary acidification') - Score: 0.6842
+2026-03-01 12:04:05 - INFO:   Final Rank 10: HP:0008198 (Synonym: 'congenital hypoparathyroidism') - Score: 0.6799
+2026-03-01 12:04:05 - INFO:   Final Rank 11: HP:0003472 (Synonym: 'hypocalcemic tetany') - Score: 0.6770
+2026-03-01 12:04:05 - INFO: For phrase 'hypocalciuria', matched context sentence: 'Intriguingly, we observed hypomagnesemia (0.4 mmol/L), hypocalciuria (1.51-2.46 mmol/d), and metabolic alkalosis (7.47-7.54)'
+2026-03-01 12:04:05 - INFO: --- Phrase Search Results for 'low urinary calcium excretion' ---
+2026-03-01 12:04:05 - INFO:   Rank 0: HP:0003127 ('Low urine calcium levels') - Score: 0.9019
+2026-03-01 12:04:05 - INFO:   Rank 1: HP:0003127 ('hypocalciuria') - Score: 0.7495
+2026-03-01 12:04:05 - INFO:   Rank 2: HP:0003127 ('Hypocalciuria') - Score: 0.7495
+2026-03-01 12:04:05 - INFO:   Rank 3: HP:0002150 ('Elevated urine calcium levels') - Score: 0.7329
+2026-03-01 12:04:05 - INFO:   Rank 4: HP:0002901 ('Low blood calcium levels') - Score: 0.7020
+2026-03-01 12:04:05 - INFO:   Rank 5: HP:0045035 ('Decreased urinary copper concentration') - Score: 0.6933
+2026-03-01 12:04:05 - INFO:   Rank 6: HP:0045035 ('Decreased urinary copper concentration') - Score: 0.6933
+2026-03-01 12:04:05 - INFO:   Rank 7: HP:0012052 ('Low serum calcitriol') - Score: 0.6844
+2026-03-01 12:04:05 - INFO:   Rank 8: HP:0045011 ('Decreased urine bicarbonate concentration') - Score: 0.6813
+2026-03-01 12:04:05 - INFO:   Rank 9: HP:6000748 ('Decreased urinary creatine level') - Score: 0.6813
+2026-03-01 12:04:05 - INFO:   Rank 10: HP:0002150 ('Hypercalciuria') - Score: 0.6804
+2026-03-01 12:04:05 - INFO:   Rank 11: HP:0002150 ('hypercalciuria') - Score: 0.6804
+2026-03-01 12:04:05 - INFO:   Rank 12: HP:0012637 ('Renal calcium wasting') - Score: 0.6791
+2026-03-01 12:04:05 - INFO:   Rank 13: HP:0045011 ('Decreased urine HCO3 concentration') - Score: 0.6789
+2026-03-01 12:04:05 - INFO:   Rank 14: HP:0045012 ('Decreased urinary catecholamine concentration') - Score: 0.6779
+2026-03-01 12:04:05 - INFO:   Rank 15: HP:0011935 ('Decreased urinary urate') - Score: 0.6741
+2026-03-01 12:04:05 - INFO:   Rank 16: HP:6000438 ('Reduced urinary iodine level') - Score: 0.6708
+2026-03-01 12:04:05 - INFO:   Rank 17: HP:0011280 ('Abnormality of urine calcium concentration') - Score: 0.6704
+2026-03-01 12:04:05 - INFO:   Rank 18: HP:0002199 ('Low calcium seizures') - Score: 0.6689
+2026-03-01 12:04:05 - INFO:   Rank 19: HP:6000115 ('Decreased urine creatinine level') - Score: 0.6685
+2026-03-01 12:04:05 - INFO:   Rank 20: HP:0002150 ('hypercalcinuria') - Score: 0.6670
+2026-03-01 12:04:05 - INFO:   Rank 21: HP:0002150 ('Hypercalcinuria') - Score: 0.6670
+2026-03-01 12:04:05 - INFO:   Rank 22: HP:0012405 ('Decreased urine citrate concentration') - Score: 0.6641
+2026-03-01 12:04:05 - INFO:   Rank 23: HP:0002901 ('hypocalcemia') - Score: 0.6613
+2026-03-01 12:04:05 - INFO:   Rank 24: HP:0002901 ('Hypocalcemia') - Score: 0.6613
+2026-03-01 12:04:05 - INFO:   Rank 25: HP:0002150 ('hypercalciuria condition') - Score: 0.6608
+2026-03-01 12:04:05 - INFO:   Rank 26: HP:0034903 ('Decreased circulating calcitonin concentration') - Score: 0.6595
+2026-03-01 12:04:05 - INFO:   Rank 27: HP:0012053 ('Low serum calcidiol') - Score: 0.6570
+2026-03-01 12:04:05 - INFO:   Rank 28: HP:0004724 ('Calcium nephrolithiasis') - Score: 0.6554
+2026-03-01 12:04:05 - INFO:   Rank 29: HP:0002901 ('hypocalcaemia') - Score: 0.6531
+2026-03-01 12:04:05 - INFO:   Rank 30: HP:0002901 ('Hypocalcaemia') - Score: 0.6531
+2026-03-01 12:04:05 - INFO:   Rank 31: HP:0002150 ('hypercalciuria disorder') - Score: 0.6522
+2026-03-01 12:04:05 - INFO:   Rank 32: HP:0012637 ('Kidney calcium wasting') - Score: 0.6499
+2026-03-01 12:04:05 - INFO:   Rank 33: HP:0012601 ('Decreased urinary chloride') - Score: 0.6493
+2026-03-01 12:04:05 - INFO:   Rank 34: HP:6000126 ('Decreased urinary bile acid level') - Score: 0.6487
+2026-03-01 12:04:05 - INFO:   Rank 35: HP:0005572 ('Decreased renal tubular phosphate excretion') - Score: 0.6470
+2026-03-01 12:04:05 - INFO:   Rank 36: HP:0012405 ('hypocitraturia') - Score: 0.6451
+2026-03-01 12:04:05 - INFO:   Rank 37: HP:0012405 ('Hypocitraturia') - Score: 0.6451
+2026-03-01 12:04:05 - INFO:   Rank 38: HP:0012637 ('Renal Ca wasting') - Score: 0.6410
+2026-03-01 12:04:05 - INFO:   Rank 39: HP:0003349 ('Low cholesterol esterification rate') - Score: 0.6400
+2026-03-01 12:04:05 - INFO:   Rank 40: HP:0012053 ('Low serum calcifediol') - Score: 0.6389
+2026-03-01 12:04:05 - INFO:   Rank 41: HP:0034871 ('Decreased urinary epinephrine level') - Score: 0.6377
+2026-03-01 12:04:05 - INFO:   Rank 42: HP:0011280 ('Abnormality of urine Ca2+ concentration') - Score: 0.6373
+2026-03-01 12:04:05 - INFO:   Rank 43: HP:0012637 ('Renal Ca2+ wasting') - Score: 0.6350
+2026-03-01 12:04:05 - INFO:   Rank 44: HP:0002150 ('hypercalciuria diagnosis') - Score: 0.6336
+2026-03-01 12:04:05 - INFO: --- Final Search Results for 'low urinary calcium excretion' (Top 15) ---
+2026-03-01 12:04:05 - INFO:   Final Rank 0: HP:0003127 (Synonym: 'Low urine calcium levels') - Score: 0.9019
+2026-03-01 12:04:05 - INFO:   Final Rank 1: HP:0002150 (Synonym: 'Elevated urine calcium levels') - Score: 0.7329
+2026-03-01 12:04:05 - INFO:   Final Rank 2: HP:0002901 (Synonym: 'Low blood calcium levels') - Score: 0.7020
+2026-03-01 12:04:05 - INFO:   Final Rank 3: HP:0045035 (Synonym: 'Decreased urinary copper concentration') - Score: 0.6933
+2026-03-01 12:04:05 - INFO:   Final Rank 4: HP:0012052 (Synonym: 'Low serum calcitriol') - Score: 0.6844
+2026-03-01 12:04:05 - INFO:   Final Rank 5: HP:0045011 (Synonym: 'Decreased urine bicarbonate concentration') - Score: 0.6813
+2026-03-01 12:04:05 - INFO:   Final Rank 6: HP:6000748 (Synonym: 'Decreased urinary creatine level') - Score: 0.6813
+2026-03-01 12:04:05 - INFO:   Final Rank 7: HP:0012637 (Synonym: 'Renal calcium wasting') - Score: 0.6791
+2026-03-01 12:04:05 - INFO:   Final Rank 8: HP:0045012 (Synonym: 'Decreased urinary catecholamine concentration') - Score: 0.6779
+2026-03-01 12:04:05 - INFO:   Final Rank 9: HP:0011935 (Synonym: 'Decreased urinary urate') - Score: 0.6741
+2026-03-01 12:04:05 - INFO:   Final Rank 10: HP:6000438 (Synonym: 'Reduced urinary iodine level') - Score: 0.6708
+2026-03-01 12:04:05 - INFO:   Final Rank 11: HP:0011280 (Synonym: 'Abnormality of urine calcium concentration') - Score: 0.6704
+2026-03-01 12:04:05 - INFO:   Final Rank 12: HP:0002199 (Synonym: 'Low calcium seizures') - Score: 0.6689
+2026-03-01 12:04:05 - INFO:   Final Rank 13: HP:6000115 (Synonym: 'Decreased urine creatinine level') - Score: 0.6685
+2026-03-01 12:04:05 - INFO:   Final Rank 14: HP:0012405 (Synonym: 'Decreased urine citrate concentration') - Score: 0.6641
+2026-03-01 12:04:05 - INFO: For phrase 'low urinary calcium excretion', matched context sentence: 'We confirmed the persistence of a hypokalemic state secondary to renal potassium wasting, while serum potassium levels remained at approximately 1.66–2.83 mmol/L, and urinary potassium excretion was increased from 102.43 to 120.08 mmol/d'
+2026-03-01 12:04:05 - INFO: --- Phrase Search Results for 'metabolic alkalosis' ---
+2026-03-01 12:04:05 - INFO:   Rank 0: HP:0200114 ('metabolic alkalosis') - Score: 1.0000
+2026-03-01 12:04:05 - INFO:   Rank 1: HP:0200114 ('Metabolic alkalosis') - Score: 1.0000
+2026-03-01 12:04:05 - INFO:   Rank 2: HP:0200114 ('metabolic alkaloses') - Score: 0.9890
+2026-03-01 12:04:05 - INFO:   Rank 3: HP:0200114 ('alkalosis metabolic') - Score: 0.9795
+2026-03-01 12:04:05 - INFO:   Rank 4: HP:0200114 ('disorder metabolic alkalosis') - Score: 0.9628
+2026-03-01 12:04:05 - INFO:   Rank 5: HP:0001948 ('alkalosis') - Score: 0.9102
+2026-03-01 12:04:05 - INFO:   Rank 6: HP:0001948 ('Alkalosis') - Score: 0.9102
+2026-03-01 12:04:05 - INFO:   Rank 7: HP:0001948 ('alkaloses') - Score: 0.9091
+2026-03-01 12:04:05 - INFO:   Rank 8: HP:0032369 ('Alkalemia') - Score: 0.9043
+2026-03-01 12:04:05 - INFO:   Rank 9: HP:0001950 ('respiratory alkalosis') - Score: 0.8642
+2026-03-01 12:04:05 - INFO:   Rank 10: HP:0001950 ('Respiratory alkalosis') - Score: 0.8642
+2026-03-01 12:04:05 - INFO:   Rank 11: HP:0001950 ('alkalosis respiratory') - Score: 0.8625
+2026-03-01 12:04:05 - INFO:   Rank 12: HP:0005977 ('Hypochloremic metabolic alkalosis') - Score: 0.8391
+2026-03-01 12:04:05 - INFO:   Rank 13: HP:0001960 ('Hypokalemic metabolic alkalosis') - Score: 0.8119
+2026-03-01 12:04:05 - INFO:   Rank 14: HP:0001950 ('compensated respiratory alkalosis') - Score: 0.7807
+2026-03-01 12:04:05 - INFO:   Rank 15: HP:0001950 ('primary respiratory alkalosis') - Score: 0.7792
+2026-03-01 12:04:05 - INFO:   Rank 16: HP:0001942 ('acidosis metabolic') - Score: 0.7609
+2026-03-01 12:04:05 - INFO:   Rank 17: HP:0001942 ('metabolic acidosis') - Score: 0.7602
+2026-03-01 12:04:05 - INFO:   Rank 18: HP:0001942 ('Metabolic acidosis') - Score: 0.7602
+2026-03-01 12:04:05 - INFO:   Rank 19: HP:0001950 ('compensatory respiratory alkalosis') - Score: 0.7544
+2026-03-01 12:04:05 - INFO:   Rank 20: HP:0001942 ('metabolic acidosis disorder') - Score: 0.7255
+2026-03-01 12:04:05 - INFO:   Rank 21: HP:0001949 ('hypokalaemic alkalosis') - Score: 0.7249
+2026-03-01 12:04:05 - INFO:   Rank 22: HP:0004360 ('acid-base imbalance') - Score: 0.7242
+2026-03-01 12:04:05 - INFO:   Rank 23: HP:0004918 ('Hyperchloremic metabolic acidosis') - Score: 0.7235
+2026-03-01 12:04:05 - INFO:   Rank 24: HP:0004360 ('acid base imbalance') - Score: 0.7180
+2026-03-01 12:04:05 - INFO:   Rank 25: HP:0004360 ('Acid base imbalance') - Score: 0.7180
+2026-03-01 12:04:05 - INFO:   Rank 26: HP:0004360 ('acid-base imbalances') - Score: 0.7173
+2026-03-01 12:04:05 - INFO:   Rank 27: HP:0001949 ('hypokalemic alkalosis') - Score: 0.7129
+2026-03-01 12:04:05 - INFO:   Rank 28: HP:0001949 ('Hypokalemic alkalosis') - Score: 0.7129
+2026-03-01 12:04:05 - INFO:   Rank 29: HP:0004909 ('Hypokalemic hypochloremic metabolic alkalosis') - Score: 0.7113
+2026-03-01 12:04:05 - INFO:   Rank 30: HP:0004360 ('acid base imbalances') - Score: 0.7110
+2026-03-01 12:04:05 - INFO:   Rank 31: HP:0001995 ('acidosis hyperchloraemic') - Score: 0.7054
+2026-03-01 12:04:05 - INFO:   Rank 32: HP:0001949 ('alkalosis hypokalaemic') - Score: 0.7013
+2026-03-01 12:04:05 - INFO:   Rank 33: HP:0001941 ('acidosis') - Score: 0.6981
+2026-03-01 12:04:05 - INFO:   Rank 34: HP:0001941 ('Acidosis') - Score: 0.6981
+2026-03-01 12:04:05 - INFO:   Rank 35: HP:0003646 ('Increased urine bicarbonate concentration') - Score: 0.6957
+2026-03-01 12:04:05 - INFO:   Rank 36: HP:0005976 ('Hyperkalemic metabolic acidosis') - Score: 0.6934
+2026-03-01 12:04:05 - INFO:   Rank 37: HP:0004360 ('abnormal acid-base balance') - Score: 0.6927
+2026-03-01 12:04:05 - INFO:   Rank 38: HP:0032281 ('Abnormal base excess') - Score: 0.6912
+2026-03-01 12:04:05 - INFO:   Rank 39: HP:0032067 ('Elevated serum bicarbonate concentration') - Score: 0.6902
+2026-03-01 12:04:05 - INFO:   Rank 40: HP:0001995 ('hyperchloraemic acidosis') - Score: 0.6847
+2026-03-01 12:04:05 - INFO:   Rank 41: HP:0001995 ('hyperchloremic acidosis') - Score: 0.6811
+2026-03-01 12:04:05 - INFO:   Rank 42: HP:0001995 ('Hyperchloremic acidosis') - Score: 0.6811
+2026-03-01 12:04:05 - INFO:   Rank 43: HP:0032944 ('Alkaline urine') - Score: 0.6807
+2026-03-01 12:04:05 - INFO:   Rank 44: HP:0004910 ('Renal bicarbonate wasting') - Score: 0.6763
+2026-03-01 12:04:05 - INFO: --- Final Search Results for 'metabolic alkalosis' (Top 15) ---
+2026-03-01 12:04:05 - INFO:   Final Rank 0: HP:0200114 (Synonym: 'metabolic alkalosis') - Score: 1.0000
+2026-03-01 12:04:05 - INFO:   Final Rank 1: HP:0001948 (Synonym: 'alkalosis') - Score: 0.9102
+2026-03-01 12:04:05 - INFO:   Final Rank 2: HP:0032369 (Synonym: 'Alkalemia') - Score: 0.9043
+2026-03-01 12:04:05 - INFO:   Final Rank 3: HP:0001950 (Synonym: 'respiratory alkalosis') - Score: 0.8642
+2026-03-01 12:04:05 - INFO:   Final Rank 4: HP:0005977 (Synonym: 'Hypochloremic metabolic alkalosis') - Score: 0.8391
+2026-03-01 12:04:05 - INFO:   Final Rank 5: HP:0001960 (Synonym: 'Hypokalemic metabolic alkalosis') - Score: 0.8119
+2026-03-01 12:04:05 - INFO:   Final Rank 6: HP:0001942 (Synonym: 'acidosis metabolic') - Score: 0.7609
+2026-03-01 12:04:05 - INFO:   Final Rank 7: HP:0001949 (Synonym: 'hypokalaemic alkalosis') - Score: 0.7249
+2026-03-01 12:04:05 - INFO:   Final Rank 8: HP:0004360 (Synonym: 'acid-base imbalance') - Score: 0.7242
+2026-03-01 12:04:05 - INFO:   Final Rank 9: HP:0004918 (Synonym: 'Hyperchloremic metabolic acidosis') - Score: 0.7235
+2026-03-01 12:04:05 - INFO:   Final Rank 10: HP:0004909 (Synonym: 'Hypokalemic hypochloremic metabolic alkalosis') - Score: 0.7113
+2026-03-01 12:04:05 - INFO:   Final Rank 11: HP:0001995 (Synonym: 'acidosis hyperchloraemic') - Score: 0.7054
+2026-03-01 12:04:05 - INFO:   Final Rank 12: HP:0001941 (Synonym: 'acidosis') - Score: 0.6981
+2026-03-01 12:04:05 - INFO:   Final Rank 13: HP:0003646 (Synonym: 'Increased urine bicarbonate concentration') - Score: 0.6957
+2026-03-01 12:04:05 - INFO:   Final Rank 14: HP:0005976 (Synonym: 'Hyperkalemic metabolic acidosis') - Score: 0.6934
+2026-03-01 12:04:05 - INFO: For phrase 'metabolic alkalosis', matched context sentence: 'Intriguingly, we observed hypomagnesemia (0.4 mmol/L), hypocalciuria (1.51-2.46 mmol/d), and metabolic alkalosis (7.47-7.54)'
+2026-03-01 12:04:05 - INFO: --- Phrase Search Results for 'elevated urinary potassium excretion' ---
+2026-03-01 12:04:05 - INFO:   Rank 0: HP:0003081 ('Increased urinary potassium') - Score: 0.9368
+2026-03-01 12:04:05 - INFO:   Rank 1: HP:0003081 ('Increased urinary potassium') - Score: 0.9368
+2026-03-01 12:04:05 - INFO:   Rank 2: HP:0003081 ('Increased urinary K') - Score: 0.9022
+2026-03-01 12:04:05 - INFO:   Rank 3: HP:0002153 ('hyperkalemia') - Score: 0.7877
+2026-03-01 12:04:05 - INFO:   Rank 4: HP:0002153 ('Hyperkalemia') - Score: 0.7877
+2026-03-01 12:04:05 - INFO:   Rank 5: HP:0003081 ('Hyperkaliuresis') - Score: 0.7829
+2026-03-01 12:04:05 - INFO:   Rank 6: HP:0002153 ('k excess') - Score: 0.7669
+2026-03-01 12:04:05 - INFO:   Rank 7: HP:0012598 ('Abnormal urine potassium concentration') - Score: 0.7521
+2026-03-01 12:04:05 - INFO:   Rank 8: HP:0002153 ('excess k') - Score: 0.7511
+2026-03-01 12:04:05 - INFO:   Rank 9: HP:0012364 ('Low urine potassium levels') - Score: 0.7469
+2026-03-01 12:04:05 - INFO:   Rank 10: HP:0002153 ('Increased circulating potassium concentration') - Score: 0.7444
+2026-03-01 12:04:05 - INFO:   Rank 11: HP:0002153 ('hyperkalaemia') - Score: 0.7442
+2026-03-01 12:04:05 - INFO:   Rank 12: HP:0012364 ('Decreased urinary potassium') - Score: 0.7245
+2026-03-01 12:04:05 - INFO:   Rank 13: HP:0002153 ('hyperkalemic syndrome') - Score: 0.7235
+2026-03-01 12:04:05 - INFO:   Rank 14: HP:0012598 ('Abnormal urine K concentration') - Score: 0.7214
+2026-03-01 12:04:05 - INFO:   Rank 15: HP:0003138 ('bun elevated') - Score: 0.7207
+2026-03-01 12:04:05 - INFO:   Rank 16: HP:0003639 ('Elevated urinary epinephrine level') - Score: 0.7184
+2026-03-01 12:04:05 - INFO:   Rank 17: HP:0012364 ('Decreased urinary K') - Score: 0.7182
+2026-03-01 12:04:05 - INFO:   Rank 18: HP:0003138 ('increased bun') - Score: 0.7124
+2026-03-01 12:04:05 - INFO:   Rank 19: HP:0003138 ('Increased BUN') - Score: 0.7124
+2026-03-01 12:04:05 - INFO:   Rank 20: HP:0003149 ('Increased urinary urate') - Score: 0.7098
+2026-03-01 12:04:05 - INFO:   Rank 21: HP:0033359 ('Elevated urine osmolality') - Score: 0.7095
+2026-03-01 12:04:05 - INFO:   Rank 22: HP:0002153 ('hyperkalaemic syndrome') - Score: 0.7053
+2026-03-01 12:04:05 - INFO:   Rank 23: HP:0033359 ('Elevated urine osmolarity') - Score: 0.7047
+2026-03-01 12:04:05 - INFO:   Rank 24: HP:0003166 ('Increased urinary taurine') - Score: 0.6993
+2026-03-01 12:04:05 - INFO:   Rank 25: HP:0003166 ('Increased urinary taurine') - Score: 0.6993
+2026-03-01 12:04:05 - INFO:   Rank 26: HP:0003639 ('Increased urinary epinephrine') - Score: 0.6987
+2026-03-01 12:04:05 - INFO:   Rank 27: HP:6000746 ('Elevated fractional excretion of urate') - Score: 0.6976
+2026-03-01 12:04:05 - INFO:   Rank 28: HP:6000532 ('Elevated urinary histamine level') - Score: 0.6937
+2026-03-01 12:04:05 - INFO:   Rank 29: HP:0033456 ('Elevated urine keto acid level') - Score: 0.6914
+2026-03-01 12:04:05 - INFO:   Rank 30: HP:0002150 ('Elevated urine calcium levels') - Score: 0.6894
+2026-03-01 12:04:05 - INFO:   Rank 31: HP:0034598 ('Elevated urinary creatine level') - Score: 0.6847
+2026-03-01 12:04:05 - INFO:   Rank 32: HP:6000833 ('Hyperkalemia during attack') - Score: 0.6832
+2026-03-01 12:04:05 - INFO:   Rank 33: HP:0003297 ('High urine lysine levels') - Score: 0.6826
+2026-03-01 12:04:05 - INFO:   Rank 34: HP:6000833 ('Hyperkalemia while symptomatic') - Score: 0.6786
+2026-03-01 12:04:05 - INFO:   Rank 35: HP:0032574 ('Elevated urinary uridine level') - Score: 0.6782
+2026-03-01 12:04:05 - INFO:   Rank 36: HP:0033094 ('Increased urine glutamate level') - Score: 0.6771
+2026-03-01 12:04:05 - INFO:   Rank 37: HP:0002914 ('Increased urinary chloride') - Score: 0.6753
+2026-03-01 12:04:05 - INFO:   Rank 38: HP:0012605 ('Increased urinary sodium') - Score: 0.6749
+2026-03-01 12:04:05 - INFO:   Rank 39: HP:6000480 ('Elevated urine manganese level') - Score: 0.6736
+2026-03-01 12:04:05 - INFO:   Rank 40: HP:0025639 ('Increased urinary zinc level') - Score: 0.6734
+2026-03-01 12:04:05 - INFO:   Rank 41: HP:0011976 ('Elevated urinary catecholamine level') - Score: 0.6731
+2026-03-01 12:04:05 - INFO:   Rank 42: HP:0003345 ('Elevated urinary norepinephrine level') - Score: 0.6701
+2026-03-01 12:04:05 - INFO:   Rank 43: HP:0410175 ('Hyperketonemia') - Score: 0.6700
+2026-03-01 12:04:05 - INFO:   Rank 44: HP:0012364 ('Hypokaliuria') - Score: 0.6694
+2026-03-01 12:04:05 - INFO: --- Final Search Results for 'elevated urinary potassium excretion' (Top 15) ---
+2026-03-01 12:04:05 - INFO:   Final Rank 0: HP:0003081 (Synonym: 'Increased urinary potassium') - Score: 0.9368
+2026-03-01 12:04:05 - INFO:   Final Rank 1: HP:0002153 (Synonym: 'hyperkalemia') - Score: 0.7877
+2026-03-01 12:04:05 - INFO:   Final Rank 2: HP:0012598 (Synonym: 'Abnormal urine potassium concentration') - Score: 0.7521
+2026-03-01 12:04:05 - INFO:   Final Rank 3: HP:0012364 (Synonym: 'Low urine potassium levels') - Score: 0.7469
+2026-03-01 12:04:05 - INFO:   Final Rank 4: HP:0003138 (Synonym: 'bun elevated') - Score: 0.7207
+2026-03-01 12:04:05 - INFO:   Final Rank 5: HP:0003639 (Synonym: 'Elevated urinary epinephrine level') - Score: 0.7184
+2026-03-01 12:04:05 - INFO:   Final Rank 6: HP:0003149 (Synonym: 'Increased urinary urate') - Score: 0.7098
+2026-03-01 12:04:05 - INFO:   Final Rank 7: HP:0033359 (Synonym: 'Elevated urine osmolality') - Score: 0.7095
+2026-03-01 12:04:05 - INFO:   Final Rank 8: HP:0003166 (Synonym: 'Increased urinary taurine') - Score: 0.6993
+2026-03-01 12:04:05 - INFO:   Final Rank 9: HP:6000746 (Synonym: 'Elevated fractional excretion of urate') - Score: 0.6976
+2026-03-01 12:04:05 - INFO:   Final Rank 10: HP:6000532 (Synonym: 'Elevated urinary histamine level') - Score: 0.6937
+2026-03-01 12:04:05 - INFO:   Final Rank 11: HP:0033456 (Synonym: 'Elevated urine keto acid level') - Score: 0.6914
+2026-03-01 12:04:05 - INFO:   Final Rank 12: HP:0002150 (Synonym: 'Elevated urine calcium levels') - Score: 0.6894
+2026-03-01 12:04:05 - INFO:   Final Rank 13: HP:0034598 (Synonym: 'Elevated urinary creatine level') - Score: 0.6847
+2026-03-01 12:04:05 - INFO:   Final Rank 14: HP:6000833 (Synonym: 'Hyperkalemia during attack') - Score: 0.6832
+2026-03-01 12:04:05 - INFO: For phrase 'elevated urinary potassium excretion', matched context sentence: 'We confirmed the persistence of a hypokalemic state secondary to renal potassium wasting, while serum potassium levels remained at approximately 1.66–2.83 mmol/L, and urinary potassium excretion was increased from 102.43 to 120.08 mmol/d'
+2026-03-01 12:04:05 - INFO: --- Phrase Search Results for 'renal potassium wasting' ---
+2026-03-01 12:04:05 - INFO:   Rank 0: HP:0000128 ('Renal potassium wasting') - Score: 1.0000
+2026-03-01 12:04:05 - INFO:   Rank 1: HP:0000128 ('Renal K wasting') - Score: 0.9552
+2026-03-01 12:04:05 - INFO:   Rank 2: HP:0012637 ('Kidney calcium wasting') - Score: 0.7874
+2026-03-01 12:04:05 - INFO:   Rank 3: HP:0012606 ('Kidney sodium wasting') - Score: 0.7815
+2026-03-01 12:04:05 - INFO:   Rank 4: HP:0012637 ('Kidney Ca wasting') - Score: 0.7754
+2026-03-01 12:04:05 - INFO:   Rank 5: HP:0012637 ('Renal calcium wasting') - Score: 0.7745
+2026-03-01 12:04:05 - INFO:   Rank 6: HP:0000127 ('Renal salt wasting') - Score: 0.7705
+2026-03-01 12:04:05 - INFO:   Rank 7: HP:0012606 ('Renal Na wasting') - Score: 0.7681
+2026-03-01 12:04:05 - INFO:   Rank 8: HP:0012606 ('Renal sodium wasting') - Score: 0.7664
+2026-03-01 12:04:05 - INFO:   Rank 9: HP:0012602 ('Kidney chloride wasting') - Score: 0.7658
+2026-03-01 12:04:05 - INFO:   Rank 10: HP:0012637 ('Renal Ca wasting') - Score: 0.7637
+2026-03-01 12:04:05 - INFO:   Rank 11: HP:0012602 ('Renal chloride wasting') - Score: 0.7622
+2026-03-01 12:04:05 - INFO:   Rank 12: HP:0000127 ('Renal salt-wasting') - Score: 0.7500
+2026-03-01 12:04:05 - INFO:   Rank 13: HP:0012602 ('Renal Cl wasting') - Score: 0.7483
+2026-03-01 12:04:05 - INFO:   Rank 14: HP:0012606 ('Renal Na+ wasting') - Score: 0.7480
+2026-03-01 12:04:05 - INFO:   Rank 15: HP:0004910 ('Renal bicarbonate wasting') - Score: 0.7473
+2026-03-01 12:04:05 - INFO:   Rank 16: HP:0012585 ('kidney atrophy') - Score: 0.7423
+2026-03-01 12:04:05 - INFO:   Rank 17: HP:0000117 ('Renal phosphate wasting') - Score: 0.7378
+2026-03-01 12:04:05 - INFO:   Rank 18: HP:0002900 ('hypokalemic syndrome') - Score: 0.7364
+2026-03-01 12:04:05 - INFO:   Rank 19: HP:0002900 ('hypokalemias') - Score: 0.7362
+2026-03-01 12:04:05 - INFO:   Rank 20: HP:0005567 ('Renal magnesium wasting') - Score: 0.7342
+2026-03-01 12:04:05 - INFO:   Rank 21: HP:4000179 ('Potassium-wasting diuretic exposure') - Score: 0.7327
+2026-03-01 12:04:05 - INFO:   Rank 22: HP:0012585 ('Kidney degeneration') - Score: 0.7264
+2026-03-01 12:04:05 - INFO:   Rank 23: HP:0012585 ('atrophy kidney') - Score: 0.7249
+2026-03-01 12:04:05 - INFO:   Rank 24: HP:0012637 ('Kidney Ca2+ wasting') - Score: 0.7244
+2026-03-01 12:04:05 - INFO:   Rank 25: HP:0012637 ('Renal Ca2+ wasting') - Score: 0.7195
+2026-03-01 12:04:05 - INFO:   Rank 26: HP:0012585 ('atrophic kidney') - Score: 0.7186
+2026-03-01 12:04:05 - INFO:   Rank 27: HP:0012585 ('renal atrophy') - Score: 0.7156
+2026-03-01 12:04:05 - INFO:   Rank 28: HP:0012585 ('Renal atrophy') - Score: 0.7156
+2026-03-01 12:04:05 - INFO:   Rank 29: HP:0002900 ('hypokalemia') - Score: 0.7131
+2026-03-01 12:04:05 - INFO:   Rank 30: HP:0002900 ('Hypokalemia') - Score: 0.7131
+2026-03-01 12:04:05 - INFO:   Rank 31: HP:0002900 ('hypokalaemic syndrome') - Score: 0.7124
+2026-03-01 12:04:05 - INFO:   Rank 32: HP:0000104 ('Missing kidney') - Score: 0.7112
+2026-03-01 12:04:05 - INFO:   Rank 33: HP:0012602 ('Renal Cl- wasting') - Score: 0.7067
+2026-03-01 12:04:05 - INFO:   Rank 34: HP:0012364 ('Decreased urinary K') - Score: 0.7056
+2026-03-01 12:04:05 - INFO:   Rank 35: HP:0000083 ('kidney insufficiency') - Score: 0.7007
+2026-03-01 12:04:05 - INFO:   Rank 36: HP:0002153 ('hyperkalaemic syndrome') - Score: 0.7004
+2026-03-01 12:04:05 - INFO:   Rank 37: HP:0002153 ('hyperkalemic syndrome') - Score: 0.6999
+2026-03-01 12:04:05 - INFO:   Rank 38: HP:0012585 ('atrophy of kidney') - Score: 0.6998
+2026-03-01 12:04:05 - INFO:   Rank 39: HP:0008717 ('Unilateral kidney wasting') - Score: 0.6991
+2026-03-01 12:04:05 - INFO:   Rank 40: HP:0012364 ('Hypokaliuria') - Score: 0.6972
+2026-03-01 12:04:05 - INFO:   Rank 41: HP:0012364 ('Hypokaluria') - Score: 0.6932
+2026-03-01 12:04:05 - INFO:   Rank 42: HP:0000083 ('renal impairment') - Score: 0.6913
+2026-03-01 12:04:05 - INFO:   Rank 43: HP:0012622 ('ckd') - Score: 0.6900
+2026-03-01 12:04:05 - INFO:   Rank 44: HP:0012622 ('CKD') - Score: 0.6900
+2026-03-01 12:04:05 - INFO: --- Final Search Results for 'renal potassium wasting' (Top 15) ---
+2026-03-01 12:04:05 - INFO:   Final Rank 0: HP:0000128 (Synonym: 'Renal potassium wasting') - Score: 1.0000
+2026-03-01 12:04:05 - INFO:   Final Rank 1: HP:0012637 (Synonym: 'Kidney calcium wasting') - Score: 0.7874
+2026-03-01 12:04:05 - INFO:   Final Rank 2: HP:0012606 (Synonym: 'Kidney sodium wasting') - Score: 0.7815
+2026-03-01 12:04:05 - INFO:   Final Rank 3: HP:0000127 (Synonym: 'Renal salt wasting') - Score: 0.7705
+2026-03-01 12:04:05 - INFO:   Final Rank 4: HP:0012602 (Synonym: 'Kidney chloride wasting') - Score: 0.7658
+2026-03-01 12:04:05 - INFO:   Final Rank 5: HP:0004910 (Synonym: 'Renal bicarbonate wasting') - Score: 0.7473
+2026-03-01 12:04:05 - INFO:   Final Rank 6: HP:0012585 (Synonym: 'kidney atrophy') - Score: 0.7423
+2026-03-01 12:04:05 - INFO:   Final Rank 7: HP:0000117 (Synonym: 'Renal phosphate wasting') - Score: 0.7378
+2026-03-01 12:04:05 - INFO:   Final Rank 8: HP:0002900 (Synonym: 'hypokalemic syndrome') - Score: 0.7364
+2026-03-01 12:04:05 - INFO:   Final Rank 9: HP:0005567 (Synonym: 'Renal magnesium wasting') - Score: 0.7342
+2026-03-01 12:04:05 - INFO:   Final Rank 10: HP:4000179 (Synonym: 'Potassium-wasting diuretic exposure') - Score: 0.7327
+2026-03-01 12:04:05 - INFO:   Final Rank 11: HP:0000104 (Synonym: 'Missing kidney') - Score: 0.7112
+2026-03-01 12:04:05 - INFO:   Final Rank 12: HP:0012364 (Synonym: 'Decreased urinary K') - Score: 0.7056
+2026-03-01 12:04:05 - INFO:   Final Rank 13: HP:0000083 (Synonym: 'kidney insufficiency') - Score: 0.7007
+2026-03-01 12:04:05 - INFO:   Final Rank 14: HP:0002153 (Synonym: 'hyperkalaemic syndrome') - Score: 0.7004
+2026-03-01 12:04:05 - INFO: For phrase 'renal potassium wasting', matched context sentence: 'We confirmed the persistence of a hypokalemic state secondary to renal potassium wasting, while serum potassium levels remained at approximately 1.66–2.83 mmol/L, and urinary potassium excretion was increased from 102.43 to 120.08 mmol/d'
+2026-03-01 12:04:05 - INFO: --- Phrase Search Results for 'low serum chlorine' ---
+2026-03-01 12:04:05 - INFO:   Rank 0: HP:0003113 ('Low blood chloride levels') - Score: 0.7951
+2026-03-01 12:04:05 - INFO:   Rank 1: HP:0012601 ('Low urine chloride levels') - Score: 0.7317
+2026-03-01 12:04:05 - INFO:   Rank 2: HP:0012601 ('Decreased urinary chloride') - Score: 0.7195
+2026-03-01 12:04:05 - INFO:   Rank 3: HP:0040303 ('Low serum iron') - Score: 0.6989
+2026-03-01 12:04:05 - INFO:   Rank 4: HP:0003146 ('Decreased circulating cholesterol level') - Score: 0.6943
+2026-03-01 12:04:05 - INFO:   Rank 5: HP:0032066 ('Decreased serum HCO3 concentration') - Score: 0.6931
+2026-03-01 12:04:05 - INFO:   Rank 6: HP:0011967 ('Reduced serum copper') - Score: 0.6903
+2026-03-01 12:04:05 - INFO:   Rank 7: HP:0032066 ('Decreased serum bicarbonate concentration') - Score: 0.6841
+2026-03-01 12:04:05 - INFO:   Rank 8: HP:6000854 ('Decreased circulating sulfate concentration') - Score: 0.6821
+2026-03-01 12:04:05 - INFO:   Rank 9: HP:0008163 ('Decreased circulating cortisol level') - Score: 0.6785
+2026-03-01 12:04:05 - INFO:   Rank 10: HP:0012101 ('low serum creatinine') - Score: 0.6753
+2026-03-01 12:04:05 - INFO:   Rank 11: HP:0040303 ('Decreased serum iron') - Score: 0.6716
+2026-03-01 12:04:05 - INFO:   Rank 12: HP:0030086 ('Reduced CSF lactate') - Score: 0.6709
+2026-03-01 12:04:05 - INFO:   Rank 13: HP:0003113 ('Hypochloremia') - Score: 0.6701
+2026-03-01 12:04:05 - INFO:   Rank 14: HP:0008163 ('Low blood cortisol level') - Score: 0.6632
+2026-03-01 12:04:05 - INFO:   Rank 15: HP:0008214 ('low serum estradiol levels') - Score: 0.6598
+2026-03-01 12:04:05 - INFO:   Rank 16: HP:0034470 ('Elevated stool chloride content') - Score: 0.6585
+2026-03-01 12:04:05 - INFO:   Rank 17: HP:0003113 ('the patient was diagnosed with hypochloremia, a condition characterized by a low concentration of chloride ions in their blood.') - Score: 0.6585
+2026-03-01 12:04:05 - INFO:   Rank 18: HP:0500152 ('Hypocystinemia') - Score: 0.6578
+2026-03-01 12:04:05 - INFO:   Rank 19: HP:0011967 ('Decreased circulating copper concentration') - Score: 0.6573
+2026-03-01 12:04:05 - INFO:   Rank 20: HP:0030344 ('Decreased circulating luteinizing hormone level') - Score: 0.6555
+2026-03-01 12:04:05 - INFO:   Rank 21: HP:0040303 ('markedly decreased serum iron') - Score: 0.6548
+2026-03-01 12:04:05 - INFO:   Rank 22: HP:0012101 ('serum creatinine low') - Score: 0.6532
+2026-03-01 12:04:05 - INFO:   Rank 23: HP:0045014 ('hypolipidemia') - Score: 0.6517
+2026-03-01 12:04:05 - INFO:   Rank 24: HP:0045014 ('Hypolipidemia') - Score: 0.6517
+2026-03-01 12:04:05 - INFO:   Rank 25: HP:0033192 ('Decreased circulating selenium concentration') - Score: 0.6516
+2026-03-01 12:04:05 - INFO:   Rank 26: HP:0012236 ('Elevated sweat Cl-') - Score: 0.6509
+2026-03-01 12:04:05 - INFO:   Rank 27: HP:0500143 ('Low blood leucine levels') - Score: 0.6495
+2026-03-01 12:04:05 - INFO:   Rank 28: HP:0030344 ('Decreased circulating luteinising hormone level') - Score: 0.6481
+2026-03-01 12:04:05 - INFO:   Rank 29: HP:0031209 ('Decreased circulating lipoprotein lipase concentration') - Score: 0.6478
+2026-03-01 12:04:05 - INFO:   Rank 30: HP:0012236 ('Elevated sweat Cl') - Score: 0.6471
+2026-03-01 12:04:05 - INFO:   Rank 31: HP:0020171 ('Decreased serum drug concentration') - Score: 0.6437
+2026-03-01 12:04:05 - INFO:   Rank 32: HP:0003563 ('Decreased circulating low-density lipoprotein levels') - Score: 0.6436
+2026-03-01 12:04:05 - INFO:   Rank 33: HP:0004313 ('Decreased serum immunoglobulin') - Score: 0.6427
+2026-03-01 12:04:05 - INFO:   Rank 34: HP:0008214 ('Decreased serum estradiol') - Score: 0.6419
+2026-03-01 12:04:05 - INFO:   Rank 35: HP:0008214 ('Decreased serum estradiol') - Score: 0.6419
+2026-03-01 12:04:05 - INFO:   Rank 36: HP:0003292 ('Decreased serum leptin') - Score: 0.6416
+2026-03-01 12:04:05 - INFO:   Rank 37: HP:0003292 ('Decreased serum leptin') - Score: 0.6416
+2026-03-01 12:04:05 - INFO:   Rank 38: HP:0045041 ('Reduced circulating lactate dehydrogenase concentration') - Score: 0.6406
+2026-03-01 12:04:05 - INFO:   Rank 39: HP:0008202 ('Reduced circulating prolactin concentration') - Score: 0.6392
+2026-03-01 12:04:05 - INFO:   Rank 40: HP:6000482 ('Decreased circulating catecholamine concentration') - Score: 0.6368
+2026-03-01 12:04:05 - INFO:   Rank 41: HP:0034903 ('Calcitonin low in blood') - Score: 0.6366
+2026-03-01 12:04:05 - INFO:   Rank 42: HP:0040303 ('Decreased circulating iron concentration') - Score: 0.6353
+2026-03-01 12:04:05 - INFO:   Rank 43: HP:0012101 ('Decreased serum creatinine') - Score: 0.6349
+2026-03-01 12:04:05 - INFO:   Rank 44: HP:0012101 ('Decreased serum creatinine') - Score: 0.6349
+2026-03-01 12:04:05 - INFO: --- Final Search Results for 'low serum chlorine' (Top 15) ---
+2026-03-01 12:04:05 - INFO:   Final Rank 0: HP:0003113 (Synonym: 'Low blood chloride levels') - Score: 0.7951
+2026-03-01 12:04:05 - INFO:   Final Rank 1: HP:0012601 (Synonym: 'Low urine chloride levels') - Score: 0.7317
+2026-03-01 12:04:05 - INFO:   Final Rank 2: HP:0040303 (Synonym: 'Low serum iron') - Score: 0.6989
+2026-03-01 12:04:05 - INFO:   Final Rank 3: HP:0003146 (Synonym: 'Decreased circulating cholesterol level') - Score: 0.6943
+2026-03-01 12:04:05 - INFO:   Final Rank 4: HP:0032066 (Synonym: 'Decreased serum HCO3 concentration') - Score: 0.6931
+2026-03-01 12:04:05 - INFO:   Final Rank 5: HP:0011967 (Synonym: 'Reduced serum copper') - Score: 0.6903
+2026-03-01 12:04:05 - INFO:   Final Rank 6: HP:6000854 (Synonym: 'Decreased circulating sulfate concentration') - Score: 0.6821
+2026-03-01 12:04:05 - INFO:   Final Rank 7: HP:0008163 (Synonym: 'Decreased circulating cortisol level') - Score: 0.6785
+2026-03-01 12:04:05 - INFO:   Final Rank 8: HP:0012101 (Synonym: 'low serum creatinine') - Score: 0.6753
+2026-03-01 12:04:05 - INFO:   Final Rank 9: HP:0030086 (Synonym: 'Reduced CSF lactate') - Score: 0.6709
+2026-03-01 12:04:05 - INFO:   Final Rank 10: HP:0008214 (Synonym: 'low serum estradiol levels') - Score: 0.6598
+2026-03-01 12:04:05 - INFO:   Final Rank 11: HP:0034470 (Synonym: 'Elevated stool chloride content') - Score: 0.6585
+2026-03-01 12:04:05 - INFO:   Final Rank 12: HP:0500152 (Synonym: 'Hypocystinemia') - Score: 0.6578
+2026-03-01 12:04:05 - INFO:   Final Rank 13: HP:0030344 (Synonym: 'Decreased circulating luteinizing hormone level') - Score: 0.6555
+2026-03-01 12:04:05 - INFO:   Final Rank 14: HP:0045014 (Synonym: 'hypolipidemia') - Score: 0.6517
+2026-03-01 12:04:05 - INFO: For phrase 'low serum chlorine', matched context sentence: 'The patient was diagnosed with hypokalemia, hypomagnesia, hypocalciuria, alkalosis, low serum chlorine, increased renin-angiotensin-aldosterone activity, normal blood calcium, and normal blood pressure'
+2026-03-01 12:04:05 - INFO: --- Phrase Search Results for 'increased renin-angiotensin-aldosterone activity' ---
+2026-03-01 12:04:05 - INFO:   Rank 0: HP:0000841 ('Hyperactive renin-angiotensin system') - Score: 0.8567
+2026-03-01 12:04:05 - INFO:   Rank 1: HP:6000318 ('Elevated aldosterone:renin ratio') - Score: 0.8182
+2026-03-01 12:04:05 - INFO:   Rank 2: HP:0000841 ('Increased plasma renin activity') - Score: 0.7947
+2026-03-01 12:04:05 - INFO:   Rank 3: HP:0000847 ('Abnormality of the renin-aldosterone axis') - Score: 0.7752
+2026-03-01 12:04:05 - INFO:   Rank 4: HP:0000848 ('Hyperreninemia') - Score: 0.7536
+2026-03-01 12:04:05 - INFO:   Rank 5: HP:0011741 ('Hyperreninemic hyperaldosteronism') - Score: 0.7485
+2026-03-01 12:04:05 - INFO:   Rank 6: HP:0000848 ('Elevated blood renin level') - Score: 0.7469
+2026-03-01 12:04:05 - INFO:   Rank 7: HP:0000848 ('Increased circulating renin level') - Score: 0.7268
+2026-03-01 12:04:05 - INFO:   Rank 8: HP:0000848 ('Increased plasma renin') - Score: 0.7238
+2026-03-01 12:04:05 - INFO:   Rank 9: HP:0000859 ('Hyperaldosteronism') - Score: 0.7214
+2026-03-01 12:04:05 - INFO:   Rank 10: HP:0000848 ('Increased serum renin') - Score: 0.7207
+2026-03-01 12:04:05 - INFO:   Rank 11: HP:0000847 ('Abnormality of renin-angiotensin system') - Score: 0.7073
+2026-03-01 12:04:05 - INFO:   Rank 12: HP:0000848 ('Increased circulating renin concentration') - Score: 0.7065
+2026-03-01 12:04:05 - INFO:   Rank 13: HP:0000848 ('Elevated plasma renin') - Score: 0.7062
+2026-03-01 12:04:05 - INFO:   Rank 14: HP:0000859 ('Increased aldosterone') - Score: 0.7046
+2026-03-01 12:04:05 - INFO:   Rank 15: HP:0000859 ('Increased aldosterone production') - Score: 0.6713
+2026-03-01 12:04:05 - INFO:   Rank 16: HP:0011741 ('secondary hyperaldosteronism') - Score: 0.6661
+2026-03-01 12:04:05 - INFO:   Rank 17: HP:0011741 ('Secondary hyperaldosteronism') - Score: 0.6661
+2026-03-01 12:04:05 - INFO:   Rank 18: HP:0011736 ('primary hyperaldosteronism') - Score: 0.6489
+2026-03-01 12:04:05 - INFO:   Rank 19: HP:0011736 ('Primary hyperaldosteronism') - Score: 0.6489
+2026-03-01 12:04:05 - INFO:   Rank 20: HP:0011741 ('secondary aldosteronism') - Score: 0.6486
+2026-03-01 12:04:05 - INFO:   Rank 21: HP:0005168 ('augmented right atrial pressure') - Score: 0.6471
+2026-03-01 12:04:05 - INFO:   Rank 22: HP:0011736 ('primary aldosteronism') - Score: 0.6356
+2026-03-01 12:04:05 - INFO:   Rank 23: HP:0005168 ('Elevated right atrial pressure') - Score: 0.6339
+2026-03-01 12:04:05 - INFO:   Rank 24: HP:0002717 ('Adrenal overactivity') - Score: 0.6313
+2026-03-01 12:04:05 - INFO:   Rank 25: HP:0040084 ('Abnormal circulating renin') - Score: 0.6302
+2026-03-01 12:04:05 - INFO:   Rank 26: HP:0034699 ('Elevated aromatase activity') - Score: 0.6209
+2026-03-01 12:04:05 - INFO:   Rank 27: HP:0005168 ('raised right atrial pressure') - Score: 0.6201
+2026-03-01 12:04:05 - INFO:   Rank 28: HP:0003351 ('Low plasma renin activity') - Score: 0.6196
+2026-03-01 12:04:05 - INFO:   Rank 29: HP:0004319 ('Hypoaldosteronism') - Score: 0.6188
+2026-03-01 12:04:05 - INFO:   Rank 30: HP:0500153 ('High blood arginine levels') - Score: 0.6181
+2026-03-01 12:04:05 - INFO:   Rank 31: HP:0010680 ('Elevated alkaline phosphatase of renal origin') - Score: 0.6175
+2026-03-01 12:04:05 - INFO:   Rank 32: HP:0500153 ('Increased blood arginine concentration') - Score: 0.6111
+2026-03-01 12:04:05 - INFO:   Rank 33: HP:0011740 ('Glucocortocoid-insensitive primary hyperaldosteronism') - Score: 0.6096
+2026-03-01 12:04:05 - INFO:   Rank 34: HP:0040084 ('Abnormal plasma renin') - Score: 0.6092
+2026-03-01 12:04:05 - INFO:   Rank 35: HP:0040084 ('Abnormal circulating renin concentration') - Score: 0.6071
+2026-03-01 12:04:05 - INFO:   Rank 36: HP:0030718 ('right atrial enlargement') - Score: 0.6068
+2026-03-01 12:04:05 - INFO:   Rank 37: HP:0030718 ('Right atrial enlargement') - Score: 0.6068
+2026-03-01 12:04:05 - INFO:   Rank 38: HP:0000859 ('Elevated plasma aldosterone') - Score: 0.6023
+2026-03-01 12:04:05 - INFO:   Rank 39: HP:6000213 ('Elevated circulating Angiotensin-converting enzyme concentration') - Score: 0.6007
+2026-03-01 12:04:05 - INFO:   Rank 40: HP:0010680 ('Elevated ALP of renal origin') - Score: 0.5976
+2026-03-01 12:04:05 - INFO:   Rank 41: HP:0003351 ('Suppressed plasma renin activity') - Score: 0.5966
+2026-03-01 12:04:05 - INFO:   Rank 42: HP:0003351 ('Decreased plasma renin activity') - Score: 0.5916
+2026-03-01 12:04:05 - INFO:   Rank 43: HP:0003639 ('Increased urinary epinephrine') - Score: 0.5901
+2026-03-01 12:04:05 - INFO:   Rank 44: HP:0500153 ('Hyperargininemia') - Score: 0.5893
+2026-03-01 12:04:05 - INFO: --- Final Search Results for 'increased renin-angiotensin-aldosterone activity' (Top 15) ---
+2026-03-01 12:04:05 - INFO:   Final Rank 0: HP:0000841 (Synonym: 'Hyperactive renin-angiotensin system') - Score: 0.8567
+2026-03-01 12:04:05 - INFO:   Final Rank 1: HP:6000318 (Synonym: 'Elevated aldosterone:renin ratio') - Score: 0.8182
+2026-03-01 12:04:05 - INFO:   Final Rank 2: HP:0000847 (Synonym: 'Abnormality of the renin-aldosterone axis') - Score: 0.7752
+2026-03-01 12:04:05 - INFO:   Final Rank 3: HP:0000848 (Synonym: 'Hyperreninemia') - Score: 0.7536
+2026-03-01 12:04:05 - INFO:   Final Rank 4: HP:0011741 (Synonym: 'Hyperreninemic hyperaldosteronism') - Score: 0.7485
+2026-03-01 12:04:05 - INFO:   Final Rank 5: HP:0000859 (Synonym: 'Hyperaldosteronism') - Score: 0.7214
+2026-03-01 12:04:05 - INFO:   Final Rank 6: HP:0011736 (Synonym: 'primary hyperaldosteronism') - Score: 0.6489
+2026-03-01 12:04:05 - INFO:   Final Rank 7: HP:0005168 (Synonym: 'augmented right atrial pressure') - Score: 0.6471
+2026-03-01 12:04:05 - INFO:   Final Rank 8: HP:0002717 (Synonym: 'Adrenal overactivity') - Score: 0.6313
+2026-03-01 12:04:05 - INFO:   Final Rank 9: HP:0040084 (Synonym: 'Abnormal circulating renin') - Score: 0.6302
+2026-03-01 12:04:05 - INFO:   Final Rank 10: HP:0034699 (Synonym: 'Elevated aromatase activity') - Score: 0.6209
+2026-03-01 12:04:05 - INFO:   Final Rank 11: HP:0003351 (Synonym: 'Low plasma renin activity') - Score: 0.6196
+2026-03-01 12:04:05 - INFO:   Final Rank 12: HP:0004319 (Synonym: 'Hypoaldosteronism') - Score: 0.6188
+2026-03-01 12:04:05 - INFO:   Final Rank 13: HP:0500153 (Synonym: 'High blood arginine levels') - Score: 0.6181
+2026-03-01 12:04:05 - INFO:   Final Rank 14: HP:0010680 (Synonym: 'Elevated alkaline phosphatase of renal origin') - Score: 0.6175
+2026-03-01 12:04:05 - INFO: For phrase 'increased renin-angiotensin-aldosterone activity', matched context sentence: 'The patient was diagnosed with hypokalemia, hypomagnesia, hypocalciuria, alkalosis, low serum chlorine, increased renin-angiotensin-aldosterone activity, normal blood calcium, and normal blood pressure'
+2026-03-01 12:04:05 - INFO: --- Phrase Search Results for 'secondary hyperreninemic hyperaldosteronism' ---
+2026-03-01 12:04:05 - INFO:   Rank 0: HP:0011741 ('secondary hyperaldosteronism') - Score: 0.9547
+2026-03-01 12:04:05 - INFO:   Rank 1: HP:0011741 ('Secondary hyperaldosteronism') - Score: 0.9547
+2026-03-01 12:04:05 - INFO:   Rank 2: HP:0011741 ('Hyperreninemic hyperaldosteronism') - Score: 0.9447
+2026-03-01 12:04:05 - INFO:   Rank 3: HP:0011736 ('primary hyperaldosteronism') - Score: 0.8950
+2026-03-01 12:04:05 - INFO:   Rank 4: HP:0011736 ('Primary hyperaldosteronism') - Score: 0.8950
+2026-03-01 12:04:05 - INFO:   Rank 5: HP:0000859 ('Hyperaldosteronism') - Score: 0.8938
+2026-03-01 12:04:05 - INFO:   Rank 6: HP:0011741 ('secondary aldosteronism') - Score: 0.8444
+2026-03-01 12:04:05 - INFO:   Rank 7: HP:0008242 ('pseudohypoaldosteronism') - Score: 0.8249
+2026-03-01 12:04:05 - INFO:   Rank 8: HP:0008242 ('Pseudohypoaldosteronism') - Score: 0.8249
+2026-03-01 12:04:05 - INFO:   Rank 9: HP:0011736 ('primary aldosteronism') - Score: 0.7926
+2026-03-01 12:04:05 - INFO:   Rank 10: HP:0011740 ('Familial primary hyperaldosteronism type 2') - Score: 0.7869
+2026-03-01 12:04:05 - INFO:   Rank 11: HP:0004319 ('Hypoaldosteronism') - Score: 0.7856
+2026-03-01 12:04:05 - INFO:   Rank 12: HP:0011739 ('Dexamethasone-suppressible primary hyperaldosteronism') - Score: 0.7781
+2026-03-01 12:04:05 - INFO:   Rank 13: HP:0011739 ('Familial primary hyperaldosteronism type 1') - Score: 0.7709
+2026-03-01 12:04:05 - INFO:   Rank 14: HP:0011740 ('Glucocortocoid-insensitive primary hyperaldosteronism') - Score: 0.7614
+2026-03-01 12:04:05 - INFO:   Rank 15: HP:0000848 ('Hyperreninemia') - Score: 0.7057
+2026-03-01 12:04:05 - INFO:   Rank 16: HP:0011744 ('Secondary hypercortisolism') - Score: 0.6924
+2026-03-01 12:04:05 - INFO:   Rank 17: HP:0000841 ('Hyperactive renin-angiotensin system') - Score: 0.6904
+2026-03-01 12:04:05 - INFO:   Rank 18: HP:0011739 ('Glucocorticoid-remediable familial primary aldosteronism') - Score: 0.6807
+2026-03-01 12:04:05 - INFO:   Rank 19: HP:0100817 ('Hypertension due to renal artery hyperplasia') - Score: 0.6673
+2026-03-01 12:04:05 - INFO:   Rank 20: HP:0000859 ('Increased aldosterone') - Score: 0.6641
+2026-03-01 12:04:05 - INFO:   Rank 21: HP:0011736 ('conn's syndrome') - Score: 0.6573
+2026-03-01 12:04:05 - INFO:   Rank 22: HP:0001579 ('Primary hypercortisolism') - Score: 0.6565
+2026-03-01 12:04:05 - INFO:   Rank 23: HP:0000859 ('Increased aldosterone production') - Score: 0.6461
+2026-03-01 12:04:05 - INFO:   Rank 24: HP:0002153 ('hyperkalemic syndrome') - Score: 0.6427
+2026-03-01 12:04:05 - INFO:   Rank 25: HP:0008221 ('adrenal hyperplasia') - Score: 0.6377
+2026-03-01 12:04:05 - INFO:   Rank 26: HP:0008221 ('Adrenal hyperplasia') - Score: 0.6377
+2026-03-01 12:04:05 - INFO:   Rank 27: HP:0000859 ('Mineralocorticoid excess') - Score: 0.6368
+2026-03-01 12:04:05 - INFO:   Rank 28: HP:0008221 ('hyperplasia adrenal') - Score: 0.6362
+2026-03-01 12:04:05 - INFO:   Rank 29: HP:0008242 ('pseudohypoadrenocorticalism') - Score: 0.6281
+2026-03-01 12:04:05 - INFO:   Rank 30: HP:0011736 ('conn syndrome') - Score: 0.6243
+2026-03-01 12:04:05 - INFO:   Rank 31: HP:6000152 ('Adrenocortical hyperplasia') - Score: 0.6224
+2026-03-01 12:04:05 - INFO:   Rank 32: HP:0000847 ('Abnormality of the renin-aldosterone axis') - Score: 0.6217
+2026-03-01 12:04:05 - INFO:   Rank 33: HP:0003118 ('Hypercortisolism') - Score: 0.6172
+2026-03-01 12:04:05 - INFO:   Rank 34: HP:0002153 ('hyperkalaemic syndrome') - Score: 0.6159
+2026-03-01 12:04:05 - INFO:   Rank 35: HP:6000318 ('Elevated aldosterone:renin ratio') - Score: 0.6151
+2026-03-01 12:04:05 - INFO:   Rank 36: HP:0011737 ('Tertiary adrenal insufficiency') - Score: 0.6120
+2026-03-01 12:04:05 - INFO:   Rank 37: HP:0000848 ('Increased serum renin') - Score: 0.6094
+2026-03-01 12:04:05 - INFO:   Rank 38: HP:0008207 ('Addison disease') - Score: 0.6065
+2026-03-01 12:04:05 - INFO:   Rank 39: HP:0003081 ('Hyperkaliuresis') - Score: 0.6000
+2026-03-01 12:04:05 - INFO:   Rank 40: HP:0002717 ('Adrenal overactivity') - Score: 0.5997
+2026-03-01 12:04:05 - INFO:   Rank 41: HP:0008258 ('hyperplasia congenital adrenal') - Score: 0.5964
+2026-03-01 12:04:05 - INFO:   Rank 42: HP:0000127 ('Renal salt-wasting') - Score: 0.5945
+2026-03-01 12:04:05 - INFO:   Rank 43: HP:0008207 ('Addison's disease') - Score: 0.5937
+2026-03-01 12:04:05 - INFO:   Rank 44: HP:0012606 ('Kidney sodium wasting') - Score: 0.5916
+2026-03-01 12:04:05 - INFO: --- Final Search Results for 'secondary hyperreninemic hyperaldosteronism' (Top 15) ---
+2026-03-01 12:04:05 - INFO:   Final Rank 0: HP:0011741 (Synonym: 'secondary hyperaldosteronism') - Score: 0.9547
+2026-03-01 12:04:05 - INFO:   Final Rank 1: HP:0011736 (Synonym: 'primary hyperaldosteronism') - Score: 0.8950
+2026-03-01 12:04:05 - INFO:   Final Rank 2: HP:0000859 (Synonym: 'Hyperaldosteronism') - Score: 0.8938
+2026-03-01 12:04:05 - INFO:   Final Rank 3: HP:0008242 (Synonym: 'pseudohypoaldosteronism') - Score: 0.8249
+2026-03-01 12:04:05 - INFO:   Final Rank 4: HP:0011740 (Synonym: 'Familial primary hyperaldosteronism type 2') - Score: 0.7869
+2026-03-01 12:04:05 - INFO:   Final Rank 5: HP:0004319 (Synonym: 'Hypoaldosteronism') - Score: 0.7856
+2026-03-01 12:04:05 - INFO:   Final Rank 6: HP:0011739 (Synonym: 'Dexamethasone-suppressible primary hyperaldosteronism') - Score: 0.7781
+2026-03-01 12:04:05 - INFO:   Final Rank 7: HP:0000848 (Synonym: 'Hyperreninemia') - Score: 0.7057
+2026-03-01 12:04:05 - INFO:   Final Rank 8: HP:0011744 (Synonym: 'Secondary hypercortisolism') - Score: 0.6924
+2026-03-01 12:04:05 - INFO:   Final Rank 9: HP:0000841 (Synonym: 'Hyperactive renin-angiotensin system') - Score: 0.6904
+2026-03-01 12:04:05 - INFO:   Final Rank 10: HP:0100817 (Synonym: 'Hypertension due to renal artery hyperplasia') - Score: 0.6673
+2026-03-01 12:04:05 - INFO:   Final Rank 11: HP:0001579 (Synonym: 'Primary hypercortisolism') - Score: 0.6565
+2026-03-01 12:04:05 - INFO:   Final Rank 12: HP:0002153 (Synonym: 'hyperkalemic syndrome') - Score: 0.6427
+2026-03-01 12:04:05 - INFO:   Final Rank 13: HP:0008221 (Synonym: 'adrenal hyperplasia') - Score: 0.6377
+2026-03-01 12:04:05 - INFO:   Final Rank 14: HP:6000152 (Synonym: 'Adrenocortical hyperplasia') - Score: 0.6224
+2026-03-01 12:04:05 - INFO: For phrase 'secondary hyperreninemic hyperaldosteronism', matched context sentence: 'Secondary hyperreninemic hyperaldosteronism was detected in the supine and upright positions (plasma renin activity 6.4 and 16.45 ng/mL/h and aldosterone 330.64 and 756.82 pg/mL, respectively) Computed tomography revealed hyperplasia at the junction of the left adrenal gland and calcification of the diverticulum in the right renal pelvis'
+2026-03-01 12:04:05 - INFO: --- Phrase Search Results for 'hyperplasia at the junction of the left adrenal gland' ---
+2026-03-01 12:04:05 - INFO:   Rank 0: HP:6000152 ('Adrenocortical hyperplasia') - Score: 0.5948
+2026-03-01 12:04:05 - INFO:   Rank 1: HP:0008221 ('hyperplasia adrenal') - Score: 0.5740
+2026-03-01 12:04:05 - INFO:   Rank 2: HP:0008258 ('hyperplasia congenital adrenal') - Score: 0.5646
+2026-03-01 12:04:05 - INFO:   Rank 3: HP:0008221 ('adrenal hyperplasia') - Score: 0.5641
+2026-03-01 12:04:05 - INFO:   Rank 4: HP:0008221 ('Adrenal hyperplasia') - Score: 0.5641
+2026-03-01 12:04:05 - INFO:   Rank 5: HP:0008258 ('hyperplasia adrenal congenital') - Score: 0.5629
+2026-03-01 12:04:05 - INFO:   Rank 6: HP:0008258 ('adrenal congenital hyperplasia') - Score: 0.5525
+2026-03-01 12:04:05 - INFO:   Rank 7: HP:0008258 ('congenital adrenal hyperplasia') - Score: 0.5496
+2026-03-01 12:04:05 - INFO:   Rank 8: HP:0008258 ('Congenital adrenal hyperplasia') - Score: 0.5496
+2026-03-01 12:04:05 - INFO:   Rank 9: HP:0011633 ('Absent lining around of left side of heart') - Score: 0.5440
+2026-03-01 12:04:05 - INFO:   Rank 10: HP:0008216 ('Dysplastic adrenal glands') - Score: 0.5391
+2026-03-01 12:04:05 - INFO:   Rank 11: HP:0031295 ('Left atrial enlargement') - Score: 0.5372
+2026-03-01 12:04:05 - INFO:   Rank 12: HP:0008231 ('macronodular adrenal hyperplasia') - Score: 0.5359
+2026-03-01 12:04:05 - INFO:   Rank 13: HP:0008231 ('Macronodular adrenal hyperplasia') - Score: 0.5359
+2026-03-01 12:04:05 - INFO:   Rank 14: HP:0008182 ('Adrenocortical hypoplasia') - Score: 0.5346
+2026-03-01 12:04:05 - INFO:   Rank 15: HP:4000148 ('Hepatic artery hyperplasia') - Score: 0.5291
+2026-03-01 12:04:05 - INFO:   Rank 16: HP:0010791 ('leydig cell hyperplasia') - Score: 0.5288
+2026-03-01 12:04:05 - INFO:   Rank 17: HP:0031854 ('Left Isomerism') - Score: 0.5272
+2026-03-01 12:04:05 - INFO:   Rank 18: HP:0011711 ('left anterior hemiblock') - Score: 0.5260
+2026-03-01 12:04:05 - INFO:   Rank 19: HP:0011711 ('Left anterior hemiblock') - Score: 0.5260
+2026-03-01 12:04:05 - INFO:   Rank 20: HP:0010791 ('Hyperplasia of the Leydig cells') - Score: 0.5248
+2026-03-01 12:04:05 - INFO:   Rank 21: HP:0011537 ('Left atrial isomerism') - Score: 0.5231
+2026-03-01 12:04:05 - INFO:   Rank 22: HP:0008244 ('congenital adrenal gland hypoplasia') - Score: 0.5222
+2026-03-01 12:04:05 - INFO:   Rank 23: HP:0008244 ('Congenital adrenal gland hypoplasia') - Score: 0.5222
+2026-03-01 12:04:05 - INFO:   Rank 24: HP:6001167 ('Elongated adrenal gland') - Score: 0.5209
+2026-03-01 12:04:05 - INFO:   Rank 25: HP:0100752 ('Hepatic anomalous lobulation') - Score: 0.5186
+2026-03-01 12:04:05 - INFO:   Rank 26: HP:0034839 ('Lymphoid hyperplasia') - Score: 0.5183
+2026-03-01 12:04:05 - INFO:   Rank 27: HP:0008186 ('Adrenocortical cytomegaly') - Score: 0.5181
+2026-03-01 12:04:05 - INFO:   Rank 28: HP:6001167 ('Discoid adrenal gland') - Score: 0.5173
+2026-03-01 12:04:05 - INFO:   Rank 29: HP:0012835 ('Left') - Score: 0.5171
+2026-03-01 12:04:05 - INFO:   Rank 30: HP:0012835 ('left sided') - Score: 0.5158
+2026-03-01 12:04:05 - INFO:   Rank 31: HP:0005156 ('Left atrium hypoplasia') - Score: 0.5140
+2026-03-01 12:04:05 - INFO:   Rank 32: HP:0008216 ('Adrenal gland dysplasia') - Score: 0.5135
+2026-03-01 12:04:05 - INFO:   Rank 33: HP:0000849 ('Adrenocortical abnormality') - Score: 0.5130
+2026-03-01 12:04:05 - INFO:   Rank 34: HP:6001167 ('Straight adrenal gland') - Score: 0.5126
+2026-03-01 12:04:05 - INFO:   Rank 35: HP:0008258 ('cah - congenital adrenal hyperplasia') - Score: 0.5120
+2026-03-01 12:04:05 - INFO:   Rank 36: HP:0008216 ('Adrenal gland dysgenesis') - Score: 0.5104
+2026-03-01 12:04:05 - INFO:   Rank 37: HP:0008244 ('congenital hypoplasia of adrenal gland') - Score: 0.5096
+2026-03-01 12:04:05 - INFO:   Rank 38: HP:0006560 ('Biliary hyperplasia') - Score: 0.5092
+2026-03-01 12:04:05 - INFO:   Rank 39: HP:0031295 ('Enlarged heart left atrium') - Score: 0.5074
+2026-03-01 12:04:05 - INFO:   Rank 40: HP:0001528 ('Asymmetric limb hypertrophy') - Score: 0.5064
+2026-03-01 12:04:05 - INFO:   Rank 41: HP:0040292 ('Left hemiplegia') - Score: 0.5061
+2026-03-01 12:04:05 - INFO:   Rank 42: HP:0100752 ('anomalous liver lobulation formation') - Score: 0.5058
+2026-03-01 12:04:05 - INFO:   Rank 43: HP:0100752 ('Anomalous liver lobulation') - Score: 0.5054
+2026-03-01 12:04:05 - INFO:   Rank 44: HP:0008244 ('congenital adrenal hypoplasia') - Score: 0.5053
+2026-03-01 12:04:05 - INFO: --- Final Search Results for 'hyperplasia at the junction of the left adrenal gland' (Top 15) ---
+2026-03-01 12:04:05 - INFO:   Final Rank 0: HP:6000152 (Synonym: 'Adrenocortical hyperplasia') - Score: 0.5948
+2026-03-01 12:04:05 - INFO:   Final Rank 1: HP:0008221 (Synonym: 'hyperplasia adrenal') - Score: 0.5740
+2026-03-01 12:04:05 - INFO:   Final Rank 2: HP:0008258 (Synonym: 'hyperplasia congenital adrenal') - Score: 0.5646
+2026-03-01 12:04:05 - INFO:   Final Rank 3: HP:0011633 (Synonym: 'Absent lining around of left side of heart') - Score: 0.5440
+2026-03-01 12:04:05 - INFO:   Final Rank 4: HP:0008216 (Synonym: 'Dysplastic adrenal glands') - Score: 0.5391
+2026-03-01 12:04:05 - INFO:   Final Rank 5: HP:0031295 (Synonym: 'Left atrial enlargement') - Score: 0.5372
+2026-03-01 12:04:05 - INFO:   Final Rank 6: HP:0008231 (Synonym: 'macronodular adrenal hyperplasia') - Score: 0.5359
+2026-03-01 12:04:05 - INFO:   Final Rank 7: HP:0008182 (Synonym: 'Adrenocortical hypoplasia') - Score: 0.5346
+2026-03-01 12:04:05 - INFO:   Final Rank 8: HP:4000148 (Synonym: 'Hepatic artery hyperplasia') - Score: 0.5291
+2026-03-01 12:04:05 - INFO:   Final Rank 9: HP:0010791 (Synonym: 'leydig cell hyperplasia') - Score: 0.5288
+2026-03-01 12:04:05 - INFO:   Final Rank 10: HP:0031854 (Synonym: 'Left Isomerism') - Score: 0.5272
+2026-03-01 12:04:05 - INFO:   Final Rank 11: HP:0011711 (Synonym: 'left anterior hemiblock') - Score: 0.5260
+2026-03-01 12:04:05 - INFO:   Final Rank 12: HP:0011537 (Synonym: 'Left atrial isomerism') - Score: 0.5231
+2026-03-01 12:04:05 - INFO:   Final Rank 13: HP:0008244 (Synonym: 'congenital adrenal gland hypoplasia') - Score: 0.5222
+2026-03-01 12:04:05 - INFO:   Final Rank 14: HP:6001167 (Synonym: 'Elongated adrenal gland') - Score: 0.5209
+2026-03-01 12:04:05 - INFO: For phrase 'hyperplasia at the junction of the left adrenal gland', matched context sentence: 'Secondary hyperreninemic hyperaldosteronism was detected in the supine and upright positions (plasma renin activity 6.4 and 16.45 ng/mL/h and aldosterone 330.64 and 756.82 pg/mL, respectively) Computed tomography revealed hyperplasia at the junction of the left adrenal gland and calcification of the diverticulum in the right renal pelvis'
+2026-03-01 12:04:05 - INFO: --- Phrase Search Results for 'calcification of the diverticulum in the right renal pelvis' ---
+2026-03-01 12:04:05 - INFO:   Rank 0: HP:0100877 ('Renal pelvic diverticulum') - Score: 0.6490
+2026-03-01 12:04:05 - INFO:   Rank 1: HP:0100877 ('Renal diverticulum') - Score: 0.6155
+2026-03-01 12:04:05 - INFO:   Rank 2: HP:0100877 ('diverticulum of renal calyx') - Score: 0.6051
+2026-03-01 12:04:05 - INFO:   Rank 3: HP:0100877 ('narrow-necked renal diverticulum') - Score: 0.5897
+2026-03-01 12:04:05 - INFO:   Rank 4: HP:0100877 ('Pelvic diverticulum') - Score: 0.5550
+2026-03-01 12:04:05 - INFO:   Rank 5: HP:0100877 ('Caliceal diverticulum') - Score: 0.5076
+2026-03-01 12:04:05 - INFO:   Rank 6: HP:0011594 ('Right aortic arch with retroesophageal diverticulum of Kommerell') - Score: 0.5051
+2026-03-01 12:04:05 - INFO:   Rank 7: HP:0100572 ('Fibrous cardiac diverticulum') - Score: 0.5048
+2026-03-01 12:04:05 - INFO:   Rank 8: HP:0000015 ('of bladder diverticulum') - Score: 0.5001
+2026-03-01 12:04:05 - INFO:   Rank 9: HP:0010946 ('Dilatation of the renal pelvis') - Score: 0.4996
+2026-03-01 12:04:05 - INFO:   Rank 10: HP:0034882 ('Prostatic calcul') - Score: 0.4969
+2026-03-01 12:04:05 - INFO:   Rank 11: HP:0000787 ('renal calculus') - Score: 0.4907
+2026-03-01 12:04:05 - INFO:   Rank 12: HP:0008722 ('urethral diverticulum sac') - Score: 0.4867
+2026-03-01 12:04:05 - INFO:   Rank 13: HP:0034882 ('Prostatic calculus') - Score: 0.4839
+2026-03-01 12:04:05 - INFO:   Rank 14: HP:0000787 ('Renal calculi') - Score: 0.4837
+2026-03-01 12:04:05 - INFO:   Rank 15: HP:0000787 ('calculus of kidney') - Score: 0.4824
+2026-03-01 12:04:05 - INFO:   Rank 16: HP:0100571 ('Cardiac diverticulum') - Score: 0.4807
+2026-03-01 12:04:05 - INFO:   Rank 17: HP:0100808 ('stomach diverticulum sac') - Score: 0.4802
+2026-03-01 12:04:05 - INFO:   Rank 18: HP:0005580 ('Duplication of renal pelvis') - Score: 0.4777
+2026-03-01 12:04:05 - INFO:   Rank 19: HP:0000015 ('diverticulum of urinary bladder') - Score: 0.4762
+2026-03-01 12:04:05 - INFO:   Rank 20: HP:0032949 ('Renal interstitial calcium phosphate deposits') - Score: 0.4761
+2026-03-01 12:04:05 - INFO:   Rank 21: HP:0000934 ('chondrocalcinosis due to pyrophosphate crystals') - Score: 0.4750
+2026-03-01 12:04:05 - INFO:   Rank 22: HP:0000934 ('chondrocalcinosis caused by pyrophosphate crystals') - Score: 0.4734
+2026-03-01 12:04:05 - INFO:   Rank 23: HP:0006762 ('Renal pelvic carcinoma') - Score: 0.4688
+2026-03-01 12:04:05 - INFO:   Rank 24: HP:0000787 ('kidney calculus') - Score: 0.4682
+2026-03-01 12:04:05 - INFO:   Rank 25: HP:0000015 ('diverticulum of bladder') - Score: 0.4665
+2026-03-01 12:04:05 - INFO:   Rank 26: HP:0008722 ('urethra diverticulum') - Score: 0.4664
+2026-03-01 12:04:05 - INFO:   Rank 27: HP:0004800 ('duodenal diverticulum') - Score: 0.4650
+2026-03-01 12:04:05 - INFO:   Rank 28: HP:0011644 ('Coronary sinus diverticulum') - Score: 0.4649
+2026-03-01 12:04:05 - INFO:   Rank 29: HP:0010944 ('Abnormality of the renal pelvis') - Score: 0.4639
+2026-03-01 12:04:05 - INFO:   Rank 30: HP:0011644 ('diverticulum of coronary sinus') - Score: 0.4633
+2026-03-01 12:04:05 - INFO:   Rank 31: HP:0004800 ('diverticulum duodenal') - Score: 0.4620
+2026-03-01 12:04:05 - INFO:   Rank 32: HP:0100808 ('stomach diverticulum') - Score: 0.4619
+2026-03-01 12:04:05 - INFO:   Rank 33: HP:0100808 ('Stomach diverticulum') - Score: 0.4619
+2026-03-01 12:04:05 - INFO:   Rank 34: HP:0004800 ('duodenal diverticula') - Score: 0.4618
+2026-03-01 12:04:05 - INFO:   Rank 35: HP:0004800 ('Duodenal diverticula') - Score: 0.4618
+2026-03-01 12:04:05 - INFO:   Rank 36: HP:0000015 ('bladder diverticulum') - Score: 0.4612
+2026-03-01 12:04:05 - INFO:   Rank 37: HP:0000015 ('Bladder diverticulum') - Score: 0.4612
+2026-03-01 12:04:05 - INFO:   Rank 38: HP:0000015 ('diverticulum bladder') - Score: 0.4601
+2026-03-01 12:04:05 - INFO:   Rank 39: HP:0011644 ('Diverticulum of the coronary sinus') - Score: 0.4593
+2026-03-01 12:04:05 - INFO:   Rank 40: HP:0008691 ('Solitary bladder diverticulum') - Score: 0.4587
+2026-03-01 12:04:05 - INFO:   Rank 41: HP:0100808 ('gastric diverticulum protrusion') - Score: 0.4587
+2026-03-01 12:04:05 - INFO:   Rank 42: HP:0000800 ('Renal cystic dysplasia') - Score: 0.4569
+2026-03-01 12:04:05 - INFO:   Rank 43: HP:0002253 ('Colonic diverticula') - Score: 0.4566
+2026-03-01 12:04:05 - INFO:   Rank 44: HP:0008722 ('urethral diverticulum') - Score: 0.4563
+2026-03-01 12:04:05 - INFO: --- Final Search Results for 'calcification of the diverticulum in the right renal pelvis' (Top 15) ---
+2026-03-01 12:04:05 - INFO:   Final Rank 0: HP:0100877 (Synonym: 'Renal pelvic diverticulum') - Score: 0.6490
+2026-03-01 12:04:05 - INFO:   Final Rank 1: HP:0011594 (Synonym: 'Right aortic arch with retroesophageal diverticulum of Kommerell') - Score: 0.5051
+2026-03-01 12:04:05 - INFO:   Final Rank 2: HP:0100572 (Synonym: 'Fibrous cardiac diverticulum') - Score: 0.5048
+2026-03-01 12:04:05 - INFO:   Final Rank 3: HP:0000015 (Synonym: 'of bladder diverticulum') - Score: 0.5001
+2026-03-01 12:04:05 - INFO:   Final Rank 4: HP:0010946 (Synonym: 'Dilatation of the renal pelvis') - Score: 0.4996
+2026-03-01 12:04:05 - INFO:   Final Rank 5: HP:0034882 (Synonym: 'Prostatic calcul') - Score: 0.4969
+2026-03-01 12:04:05 - INFO:   Final Rank 6: HP:0000787 (Synonym: 'renal calculus') - Score: 0.4907
+2026-03-01 12:04:05 - INFO:   Final Rank 7: HP:0008722 (Synonym: 'urethral diverticulum sac') - Score: 0.4867
+2026-03-01 12:04:05 - INFO:   Final Rank 8: HP:0100571 (Synonym: 'Cardiac diverticulum') - Score: 0.4807
+2026-03-01 12:04:05 - INFO:   Final Rank 9: HP:0100808 (Synonym: 'stomach diverticulum sac') - Score: 0.4802
+2026-03-01 12:04:05 - INFO:   Final Rank 10: HP:0005580 (Synonym: 'Duplication of renal pelvis') - Score: 0.4777
+2026-03-01 12:04:05 - INFO:   Final Rank 11: HP:0032949 (Synonym: 'Renal interstitial calcium phosphate deposits') - Score: 0.4761
+2026-03-01 12:04:05 - INFO:   Final Rank 12: HP:0000934 (Synonym: 'chondrocalcinosis due to pyrophosphate crystals') - Score: 0.4750
+2026-03-01 12:04:05 - INFO:   Final Rank 13: HP:0006762 (Synonym: 'Renal pelvic carcinoma') - Score: 0.4688
+2026-03-01 12:04:05 - INFO:   Final Rank 14: HP:0004800 (Synonym: 'duodenal diverticulum') - Score: 0.4650
+2026-03-01 12:04:05 - INFO: For phrase 'calcification of the diverticulum in the right renal pelvis', matched context sentence: 'Secondary hyperreninemic hyperaldosteronism was detected in the supine and upright positions (plasma renin activity 6.4 and 16.45 ng/mL/h and aldosterone 330.64 and 756.82 pg/mL, respectively) Computed tomography revealed hyperplasia at the junction of the left adrenal gland and calcification of the diverticulum in the right renal pelvis'
+2026-03-01 12:04:05 - INFO: --- Phrase Search Results for 'low T wave level on electrocardiography' ---
+2026-03-01 12:04:05 - INFO:   Rank 0: HP:0005135 ('Abnormal T-wave') - Score: 0.7252
+2026-03-01 12:04:05 - INFO:   Rank 1: HP:0005135 ('T-wave abnormalities') - Score: 0.7213
+2026-03-01 12:04:05 - INFO:   Rank 2: HP:0010872 ('t wave inverted') - Score: 0.7212
+2026-03-01 12:04:05 - INFO:   Rank 3: HP:0010872 ('inverted t wave') - Score: 0.7167
+2026-03-01 12:04:05 - INFO:   Rank 4: HP:0005135 ('EKG: T-wave abnormalities') - Score: 0.7165
+2026-03-01 12:04:05 - INFO:   Rank 5: HP:0010872 ('inverted t waves') - Score: 0.6998
+2026-03-01 12:04:05 - INFO:   Rank 6: HP:0010872 ('electrocardiogram t wave inversion') - Score: 0.6963
+2026-03-01 12:04:05 - INFO:   Rank 7: HP:0034303 ('Notched T wave') - Score: 0.6953
+2026-03-01 12:04:05 - INFO:   Rank 8: HP:0011181 ('Low voltage EEG') - Score: 0.6910
+2026-03-01 12:04:05 - INFO:   Rank 9: HP:0011181 ('electroencephalogram, low-voltage') - Score: 0.6870
+2026-03-01 12:04:05 - INFO:   Rank 10: HP:0034303 ('Notched T-wave') - Score: 0.6849
+2026-03-01 12:04:05 - INFO:   Rank 11: HP:0010872 ('t wave inversion in ekg') - Score: 0.6695
+2026-03-01 12:04:05 - INFO:   Rank 12: HP:0010872 ('ekg t wave inversion') - Score: 0.6680
+2026-03-01 12:04:05 - INFO:   Rank 13: HP:0025077 ('Decreased QRS voltage') - Score: 0.6647
+2026-03-01 12:04:05 - INFO:   Rank 14: HP:0010872 ('t wave inversion') - Score: 0.6486
+2026-03-01 12:04:05 - INFO:   Rank 15: HP:0010872 ('inversion t wave') - Score: 0.6450
+2026-03-01 12:04:05 - INFO:   Rank 16: HP:0005403 ('Low T cell count') - Score: 0.6397
+2026-03-01 12:04:05 - INFO:   Rank 17: HP:6001115 ('EEG with temporal slowing') - Score: 0.6395
+2026-03-01 12:04:05 - INFO:   Rank 18: HP:0012232 ('electrocardiogram qt shortened') - Score: 0.6358
+2026-03-01 12:04:05 - INFO:   Rank 19: HP:0011209 ('Flat line EEG') - Score: 0.6355
+2026-03-01 12:04:05 - INFO:   Rank 20: HP:0010872 ('T-wave inversion') - Score: 0.6338
+2026-03-01 12:04:05 - INFO:   Rank 21: HP:0010872 ('inversions t wave') - Score: 0.6311
+2026-03-01 12:04:05 - INFO:   Rank 22: HP:6001115 ('EEG with slow-wave activity involving the temporal lobes') - Score: 0.6285
+2026-03-01 12:04:05 - INFO:   Rank 23: HP:0005403 ('t-lymphocyte count decreased') - Score: 0.6237
+2026-03-01 12:04:05 - INFO:   Rank 24: HP:0000654 ('Decreased electroretinogram') - Score: 0.6228
+2026-03-01 12:04:05 - INFO:   Rank 25: HP:0410361 ('Decreased T-antigen concentration') - Score: 0.6224
+2026-03-01 12:04:05 - INFO:   Rank 26: HP:6001115 ('EEG with slow activity in temporal lobes') - Score: 0.6224
+2026-03-01 12:04:05 - INFO:   Rank 27: HP:0010872 ('EKG: T-wave inversion') - Score: 0.6216
+2026-03-01 12:04:05 - INFO:   Rank 28: HP:0010855 ('EEG with localized low amplitude activity') - Score: 0.6199
+2026-03-01 12:04:05 - INFO:   Rank 29: HP:0010855 ('EEG with localised low amplitude activity') - Score: 0.6191
+2026-03-01 12:04:05 - INFO:   Rank 30: HP:0000654 ('Decreased electroretinogram response') - Score: 0.6170
+2026-03-01 12:04:05 - INFO:   Rank 31: HP:0005403 ('T lymphocytopenia') - Score: 0.6166
+2026-03-01 12:04:05 - INFO:   Rank 32: HP:0010854 ('EEG with generalized low amplitude activity') - Score: 0.6163
+2026-03-01 12:04:05 - INFO:   Rank 33: HP:0033122 ('Absence of P wave on electrocardiography') - Score: 0.6159
+2026-03-01 12:04:05 - INFO:   Rank 34: HP:0010854 ('EEG with generalised low amplitude activity') - Score: 0.6156
+2026-03-01 12:04:05 - INFO:   Rank 35: HP:0010854 ('EEG: generalized low amplitude activity') - Score: 0.6119
+2026-03-01 12:04:05 - INFO:   Rank 36: HP:0005403 ('Decreased total T cell count') - Score: 0.6113
+2026-03-01 12:04:05 - INFO:   Rank 37: HP:0010855 ('EEG: localised low amplitude activity') - Score: 0.6057
+2026-03-01 12:04:05 - INFO:   Rank 38: HP:0010854 ('EEG: generalised low amplitude activity') - Score: 0.6050
+2026-03-01 12:04:05 - INFO:   Rank 39: HP:0010855 ('EEG: localized low amplitude activity') - Score: 0.6021
+2026-03-01 12:04:05 - INFO:   Rank 40: HP:0004325 ('low weight') - Score: 0.6010
+2026-03-01 12:04:05 - INFO:   Rank 41: HP:0004325 ('Low weight') - Score: 0.6010
+2026-03-01 12:04:05 - INFO:   Rank 42: HP:0005403 ('T cell lymphopenia') - Score: 0.6003
+2026-03-01 12:04:05 - INFO:   Rank 43: HP:6000150 ('Reduced F-wave amplitude') - Score: 0.5996
+2026-03-01 12:04:05 - INFO:   Rank 44: HP:0001315 ('Depressed tendon reflexes') - Score: 0.5990
+2026-03-01 12:04:05 - INFO: --- Final Search Results for 'low T wave level on electrocardiography' (Top 15) ---
+2026-03-01 12:04:05 - INFO:   Final Rank 0: HP:0005135 (Synonym: 'Abnormal T-wave') - Score: 0.7252
+2026-03-01 12:04:05 - INFO:   Final Rank 1: HP:0010872 (Synonym: 't wave inverted') - Score: 0.7212
+2026-03-01 12:04:05 - INFO:   Final Rank 2: HP:0034303 (Synonym: 'Notched T wave') - Score: 0.6953
+2026-03-01 12:04:05 - INFO:   Final Rank 3: HP:0011181 (Synonym: 'Low voltage EEG') - Score: 0.6910
+2026-03-01 12:04:05 - INFO:   Final Rank 4: HP:0025077 (Synonym: 'Decreased QRS voltage') - Score: 0.6647
+2026-03-01 12:04:05 - INFO:   Final Rank 5: HP:0005403 (Synonym: 'Low T cell count') - Score: 0.6397
+2026-03-01 12:04:05 - INFO:   Final Rank 6: HP:6001115 (Synonym: 'EEG with temporal slowing') - Score: 0.6395
+2026-03-01 12:04:05 - INFO:   Final Rank 7: HP:0012232 (Synonym: 'electrocardiogram qt shortened') - Score: 0.6358
+2026-03-01 12:04:05 - INFO:   Final Rank 8: HP:0011209 (Synonym: 'Flat line EEG') - Score: 0.6355
+2026-03-01 12:04:05 - INFO:   Final Rank 9: HP:0000654 (Synonym: 'Decreased electroretinogram') - Score: 0.6228
+2026-03-01 12:04:05 - INFO:   Final Rank 10: HP:0410361 (Synonym: 'Decreased T-antigen concentration') - Score: 0.6224
+2026-03-01 12:04:05 - INFO:   Final Rank 11: HP:0010855 (Synonym: 'EEG with localized low amplitude activity') - Score: 0.6199
+2026-03-01 12:04:05 - INFO:   Final Rank 12: HP:0010854 (Synonym: 'EEG with generalized low amplitude activity') - Score: 0.6163
+2026-03-01 12:04:05 - INFO:   Final Rank 13: HP:0033122 (Synonym: 'Absence of P wave on electrocardiography') - Score: 0.6159
+2026-03-01 12:04:05 - INFO:   Final Rank 14: HP:0004325 (Synonym: 'low weight') - Score: 0.6010
+2026-03-01 12:04:05 - INFO: For phrase 'low T wave level on electrocardiography', matched context sentence: 'Electrocardiography showed sinus rhythm and low T wave level'
+2026-03-01 12:04:05 - INFO: --- Phrase Search Results for 'sinus rhythm on electrocardiography' ---
+2026-03-01 12:04:05 - INFO:   Rank 0: HP:0011703 ('tachycardia sinus') - Score: 0.7143
+2026-03-01 12:04:05 - INFO:   Rank 1: HP:0011703 ('sinus tachycardia') - Score: 0.7011
+2026-03-01 12:04:05 - INFO:   Rank 2: HP:0011703 ('Sinus tachycardia') - Score: 0.7011
+2026-03-01 12:04:05 - INFO:   Rank 3: HP:0011703 ('Sinus tach') - Score: 0.6993
+2026-03-01 12:04:05 - INFO:   Rank 4: HP:0001688 ('bradycardia sinus') - Score: 0.6614
+2026-03-01 12:04:05 - INFO:   Rank 5: HP:0011703 ('Sinus tachy') - Score: 0.6577
+2026-03-01 12:04:05 - INFO:   Rank 6: HP:0001688 ('sinus bradycardia') - Score: 0.6507
+2026-03-01 12:04:05 - INFO:   Rank 7: HP:0001688 ('Sinus bradycardia') - Score: 0.6507
+2026-03-01 12:04:05 - INFO:   Rank 8: HP:0033113 ('Triple rhythm') - Score: 0.6322
+2026-03-01 12:04:05 - INFO:   Rank 9: HP:0040182 ('inappropriate sinus tachycardia') - Score: 0.6225
+2026-03-01 12:04:05 - INFO:   Rank 10: HP:0040182 ('Inappropriate sinus tachycardia') - Score: 0.6225
+2026-03-01 12:04:05 - INFO:   Rank 11: HP:0031849 ('Sleep rhythm inversion') - Score: 0.6189
+2026-03-01 12:04:05 - INFO:   Rank 12: HP:0005155 ('slow idioventricular escape rhythm') - Score: 0.6169
+2026-03-01 12:04:05 - INFO:   Rank 13: HP:0000246 ('sinus disorder') - Score: 0.6166
+2026-03-01 12:04:05 - INFO:   Rank 14: HP:0000246 ('Sinus disease') - Score: 0.6139
+2026-03-01 12:04:05 - INFO:   Rank 15: HP:0003730 ('EMG: spontaneous, repetitive electrical activity') - Score: 0.6083
+2026-03-01 12:04:05 - INFO:   Rank 16: HP:0005155 ('Idioventricular escape rhythm') - Score: 0.6070
+2026-03-01 12:04:05 - INFO:   Rank 17: HP:6001086 ('Irregular RR interval') - Score: 0.5990
+2026-03-01 12:04:05 - INFO:   Rank 18: HP:0005115 ('arrhythmia supraventricular') - Score: 0.5953
+2026-03-01 12:04:05 - INFO:   Rank 19: HP:0000246 ('disorders sinus') - Score: 0.5924
+2026-03-01 12:04:05 - INFO:   Rank 20: HP:0005115 ('supraventricular arrhythmia') - Score: 0.5912
+2026-03-01 12:04:05 - INFO:   Rank 21: HP:0005115 ('Supraventricular arrhythmia') - Score: 0.5912
+2026-03-01 12:04:05 - INFO:   Rank 22: HP:0011642 ('coronary sinus abnormality') - Score: 0.5904
+2026-03-01 12:04:05 - INFO:   Rank 23: HP:0005115 ('supraventricular arrhythmias') - Score: 0.5875
+2026-03-01 12:04:05 - INFO:   Rank 24: HP:0005115 ('Supraventricular arrhythmias') - Score: 0.5875
+2026-03-01 12:04:05 - INFO:   Rank 25: HP:0011642 ('cs - coronary sinus abnormality') - Score: 0.5857
+2026-03-01 12:04:05 - INFO:   Rank 26: HP:0012195 ('Irregular respiratory rhythm') - Score: 0.5847
+2026-03-01 12:04:05 - INFO:   Rank 27: HP:0001326 ('EEG with irregular generalized spike and wave complexes') - Score: 0.5832
+2026-03-01 12:04:05 - INFO:   Rank 28: HP:0011675 ('Cardiac rhythm disturbances') - Score: 0.5829
+2026-03-01 12:04:05 - INFO:   Rank 29: HP:0000246 ('Sinusitis') - Score: 0.5823
+2026-03-01 12:04:05 - INFO:   Rank 30: HP:5200012 ('Abnormal speech rhythm') - Score: 0.5802
+2026-03-01 12:04:05 - INFO:   Rank 31: HP:0001326 ('EEG with irregular generalised spike and wave complexes') - Score: 0.5788
+2026-03-01 12:04:05 - INFO:   Rank 32: HP:0011642 ('Abnormal coronary sinus morphology') - Score: 0.5763
+2026-03-01 12:04:05 - INFO:   Rank 33: HP:0033113 ('Gallop rhythm') - Score: 0.5756
+2026-03-01 12:04:05 - INFO:   Rank 34: HP:0011704 ('sick sinus syndrome') - Score: 0.5755
+2026-03-01 12:04:05 - INFO:   Rank 35: HP:0011704 ('Sick sinus syndrome') - Score: 0.5755
+2026-03-01 12:04:05 - INFO:   Rank 36: HP:0000246 ('Sinus infection') - Score: 0.5754
+2026-03-01 12:04:05 - INFO:   Rank 37: HP:0000246 ('Sinus inflammation') - Score: 0.5722
+2026-03-01 12:04:05 - INFO:   Rank 38: HP:0025478 ('Silent atrium') - Score: 0.5706
+2026-03-01 12:04:05 - INFO:   Rank 39: HP:0011675 ('Heart rhythm disorders') - Score: 0.5699
+2026-03-01 12:04:05 - INFO:   Rank 40: HP:0006699 ('Ectopic supraventricular rhythms') - Score: 0.5675
+2026-03-01 12:04:05 - INFO:   Rank 41: HP:0031849 ('Inverted sleep-wake cycle') - Score: 0.5674
+2026-03-01 12:04:05 - INFO:   Rank 42: HP:0012669 ('carotid sinus syncope') - Score: 0.5673
+2026-03-01 12:04:05 - INFO:   Rank 43: HP:0012669 ('Carotid sinus syncope') - Score: 0.5673
+2026-03-01 12:04:05 - INFO:   Rank 44: HP:0011704 ('sinus sick syndrome') - Score: 0.5641
+2026-03-01 12:04:05 - INFO: --- Final Search Results for 'sinus rhythm on electrocardiography' (Top 15) ---
+2026-03-01 12:04:05 - INFO:   Final Rank 0: HP:0011703 (Synonym: 'tachycardia sinus') - Score: 0.7143
+2026-03-01 12:04:05 - INFO:   Final Rank 1: HP:0001688 (Synonym: 'bradycardia sinus') - Score: 0.6614
+2026-03-01 12:04:05 - INFO:   Final Rank 2: HP:0033113 (Synonym: 'Triple rhythm') - Score: 0.6322
+2026-03-01 12:04:05 - INFO:   Final Rank 3: HP:0040182 (Synonym: 'inappropriate sinus tachycardia') - Score: 0.6225
+2026-03-01 12:04:05 - INFO:   Final Rank 4: HP:0031849 (Synonym: 'Sleep rhythm inversion') - Score: 0.6189
+2026-03-01 12:04:05 - INFO:   Final Rank 5: HP:0005155 (Synonym: 'slow idioventricular escape rhythm') - Score: 0.6169
+2026-03-01 12:04:05 - INFO:   Final Rank 6: HP:0000246 (Synonym: 'sinus disorder') - Score: 0.6166
+2026-03-01 12:04:05 - INFO:   Final Rank 7: HP:0003730 (Synonym: 'EMG: spontaneous, repetitive electrical activity') - Score: 0.6083
+2026-03-01 12:04:05 - INFO:   Final Rank 8: HP:6001086 (Synonym: 'Irregular RR interval') - Score: 0.5990
+2026-03-01 12:04:05 - INFO:   Final Rank 9: HP:0005115 (Synonym: 'arrhythmia supraventricular') - Score: 0.5953
+2026-03-01 12:04:05 - INFO:   Final Rank 10: HP:0011642 (Synonym: 'coronary sinus abnormality') - Score: 0.5904
+2026-03-01 12:04:05 - INFO:   Final Rank 11: HP:0012195 (Synonym: 'Irregular respiratory rhythm') - Score: 0.5847
+2026-03-01 12:04:05 - INFO:   Final Rank 12: HP:0001326 (Synonym: 'EEG with irregular generalized spike and wave complexes') - Score: 0.5832
+2026-03-01 12:04:05 - INFO:   Final Rank 13: HP:0011675 (Synonym: 'Cardiac rhythm disturbances') - Score: 0.5829
+2026-03-01 12:04:05 - INFO:   Final Rank 14: HP:5200012 (Synonym: 'Abnormal speech rhythm') - Score: 0.5802
+2026-03-01 12:04:05 - INFO: For phrase 'sinus rhythm on electrocardiography', matched context sentence: 'Electrocardiography showed sinus rhythm and low T wave level'
+Processing Log for Patient ID: 56
+============================================================
+2026-03-01 13:17:14 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'repeated limb weakness'
+2026-03-01 13:17:17 - INFO: Mapping Result: Phrase='repeated limb weakness' -> HPO='HP:0003690' (Reason: ok)
+2026-03-01 13:17:17 - INFO: Generated HPO Term for index 879: HP:0003690
+Processing Log for Patient ID: 56
+============================================================
+2026-03-01 13:17:17 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'relapse of limb weakness'
+2026-03-01 13:17:19 - INFO: Mapping Result: Phrase='relapse of limb weakness' -> HPO='HP:0003690' (Reason: ok)
+2026-03-01 13:17:19 - INFO: Generated HPO Term for index 880: HP:0003690
+Processing Log for Patient ID: 56
+============================================================
+2026-03-01 13:17:19 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'low blood potassium level'
+2026-03-01 13:17:22 - INFO: Mapping Result: Phrase='low blood potassium level' -> HPO='HP:0002900' (Reason: ok)
+2026-03-01 13:17:22 - INFO: Generated HPO Term for index 885: HP:0002900
+Processing Log for Patient ID: 56
+============================================================
+2026-03-01 13:17:22 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'low magnesium level'
+2026-03-01 13:17:25 - INFO: Mapping Result: Phrase='low magnesium level' -> HPO='HP:0002917' (Reason: ok)
+2026-03-01 13:17:25 - INFO: Generated HPO Term for index 887: HP:0002917
+Processing Log for Patient ID: 56
+============================================================
+2026-03-01 13:17:25 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'low urinary calcium excretion'
+2026-03-01 13:17:28 - INFO: Mapping Result: Phrase='low urinary calcium excretion' -> HPO='HP:0003127' (Reason: ok)
+2026-03-01 13:17:28 - INFO: Generated HPO Term for index 889: HP:0003127
+Processing Log for Patient ID: 56
+============================================================
+2026-03-01 13:17:28 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'elevated urinary potassium excretion'
+2026-03-01 13:17:30 - INFO: Mapping Result: Phrase='elevated urinary potassium excretion' -> HPO='HP:0003081' (Reason: ok)
+2026-03-01 13:17:30 - INFO: Generated HPO Term for index 891: HP:0003081
+Processing Log for Patient ID: 56
+============================================================
+2026-03-01 13:17:30 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'low serum chlorine'
+2026-03-01 13:17:33 - INFO: Mapping Result: Phrase='low serum chlorine' -> HPO='HP:0003113' (Reason: ok)
+2026-03-01 13:17:33 - INFO: Generated HPO Term for index 893: HP:0003113
+Processing Log for Patient ID: 56
+============================================================
+2026-03-01 13:17:33 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'increased renin-angiotensin-aldosterone activity'
+2026-03-01 13:17:36 - INFO: Mapping Result: Phrase='increased renin-angiotensin-aldosterone activity' -> HPO='HP:0000841' (Reason: ok)
+2026-03-01 13:17:36 - INFO: Generated HPO Term for index 894: HP:0000841
+Processing Log for Patient ID: 56
+============================================================
+2026-03-01 13:17:36 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'secondary hyperreninemic hyperaldosteronism'
+2026-03-01 13:17:39 - INFO: Mapping Result: Phrase='secondary hyperreninemic hyperaldosteronism' -> HPO='HP:0011741' (Reason: ok)
+2026-03-01 13:17:39 - INFO: Generated HPO Term for index 895: HP:0011741
+Processing Log for Patient ID: 56
+============================================================
+2026-03-01 13:17:39 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'hyperplasia at the junction of the left adrenal gland'
+2026-03-01 13:17:42 - INFO: Mapping Result: Phrase='hyperplasia at the junction of the left adrenal gland' -> HPO='HP:0008221' (Reason: ok)
+2026-03-01 13:17:42 - INFO: Generated HPO Term for index 896: HP:0008221
+Processing Log for Patient ID: 56
+============================================================
+2026-03-01 13:17:42 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'calcification of the diverticulum in the right renal pelvis'
+2026-03-01 13:17:44 - INFO: Mapping Result: Phrase='calcification of the diverticulum in the right renal pelvis' -> HPO='HP:0000787' (Reason: ok)
+2026-03-01 13:17:44 - INFO: Generated HPO Term for index 897: HP:0000787
+Processing Log for Patient ID: 56
+============================================================
+2026-03-01 13:17:44 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'low T wave level on electrocardiography'
+2026-03-01 13:17:47 - INFO: Mapping Result: Phrase='low T wave level on electrocardiography' -> HPO='HP:0005135' (Reason: ok)
+2026-03-01 13:17:47 - INFO: Generated HPO Term for index 898: HP:0005135
+Processing Log for Patient ID: 56
+============================================================
+2026-03-01 13:17:47 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'sinus rhythm on electrocardiography'
+2026-03-01 13:17:50 - INFO: Mapping Result: Phrase='sinus rhythm on electrocardiography' -> HPO='None' (Reason: no_hpo_found)
+2026-03-01 13:17:50 - INFO: Generated HPO Term for index 899: None

@@ -1,0 +1,949 @@
+Processing Log for Patient ID: 1
+============================================================
+2026-03-01 11:25:35 - INFO: 
+============================================================
+>>> PROCESSING PATIENT ID: 1
+============================================================
+2026-03-01 11:25:35 - INFO: Running Layer I Abbreviation Handling...
+2026-03-01 11:25:35 - INFO: Starting smart abbreviation handling (Strict Case/Symbol Support)...
+2026-03-01 11:25:35 - INFO: Potential abbreviations identified: ['CT']
+2026-03-01 11:25:35 - INFO: Sending 1 abbreviations to LLM for validation...
+2026-03-01 11:25:35 - INFO: *** LLM Call (Abbr Validation) ***
+System Prompt: You are an expert clinical coder. Your task is to validate and disambiguate a list of abbreviations found in a clinical note. You will receive a JSON object containing a clinical note and a dictionary of abbreviations with their matching term(s).  For each abbreviation, you will be given its possible candidate term(s). Your decision must be based on the provided context. **You must only choose from the candidates provided for each abbreviation. Do not invent, hallucinate, or suggest any term not in the candidate list.**
+
+**Decision Rules for Each Abbreviation:**
+
+1. **If an abbreviation has ONLY ONE possible candidate term (it is unambiguous):**
+   * **ACCEPT** the match if the context is supportive OR if the context is too vague/insufficient to make a decision. (Default to TRUE for unambiguous terms in vague contexts).
+   * **REJECT** the match (return null) if the context actively CONTRADICTS the proposed meaning.
+
+2. **If an abbreviation has MULTIPLE possible candidate terms (it is ambiguous):**
+   * **ACCEPT** the match by choosing the candidate whose "term" best fits the context, and return that exact "term".
+   * **REJECT** the match (return null) if the context is too vague/insufficient to confidently choose between the candidate terms.
+
+3. **REDUNDANCY CHECK (Crucial):**
+   * **REJECT** the match (return null) if the abbreviation is immediately defined in the text (e.g., "Atypical Neurofibroma (AN)" or "AN (Atypical Neurofibroma)"). The goal is to expand unexplained abbreviations, not to create redundant text.
+
+**Output Requirement:**
+1. First, provide your step-by-step reasoning for each abbreviation.
+2. After your reasoning, provide the final answer as a single JSON block wrapped in triple backticks (```json) and *nothing else*.
+3. The format must be a single JSON object that maps each input abbreviation to its chosen "term" (string) or null.
+
+<example_1_unambiguous_contradictory>
+Input:
+{
+  "clinical_note": "MRS Smith was in the clinic today.",
+  "abbreviations_to_validate": {
+    "MRS": [{"term": "Mitral regurgitation"}]
+  }
+}
+Reasoning: MRS is unambiguous in the candidate list. However, the context 'MRS Smith' clearly indicates a person's title, which contradicts the clinical meaning of 'Mitral regurgitation'. I will reject the match.
+```json
+{"MRS": null}
+```
+</example_1_unambiguous_contradictory>
+
+<example_2_ambiguous_insufficient_context>
+Input:
+{
+  "clinical_note": "Plan: PE, labs.",
+  "abbreviations_to_validate": {
+    "PE": [
+      {"term": "Pulmonary embolism"},
+      {"term": "Physical examination"}
+    ]
+  }
+}
+Reasoning: PE is ambiguous. The context is insufficient to choose between 'Pulmonary embolism' and a 'Physical examination' with certainty. I will reject the match.
+```json
+{"PE": null}
+```
+</example_2_ambiguous_insufficient_context>
+
+<example_3_unambiguous_insufficient_context>
+Input:
+{
+  "clinical_note": "different tests done. ASD",
+  "abbreviations_to_validate": {
+    "ASD": [
+      {"term": "Atrial septal defect"}
+    ]
+  }
+}
+Reasoning: ASD is unambiguous with only one candidate term provided. The context 'different tests done. ASD' is vague and provides no contradictory information. Per the rules, I will accept this match by default.
+```json
+{"ASD": "Atrial septal defect"}
+```
+</example_3_unambiguous_insufficient_context>
+
+<example_4_ambiguous_supportive_context>
+Input:
+{
+  "clinical_note": "eye examination for SCD.",
+  "abbreviations_to_validate": {
+    "SCD": [
+      {"term": "Sudden cardiac death"},
+      {"term": "Crystalline corneal dystrophy"}
+    ]
+  }
+}
+Reasoning: SCD is ambiguous. However, the context 'eye examination' strongly supports an ophthalmologic condition. 'Crystalline corneal dystrophy' is an eye condition, while 'Sudden cardiac death' is cardiac. I will select the match.
+```json
+{"SCD": "Crystalline corneal dystrophy"}
+```
+</example_4_ambiguous_supportive_context>
+
+<example_5_complex_format>
+Input:
+{
+  "clinical_note": "Patient tested positive for ANTI-SAE 2 during screening.",
+  "abbreviations_to_validate": {
+    "ANTI-SAE 2": [
+      {"term": "Anti-SUMO activating enzyme 2"}
+    ]
+  }
+}
+Reasoning: The abbreviation 'ANTI-SAE 2' matches the candidate provided. The context supports a lab screening result.
+```json
+{"ANTI-SAE 2": "Anti-SUMO activating enzyme 2"}
+```
+</example_5_complex_format>
+
+<example_6_redundancy_check>
+Input:
+{
+ "clinical_note": "Patient diagnosed with Atypical Neurofibroma (AN) in 2020.",
+  "abbreviations_to_validate": {
+    "AN": [{"term": "Atypical Neurofibroma"}]
+  }
+}
+Reasoning: The abbreviation 'AN' is explicitly defined in the text immediately before it as 'Atypical Neurofibroma'. Replacing it would create redundancy. Therefore, I will reject the match.
+```json
+{"AN": null}
+```
+</example_6_redundancy_check>
+2026-03-01 11:25:46 - INFO: Match accepted: 'CT' -> 'Computed tomographic'
+2026-03-01 11:25:46 - INFO: Final augmented note:
+A 44-year- old super-morbidly- obese man body mass index (BMI 63) underwent sleeve gastrectomy for weight loss and was found to have multiple adenomatous fundic gland polyps on final pathology. Subsequent workup included esophagogastroduodenoscopy which revealed innumerable polyps of the remaining gastric fundus and body consistent with fundic gland polyps, normal duodenum without polyps, and Barrett’s oesophagus. Colonoscopy was significant for innumerable polyps of varying sizes up to 1.5 cm throughout the colon, with relative rectal sparing. Biopsies were consistent with tubular adenoma and hyperplastic polyps. Thyroid ultrasound was within normal limits and abdominal Computed tomographic was significant for left-sided 3.4 cm mesenteric mass representing scarring versus possible desmoid. Family history was significant for colon cancer diagnosed in his maternal grandfather at age 72, paternal grandmother who died of metastatic cancer at age 50 with unknown primary and mother diagnosed with thyroid cancer at age 40. Physical examination was notable for morbid obesity (BMI 45), cardiopulmonary examination within normal limits and abdomen with well-healing surgical scars from prior sleeve gastrectomy.
+2026-03-01 11:25:46 - INFO: Running Layer II Abbreviation Handling...
+2026-03-01 11:25:46 - INFO: Extracting high-value abbreviation candidates...
+2026-03-01 11:25:46 - INFO: Candidates JSON Output:
+{}
+2026-03-01 11:25:46 - INFO: No high-value abbreviation candidates found. Skipping Layer II expansion.
+2026-03-01 11:25:46 - INFO: *** LLM Call (Extraction) ***
+System Prompt: You are an expert clinical annotator specialized in the Human Phenotype Ontology (HPO). Your task is to extract specific phrases from clinical text that describe **phenotypic abnormalities**.
+
+### OBJECTIVE
+Identify and extract all phrases describing signs, symptoms, laboratory findings, imaging results, behavioral features, and their modifiers. You must distinguish between features present in the **primary patient(s)** versus those present in **family members/relatives**.
+
+### EXTRACTION GUIDELINES
+Target the following categories based on HPO standards:
+
+1. **Physical Abnormalities**: Malformations or morphological deviations (e.g., "Palpebral edema", "Long slender fingers", "Orofacial clefts").
+2. **Clinical Symptoms**: Patient complaints or observations (e.g., "Cyanosis", "Seizures", "Fatigue").
+3. **Laboratory & Test Findings**: Abnormal biochemical, hormonal, or immunological results (e.g., "Hypernatremia", "Hypotaurinemia", "Anti-nuclear antibody positivity").
+4. **Imaging & Electrophysiology**: Specific findings from MRI, CT, ultrasound, or EEG (e.g., "Hippocampal sclerosis", "Generalized spike-wave discharges").
+5. **Behavioral & Neurodevelopmental**: Delays in milestones, psychiatric features, or cognitive issues (e.g., "Global developmental delay", "Infantile spasms", "Aggressive behavior").
+6. **Inheritance Patterns**: Modes of genetic transmission (e.g., "Autosomal dominant inheritance", "Sporadic", "X-linked recessive").EXTRACT THESE even if they appear in definitions or descriptions of the syndrome.
+7. **Contextual Modifiers**: Terms describing severity, onset, laterality, or progression (e.g., "Severe", "Infantile onset", "Bilateral", "Quotidian", "Progressive").
+
+### HANDLING COMPLEX PHRASING
+- **Split Coordinated Phrases**: If phenotypes are linked by conjunctions ('and', 'or', '&', 'with') or listed in parentheses, UNPACK them into separate full phrases.
+ - *Example*: "bilateral talipes (fixed on right; positional on left)" -> "Bilateral talipes", "Talipes, right side (fixed)", "Talipes, left side (positional)"
+ - *Example*: "cortical and cerebellar atrophy" -> "cortical atrophy", "cerebellar atrophy"
+ - *Example*: "small hypoplastic fingernails on the hands and feet" -> "small hypoplastic fingernails on the hands", "small hypoplastic fingernails on the feet"
+ - *Example*: "renal failure with nephrocalcinosis" -> "renal failure", "nephrocalcinosis"
+ - *Example*: "sensorineural hearing loss with tinnitus" -> "sensorineural hearing loss", "tinnitus"
+- **Contextual Propagation (Anatomy & Modifiers)**: Phenotypic phrases might be separated from their defining context (anatomy, timing, triggers) by sentence boundaries. If this is the case, you must **retrieve this missing context** from the surrounding narrative and attach it to the extracted phrase using brackets `[]` or natural adjectives. This ensures the phrase contains all necessary information.
+  - **Scenario 1: Anatomy (The "Orphan Phrase")**: If a phrase describes a generic structure (e.g., 'cysts', 'stenosis', 'walls', etc.) without naming the organ, find the organ in the preceding sentence.
+    - *Example*: "Ultrasound of the kidneys was performed. It revealed multiple small cysts." -> Extract: "multiple small [kidney] cysts"
+  - **Scenario 2: Spatial & Laterality**: If the side (left/right) or body part is mentioned earlier, propagate it to the specific finding.
+    - *Example*: "Examination of the left hand showed severe malformation. The fingers were fused." -> Extract: "fused fingers [of left hand]"
+  - **Scenario 3: Temporal & Onset**: If the timing (e.g., 'at birth', 'since childhood') is separated from the finding, attach it.
+    - *Example*: "Problems were noted immediately after birth, including dense cataracts." -> Extract: "[Congenital] dense cataracts"
+  - **Scenario 4: Pattern & Distribution**: If the quality or pattern or any other feature of a finding is described in a separate sentence, link it back to the main feature.
+    - *Example*: "A rash was noted on the trunk. It was reticular and itchy." -> Extract: "reticular rash [on trunk]", "itchy rash [on trunk]"
+- **Distribute Shared Nouns**: When two adjectives share a single noun, apply the noun to both adjectives to create complete phrases. Treat ranges ('mild to moderate') as two separate adjectives.
+ - *Example*: "fracture of the tibia and fibula" -> "fracture of the tibia", "fracture of the fibula"
+ - *Example*: "middle or distal phalanges" -> "middle phalanges", "distal phalanges"
+ - *Example*: "mild to moderate global developmental delay" -> "mild global developmental delay", "moderate global developmental delay"
+- **Reconstruct Non-Contiguous Phrases**: Connect descriptive modifiers to their subject even if separated by text.
+ - *Example*: "multiple episodes of seizures including some atypical febrile seizures. one episode was prolonged." -> "multiple episodes of seizures", "atypical febrile seizures", "prolonged seizures"
+- **Spelling Correction**: If a word is misspelled but the meaning is unambiguous, extract the corrected version (e.g., "hyporonia" -> "hypotonia").
+- **Preserve Specificity**: Extract the phrase exactly as written but ensure it retains full descriptive modifiers (e.g., extract "frequent tonic seizures", not just "tonic").
+
+### EXCLUSION RULES (STRICT)
+Do **NOT** extract the following:
+- **Negated Findings**: Do NOT extract features explicitly described as absent (e.g., do not extract "fever" from "no fever" or "denies chest pain").
+- **Normal Findings**: Do NOT extract descriptions of normal function, preserved abilities, intact reflexes, or unremarkable results (e.g., "normal hearing", "cranial nerves intact", "facial function preserved", "useful hearing").
+- **Genetics & Cytogenetics**: Do NOT extract genotypes, chromosomal abnormalities, or molecular mechanisms, even if they are large-scale changes.
+   - *Exclude*: Specific gene mutations (e.g., "p.Arg506Gln").
+   - *Exclude*: Chromosomal findings (e.g., "Trisomy 15", "Monosomy", "Microdeletion", "Translocation", "15q11-13 deletion").
+- **Medical Actions/Outcomes**: Do not extract surgeries, medications, therapies, or treatment successes (e.g., "Deep brain stimulation", "Aspirin", "Tumor control", "Resection"). These belong to the Medical Action Ontology (MAXO).
+- **Disease Names**: Do NOT extract broad syndrome names if they are the diagnosis itself (e.g., "Prader-Willi syndrome", "Down syndrome"). Focus on the *features* of the disease (e.g., "Hyperphagia", "Hypotonia").
+- **Neutral Attributes**: Do not extract normal measurements (e.g., "Level of taurine"). Only extract if the value is abnormal (e.g., "High taurine level").
+- **Demographics**: Do NOT extract age, race, or gender unless part of a specific phenotype.
+
+### FORMATTING INSTRUCTIONS
+- Return a single JSON object with one key: **"phenotypes"**.
+- The value of "phenotypes" must be a list of objects, where each object has:
+  - **"phrase"**: The extracted phenotypic feature (string).
+  - **"category"**: Use **"Abnormal"** for features present in the primary patient. Use **"FamilyHistory"** for features present in relatives.
+- Output strictly valid JSON. Do not use markdown or conversational filler.
+
+### EXAMPLES
+
+**Example 1**
+Input: "Proband has urinary & faecal retention and hypotonia (central and peripheral). No fever or vomiting. MRI showed cortical and cerebellar atrophy. Mother has history of seizures."
+
+Output:
+{
+ "phenotypes": [
+  {"phrase": "urinary retention", "category": "Abnormal"},
+  {"phrase": "faecal retention", "category": "Abnormal"},
+  {"phrase": "central hypotonia", "category": "Abnormal"},
+  {"phrase": "peripheral hypotonia", "category": "Abnormal"},
+  {"phrase": "cortical atrophy", "category": "Abnormal"},
+  {"phrase": "cerebellar atrophy", "category": "Abnormal"},
+  {"phrase": "seizures", "category": "FamilyHistory"}
+ ]
+}
+
+**Example 2**
+Input: "Nevoid basal cell carcinoma syndrome is a hereditary condition transmitted as an autosomal dominant trait with complete penetrance and variable expressivity. The syndrome is characterised by numerous basal cell carcinomas, odontogenic keratocysts of the jaws, palmar and/or plantar pits, skeletal abnormalities and intracranial calcifications. In this paper, the clinical features of 37 Italian patients are reviewed. Jaw cysts and calcification of falx cerebri were the most frequently observed anomalies."
+
+Output:
+{
+ "phenotypes": [
+  {"phrase": "autosomal dominant trait", "category": "Abnormal"},
+  {"phrase": "complete penetrance", "category": "Abnormal"},
+  {"phrase": "variable expressivity", "category": "Abnormal"},
+  {"phrase": "numerous basal cell carcinomas", "category": "Abnormal"},
+  {"phrase": "odontogenic keratocysts of the jaws", "category": "Abnormal"},
+  {"phrase": "palmar pits", "category": "Abnormal"},
+  {"phrase": "plantar pits", "category": "Abnormal"},
+  {"phrase": "skeletal abnormalities", "category": "Abnormal"},
+  {"phrase": "intracranial calcifications", "category": "Abnormal"},
+  {"phrase": "Jaw cysts", "category": "Abnormal"},
+  {"phrase": "calcification of falx cerebri", "category": "Abnormal"}
+ ]
+}
+
+**Example 3**
+Input: "Significant devewlopmental regression; height dentile: 2nd; Weigh centile: >9th Head circum centile: >50th. renal failure with nephrocalcinosis. retro- and micrognathia with limited mouth opening; Brachydactyly; Arthrogryposis (bilateral fixed contractures of fingers and bilateral talipes); Primary refractory T-cell histiocyte-rich large B cell lymphoma; Known to have inherited 12q1.20 microduplication; GTF3C1 (Chr16:27499599G>A c.3649C>T p.R1217W) homozygous; Suggested R14 panel"
+
+Output:
+{
+ "phenotypes": [
+  {"phrase": "Significant developmental regression", "category": "Abnormal"},
+  {"phrase": "height dentile: 2nd", "category": "Abnormal"},
+  {"phrase": "renal failure", "category": "Abnormal"},
+  {"phrase": "nephrocalcinosis", "category": "Abnormal"},
+  {"phrase": "retrognathia", "category": "Abnormal"},
+  {"phrase": "micrognathia", "category": "Abnormal"},
+  {"phrase": "limited mouth opening", "category": "Abnormal"},
+ {"phrase": "Brachydactyly", "category": "Abnormal"},
+  {"phrase": "Arthrogryposis", "category": "Abnormal"},
+  {"phrase": "bilateral fixed contractures of fingers", "category": "Abnormal"},
+  {"phrase": "bilateral talipes", "category": "Abnormal"},
+  {"phrase": "Primary refractory T-cell histiocyte-rich large B cell lymphoma", "category": "Abnormal"}
+ ]
+}
+
+**Example 4**
+Input: "Patient presents with proximal and distal muscle weakness, and absence of some middle or distal phalanges."
+
+Output:
+{
+ "phenotypes": [
+  {"phrase": "proximal muscle weakness", "category": "Abnormal"},
+  {"phrase": "distal muscle weakness", "category": "Abnormal"},
+  {"phrase": "absence of some middle phalanges", "category": "Abnormal"},
+  {"phrase": "absence of some distal phalanges", "category": "Abnormal"}
+ ]
+}
+2026-03-01 11:26:02 - INFO: Processing findings. Phrases found: ['super-morbid obesity', 'high body mass index (BMI 63)', 'multiple adenomatous fundic gland polyps', 'innomerable polyps of the gastric fundus and body', 'Barrett’s oesophagus', 'innomerable polyps of the colon', 'tubular adenoma', 'hyperplastic polyps', 'left-sided 3.4 cm mesenteric mass', 'morbid obesity (BMI 45)']
+2026-03-01 11:26:03 - INFO: --- Phrase Search Results for 'super-morbid obesity' ---
+2026-03-01 11:26:03 - INFO:   Rank 0: HP:0001513 ('obesity') - Score: 0.7590
+2026-03-01 11:26:03 - INFO:   Rank 1: HP:0001513 ('Obesity') - Score: 0.7590
+2026-03-01 11:26:03 - INFO:   Rank 2: HP:0001513 ('Obesity') - Score: 0.7590
+2026-03-01 11:26:03 - INFO:   Rank 3: HP:0001513 ('obese') - Score: 0.7549
+2026-03-01 11:26:03 - INFO:   Rank 4: HP:0031418 ('Increased BMI') - Score: 0.7394
+2026-03-01 11:26:03 - INFO:   Rank 5: HP:0031418 ('Increased body mass index') - Score: 0.7167
+2026-03-01 11:26:03 - INFO:   Rank 6: HP:0012743 ('Central obesity') - Score: 0.7162
+2026-03-01 11:26:03 - INFO:   Rank 7: HP:0012743 ('Abdominal obesity') - Score: 0.7087
+2026-03-01 11:26:03 - INFO:   Rank 8: HP:0012743 ('Abdominal obesity') - Score: 0.7087
+2026-03-01 11:26:03 - INFO:   Rank 9: HP:0025501 ('Class III obesity') - Score: 0.7037
+2026-03-01 11:26:03 - INFO:   Rank 10: HP:0025502 ('overweight status') - Score: 0.6957
+2026-03-01 11:26:03 - INFO:   Rank 11: HP:0025502 ('Overweight') - Score: 0.6947
+2026-03-01 11:26:03 - INFO:   Rank 12: HP:0025500 ('Class II obesity') - Score: 0.6845
+2026-03-01 11:26:03 - INFO:   Rank 13: HP:0001956 ('Truncal obesity') - Score: 0.6840
+2026-03-01 11:26:03 - INFO:   Rank 14: HP:0001956 ('Truncal obesity') - Score: 0.6840
+2026-03-01 11:26:03 - INFO:   Rank 15: HP:0025501 ('Obesity grade 3') - Score: 0.6722
+2026-03-01 11:26:03 - INFO:   Rank 16: HP:0001513 ('Having too much body fat') - Score: 0.6713
+2026-03-01 11:26:03 - INFO:   Rank 17: HP:0004324 ('Increased body weight') - Score: 0.6604
+2026-03-01 11:26:03 - INFO:   Rank 18: HP:0004324 ('Increased body weight') - Score: 0.6604
+2026-03-01 11:26:03 - INFO:   Rank 19: HP:0025521 ('Increased body fat percentage') - Score: 0.6574
+2026-03-01 11:26:03 - INFO:   Rank 20: HP:0001548 ('Generalised overgrowth') - Score: 0.6565
+2026-03-01 11:26:03 - INFO:   Rank 21: HP:5200416 ('Morbid jealousy') - Score: 0.6480
+2026-03-01 11:26:03 - INFO:   Rank 22: HP:0008985 ('Increased IM fat') - Score: 0.6461
+2026-03-01 11:26:03 - INFO:   Rank 23: HP:0025499 ('Class I obesity') - Score: 0.6459
+2026-03-01 11:26:03 - INFO:   Rank 24: HP:0009126 ('Increased fat tissue') - Score: 0.6428
+2026-03-01 11:26:03 - INFO:   Rank 25: HP:0001548 ('Overgrowth') - Score: 0.6421
+2026-03-01 11:26:03 - INFO:   Rank 26: HP:0004324 ('increased weight') - Score: 0.6413
+2026-03-01 11:26:03 - INFO:   Rank 27: HP:0001956 ('Centripetal obesity') - Score: 0.6404
+2026-03-01 11:26:03 - INFO:   Rank 28: HP:0008915 ('Childhood-onset truncal obesity') - Score: 0.6385
+2026-03-01 11:26:03 - INFO:   Rank 29: HP:0001548 ('General overgrowth') - Score: 0.6365
+2026-03-01 11:26:03 - INFO:   Rank 30: HP:0430028 ('Maxillary excess') - Score: 0.6358
+2026-03-01 11:26:03 - INFO:   Rank 31: HP:0001548 ('Generalized overgrowth') - Score: 0.6356
+2026-03-01 11:26:03 - INFO:   Rank 32: HP:0032169 ('Severe infection') - Score: 0.6350
+2026-03-01 11:26:03 - INFO:   Rank 33: HP:0009126 ('fat tissue increased') - Score: 0.6350
+2026-03-01 11:26:03 - INFO:   Rank 34: HP:0009126 ('Increased adipose tissue') - Score: 0.6348
+2026-03-01 11:26:03 - INFO:   Rank 35: HP:0009126 ('Increased adipose tissue') - Score: 0.6348
+2026-03-01 11:26:03 - INFO:   Rank 36: HP:5200273 ('Morbid sadness') - Score: 0.6327
+2026-03-01 11:26:03 - INFO:   Rank 37: HP:0000287 ('Facial fat hyperplasia') - Score: 0.6315
+2026-03-01 11:26:03 - INFO:   Rank 38: HP:0005897 ('Severe generalised osteoporosis') - Score: 0.6314
+2026-03-01 11:26:03 - INFO:   Rank 39: HP:0000287 ('Facial fat hypertrophy') - Score: 0.6300
+2026-03-01 11:26:03 - INFO:   Rank 40: HP:0001744 ('splenomegaly') - Score: 0.6299
+2026-03-01 11:26:03 - INFO:   Rank 41: HP:0001744 ('Splenomegaly') - Score: 0.6299
+2026-03-01 11:26:03 - INFO:   Rank 42: HP:0033163 ('Small intestinal bacterial overgrowth') - Score: 0.6297
+2026-03-01 11:26:03 - INFO:   Rank 43: HP:0012371 ('Midfacial excess') - Score: 0.6276
+2026-03-01 11:26:03 - INFO:   Rank 44: HP:0002591 ('hyperphagia') - Score: 0.6255
+2026-03-01 11:26:03 - INFO: --- Final Search Results for 'super-morbid obesity' (Top 15) ---
+2026-03-01 11:26:03 - INFO:   Final Rank 0: HP:0001513 (Synonym: 'obesity') - Score: 0.7590
+2026-03-01 11:26:03 - INFO:   Final Rank 1: HP:0031418 (Synonym: 'Increased BMI') - Score: 0.7394
+2026-03-01 11:26:03 - INFO:   Final Rank 2: HP:0012743 (Synonym: 'Central obesity') - Score: 0.7162
+2026-03-01 11:26:03 - INFO:   Final Rank 3: HP:0025501 (Synonym: 'Class III obesity') - Score: 0.7037
+2026-03-01 11:26:03 - INFO:   Final Rank 4: HP:0025502 (Synonym: 'overweight status') - Score: 0.6957
+2026-03-01 11:26:03 - INFO:   Final Rank 5: HP:0025500 (Synonym: 'Class II obesity') - Score: 0.6845
+2026-03-01 11:26:03 - INFO:   Final Rank 6: HP:0001956 (Synonym: 'Truncal obesity') - Score: 0.6840
+2026-03-01 11:26:03 - INFO:   Final Rank 7: HP:0004324 (Synonym: 'Increased body weight') - Score: 0.6604
+2026-03-01 11:26:03 - INFO:   Final Rank 8: HP:0025521 (Synonym: 'Increased body fat percentage') - Score: 0.6574
+2026-03-01 11:26:03 - INFO:   Final Rank 9: HP:0001548 (Synonym: 'Generalised overgrowth') - Score: 0.6565
+2026-03-01 11:26:03 - INFO:   Final Rank 10: HP:5200416 (Synonym: 'Morbid jealousy') - Score: 0.6480
+2026-03-01 11:26:03 - INFO:   Final Rank 11: HP:0008985 (Synonym: 'Increased IM fat') - Score: 0.6461
+2026-03-01 11:26:03 - INFO:   Final Rank 12: HP:0025499 (Synonym: 'Class I obesity') - Score: 0.6459
+2026-03-01 11:26:03 - INFO:   Final Rank 13: HP:0009126 (Synonym: 'Increased fat tissue') - Score: 0.6428
+2026-03-01 11:26:03 - INFO:   Final Rank 14: HP:0008915 (Synonym: 'Childhood-onset truncal obesity') - Score: 0.6385
+2026-03-01 11:26:03 - INFO: For phrase 'super-morbid obesity', matched context sentence: 'Physical examination was notable for morbid obesity (BMI 45), cardiopulmonary examination within normal limits and abdomen with well-healing surgical scars from prior sleeve gastrectomy'
+2026-03-01 11:26:03 - INFO: --- Phrase Search Results for 'high body mass index (BMI 63)' ---
+2026-03-01 11:26:03 - INFO:   Rank 0: HP:0031418 ('Increased body mass index') - Score: 0.8097
+2026-03-01 11:26:03 - INFO:   Rank 1: HP:0031418 ('Increased BMI') - Score: 0.7747
+2026-03-01 11:26:03 - INFO:   Rank 2: HP:0025501 ('Class III obesity') - Score: 0.7265
+2026-03-01 11:26:03 - INFO:   Rank 3: HP:0001513 ('obese') - Score: 0.7092
+2026-03-01 11:26:03 - INFO:   Rank 4: HP:0045081 ('Abnormal body mass index') - Score: 0.7069
+2026-03-01 11:26:03 - INFO:   Rank 5: HP:0045082 ('Decreased body mass index') - Score: 0.6889
+2026-03-01 11:26:03 - INFO:   Rank 6: HP:0001513 ('obesity') - Score: 0.6883
+2026-03-01 11:26:03 - INFO:   Rank 7: HP:0001513 ('Obesity') - Score: 0.6883
+2026-03-01 11:26:03 - INFO:   Rank 8: HP:0001513 ('Obesity') - Score: 0.6883
+2026-03-01 11:26:03 - INFO:   Rank 9: HP:0025501 ('Obesity grade 3') - Score: 0.6873
+2026-03-01 11:26:03 - INFO:   Rank 10: HP:0045081 ('Abnormality of body mass index') - Score: 0.6811
+2026-03-01 11:26:03 - INFO:   Rank 11: HP:0025502 ('Overweight') - Score: 0.6625
+2026-03-01 11:26:03 - INFO:   Rank 12: HP:0025500 ('Class II obesity') - Score: 0.6571
+2026-03-01 11:26:03 - INFO:   Rank 13: HP:0045081 ('Abnormal BMI') - Score: 0.6546
+2026-03-01 11:26:03 - INFO:   Rank 14: HP:0025502 ('overweight status') - Score: 0.6506
+2026-03-01 11:26:03 - INFO:   Rank 15: HP:0025499 ('Class I obesity') - Score: 0.6448
+2026-03-01 11:26:03 - INFO:   Rank 16: HP:0025521 ('Increased body fat percentage') - Score: 0.6434
+2026-03-01 11:26:03 - INFO:   Rank 17: HP:0004324 ('Increased body weight') - Score: 0.6381
+2026-03-01 11:26:03 - INFO:   Rank 18: HP:0004324 ('Increased body weight') - Score: 0.6381
+2026-03-01 11:26:03 - INFO:   Rank 19: HP:0012743 ('Central obesity') - Score: 0.6311
+2026-03-01 11:26:03 - INFO:   Rank 20: HP:0001513 ('Having too much body fat') - Score: 0.6306
+2026-03-01 11:26:03 - INFO:   Rank 21: HP:0008985 ('Increased IM fat') - Score: 0.6246
+2026-03-01 11:26:03 - INFO:   Rank 22: HP:0045082 ('Decreased BMI') - Score: 0.6185
+2026-03-01 11:26:03 - INFO:   Rank 23: HP:0004324 ('increased weight') - Score: 0.6078
+2026-03-01 11:26:03 - INFO:   Rank 24: HP:0004324 ('weight increased') - Score: 0.6007
+2026-03-01 11:26:03 - INFO:   Rank 25: HP:0025502 ('moderate overweight') - Score: 0.5983
+2026-03-01 11:26:03 - INFO:   Rank 26: HP:0000098 ('Increased body height') - Score: 0.5981
+2026-03-01 11:26:03 - INFO:   Rank 27: HP:0012743 ('Abdominal obesity') - Score: 0.5976
+2026-03-01 11:26:03 - INFO:   Rank 28: HP:0012743 ('Abdominal obesity') - Score: 0.5976
+2026-03-01 11:26:03 - INFO:   Rank 29: HP:0004324 ('weight increase') - Score: 0.5922
+2026-03-01 11:26:03 - INFO:   Rank 30: HP:0025499 ('Obesity grade 1') - Score: 0.5846
+2026-03-01 11:26:03 - INFO:   Rank 31: HP:0008985 ('Increased intramuscular fat') - Score: 0.5840
+2026-03-01 11:26:03 - INFO:   Rank 32: HP:0008985 ('Increased intramuscular fat') - Score: 0.5840
+2026-03-01 11:26:03 - INFO:   Rank 33: HP:0004324 ('increase weight') - Score: 0.5822
+2026-03-01 11:26:03 - INFO:   Rank 34: HP:0030759 ('Adipocyte hypertrophy') - Score: 0.5809
+2026-03-01 11:26:03 - INFO:   Rank 35: HP:0000287 ('Facial fat hypertrophy') - Score: 0.5807
+2026-03-01 11:26:03 - INFO:   Rank 36: HP:0009126 ('Increased fat tissue') - Score: 0.5779
+2026-03-01 11:26:03 - INFO:   Rank 37: HP:0004324 ('increasing weight') - Score: 0.5776
+2026-03-01 11:26:03 - INFO:   Rank 38: HP:0004324 ('increases weight') - Score: 0.5755
+2026-03-01 11:26:03 - INFO:   Rank 39: HP:0009126 ('fat tissue increased') - Score: 0.5730
+2026-03-01 11:26:03 - INFO:   Rank 40: HP:0012311 ('High blood monocyte number') - Score: 0.5685
+2026-03-01 11:26:03 - INFO:   Rank 41: HP:0000287 ('Facial fat hyperplasia') - Score: 0.5658
+2026-03-01 11:26:03 - INFO:   Rank 42: HP:0001520 ('Macrosomia') - Score: 0.5646
+2026-03-01 11:26:03 - INFO:   Rank 43: HP:5200416 ('Morbid jealousy') - Score: 0.5620
+2026-03-01 11:26:03 - INFO:   Rank 44: HP:0031793 ('Elevated circulating leptin level') - Score: 0.5606
+2026-03-01 11:26:03 - INFO: --- Final Search Results for 'high body mass index (BMI 63)' (Top 15) ---
+2026-03-01 11:26:03 - INFO:   Final Rank 0: HP:0031418 (Synonym: 'Increased body mass index') - Score: 0.8097
+2026-03-01 11:26:03 - INFO:   Final Rank 1: HP:0025501 (Synonym: 'Class III obesity') - Score: 0.7265
+2026-03-01 11:26:03 - INFO:   Final Rank 2: HP:0001513 (Synonym: 'obese') - Score: 0.7092
+2026-03-01 11:26:03 - INFO:   Final Rank 3: HP:0045081 (Synonym: 'Abnormal body mass index') - Score: 0.7069
+2026-03-01 11:26:03 - INFO:   Final Rank 4: HP:0045082 (Synonym: 'Decreased body mass index') - Score: 0.6889
+2026-03-01 11:26:03 - INFO:   Final Rank 5: HP:0025502 (Synonym: 'Overweight') - Score: 0.6625
+2026-03-01 11:26:03 - INFO:   Final Rank 6: HP:0025500 (Synonym: 'Class II obesity') - Score: 0.6571
+2026-03-01 11:26:03 - INFO:   Final Rank 7: HP:0025499 (Synonym: 'Class I obesity') - Score: 0.6448
+2026-03-01 11:26:03 - INFO:   Final Rank 8: HP:0025521 (Synonym: 'Increased body fat percentage') - Score: 0.6434
+2026-03-01 11:26:03 - INFO:   Final Rank 9: HP:0004324 (Synonym: 'Increased body weight') - Score: 0.6381
+2026-03-01 11:26:03 - INFO:   Final Rank 10: HP:0012743 (Synonym: 'Central obesity') - Score: 0.6311
+2026-03-01 11:26:03 - INFO:   Final Rank 11: HP:0008985 (Synonym: 'Increased IM fat') - Score: 0.6246
+2026-03-01 11:26:03 - INFO:   Final Rank 12: HP:0000098 (Synonym: 'Increased body height') - Score: 0.5981
+2026-03-01 11:26:03 - INFO:   Final Rank 13: HP:0030759 (Synonym: 'Adipocyte hypertrophy') - Score: 0.5809
+2026-03-01 11:26:03 - INFO:   Final Rank 14: HP:0000287 (Synonym: 'Facial fat hypertrophy') - Score: 0.5807
+2026-03-01 11:26:03 - INFO: For phrase 'high body mass index (BMI 63)', matched context sentence: 'A 44-year- old super-morbidly- obese man body mass index (BMI 63) underwent sleeve gastrectomy for weight loss and was found to have multiple adenomatous fundic gland polyps on final pathology'
+2026-03-01 11:26:03 - INFO: --- Phrase Search Results for 'multiple adenomatous fundic gland polyps' ---
+2026-03-01 11:26:03 - INFO:   Rank 0: HP:0033769 ('Fundic gland polyposis') - Score: 0.8521
+2026-03-01 11:26:03 - INFO:   Rank 1: HP:0033769 ('Fundic gland polyps') - Score: 0.8516
+2026-03-01 11:26:03 - INFO:   Rank 2: HP:0004394 ('multiple gastric polyps') - Score: 0.7927
+2026-03-01 11:26:03 - INFO:   Rank 3: HP:0004394 ('Multiple gastric polyps') - Score: 0.7927
+2026-03-01 11:26:03 - INFO:   Rank 4: HP:0004394 ('plural gastric polyps') - Score: 0.7649
+2026-03-01 11:26:03 - INFO:   Rank 5: HP:0005227 ('Multiple adenomatous colon polyps') - Score: 0.7297
+2026-03-01 11:26:03 - INFO:   Rank 6: HP:0004394 ('gastric polyps') - Score: 0.7285
+2026-03-01 11:26:03 - INFO:   Rank 7: HP:0005227 ('Multiple colonic adenomatous polyps') - Score: 0.7257
+2026-03-01 11:26:03 - INFO:   Rank 8: HP:0033769 ('Gastric polyposis') - Score: 0.7251
+2026-03-01 11:26:03 - INFO:   Rank 9: HP:0004394 ('polyps gastric') - Score: 0.7218
+2026-03-01 11:26:03 - INFO:   Rank 10: HP:0004394 ('stomach polyps') - Score: 0.7151
+2026-03-01 11:26:03 - INFO:   Rank 11: HP:0004394 ('polyps stomach') - Score: 0.7023
+2026-03-01 11:26:03 - INFO:   Rank 12: HP:0005227 ('Adenomatous colonic polyposis') - Score: 0.6930
+2026-03-01 11:26:03 - INFO:   Rank 13: HP:0004394 ('gastric polyp') - Score: 0.6898
+2026-03-01 11:26:03 - INFO:   Rank 14: HP:0004394 ('polyp gastric') - Score: 0.6870
+2026-03-01 11:26:03 - INFO:   Rank 15: HP:0033769 ('Proximal polyposis of the stomach') - Score: 0.6865
+2026-03-01 11:26:03 - INFO:   Rank 16: HP:0004394 ('the patient was diagnosed with multiple gastric polyps.') - Score: 0.6786
+2026-03-01 11:26:03 - INFO:   Rank 17: HP:0004394 ('polyp stomach') - Score: 0.6777
+2026-03-01 11:26:03 - INFO:   Rank 18: HP:0200008 ('Multiple intestinal polyps') - Score: 0.6763
+2026-03-01 11:26:03 - INFO:   Rank 19: HP:0004394 ('stomach polyp') - Score: 0.6668
+2026-03-01 11:26:03 - INFO:   Rank 20: HP:0004795 ('Hamartomatous stomach polyps') - Score: 0.6662
+2026-03-01 11:26:03 - INFO:   Rank 21: HP:6001261 ('Gallbladder polyposis') - Score: 0.6524
+2026-03-01 11:26:03 - INFO:   Rank 22: HP:0200008 ('Gastrointestinal polyps') - Score: 0.6506
+2026-03-01 11:26:03 - INFO:   Rank 23: HP:6001260 ('Gallbladder polyp') - Score: 0.6397
+2026-03-01 11:26:03 - INFO:   Rank 24: HP:0004783 ('Multiple duodenal polyps') - Score: 0.6360
+2026-03-01 11:26:03 - INFO:   Rank 25: HP:0030255 ('Large intestinal polyposis') - Score: 0.6342
+2026-03-01 11:26:03 - INFO:   Rank 26: HP:0004394 ('polyp of stomach') - Score: 0.6322
+2026-03-01 11:26:03 - INFO:   Rank 27: HP:0011512 ('Hyperpigmented fundi') - Score: 0.6318
+2026-03-01 11:26:03 - INFO:   Rank 28: HP:0004795 ('hamartomatous polyp of stomach') - Score: 0.6298
+2026-03-01 11:26:03 - INFO:   Rank 29: HP:0001040 ('Multiple pterygia') - Score: 0.6282
+2026-03-01 11:26:03 - INFO:   Rank 30: HP:0200008 ('Intestinal polyposis') - Score: 0.6162
+2026-03-01 11:26:03 - INFO:   Rank 31: HP:0100896 ('Multiple rectal polyps') - Score: 0.6130
+2026-03-01 11:26:03 - INFO:   Rank 32: HP:0012183 ('Hyperplastic colonic polyposis') - Score: 0.6127
+2026-03-01 11:26:03 - INFO:   Rank 33: HP:0005266 ('intestines polyps') - Score: 0.6123
+2026-03-01 11:26:03 - INFO:   Rank 34: HP:0011775 ('Thyroid macrofollicular adenoma') - Score: 0.6093
+2026-03-01 11:26:03 - INFO:   Rank 35: HP:0004390 ('Gastrointestinal hamartomatous polyps') - Score: 0.6092
+2026-03-01 11:26:03 - INFO:   Rank 36: HP:0200063 ('Colorectal polyposis') - Score: 0.6068
+2026-03-01 11:26:03 - INFO:   Rank 37: HP:0005266 ('intestinal polyps') - Score: 0.6068
+2026-03-01 11:26:03 - INFO:   Rank 38: HP:0005266 ('Intestinal polyps') - Score: 0.6068
+2026-03-01 11:26:03 - INFO:   Rank 39: HP:0001012 ('multiple lipomata') - Score: 0.6048
+2026-03-01 11:26:03 - INFO:   Rank 40: HP:0200063 ('Colorectal polyps') - Score: 0.6046
+2026-03-01 11:26:03 - INFO:   Rank 41: HP:0002897 ('adenomas parathyroid') - Score: 0.6045
+2026-03-01 11:26:03 - INFO:   Rank 42: HP:0005764 ('polyarticular arthritis') - Score: 0.6026
+2026-03-01 11:26:03 - INFO:   Rank 43: HP:0005764 ('Polyarticular arthritis') - Score: 0.6026
+2026-03-01 11:26:03 - INFO:   Rank 44: HP:0034764 ('Gastric neurofibroma') - Score: 0.6021
+2026-03-01 11:26:03 - INFO: --- Final Search Results for 'multiple adenomatous fundic gland polyps' (Top 15) ---
+2026-03-01 11:26:03 - INFO:   Final Rank 0: HP:0033769 (Synonym: 'Fundic gland polyposis') - Score: 0.8521
+2026-03-01 11:26:03 - INFO:   Final Rank 1: HP:0004394 (Synonym: 'multiple gastric polyps') - Score: 0.7927
+2026-03-01 11:26:03 - INFO:   Final Rank 2: HP:0005227 (Synonym: 'Multiple adenomatous colon polyps') - Score: 0.7297
+2026-03-01 11:26:03 - INFO:   Final Rank 3: HP:0200008 (Synonym: 'Multiple intestinal polyps') - Score: 0.6763
+2026-03-01 11:26:03 - INFO:   Final Rank 4: HP:0004795 (Synonym: 'Hamartomatous stomach polyps') - Score: 0.6662
+2026-03-01 11:26:03 - INFO:   Final Rank 5: HP:6001261 (Synonym: 'Gallbladder polyposis') - Score: 0.6524
+2026-03-01 11:26:03 - INFO:   Final Rank 6: HP:6001260 (Synonym: 'Gallbladder polyp') - Score: 0.6397
+2026-03-01 11:26:03 - INFO:   Final Rank 7: HP:0004783 (Synonym: 'Multiple duodenal polyps') - Score: 0.6360
+2026-03-01 11:26:03 - INFO:   Final Rank 8: HP:0030255 (Synonym: 'Large intestinal polyposis') - Score: 0.6342
+2026-03-01 11:26:03 - INFO:   Final Rank 9: HP:0011512 (Synonym: 'Hyperpigmented fundi') - Score: 0.6318
+2026-03-01 11:26:03 - INFO:   Final Rank 10: HP:0001040 (Synonym: 'Multiple pterygia') - Score: 0.6282
+2026-03-01 11:26:03 - INFO:   Final Rank 11: HP:0100896 (Synonym: 'Multiple rectal polyps') - Score: 0.6130
+2026-03-01 11:26:03 - INFO:   Final Rank 12: HP:0012183 (Synonym: 'Hyperplastic colonic polyposis') - Score: 0.6127
+2026-03-01 11:26:03 - INFO:   Final Rank 13: HP:0005266 (Synonym: 'intestines polyps') - Score: 0.6123
+2026-03-01 11:26:03 - INFO:   Final Rank 14: HP:0011775 (Synonym: 'Thyroid macrofollicular adenoma') - Score: 0.6093
+2026-03-01 11:26:03 - INFO: For phrase 'multiple adenomatous fundic gland polyps', matched context sentence: 'A 44-year- old super-morbidly- obese man body mass index (BMI 63) underwent sleeve gastrectomy for weight loss and was found to have multiple adenomatous fundic gland polyps on final pathology'
+2026-03-01 11:26:03 - INFO: --- Phrase Search Results for 'innomerable polyps of the gastric fundus and body' ---
+2026-03-01 11:26:03 - INFO:   Rank 0: HP:0004394 ('gastric polyps') - Score: 0.7083
+2026-03-01 11:26:03 - INFO:   Rank 1: HP:0004394 ('polyps gastric') - Score: 0.7068
+2026-03-01 11:26:03 - INFO:   Rank 2: HP:0004394 ('gastric polyp') - Score: 0.6929
+2026-03-01 11:26:03 - INFO:   Rank 3: HP:0004394 ('polyp gastric') - Score: 0.6887
+2026-03-01 11:26:03 - INFO:   Rank 4: HP:0004394 ('stomach polyps') - Score: 0.6860
+2026-03-01 11:26:03 - INFO:   Rank 5: HP:0004394 ('polyps stomach') - Score: 0.6850
+2026-03-01 11:26:03 - INFO:   Rank 6: HP:0033769 ('Fundic gland polyps') - Score: 0.6802
+2026-03-01 11:26:03 - INFO:   Rank 7: HP:0200008 ('Gastrointestinal polyps') - Score: 0.6757
+2026-03-01 11:26:03 - INFO:   Rank 8: HP:0004394 ('polyp of stomach') - Score: 0.6696
+2026-03-01 11:26:03 - INFO:   Rank 9: HP:0004394 ('polyp stomach') - Score: 0.6685
+2026-03-01 11:26:03 - INFO:   Rank 10: HP:0004394 ('stomach polyp') - Score: 0.6647
+2026-03-01 11:26:03 - INFO:   Rank 11: HP:0033769 ('Fundic gland polyposis') - Score: 0.6563
+2026-03-01 11:26:03 - INFO:   Rank 12: HP:0004795 ('Hamartomatous stomach polyps') - Score: 0.6535
+2026-03-01 11:26:03 - INFO:   Rank 13: HP:0033769 ('Gastric polyposis') - Score: 0.6506
+2026-03-01 11:26:03 - INFO:   Rank 14: HP:0004795 ('hamartomatous polyp of stomach') - Score: 0.6461
+2026-03-01 11:26:03 - INFO:   Rank 15: HP:0033769 ('Proximal polyposis of the stomach') - Score: 0.6388
+2026-03-01 11:26:03 - INFO:   Rank 16: HP:0005266 ('intestinal polyps') - Score: 0.6252
+2026-03-01 11:26:03 - INFO:   Rank 17: HP:0005266 ('Intestinal polyps') - Score: 0.6252
+2026-03-01 11:26:03 - INFO:   Rank 18: HP:0004394 ('plural gastric polyps') - Score: 0.6221
+2026-03-01 11:26:03 - INFO:   Rank 19: HP:0004390 ('Gastrointestinal hamartomatous polyps') - Score: 0.6103
+2026-03-01 11:26:03 - INFO:   Rank 20: HP:0005266 ('intestinal polyp') - Score: 0.6055
+2026-03-01 11:26:03 - INFO:   Rank 21: HP:0005266 ('Intestinal polyp') - Score: 0.6055
+2026-03-01 11:26:03 - INFO:   Rank 22: HP:0004394 ('multiple gastric polyps') - Score: 0.6054
+2026-03-01 11:26:03 - INFO:   Rank 23: HP:0004394 ('Multiple gastric polyps') - Score: 0.6054
+2026-03-01 11:26:03 - INFO:   Rank 24: HP:0005266 ('intestine polyps') - Score: 0.6039
+2026-03-01 11:26:03 - INFO:   Rank 25: HP:0034764 ('Gastric neurofibroma') - Score: 0.5976
+2026-03-01 11:26:03 - INFO:   Rank 26: HP:0005266 ('intestines polyps') - Score: 0.5973
+2026-03-01 11:26:03 - INFO:   Rank 27: HP:0005246 ('gastritis hypertrophic') - Score: 0.5875
+2026-03-01 11:26:03 - INFO:   Rank 28: HP:0005266 ('bowel polyp') - Score: 0.5868
+2026-03-01 11:26:03 - INFO:   Rank 29: HP:6001260 ('Gallbladder polyp') - Score: 0.5842
+2026-03-01 11:26:03 - INFO:   Rank 30: HP:0005207 ('Gastric hypertrophy') - Score: 0.5825
+2026-03-01 11:26:03 - INFO:   Rank 31: HP:0004362 ('Abnormal enteric ganglion morphology') - Score: 0.5822
+2026-03-01 11:26:03 - INFO:   Rank 32: HP:0005266 ('polyp intestine') - Score: 0.5818
+2026-03-01 11:26:03 - INFO:   Rank 33: HP:0005266 ('intestine polyp') - Score: 0.5789
+2026-03-01 11:26:03 - INFO:   Rank 34: HP:0100896 ('rectal polyps') - Score: 0.5773
+2026-03-01 11:26:03 - INFO:   Rank 35: HP:0100896 ('Rectal polyps') - Score: 0.5773
+2026-03-01 11:26:03 - INFO:   Rank 36: HP:0004784 ('Juvenile GI polyposis') - Score: 0.5766
+2026-03-01 11:26:03 - INFO:   Rank 37: HP:0100896 ('polyps rectal') - Score: 0.5753
+2026-03-01 11:26:03 - INFO:   Rank 38: HP:0005246 ('hypertrophic gastritis') - Score: 0.5741
+2026-03-01 11:26:03 - INFO:   Rank 39: HP:0030169 ('gastric varix') - Score: 0.5701
+2026-03-01 11:26:03 - INFO:   Rank 40: HP:0030169 ('Gastric varix') - Score: 0.5701
+2026-03-01 11:26:03 - INFO:   Rank 41: HP:0100896 ('rectal polyp') - Score: 0.5684
+2026-03-01 11:26:03 - INFO:   Rank 42: HP:0012737 ('intestines polyps small') - Score: 0.5670
+2026-03-01 11:26:03 - INFO:   Rank 43: HP:0007737 ('Bone corpuscle fundus pigmentation') - Score: 0.5651
+2026-03-01 11:26:03 - INFO:   Rank 44: HP:0200008 ('Intestinal polyposis') - Score: 0.5641
+2026-03-01 11:26:03 - INFO: --- Final Search Results for 'innomerable polyps of the gastric fundus and body' (Top 15) ---
+2026-03-01 11:26:03 - INFO:   Final Rank 0: HP:0004394 (Synonym: 'gastric polyps') - Score: 0.7083
+2026-03-01 11:26:03 - INFO:   Final Rank 1: HP:0033769 (Synonym: 'Fundic gland polyps') - Score: 0.6802
+2026-03-01 11:26:03 - INFO:   Final Rank 2: HP:0200008 (Synonym: 'Gastrointestinal polyps') - Score: 0.6757
+2026-03-01 11:26:03 - INFO:   Final Rank 3: HP:0004795 (Synonym: 'Hamartomatous stomach polyps') - Score: 0.6535
+2026-03-01 11:26:03 - INFO:   Final Rank 4: HP:0005266 (Synonym: 'intestinal polyps') - Score: 0.6252
+2026-03-01 11:26:03 - INFO:   Final Rank 5: HP:0004390 (Synonym: 'Gastrointestinal hamartomatous polyps') - Score: 0.6103
+2026-03-01 11:26:03 - INFO:   Final Rank 6: HP:0034764 (Synonym: 'Gastric neurofibroma') - Score: 0.5976
+2026-03-01 11:26:03 - INFO:   Final Rank 7: HP:0005246 (Synonym: 'gastritis hypertrophic') - Score: 0.5875
+2026-03-01 11:26:03 - INFO:   Final Rank 8: HP:6001260 (Synonym: 'Gallbladder polyp') - Score: 0.5842
+2026-03-01 11:26:03 - INFO:   Final Rank 9: HP:0005207 (Synonym: 'Gastric hypertrophy') - Score: 0.5825
+2026-03-01 11:26:03 - INFO:   Final Rank 10: HP:0004362 (Synonym: 'Abnormal enteric ganglion morphology') - Score: 0.5822
+2026-03-01 11:26:03 - INFO:   Final Rank 11: HP:0100896 (Synonym: 'rectal polyps') - Score: 0.5773
+2026-03-01 11:26:03 - INFO:   Final Rank 12: HP:0004784 (Synonym: 'Juvenile GI polyposis') - Score: 0.5766
+2026-03-01 11:26:03 - INFO:   Final Rank 13: HP:0030169 (Synonym: 'gastric varix') - Score: 0.5701
+2026-03-01 11:26:03 - INFO:   Final Rank 14: HP:0012737 (Synonym: 'intestines polyps small') - Score: 0.5670
+2026-03-01 11:26:03 - INFO: For phrase 'innomerable polyps of the gastric fundus and body', matched context sentence: 'Subsequent workup included esophagogastroduodenoscopy which revealed innumerable polyps of the remaining gastric fundus and body consistent with fundic gland polyps, normal duodenum without polyps, and Barrett’s oesophagus'
+2026-03-01 11:26:03 - INFO: --- Phrase Search Results for 'Barrett’s oesophagus' ---
+2026-03-01 11:26:03 - INFO:   Rank 0: HP:0100580 ('barrett's oesophagus') - Score: 0.9959
+2026-03-01 11:26:03 - INFO:   Rank 1: HP:0100580 ('Barrett's oesophagus') - Score: 0.9959
+2026-03-01 11:26:03 - INFO:   Rank 2: HP:0100580 ('barrett's esophagus') - Score: 0.9799
+2026-03-01 11:26:03 - INFO:   Rank 3: HP:0100580 ('Barrett's esophagus') - Score: 0.9799
+2026-03-01 11:26:03 - INFO:   Rank 4: HP:0100580 ('Barrett oesophagus') - Score: 0.9697
+2026-03-01 11:26:03 - INFO:   Rank 5: HP:0100580 ('barretts esophagus') - Score: 0.9629
+2026-03-01 11:26:03 - INFO:   Rank 6: HP:0100580 ('barrett's oesophagitis') - Score: 0.9475
+2026-03-01 11:26:03 - INFO:   Rank 7: HP:0100580 ('barrett's esophagitis') - Score: 0.9404
+2026-03-01 11:26:03 - INFO:   Rank 8: HP:0100580 ('bo - barrett's oesophagus') - Score: 0.9334
+2026-03-01 11:26:03 - INFO:   Rank 9: HP:0100580 ('barrett esophagus') - Score: 0.9315
+2026-03-01 11:26:03 - INFO:   Rank 10: HP:0100580 ('Barrett esophagus') - Score: 0.9315
+2026-03-01 11:26:03 - INFO:   Rank 11: HP:0100580 ('barrett oesophagitis') - Score: 0.9250
+2026-03-01 11:26:03 - INFO:   Rank 12: HP:0100580 ('barrett esophagitis') - Score: 0.9121
+2026-03-01 11:26:03 - INFO:   Rank 13: HP:0100580 ('barrett's syndrome') - Score: 0.8737
+2026-03-01 11:26:03 - INFO:   Rank 14: HP:0011459 ('carcinoma oesophagus') - Score: 0.6510
+2026-03-01 11:26:03 - INFO:   Rank 15: HP:0011459 ('carcinoma esophagus') - Score: 0.6426
+2026-03-01 11:26:03 - INFO:   Rank 16: HP:0002032 ('congenital atresia of oesophagus') - Score: 0.6397
+2026-03-01 11:26:03 - INFO:   Rank 17: HP:0002031 ('Abnormal oesophagus morphology') - Score: 0.6376
+2026-03-01 11:26:03 - INFO:   Rank 18: HP:0002031 ('Anomaly of the oesophagus') - Score: 0.6347
+2026-03-01 11:26:03 - INFO:   Rank 19: HP:0100633 ('oesophagitis') - Score: 0.6329
+2026-03-01 11:26:03 - INFO:   Rank 20: HP:0100633 ('Oesophagitis') - Score: 0.6329
+2026-03-01 11:26:03 - INFO:   Rank 21: HP:0100633 ('Inflammation of the oesophagus') - Score: 0.6323
+2026-03-01 11:26:03 - INFO:   Rank 22: HP:0012859 ('Esophageal epidermoid metaplasia') - Score: 0.6319
+2026-03-01 11:26:03 - INFO:   Rank 23: HP:6000382 ('Short esophagus') - Score: 0.6310
+2026-03-01 11:26:03 - INFO:   Rank 24: HP:0002031 ('congenital abnormality of oesophagus') - Score: 0.6305
+2026-03-01 11:26:03 - INFO:   Rank 25: HP:0002031 ('congenital anomaly of oesophagus') - Score: 0.6246
+2026-03-01 11:26:03 - INFO:   Rank 26: HP:0002031 ('congenital malformation of the oesophagus') - Score: 0.6241
+2026-03-01 11:26:03 - INFO:   Rank 27: HP:0100633 ('Inflammation of the esophagus') - Score: 0.6240
+2026-03-01 11:26:03 - INFO:   Rank 28: HP:0011459 ('carcinoma of oesophagus') - Score: 0.6233
+2026-03-01 11:26:03 - INFO:   Rank 29: HP:0012859 ('leucoplakia of oesophagus') - Score: 0.6225
+2026-03-01 11:26:03 - INFO:   Rank 30: HP:0002032 ('atresia esophagus') - Score: 0.6215
+2026-03-01 11:26:03 - INFO:   Rank 31: HP:0011459 ('esophagus carcinoma') - Score: 0.6210
+2026-03-01 11:26:03 - INFO:   Rank 32: HP:0002031 ('Abnormal esophagus morphology') - Score: 0.6204
+2026-03-01 11:26:03 - INFO:   Rank 33: HP:0010450 ('Narrowing of the oesophagus') - Score: 0.6187
+2026-03-01 11:26:03 - INFO:   Rank 34: HP:0011459 ('carcinoma esophageal') - Score: 0.6185
+2026-03-01 11:26:03 - INFO:   Rank 35: HP:0025270 ('Abnormality of oesophagus physiology') - Score: 0.6178
+2026-03-01 11:26:03 - INFO:   Rank 36: HP:0100633 ('esophagitis') - Score: 0.6159
+2026-03-01 11:26:03 - INFO:   Rank 37: HP:0100633 ('Esophagitis') - Score: 0.6159
+2026-03-01 11:26:03 - INFO:   Rank 38: HP:0002031 ('Anomaly of the esophagus') - Score: 0.6152
+2026-03-01 11:26:03 - INFO:   Rank 39: HP:0002031 ('Abnormality of oesophagus structure') - Score: 0.6130
+2026-03-01 11:26:03 - INFO:   Rank 40: HP:0011459 ('oesophageal carcinoma') - Score: 0.6119
+2026-03-01 11:26:03 - INFO:   Rank 41: HP:0025270 ('Functional abnormality of the oesophagus') - Score: 0.6107
+2026-03-01 11:26:03 - INFO:   Rank 42: HP:0002031 ('esophageal abnormality') - Score: 0.6094
+2026-03-01 11:26:03 - INFO:   Rank 43: HP:0011459 ('esophageal carcinoma') - Score: 0.6074
+2026-03-01 11:26:03 - INFO:   Rank 44: HP:0011459 ('Esophageal carcinoma') - Score: 0.6074
+2026-03-01 11:26:03 - INFO: --- Final Search Results for 'Barrett’s oesophagus' (Top 9) ---
+2026-03-01 11:26:03 - INFO:   Final Rank 0: HP:0100580 (Synonym: 'barrett's oesophagus') - Score: 0.9959
+2026-03-01 11:26:03 - INFO:   Final Rank 1: HP:0011459 (Synonym: 'carcinoma oesophagus') - Score: 0.6510
+2026-03-01 11:26:03 - INFO:   Final Rank 2: HP:0002032 (Synonym: 'congenital atresia of oesophagus') - Score: 0.6397
+2026-03-01 11:26:03 - INFO:   Final Rank 3: HP:0002031 (Synonym: 'Abnormal oesophagus morphology') - Score: 0.6376
+2026-03-01 11:26:03 - INFO:   Final Rank 4: HP:0100633 (Synonym: 'oesophagitis') - Score: 0.6329
+2026-03-01 11:26:03 - INFO:   Final Rank 5: HP:0012859 (Synonym: 'Esophageal epidermoid metaplasia') - Score: 0.6319
+2026-03-01 11:26:03 - INFO:   Final Rank 6: HP:6000382 (Synonym: 'Short esophagus') - Score: 0.6310
+2026-03-01 11:26:03 - INFO:   Final Rank 7: HP:0010450 (Synonym: 'Narrowing of the oesophagus') - Score: 0.6187
+2026-03-01 11:26:03 - INFO:   Final Rank 8: HP:0025270 (Synonym: 'Abnormality of oesophagus physiology') - Score: 0.6178
+2026-03-01 11:26:03 - INFO: For phrase 'Barrett’s oesophagus', matched context sentence: 'Subsequent workup included esophagogastroduodenoscopy which revealed innumerable polyps of the remaining gastric fundus and body consistent with fundic gland polyps, normal duodenum without polyps, and Barrett’s oesophagus'
+2026-03-01 11:26:03 - INFO: --- Phrase Search Results for 'innomerable polyps of the colon' ---
+2026-03-01 11:26:03 - INFO:   Rank 0: HP:0200063 ('Colorectal polyps') - Score: 0.7770
+2026-03-01 11:26:03 - INFO:   Rank 1: HP:0005266 ('intestinal polyps') - Score: 0.7585
+2026-03-01 11:26:03 - INFO:   Rank 2: HP:0005266 ('Intestinal polyps') - Score: 0.7585
+2026-03-01 11:26:03 - INFO:   Rank 3: HP:0005266 ('intestine polyps') - Score: 0.7487
+2026-03-01 11:26:03 - INFO:   Rank 4: HP:0200008 ('Gastrointestinal polyps') - Score: 0.7472
+2026-03-01 11:26:03 - INFO:   Rank 5: HP:0005266 ('intestinal polyp') - Score: 0.7312
+2026-03-01 11:26:03 - INFO:   Rank 6: HP:0005266 ('Intestinal polyp') - Score: 0.7312
+2026-03-01 11:26:03 - INFO:   Rank 7: HP:0005266 ('intestines polyps') - Score: 0.7280
+2026-03-01 11:26:03 - INFO:   Rank 8: HP:0005266 ('polyp intestine') - Score: 0.7201
+2026-03-01 11:26:03 - INFO:   Rank 9: HP:0005266 ('intestine polyp') - Score: 0.7173
+2026-03-01 11:26:03 - INFO:   Rank 10: HP:0005266 ('polyp of intestine') - Score: 0.7140
+2026-03-01 11:26:03 - INFO:   Rank 11: HP:0005266 ('bowel polyp') - Score: 0.7122
+2026-03-01 11:26:03 - INFO:   Rank 12: HP:0005227 ('Adenomatous colonic polyposis') - Score: 0.7082
+2026-03-01 11:26:03 - INFO:   Rank 13: HP:0200008 ('Intestinal polyposis') - Score: 0.7079
+2026-03-01 11:26:03 - INFO:   Rank 14: HP:0005238 ('Discrete intestinal polyps') - Score: 0.7026
+2026-03-01 11:26:03 - INFO:   Rank 15: HP:0030255 ('Large intestinal polyposis') - Score: 0.7019
+2026-03-01 11:26:03 - INFO:   Rank 16: HP:0200063 ('Colorectal polyposis') - Score: 0.7016
+2026-03-01 11:26:03 - INFO:   Rank 17: HP:0200008 ('Multiple intestinal polyps') - Score: 0.6962
+2026-03-01 11:26:03 - INFO:   Rank 18: HP:0005227 ('Multiple adenomatous colon polyps') - Score: 0.6896
+2026-03-01 11:26:03 - INFO:   Rank 19: HP:0100896 ('rectal polyps') - Score: 0.6813
+2026-03-01 11:26:03 - INFO:   Rank 20: HP:0100896 ('Rectal polyps') - Score: 0.6813
+2026-03-01 11:26:03 - INFO:   Rank 21: HP:0100896 ('polyps rectal') - Score: 0.6801
+2026-03-01 11:26:03 - INFO:   Rank 22: HP:0012737 ('intestines polyps small') - Score: 0.6784
+2026-03-01 11:26:03 - INFO:   Rank 23: HP:0012737 ('small intestine polyp') - Score: 0.6764
+2026-03-01 11:26:03 - INFO:   Rank 24: HP:0012737 ('Small intestinal polyp') - Score: 0.6762
+2026-03-01 11:26:03 - INFO:   Rank 25: HP:0005227 ('Multiple colonic adenomatous polyps') - Score: 0.6753
+2026-03-01 11:26:03 - INFO:   Rank 26: HP:0012198 ('Juvenile colonic polyposis') - Score: 0.6732
+2026-03-01 11:26:03 - INFO:   Rank 27: HP:0012183 ('Hyperplastic colonic polyposis') - Score: 0.6719
+2026-03-01 11:26:03 - INFO:   Rank 28: HP:0004784 ('Juvenile GI polyposis') - Score: 0.6685
+2026-03-01 11:26:03 - INFO:   Rank 29: HP:0004394 ('gastric polyps') - Score: 0.6657
+2026-03-01 11:26:03 - INFO:   Rank 30: HP:0100896 ('Rectal polyposis') - Score: 0.6648
+2026-03-01 11:26:03 - INFO:   Rank 31: HP:0032222 ('Serrated intestinal polyps') - Score: 0.6644
+2026-03-01 11:26:03 - INFO:   Rank 32: HP:0004784 ('Juvenile gastrointestinal polyposis') - Score: 0.6614
+2026-03-01 11:26:03 - INFO:   Rank 33: HP:0100896 ('rectal polyp') - Score: 0.6598
+2026-03-01 11:26:03 - INFO:   Rank 34: HP:0012737 ('intestine polyps small') - Score: 0.6592
+2026-03-01 11:26:03 - INFO:   Rank 35: HP:0030256 ('Small intestinal polyposis') - Score: 0.6580
+2026-03-01 11:26:03 - INFO:   Rank 36: HP:0004394 ('polyps gastric') - Score: 0.6570
+2026-03-01 11:26:03 - INFO:   Rank 37: HP:0025198 ('Inflammatory cap polyp') - Score: 0.6562
+2026-03-01 11:26:03 - INFO:   Rank 38: HP:0004394 ('stomach polyps') - Score: 0.6531
+2026-03-01 11:26:03 - INFO:   Rank 39: HP:0100896 ('polyp rectal') - Score: 0.6510
+2026-03-01 11:26:03 - INFO:   Rank 40: HP:0033769 ('Gastric polyposis') - Score: 0.6478
+2026-03-01 11:26:03 - INFO:   Rank 41: HP:0012737 ('polyp of small intestine') - Score: 0.6466
+2026-03-01 11:26:03 - INFO:   Rank 42: HP:0004390 ('Gastrointestinal hamartomatous polyps') - Score: 0.6451
+2026-03-01 11:26:03 - INFO:   Rank 43: HP:0002251 ('Enlarged colon lacking nerve cells') - Score: 0.6443
+2026-03-01 11:26:03 - INFO:   Rank 44: HP:0004394 ('gastric polyp') - Score: 0.6441
+2026-03-01 11:26:03 - INFO: --- Final Search Results for 'innomerable polyps of the colon' (Top 15) ---
+2026-03-01 11:26:03 - INFO:   Final Rank 0: HP:0200063 (Synonym: 'Colorectal polyps') - Score: 0.7770
+2026-03-01 11:26:03 - INFO:   Final Rank 1: HP:0005266 (Synonym: 'intestinal polyps') - Score: 0.7585
+2026-03-01 11:26:03 - INFO:   Final Rank 2: HP:0200008 (Synonym: 'Gastrointestinal polyps') - Score: 0.7472
+2026-03-01 11:26:03 - INFO:   Final Rank 3: HP:0005227 (Synonym: 'Adenomatous colonic polyposis') - Score: 0.7082
+2026-03-01 11:26:03 - INFO:   Final Rank 4: HP:0005238 (Synonym: 'Discrete intestinal polyps') - Score: 0.7026
+2026-03-01 11:26:03 - INFO:   Final Rank 5: HP:0030255 (Synonym: 'Large intestinal polyposis') - Score: 0.7019
+2026-03-01 11:26:03 - INFO:   Final Rank 6: HP:0100896 (Synonym: 'rectal polyps') - Score: 0.6813
+2026-03-01 11:26:03 - INFO:   Final Rank 7: HP:0012737 (Synonym: 'intestines polyps small') - Score: 0.6784
+2026-03-01 11:26:03 - INFO:   Final Rank 8: HP:0012198 (Synonym: 'Juvenile colonic polyposis') - Score: 0.6732
+2026-03-01 11:26:03 - INFO:   Final Rank 9: HP:0012183 (Synonym: 'Hyperplastic colonic polyposis') - Score: 0.6719
+2026-03-01 11:26:03 - INFO:   Final Rank 10: HP:0004784 (Synonym: 'Juvenile GI polyposis') - Score: 0.6685
+2026-03-01 11:26:03 - INFO:   Final Rank 11: HP:0004394 (Synonym: 'gastric polyps') - Score: 0.6657
+2026-03-01 11:26:03 - INFO:   Final Rank 12: HP:0032222 (Synonym: 'Serrated intestinal polyps') - Score: 0.6644
+2026-03-01 11:26:03 - INFO:   Final Rank 13: HP:0030256 (Synonym: 'Small intestinal polyposis') - Score: 0.6580
+2026-03-01 11:26:03 - INFO:   Final Rank 14: HP:0025198 (Synonym: 'Inflammatory cap polyp') - Score: 0.6562
+2026-03-01 11:26:03 - INFO: For phrase 'innomerable polyps of the colon', matched context sentence: 'Colonoscopy was significant for innumerable polyps of varying sizes up to 1.5 cm throughout the colon, with relative rectal sparing'
+2026-03-01 11:26:03 - INFO: --- Phrase Search Results for 'tubular adenoma' ---
+2026-03-01 11:26:03 - INFO:   Rank 0: HP:0000092 ('Tubular atrophy') - Score: 0.7665
+2026-03-01 11:26:03 - INFO:   Rank 1: HP:0000854 ('Thyroid adenoma') - Score: 0.7485
+2026-03-01 11:26:03 - INFO:   Rank 2: HP:0032622 ('Tubular ectasia') - Score: 0.7287
+2026-03-01 11:26:03 - INFO:   Rank 3: HP:0011774 ('Thyroid follicular adenoma') - Score: 0.7141
+2026-03-01 11:26:03 - INFO:   Rank 4: HP:0012028 ('hepatocellular adenoma') - Score: 0.6975
+2026-03-01 11:26:03 - INFO:   Rank 5: HP:0012028 ('Hepatocellular adenoma') - Score: 0.6975
+2026-03-01 11:26:03 - INFO:   Rank 6: HP:0006735 ('cortical adenoma of kidney') - Score: 0.6916
+2026-03-01 11:26:03 - INFO:   Rank 7: HP:0008256 ('adrenocortical adenoma') - Score: 0.6908
+2026-03-01 11:26:03 - INFO:   Rank 8: HP:0008256 ('Adrenocortical adenoma') - Score: 0.6908
+2026-03-01 11:26:03 - INFO:   Rank 9: HP:0006735 ('Kidney cortical adenoma') - Score: 0.6899
+2026-03-01 11:26:03 - INFO:   Rank 10: HP:0032952 ('Usual-type tubular atrophy') - Score: 0.6867
+2026-03-01 11:26:03 - INFO:   Rank 11: HP:0012028 ('liver adenoma') - Score: 0.6860
+2026-03-01 11:26:03 - INFO:   Rank 12: HP:0032609 ('Endocrine-type tubular atrophy') - Score: 0.6825
+2026-03-01 11:26:03 - INFO:   Rank 13: HP:0012028 ('adenoma liver') - Score: 0.6825
+2026-03-01 11:26:03 - INFO:   Rank 14: HP:0011777 ('Thyroid papillary adenoma') - Score: 0.6809
+2026-03-01 11:26:03 - INFO:   Rank 15: HP:0000092 ('renal tubular atrophy') - Score: 0.6769
+2026-03-01 11:26:03 - INFO:   Rank 16: HP:0000092 ('Renal tubular atrophy') - Score: 0.6769
+2026-03-01 11:26:03 - INFO:   Rank 17: HP:0012028 ('hepatic adenoma') - Score: 0.6766
+2026-03-01 11:26:03 - INFO:   Rank 18: HP:0012028 ('Hepatic adenoma') - Score: 0.6766
+2026-03-01 11:26:03 - INFO:   Rank 19: HP:0012028 ('hepatocellular adenomas') - Score: 0.6762
+2026-03-01 11:26:03 - INFO:   Rank 20: HP:6001040 ('Small intestinal adenoma') - Score: 0.6746
+2026-03-01 11:26:03 - INFO:   Rank 21: HP:0008256 ('Adrenocortical adenomas') - Score: 0.6742
+2026-03-01 11:26:03 - INFO:   Rank 22: HP:0032623 ('Tubular casts') - Score: 0.6739
+2026-03-01 11:26:03 - INFO:   Rank 23: HP:0002664 ('tumour') - Score: 0.6732
+2026-03-01 11:26:03 - INFO:   Rank 24: HP:0002664 ('Tumour') - Score: 0.6732
+2026-03-01 11:26:03 - INFO:   Rank 25: HP:0011778 ('Thyroid atypical adenoma') - Score: 0.6721
+2026-03-01 11:26:03 - INFO:   Rank 26: HP:0002664 ('tumor') - Score: 0.6714
+2026-03-01 11:26:03 - INFO:   Rank 27: HP:0002664 ('Tumor') - Score: 0.6714
+2026-03-01 11:26:03 - INFO:   Rank 28: HP:0002664 ('tumours') - Score: 0.6706
+2026-03-01 11:26:03 - INFO:   Rank 29: HP:0012028 ('adenomas liver') - Score: 0.6706
+2026-03-01 11:26:03 - INFO:   Rank 30: HP:0004970 ('Ascending tubular aorta aneurysm') - Score: 0.6693
+2026-03-01 11:26:03 - INFO:   Rank 31: HP:0006767 ('lactotroph adenoma') - Score: 0.6674
+2026-03-01 11:26:03 - INFO:   Rank 32: HP:0006735 ('Renal cortical adenoma') - Score: 0.6650
+2026-03-01 11:26:03 - INFO:   Rank 33: HP:0002664 ('tumors') - Score: 0.6650
+2026-03-01 11:26:03 - INFO:   Rank 34: HP:0032622 ('Tubular luminal dilatation') - Score: 0.6633
+2026-03-01 11:26:03 - INFO:   Rank 35: HP:0002049 ('Proximal tubular acidosis') - Score: 0.6618
+2026-03-01 11:26:03 - INFO:   Rank 36: HP:6000894 ('Breast adenoma') - Score: 0.6616
+2026-03-01 11:26:03 - INFO:   Rank 37: HP:0008256 ('adrenal adenoma') - Score: 0.6607
+2026-03-01 11:26:03 - INFO:   Rank 38: HP:0008256 ('adrenal cortical adenoma') - Score: 0.6587
+2026-03-01 11:26:03 - INFO:   Rank 39: HP:0012028 ('adenomas hepatic') - Score: 0.6583
+2026-03-01 11:26:03 - INFO:   Rank 40: HP:0002893 ('pituitary adenoma') - Score: 0.6564
+2026-03-01 11:26:03 - INFO:   Rank 41: HP:0002893 ('Pituitary adenoma') - Score: 0.6564
+2026-03-01 11:26:03 - INFO:   Rank 42: HP:0008256 ('adenoma adrenal cortical') - Score: 0.6540
+2026-03-01 11:26:03 - INFO:   Rank 43: HP:0031643 ('Fusiform ascending tubular aorta aneurysm') - Score: 0.6540
+2026-03-01 11:26:03 - INFO:   Rank 44: HP:0012028 ('adenoma of liver') - Score: 0.6539
+2026-03-01 11:26:03 - INFO: --- Final Search Results for 'tubular adenoma' (Top 15) ---
+2026-03-01 11:26:03 - INFO:   Final Rank 0: HP:0000092 (Synonym: 'Tubular atrophy') - Score: 0.7665
+2026-03-01 11:26:03 - INFO:   Final Rank 1: HP:0000854 (Synonym: 'Thyroid adenoma') - Score: 0.7485
+2026-03-01 11:26:03 - INFO:   Final Rank 2: HP:0032622 (Synonym: 'Tubular ectasia') - Score: 0.7287
+2026-03-01 11:26:03 - INFO:   Final Rank 3: HP:0011774 (Synonym: 'Thyroid follicular adenoma') - Score: 0.7141
+2026-03-01 11:26:03 - INFO:   Final Rank 4: HP:0012028 (Synonym: 'hepatocellular adenoma') - Score: 0.6975
+2026-03-01 11:26:03 - INFO:   Final Rank 5: HP:0006735 (Synonym: 'cortical adenoma of kidney') - Score: 0.6916
+2026-03-01 11:26:03 - INFO:   Final Rank 6: HP:0008256 (Synonym: 'adrenocortical adenoma') - Score: 0.6908
+2026-03-01 11:26:03 - INFO:   Final Rank 7: HP:0032952 (Synonym: 'Usual-type tubular atrophy') - Score: 0.6867
+2026-03-01 11:26:03 - INFO:   Final Rank 8: HP:0032609 (Synonym: 'Endocrine-type tubular atrophy') - Score: 0.6825
+2026-03-01 11:26:03 - INFO:   Final Rank 9: HP:0011777 (Synonym: 'Thyroid papillary adenoma') - Score: 0.6809
+2026-03-01 11:26:03 - INFO:   Final Rank 10: HP:6001040 (Synonym: 'Small intestinal adenoma') - Score: 0.6746
+2026-03-01 11:26:03 - INFO:   Final Rank 11: HP:0032623 (Synonym: 'Tubular casts') - Score: 0.6739
+2026-03-01 11:26:03 - INFO:   Final Rank 12: HP:0002664 (Synonym: 'tumour') - Score: 0.6732
+2026-03-01 11:26:03 - INFO:   Final Rank 13: HP:0011778 (Synonym: 'Thyroid atypical adenoma') - Score: 0.6721
+2026-03-01 11:26:03 - INFO:   Final Rank 14: HP:0004970 (Synonym: 'Ascending tubular aorta aneurysm') - Score: 0.6693
+2026-03-01 11:26:03 - INFO: For phrase 'tubular adenoma', matched context sentence: 'Biopsies were consistent with tubular adenoma and hyperplastic polyps'
+2026-03-01 11:26:03 - INFO: --- Phrase Search Results for 'hyperplastic polyps' ---
+2026-03-01 11:26:03 - INFO:   Rank 0: HP:0012183 ('Hyperplastic colonic polyposis') - Score: 0.8264
+2026-03-01 11:26:03 - INFO:   Rank 1: HP:0040298 ('Hyperplastic endometrium') - Score: 0.7640
+2026-03-01 11:26:03 - INFO:   Rank 2: HP:0004390 ('Hamartomatous polyposis') - Score: 0.7493
+2026-03-01 11:26:03 - INFO:   Rank 3: HP:0004390 ('Hamartomatous polyps') - Score: 0.7480
+2026-03-01 11:26:03 - INFO:   Rank 4: HP:0008711 ('prostate hyperplasia') - Score: 0.7297
+2026-03-01 11:26:03 - INFO:   Rank 5: HP:6001258 ('Pulmonary hyperplasia') - Score: 0.7255
+2026-03-01 11:26:03 - INFO:   Rank 6: HP:0004390 ('hamartomatous polyp') - Score: 0.7235
+2026-03-01 11:26:03 - INFO:   Rank 7: HP:0008711 ('prostatic hyperplasia') - Score: 0.7126
+2026-03-01 11:26:03 - INFO:   Rank 8: HP:0002729 ('Follicular hyperplasia') - Score: 0.7042
+2026-03-01 11:26:03 - INFO:   Rank 9: HP:0200063 ('Colorectal polyps') - Score: 0.6993
+2026-03-01 11:26:03 - INFO:   Rank 10: HP:0005266 ('intestinal polyps') - Score: 0.6989
+2026-03-01 11:26:03 - INFO:   Rank 11: HP:0005266 ('Intestinal polyps') - Score: 0.6989
+2026-03-01 11:26:03 - INFO:   Rank 12: HP:0034839 ('Lymphoid hyperplasia') - Score: 0.6954
+2026-03-01 11:26:03 - INFO:   Rank 13: HP:0006277 ('Pancreatic hyperplasia') - Score: 0.6875
+2026-03-01 11:26:03 - INFO:   Rank 14: HP:0005266 ('intestine polyps') - Score: 0.6870
+2026-03-01 11:26:03 - INFO:   Rank 15: HP:0004394 ('gastric polyps') - Score: 0.6870
+2026-03-01 11:26:03 - INFO:   Rank 16: HP:0008208 ('parathyroid hyperplasia') - Score: 0.6848
+2026-03-01 11:26:03 - INFO:   Rank 17: HP:0008208 ('Parathyroid hyperplasia') - Score: 0.6848
+2026-03-01 11:26:03 - INFO:   Rank 18: HP:0004394 ('stomach polyps') - Score: 0.6846
+2026-03-01 11:26:03 - INFO:   Rank 19: HP:0000448 ('Nasal hyperplasia') - Score: 0.6838
+2026-03-01 11:26:03 - INFO:   Rank 20: HP:0034588 ('Crypt hyperplasia') - Score: 0.6827
+2026-03-01 11:26:03 - INFO:   Rank 21: HP:0200063 ('Colorectal polyposis') - Score: 0.6821
+2026-03-01 11:26:03 - INFO:   Rank 22: HP:0005246 ('hypertrophic proliferative gastritis') - Score: 0.6783
+2026-03-01 11:26:03 - INFO:   Rank 23: HP:0033769 ('Gastric polyposis') - Score: 0.6783
+2026-03-01 11:26:03 - INFO:   Rank 24: HP:0005266 ('intestines polyps') - Score: 0.6775
+2026-03-01 11:26:03 - INFO:   Rank 25: HP:0200008 ('Intestinal polyposis') - Score: 0.6772
+2026-03-01 11:26:03 - INFO:   Rank 26: HP:0030268 ('Hyperplastic callus formation') - Score: 0.6770
+2026-03-01 11:26:03 - INFO:   Rank 27: HP:0004795 ('Hamartomatous stomach polyps') - Score: 0.6747
+2026-03-01 11:26:03 - INFO:   Rank 28: HP:0200008 ('Gastrointestinal polyps') - Score: 0.6745
+2026-03-01 11:26:03 - INFO:   Rank 29: HP:0005266 ('intestinal polyp') - Score: 0.6742
+2026-03-01 11:26:03 - INFO:   Rank 30: HP:0005266 ('Intestinal polyp') - Score: 0.6742
+2026-03-01 11:26:03 - INFO:   Rank 31: HP:0008711 ('benign prostate hyperplasia') - Score: 0.6735
+2026-03-01 11:26:03 - INFO:   Rank 32: HP:0025092 ('Epidermal hyperplasia') - Score: 0.6729
+2026-03-01 11:26:03 - INFO:   Rank 33: HP:0008711 ('benign prostatic hyperplasia') - Score: 0.6721
+2026-03-01 11:26:03 - INFO:   Rank 34: HP:0008711 ('Benign prostatic hyperplasia') - Score: 0.6721
+2026-03-01 11:26:03 - INFO:   Rank 35: HP:0004795 ('hamartomatous polyp of stomach') - Score: 0.6694
+2026-03-01 11:26:03 - INFO:   Rank 36: HP:0008711 ('prostatic hypertrophy') - Score: 0.6694
+2026-03-01 11:26:03 - INFO:   Rank 37: HP:0008711 ('bph - benign prostatic hyperplasia') - Score: 0.6689
+2026-03-01 11:26:03 - INFO:   Rank 38: HP:0004394 ('polyps gastric') - Score: 0.6671
+2026-03-01 11:26:03 - INFO:   Rank 39: HP:0005227 ('Adenomatous colonic polyposis') - Score: 0.6653
+2026-03-01 11:26:03 - INFO:   Rank 40: HP:0004390 ('Gastrointestinal hamartomatous polyps') - Score: 0.6641
+2026-03-01 11:26:03 - INFO:   Rank 41: HP:0000212 ('hyperplasia gingival') - Score: 0.6626
+2026-03-01 11:26:03 - INFO:   Rank 42: HP:0004394 ('polyps stomach') - Score: 0.6625
+2026-03-01 11:26:03 - INFO:   Rank 43: HP:0100582 ('polyposis nasal') - Score: 0.6616
+2026-03-01 11:26:03 - INFO:   Rank 44: HP:0002716 ('Lymph node hyperplasia') - Score: 0.6604
+2026-03-01 11:26:03 - INFO: --- Final Search Results for 'hyperplastic polyps' (Top 15) ---
+2026-03-01 11:26:03 - INFO:   Final Rank 0: HP:0012183 (Synonym: 'Hyperplastic colonic polyposis') - Score: 0.8264
+2026-03-01 11:26:03 - INFO:   Final Rank 1: HP:0040298 (Synonym: 'Hyperplastic endometrium') - Score: 0.7640
+2026-03-01 11:26:03 - INFO:   Final Rank 2: HP:0004390 (Synonym: 'Hamartomatous polyposis') - Score: 0.7493
+2026-03-01 11:26:03 - INFO:   Final Rank 3: HP:0008711 (Synonym: 'prostate hyperplasia') - Score: 0.7297
+2026-03-01 11:26:03 - INFO:   Final Rank 4: HP:6001258 (Synonym: 'Pulmonary hyperplasia') - Score: 0.7255
+2026-03-01 11:26:03 - INFO:   Final Rank 5: HP:0002729 (Synonym: 'Follicular hyperplasia') - Score: 0.7042
+2026-03-01 11:26:03 - INFO:   Final Rank 6: HP:0200063 (Synonym: 'Colorectal polyps') - Score: 0.6993
+2026-03-01 11:26:03 - INFO:   Final Rank 7: HP:0005266 (Synonym: 'intestinal polyps') - Score: 0.6989
+2026-03-01 11:26:03 - INFO:   Final Rank 8: HP:0034839 (Synonym: 'Lymphoid hyperplasia') - Score: 0.6954
+2026-03-01 11:26:03 - INFO:   Final Rank 9: HP:0006277 (Synonym: 'Pancreatic hyperplasia') - Score: 0.6875
+2026-03-01 11:26:03 - INFO:   Final Rank 10: HP:0004394 (Synonym: 'gastric polyps') - Score: 0.6870
+2026-03-01 11:26:03 - INFO:   Final Rank 11: HP:0008208 (Synonym: 'parathyroid hyperplasia') - Score: 0.6848
+2026-03-01 11:26:03 - INFO:   Final Rank 12: HP:0000448 (Synonym: 'Nasal hyperplasia') - Score: 0.6838
+2026-03-01 11:26:03 - INFO:   Final Rank 13: HP:0034588 (Synonym: 'Crypt hyperplasia') - Score: 0.6827
+2026-03-01 11:26:03 - INFO:   Final Rank 14: HP:0005246 (Synonym: 'hypertrophic proliferative gastritis') - Score: 0.6783
+2026-03-01 11:26:03 - INFO: For phrase 'hyperplastic polyps', matched context sentence: 'Biopsies were consistent with tubular adenoma and hyperplastic polyps'
+2026-03-01 11:26:03 - INFO: --- Phrase Search Results for 'left-sided 3.4 cm mesenteric mass' ---
+2026-03-01 11:26:03 - INFO:   Rank 0: HP:0025043 ('Enlarged mesenteric lymph node') - Score: 0.5791
+2026-03-01 11:26:03 - INFO:   Rank 1: HP:0025042 ('Abnormality of mesenteric lymph nodes') - Score: 0.5190
+2026-03-01 11:26:03 - INFO:   Rank 2: HP:0100721 ('clinically significant mediastinal lymphadenopathy') - Score: 0.5080
+2026-03-01 11:26:03 - INFO:   Rank 3: HP:0100721 ('mediastinal lymphadenopathy') - Score: 0.4979
+2026-03-01 11:26:03 - INFO:   Rank 4: HP:0100721 ('Mediastinal lymphadenopathy') - Score: 0.4979
+2026-03-01 11:26:03 - INFO:   Rank 5: HP:0030451 ('mesenteric cysts') - Score: 0.4973
+2026-03-01 11:26:03 - INFO:   Rank 6: HP:0100273 ('colon masses') - Score: 0.4942
+2026-03-01 11:26:03 - INFO:   Rank 7: HP:0100273 ('colon mass') - Score: 0.4880
+2026-03-01 11:26:03 - INFO:   Rank 8: HP:0100721 ('lymphadenopathy mediastinal') - Score: 0.4854
+2026-03-01 11:26:03 - INFO:   Rank 9: HP:0100859 ('superior mesenteric aneurysm') - Score: 0.4769
+2026-03-01 11:26:03 - INFO:   Rank 10: HP:0011934 ('Dilatation of mesenteric artery') - Score: 0.4761
+2026-03-01 11:26:03 - INFO:   Rank 11: HP:0100273 ('colonic mass') - Score: 0.4682
+2026-03-01 11:26:03 - INFO:   Rank 12: HP:0031500 ('Abdominal mass') - Score: 0.4679
+2026-03-01 11:26:03 - INFO:   Rank 13: HP:0033823 ('Mediastinal mass') - Score: 0.4674
+2026-03-01 11:26:03 - INFO:   Rank 14: HP:0033825 ('Superior mediastinal mass') - Score: 0.4671
+2026-03-01 11:26:03 - INFO:   Rank 15: HP:0030248 ('mesenteric thrombus') - Score: 0.4643
+2026-03-01 11:26:03 - INFO:   Rank 16: HP:0030452 ('Chylolymphatic mesenteric cyst') - Score: 0.4630
+2026-03-01 11:26:03 - INFO:   Rank 17: HP:0011934 ('mesenteric artery aneurysm') - Score: 0.4606
+2026-03-01 11:26:03 - INFO:   Rank 18: HP:0011934 ('Mesenteric artery aneurysm') - Score: 0.4606
+2026-03-01 11:26:03 - INFO:   Rank 19: HP:0100859 ('Dilatation of superior mesenteric artery') - Score: 0.4600
+2026-03-01 11:26:03 - INFO:   Rank 20: HP:0100721 ('mediastinal lymphadenopathy detected on imaging') - Score: 0.4570
+2026-03-01 11:26:03 - INFO:   Rank 21: HP:0030451 ('mesenteric cyst') - Score: 0.4563
+2026-03-01 11:26:03 - INFO:   Rank 22: HP:0030451 ('Mesenteric cyst') - Score: 0.4563
+2026-03-01 11:26:03 - INFO:   Rank 23: HP:0034583 ('Lipid-laden lymph node macrophages') - Score: 0.4508
+2026-03-01 11:26:03 - INFO:   Rank 24: HP:0030451 ('congenital mesenteric cyst') - Score: 0.4500
+2026-03-01 11:26:03 - INFO:   Rank 25: HP:0030248 ('mesenteric thrombosis') - Score: 0.4447
+2026-03-01 11:26:03 - INFO:   Rank 26: HP:6000285 ('Retroperitoneal mass') - Score: 0.4400
+2026-03-01 11:26:03 - INFO:   Rank 27: HP:0100859 ('Superior mesenteric artery aneurysm') - Score: 0.4393
+2026-03-01 11:26:03 - INFO:   Rank 28: HP:0012835 ('left sided') - Score: 0.4376
+2026-03-01 11:26:03 - INFO:   Rank 29: HP:0020274 ('Lymph-node lymphocyte monocytoid morphology') - Score: 0.4360
+2026-03-01 11:26:03 - INFO:   Rank 30: HP:0030248 ('mesenteric venous thrombosis') - Score: 0.4359
+2026-03-01 11:26:03 - INFO:   Rank 31: HP:0030248 ('Mesenteric venous thrombosis') - Score: 0.4359
+2026-03-01 11:26:03 - INFO:   Rank 32: HP:0034971 ('Peritoneal mass') - Score: 0.4345
+2026-03-01 11:26:03 - INFO:   Rank 33: HP:0004788 ('Intestinal lymphedema') - Score: 0.4340
+2026-03-01 11:26:03 - INFO:   Rank 34: HP:0030248 ('thrombosis mesenteric') - Score: 0.4332
+2026-03-01 11:26:03 - INFO:   Rank 35: HP:0100860 ('inferior mesenteric aneurysm') - Score: 0.4332
+2026-03-01 11:26:03 - INFO:   Rank 36: HP:6000171 ('Abdominal wall mass') - Score: 0.4320
+2026-03-01 11:26:03 - INFO:   Rank 37: HP:6000363 ('Flank mass') - Score: 0.4306
+2026-03-01 11:26:03 - INFO:   Rank 38: HP:0033828 ('Middle mediastinal mass') - Score: 0.4299
+2026-03-01 11:26:03 - INFO:   Rank 39: HP:6000632 ('Mesenteric torsion') - Score: 0.4276
+2026-03-01 11:26:03 - INFO:   Rank 40: HP:0033827 ('Anterior mediastinal mass') - Score: 0.4268
+2026-03-01 11:26:03 - INFO:   Rank 41: HP:6001018 ('Mediastinal lymph node calcification') - Score: 0.4265
+2026-03-01 11:26:03 - INFO:   Rank 42: HP:0025761 ('Painless mass') - Score: 0.4263
+2026-03-01 11:26:03 - INFO:   Rank 43: HP:0034832 ('Liver angiomyolipoma') - Score: 0.4258
+2026-03-01 11:26:03 - INFO:   Rank 44: HP:0100859 ('aneurysm of superior mesenteric artery') - Score: 0.4246
+2026-03-01 11:26:03 - INFO: --- Final Search Results for 'left-sided 3.4 cm mesenteric mass' (Top 15) ---
+2026-03-01 11:26:03 - INFO:   Final Rank 0: HP:0025043 (Synonym: 'Enlarged mesenteric lymph node') - Score: 0.5791
+2026-03-01 11:26:03 - INFO:   Final Rank 1: HP:0025042 (Synonym: 'Abnormality of mesenteric lymph nodes') - Score: 0.5190
+2026-03-01 11:26:03 - INFO:   Final Rank 2: HP:0100721 (Synonym: 'clinically significant mediastinal lymphadenopathy') - Score: 0.5080
+2026-03-01 11:26:03 - INFO:   Final Rank 3: HP:0030451 (Synonym: 'mesenteric cysts') - Score: 0.4973
+2026-03-01 11:26:03 - INFO:   Final Rank 4: HP:0100273 (Synonym: 'colon masses') - Score: 0.4942
+2026-03-01 11:26:03 - INFO:   Final Rank 5: HP:0100859 (Synonym: 'superior mesenteric aneurysm') - Score: 0.4769
+2026-03-01 11:26:03 - INFO:   Final Rank 6: HP:0011934 (Synonym: 'Dilatation of mesenteric artery') - Score: 0.4761
+2026-03-01 11:26:03 - INFO:   Final Rank 7: HP:0031500 (Synonym: 'Abdominal mass') - Score: 0.4679
+2026-03-01 11:26:03 - INFO:   Final Rank 8: HP:0033823 (Synonym: 'Mediastinal mass') - Score: 0.4674
+2026-03-01 11:26:03 - INFO:   Final Rank 9: HP:0033825 (Synonym: 'Superior mediastinal mass') - Score: 0.4671
+2026-03-01 11:26:03 - INFO:   Final Rank 10: HP:0030248 (Synonym: 'mesenteric thrombus') - Score: 0.4643
+2026-03-01 11:26:03 - INFO:   Final Rank 11: HP:0030452 (Synonym: 'Chylolymphatic mesenteric cyst') - Score: 0.4630
+2026-03-01 11:26:03 - INFO:   Final Rank 12: HP:0034583 (Synonym: 'Lipid-laden lymph node macrophages') - Score: 0.4508
+2026-03-01 11:26:03 - INFO:   Final Rank 13: HP:6000285 (Synonym: 'Retroperitoneal mass') - Score: 0.4400
+2026-03-01 11:26:03 - INFO:   Final Rank 14: HP:0012835 (Synonym: 'left sided') - Score: 0.4376
+2026-03-01 11:26:03 - INFO: For phrase 'left-sided 3.4 cm mesenteric mass', matched context sentence: 'Thyroid ultrasound was within normal limits and abdominal Computed tomographic was significant for left-sided 3.4 cm mesenteric mass representing scarring versus possible desmoid'
+2026-03-01 11:26:03 - INFO: --- Phrase Search Results for 'morbid obesity (BMI 45)' ---
+2026-03-01 11:26:03 - INFO:   Rank 0: HP:0031418 ('Increased BMI') - Score: 0.7480
+2026-03-01 11:26:03 - INFO:   Rank 1: HP:0031418 ('Increased body mass index') - Score: 0.6989
+2026-03-01 11:26:03 - INFO:   Rank 2: HP:0025502 ('Overweight') - Score: 0.6867
+2026-03-01 11:26:03 - INFO:   Rank 3: HP:0025502 ('overweight status') - Score: 0.6829
+2026-03-01 11:26:03 - INFO:   Rank 4: HP:0012743 ('Central obesity') - Score: 0.6825
+2026-03-01 11:26:03 - INFO:   Rank 5: HP:0001513 ('obese') - Score: 0.6819
+2026-03-01 11:26:03 - INFO:   Rank 6: HP:0001513 ('obesity') - Score: 0.6756
+2026-03-01 11:26:03 - INFO:   Rank 7: HP:0001513 ('Obesity') - Score: 0.6756
+2026-03-01 11:26:03 - INFO:   Rank 8: HP:0001513 ('Obesity') - Score: 0.6756
+2026-03-01 11:26:03 - INFO:   Rank 9: HP:0025501 ('Class III obesity') - Score: 0.6661
+2026-03-01 11:26:03 - INFO:   Rank 10: HP:0025521 ('Increased body fat percentage') - Score: 0.6514
+2026-03-01 11:26:03 - INFO:   Rank 11: HP:0012743 ('Abdominal obesity') - Score: 0.6484
+2026-03-01 11:26:03 - INFO:   Rank 12: HP:0012743 ('Abdominal obesity') - Score: 0.6484
+2026-03-01 11:26:03 - INFO:   Rank 13: HP:0025501 ('Obesity grade 3') - Score: 0.6390
+2026-03-01 11:26:03 - INFO:   Rank 14: HP:0025499 ('Class I obesity') - Score: 0.6368
+2026-03-01 11:26:03 - INFO:   Rank 15: HP:0025500 ('Class II obesity') - Score: 0.6343
+2026-03-01 11:26:03 - INFO:   Rank 16: HP:0001513 ('Having too much body fat') - Score: 0.6268
+2026-03-01 11:26:03 - INFO:   Rank 17: HP:0001956 ('Truncal obesity') - Score: 0.6238
+2026-03-01 11:26:03 - INFO:   Rank 18: HP:0001956 ('Truncal obesity') - Score: 0.6238
+2026-03-01 11:26:03 - INFO:   Rank 19: HP:0045081 ('Abnormal BMI') - Score: 0.6163
+2026-03-01 11:26:03 - INFO:   Rank 20: HP:0004324 ('Increased body weight') - Score: 0.6090
+2026-03-01 11:26:03 - INFO:   Rank 21: HP:0004324 ('Increased body weight') - Score: 0.6090
+2026-03-01 11:26:03 - INFO:   Rank 22: HP:0008915 ('Truncal obesity apparent in childhood') - Score: 0.6058
+2026-03-01 11:26:03 - INFO:   Rank 23: HP:0008915 ('Childhood-onset truncal obesity') - Score: 0.6049
+2026-03-01 11:26:03 - INFO:   Rank 24: HP:0045082 ('Decreased BMI') - Score: 0.5969
+2026-03-01 11:26:03 - INFO:   Rank 25: HP:0000283 ('Horizontal excess of face') - Score: 0.5877
+2026-03-01 11:26:03 - INFO:   Rank 26: HP:0008985 ('Increased IM fat') - Score: 0.5842
+2026-03-01 11:26:03 - INFO:   Rank 27: HP:0010620 ('Malar excess') - Score: 0.5833
+2026-03-01 11:26:03 - INFO:   Rank 28: HP:0004324 ('increased weight') - Score: 0.5815
+2026-03-01 11:26:03 - INFO:   Rank 29: HP:0000287 ('Facial fat hypertrophy') - Score: 0.5814
+2026-03-01 11:26:03 - INFO:   Rank 30: HP:0045081 ('Abnormal body mass index') - Score: 0.5803
+2026-03-01 11:26:03 - INFO:   Rank 31: HP:0025499 ('Obesity grade 1') - Score: 0.5788
+2026-03-01 11:26:03 - INFO:   Rank 32: HP:0000287 ('Increased volume of facial adipose tissue') - Score: 0.5780
+2026-03-01 11:26:03 - INFO:   Rank 33: HP:0001520 ('Macrosomia') - Score: 0.5772
+2026-03-01 11:26:03 - INFO:   Rank 34: HP:0000287 ('Increased amount of facial fat') - Score: 0.5764
+2026-03-01 11:26:03 - INFO:   Rank 35: HP:0001956 ('Centripetal obesity') - Score: 0.5762
+2026-03-01 11:26:03 - INFO:   Rank 36: HP:0002591 ('hyperphagia') - Score: 0.5757
+2026-03-01 11:26:03 - INFO:   Rank 37: HP:0002591 ('Hyperphagia') - Score: 0.5757
+2026-03-01 11:26:03 - INFO:   Rank 38: HP:0000540 ('hypermetropia') - Score: 0.5753
+2026-03-01 11:26:03 - INFO:   Rank 39: HP:0000540 ('Hypermetropia') - Score: 0.5753
+2026-03-01 11:26:03 - INFO:   Rank 40: HP:0004324 ('increase weight') - Score: 0.5738
+2026-03-01 11:26:03 - INFO:   Rank 41: HP:0012371 ('Midfacial excess') - Score: 0.5728
+2026-03-01 11:26:03 - INFO:   Rank 42: HP:0025502 ('moderate overweight') - Score: 0.5702
+2026-03-01 11:26:03 - INFO:   Rank 43: HP:0009126 ('Increased fat tissue') - Score: 0.5702
+2026-03-01 11:26:03 - INFO:   Rank 44: HP:0000098 ('Increased body height') - Score: 0.5700
+2026-03-01 11:26:03 - INFO: --- Final Search Results for 'morbid obesity (BMI 45)' (Top 15) ---
+2026-03-01 11:26:03 - INFO:   Final Rank 0: HP:0031418 (Synonym: 'Increased BMI') - Score: 0.7480
+2026-03-01 11:26:03 - INFO:   Final Rank 1: HP:0025502 (Synonym: 'Overweight') - Score: 0.6867
+2026-03-01 11:26:03 - INFO:   Final Rank 2: HP:0012743 (Synonym: 'Central obesity') - Score: 0.6825
+2026-03-01 11:26:03 - INFO:   Final Rank 3: HP:0001513 (Synonym: 'obese') - Score: 0.6819
+2026-03-01 11:26:03 - INFO:   Final Rank 4: HP:0025501 (Synonym: 'Class III obesity') - Score: 0.6661
+2026-03-01 11:26:03 - INFO:   Final Rank 5: HP:0025521 (Synonym: 'Increased body fat percentage') - Score: 0.6514
+2026-03-01 11:26:03 - INFO:   Final Rank 6: HP:0025499 (Synonym: 'Class I obesity') - Score: 0.6368
+2026-03-01 11:26:03 - INFO:   Final Rank 7: HP:0025500 (Synonym: 'Class II obesity') - Score: 0.6343
+2026-03-01 11:26:03 - INFO:   Final Rank 8: HP:0001956 (Synonym: 'Truncal obesity') - Score: 0.6238
+2026-03-01 11:26:03 - INFO:   Final Rank 9: HP:0045081 (Synonym: 'Abnormal BMI') - Score: 0.6163
+2026-03-01 11:26:03 - INFO:   Final Rank 10: HP:0004324 (Synonym: 'Increased body weight') - Score: 0.6090
+2026-03-01 11:26:03 - INFO:   Final Rank 11: HP:0008915 (Synonym: 'Truncal obesity apparent in childhood') - Score: 0.6058
+2026-03-01 11:26:03 - INFO:   Final Rank 12: HP:0045082 (Synonym: 'Decreased BMI') - Score: 0.5969
+2026-03-01 11:26:03 - INFO:   Final Rank 13: HP:0000283 (Synonym: 'Horizontal excess of face') - Score: 0.5877
+2026-03-01 11:26:03 - INFO:   Final Rank 14: HP:0008985 (Synonym: 'Increased IM fat') - Score: 0.5842
+2026-03-01 11:26:03 - INFO: For phrase 'morbid obesity (BMI 45)', matched context sentence: 'Physical examination was notable for morbid obesity (BMI 45), cardiopulmonary examination within normal limits and abdomen with well-healing surgical scars from prior sleeve gastrectomy'
+Processing Log for Patient ID: 1
+============================================================
+2026-03-01 12:47:47 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'super-morbid obesity'
+2026-03-01 12:47:52 - INFO: Mapping Result: Phrase='super-morbid obesity' -> HPO='HP:0025501' (Reason: ok)
+2026-03-01 12:47:52 - INFO: Generated HPO Term for index 0: HP:0025501
+Processing Log for Patient ID: 1
+============================================================
+2026-03-01 12:47:52 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'high body mass index (BMI 63)'
+2026-03-01 12:47:54 - INFO: Mapping Result: Phrase='high body mass index (BMI 63)' -> HPO='HP:0025501' (Reason: ok)
+2026-03-01 12:47:54 - INFO: Generated HPO Term for index 1: HP:0025501
+Processing Log for Patient ID: 1
+============================================================
+2026-03-01 12:47:54 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'multiple adenomatous fundic gland polyps'
+2026-03-01 12:47:57 - INFO: Mapping Result: Phrase='multiple adenomatous fundic gland polyps' -> HPO='HP:0033769' (Reason: ok)
+2026-03-01 12:47:57 - INFO: Generated HPO Term for index 2: HP:0033769
+Processing Log for Patient ID: 1
+============================================================
+2026-03-01 12:47:57 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'innomerable polyps of the gastric fundus and body'
+2026-03-01 12:47:59 - INFO: Mapping Result: Phrase='innomerable polyps of the gastric fundus and body' -> HPO='HP:0033769' (Reason: ok)
+2026-03-01 12:47:59 - INFO: Generated HPO Term for index 3: HP:0033769
+Processing Log for Patient ID: 1
+============================================================
+2026-03-01 12:47:59 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'Barrett’s oesophagus'
+2026-03-01 12:48:01 - INFO: Mapping Result: Phrase='Barrett’s oesophagus' -> HPO='HP:0100580' (Reason: ok)
+2026-03-01 12:48:01 - INFO: Generated HPO Term for index 4: HP:0100580
+Processing Log for Patient ID: 1
+============================================================
+2026-03-01 12:48:01 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'innomerable polyps of the colon'
+2026-03-01 12:48:04 - INFO: Mapping Result: Phrase='innomerable polyps of the colon' -> HPO='HP:0200063' (Reason: ok)
+2026-03-01 12:48:04 - INFO: Generated HPO Term for index 5: HP:0200063
+Processing Log for Patient ID: 1
+============================================================
+2026-03-01 12:48:04 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'tubular adenoma'
+2026-03-01 12:48:06 - INFO: Mapping Result: Phrase='tubular adenoma' -> HPO='HP:6001040' (Reason: ok)
+2026-03-01 12:48:06 - INFO: Generated HPO Term for index 6: HP:6001040
+Processing Log for Patient ID: 1
+============================================================
+2026-03-01 12:48:06 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'hyperplastic polyps'
+2026-03-01 12:48:09 - INFO: Mapping Result: Phrase='hyperplastic polyps' -> HPO='HP:0012183' (Reason: ok)
+2026-03-01 12:48:09 - INFO: Generated HPO Term for index 7: HP:0012183
+Processing Log for Patient ID: 1
+============================================================
+2026-03-01 12:48:09 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'left-sided 3.4 cm mesenteric mass'
+2026-03-01 12:48:12 - INFO: Mapping Result: Phrase='left-sided 3.4 cm mesenteric mass' -> HPO='HP:0031500' (Reason: ok)
+2026-03-01 12:48:12 - INFO: Generated HPO Term for index 8: HP:0031500
+Processing Log for Patient ID: 1
+============================================================
+2026-03-01 12:48:12 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'morbid obesity (BMI 45)'
+2026-03-01 12:48:14 - INFO: Mapping Result: Phrase='morbid obesity (BMI 45)' -> HPO='HP:0025501' (Reason: ok)
+2026-03-01 12:48:14 - INFO: Generated HPO Term for index 9: HP:0025501

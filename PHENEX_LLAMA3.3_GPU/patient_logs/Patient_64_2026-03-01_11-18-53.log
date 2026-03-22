@@ -1,0 +1,1382 @@
+Processing Log for Patient ID: 64
+============================================================
+2026-03-01 12:10:42 - INFO: 
+============================================================
+>>> PROCESSING PATIENT ID: 64
+============================================================
+2026-03-01 12:10:42 - INFO: Running Layer I Abbreviation Handling...
+2026-03-01 12:10:42 - INFO: Starting smart abbreviation handling (Strict Case/Symbol Support)...
+2026-03-01 12:10:42 - INFO: Potential abbreviations identified: []
+2026-03-01 12:10:42 - INFO: Running Layer II Abbreviation Handling...
+2026-03-01 12:10:42 - INFO: Extracting high-value abbreviation candidates...
+2026-03-01 12:10:42 - INFO: Identified 2 abbreviations in note.
+2026-03-01 12:10:42 - INFO: Candidates JSON Output:
+{
+    "1 U": [
+        "1-methyluric acid"
+    ],
+    "HGPRT": [
+        "hypoxanthine guanine phosphoribosyl transferase"
+    ]
+}
+2026-03-01 12:10:42 - INFO: Sending candidates to LLM for disambiguation...
+2026-03-01 12:10:42 - INFO: *** LLM Call (Abbr Discovery) ***
+System Prompt: You are an expert clinical terminologist. Your goal is to normalize medical abbreviations ONLY when the context provides certainty.
+
+### TASK
+1. Identify Specialty: Analyze the 'clinical_note' to determine the primary medical domain (e.g., Genetics, Neurology, Cardiology).
+2. Disambiguate: For each abbreviation in 'candidates_to_analyze', select the long-form that fits that specific domain.
+3. Safety Check: If the true clinical meaning is missing from the list, or if the best candidate belongs to a different medical specialty than the note, you MUST return null.
+
+### CRITICAL RULES
+1. The Specialty Match Rule: Do not cross-pollinate specialties. If a note is about skeletal genetics (e.g., mentions 'pedigree', 'chromosome', 'loci'), do NOT select candidates from vascular surgery (e.g., 'Anterior Cerebral Artery') or other unrelated fields.
+2. Short Alphanumeric and Single-Letter Caution: Abbreviations like 'A1', 'B2', or single letters like 'X' and 'P' are extremely high-risk. Only expand them if:
+   - The full definition is explicitly provided elsewhere in the note.
+   - The context makes the expansion undeniable within the identified specialty.
+   Otherwise, return null.
+3. The 'Missing Candidate' Rule: If the context-appropriate meaning is NOT in the provided list, return null. Never pick the 'closest' fit or a 'likely' synonym if it is not in the list.
+4. Exploit On-Page Definitions: If a term is defined on-page (e.g., "Angelman Syndrome (AS)") and that full term exists in the candidate list, you MUST select it.
+5. Exact Match Only: You must select strings EXACTLY as they appear in the candidate list. Do not fix capitalisation or paraphrase.
+6. The Substitution Test (Grammar & Role): Before selecting a term, mentally substitute the candidate into the original sentence. Does it make grammatical and semantic sense?
+   - **Medication Slot**: If the text says "prescribed", "taking", or lists a dosage (e.g., "50mg of AB"), the abbreviation MUST be a **Drug**. Reject candidates that are Anatomy, Conditions, or Procedures.
+   - **Location Slot**: If the text says "at", "transferred to", or "clinic", the abbreviation MUST be a **Facility**. Reject Abstract Concepts (e.g., "Index", "Score").
+   - **Condition Slot**: If the text says "history of", "diagnosed with", the abbreviation MUST be a **Disease/Phenotype**. Reject Roles (e.g., "Physician Assistant") or Units of Measure.
+
+### INPUT FORMAT
+{ "clinical_note": "...", "candidates_to_analyze": { "ABBR": ["Option A", "Option B"] } }
+
+### OUTPUT FORMAT
+Return a strict JSON dictionary. Values must be the selected string or null.
+
+### EXAMPLES
+#### Example 1: Specialty Awareness (Success)
+Input Note: "Haplotype analysis of the BDA1 locus on chromosome 2q."
+Candidate 'BDA1': ["Type A1 Brachydactyly", "Big Data Analytics"]
+Output: { "BDA1": "Type A1 Brachydactyly" }
+
+#### Example 2: Specialty Mismatch (Safety Fallback)
+Input Note: "Brachydactyly type A1 inheritance patterns studied in a large pedigree."
+Candidate 'A1': ["a1 segment of anterior cerebral artery", "Primary Auditory Cortex"]
+Output: { "A1": null }
+(Reason: The note is about skeletal genetics. 'Anterior cerebral artery' is neurovascular. Since the correct genetic term is missing from the list, return null.)
+
+#### Example 3: Missing Candidate (Contextual)
+Input Note: "Microsatellite analysis of (CA)n repeats was performed."
+Candidate 'CA': ["Cancer Antigen", "Carcinoma", "Chromosome Aberrations"]
+Output: { "CA": null }
+(Reason: Context implies 'Cytosine-Adenine' repeats. That term is not in the list. Do not force-fit 'Chromosome Aberrations'.)
+
+#### Example 4: Ambiguity Fallback
+Input Note: "Subject 45. History of TM."
+Candidate 'TM': ["Tympanic Membrane", "Thalassemia Major"]
+Output: { "TM": null }
+(Reason: Context is insufficient to distinguish between a hearing issue and a blood disorder.)
+
+#### Example 5: Correct Single-Letter Match
+Input Note: "X inactivation studies were performed on cloned fibroblasts."
+Candidate 'X': ["extraction of tooth", "X chromosome"]
+Output: { "X": "X chromosome" }
+(Reason: Note is about genetics. 'X chromosome' is the specialty-appropriate term.)
+
+#### Example 6: Single-Letter Safety Fallback
+Input Note: "X inactivation studies were performed."
+Candidate 'X': ["extraction of tooth", "X-ray"]
+Output: { "X": null }
+(Reason: Context implies 'X chromosome', but that is not in the list. 'extraction of tooth' is Dental and 'X-ray' is Radiology. Neither fits the genetic context. Return null.)
+
+#### Example 7: Semantic Role Mismatch (Location vs. Concept)
+Input Note: "Patient recovered in PAC."
+Candidate 'PAC': ["Premature Atrial Contraction", "Pulmonary Artery Catheter"]
+Output: { "PAC": null }
+(Reason: The preposition "in" implies PAC is a **Location** (e.g., Post-Anesthesia Care Unit). The candidates are a **Heart Rhythm** and a **Device**. You cannot recover "in" a contraction. Return null.)
+
+#### Example 8: Semantic Role Mismatch (Medication vs. Anatomy)
+Input Note: "Started on 10mg of PA daily."
+Candidate 'PA': ["Pulmonary Artery", "Psoriatic Arthritis", "Physician Assistant"]
+Output: { "PA": null }
+(Reason: Dosage ("10mg") implies a **Medication**. Candidates are Anatomy, Condition, and Professional Role. None fit the semantic slot. Return null.)
+2026-03-01 12:11:07 - INFO: Expanded: 'HGPRT' -> 'hypoxanthine guanine phosphoribosyl transferase'
+2026-03-01 12:11:07 - INFO: Augmented note post-expansion:
+A 30-year-old Caucasian man was referred for further investigation and management of hyperuricaemia. The medical history included 14 years of chronic gout, recurrent nephrolithiasis, hypertension and psoriasis. There was no significant family history and no history of cognitive or neurobehavioural deficits. His management included allopurinol, but serum uric acid levels had been consistently measured above 0.8 mmol/L (reference range 0.15–0.50). His renal function was normal with creatinine 105 μmol/L, urea 7.3 mmol/L and estimated glomerular filtration rate 72 ml/min per 1.73 m2.On examination, there was no obvious posturing. A gouty tophus was palpated over the right olecranon and tophi were observed at the medial aspect of the first metatarsal–phalangeal joints. Tophi and joint deformity were also observed in the hands at the third proximal interphalangeal joints, the left second distal interphalangeal and the right fifth proximal and distal interphalangeal joints. Scaling plaques were noted on the extensor surfaces of the elbows and knees. Neurological examination revealed generalised hyperreflexia and weakness, power 4/5, in all muscle groups of the upper and lower limbs. There was no dystonia, clonus or spasticity. hypoxanthine guanine phosphoribosyl transferase activity was investigated with erythrocyte enzymology testing and the result of 0.1 U/g haemoglobin (reference range 3.0–6.7) confirmed the diagnosis of hypoxanthine guanine phosphoribosyl transferase deficiency.
+2026-03-01 12:11:07 - INFO: *** LLM Call (Extraction) ***
+System Prompt: You are an expert clinical annotator specialized in the Human Phenotype Ontology (HPO). Your task is to extract specific phrases from clinical text that describe **phenotypic abnormalities**.
+
+### OBJECTIVE
+Identify and extract all phrases describing signs, symptoms, laboratory findings, imaging results, behavioral features, and their modifiers. You must distinguish between features present in the **primary patient(s)** versus those present in **family members/relatives**.
+
+### EXTRACTION GUIDELINES
+Target the following categories based on HPO standards:
+
+1. **Physical Abnormalities**: Malformations or morphological deviations (e.g., "Palpebral edema", "Long slender fingers", "Orofacial clefts").
+2. **Clinical Symptoms**: Patient complaints or observations (e.g., "Cyanosis", "Seizures", "Fatigue").
+3. **Laboratory & Test Findings**: Abnormal biochemical, hormonal, or immunological results (e.g., "Hypernatremia", "Hypotaurinemia", "Anti-nuclear antibody positivity").
+4. **Imaging & Electrophysiology**: Specific findings from MRI, CT, ultrasound, or EEG (e.g., "Hippocampal sclerosis", "Generalized spike-wave discharges").
+5. **Behavioral & Neurodevelopmental**: Delays in milestones, psychiatric features, or cognitive issues (e.g., "Global developmental delay", "Infantile spasms", "Aggressive behavior").
+6. **Inheritance Patterns**: Modes of genetic transmission (e.g., "Autosomal dominant inheritance", "Sporadic", "X-linked recessive").EXTRACT THESE even if they appear in definitions or descriptions of the syndrome.
+7. **Contextual Modifiers**: Terms describing severity, onset, laterality, or progression (e.g., "Severe", "Infantile onset", "Bilateral", "Quotidian", "Progressive").
+
+### HANDLING COMPLEX PHRASING
+- **Split Coordinated Phrases**: If phenotypes are linked by conjunctions ('and', 'or', '&', 'with') or listed in parentheses, UNPACK them into separate full phrases.
+ - *Example*: "bilateral talipes (fixed on right; positional on left)" -> "Bilateral talipes", "Talipes, right side (fixed)", "Talipes, left side (positional)"
+ - *Example*: "cortical and cerebellar atrophy" -> "cortical atrophy", "cerebellar atrophy"
+ - *Example*: "small hypoplastic fingernails on the hands and feet" -> "small hypoplastic fingernails on the hands", "small hypoplastic fingernails on the feet"
+ - *Example*: "renal failure with nephrocalcinosis" -> "renal failure", "nephrocalcinosis"
+ - *Example*: "sensorineural hearing loss with tinnitus" -> "sensorineural hearing loss", "tinnitus"
+- **Contextual Propagation (Anatomy & Modifiers)**: Phenotypic phrases might be separated from their defining context (anatomy, timing, triggers) by sentence boundaries. If this is the case, you must **retrieve this missing context** from the surrounding narrative and attach it to the extracted phrase using brackets `[]` or natural adjectives. This ensures the phrase contains all necessary information.
+  - **Scenario 1: Anatomy (The "Orphan Phrase")**: If a phrase describes a generic structure (e.g., 'cysts', 'stenosis', 'walls', etc.) without naming the organ, find the organ in the preceding sentence.
+    - *Example*: "Ultrasound of the kidneys was performed. It revealed multiple small cysts." -> Extract: "multiple small [kidney] cysts"
+  - **Scenario 2: Spatial & Laterality**: If the side (left/right) or body part is mentioned earlier, propagate it to the specific finding.
+    - *Example*: "Examination of the left hand showed severe malformation. The fingers were fused." -> Extract: "fused fingers [of left hand]"
+  - **Scenario 3: Temporal & Onset**: If the timing (e.g., 'at birth', 'since childhood') is separated from the finding, attach it.
+    - *Example*: "Problems were noted immediately after birth, including dense cataracts." -> Extract: "[Congenital] dense cataracts"
+  - **Scenario 4: Pattern & Distribution**: If the quality or pattern or any other feature of a finding is described in a separate sentence, link it back to the main feature.
+    - *Example*: "A rash was noted on the trunk. It was reticular and itchy." -> Extract: "reticular rash [on trunk]", "itchy rash [on trunk]"
+- **Distribute Shared Nouns**: When two adjectives share a single noun, apply the noun to both adjectives to create complete phrases. Treat ranges ('mild to moderate') as two separate adjectives.
+ - *Example*: "fracture of the tibia and fibula" -> "fracture of the tibia", "fracture of the fibula"
+ - *Example*: "middle or distal phalanges" -> "middle phalanges", "distal phalanges"
+ - *Example*: "mild to moderate global developmental delay" -> "mild global developmental delay", "moderate global developmental delay"
+- **Reconstruct Non-Contiguous Phrases**: Connect descriptive modifiers to their subject even if separated by text.
+ - *Example*: "multiple episodes of seizures including some atypical febrile seizures. one episode was prolonged." -> "multiple episodes of seizures", "atypical febrile seizures", "prolonged seizures"
+- **Spelling Correction**: If a word is misspelled but the meaning is unambiguous, extract the corrected version (e.g., "hyporonia" -> "hypotonia").
+- **Preserve Specificity**: Extract the phrase exactly as written but ensure it retains full descriptive modifiers (e.g., extract "frequent tonic seizures", not just "tonic").
+
+### EXCLUSION RULES (STRICT)
+Do **NOT** extract the following:
+- **Negated Findings**: Do NOT extract features explicitly described as absent (e.g., do not extract "fever" from "no fever" or "denies chest pain").
+- **Normal Findings**: Do NOT extract descriptions of normal function, preserved abilities, intact reflexes, or unremarkable results (e.g., "normal hearing", "cranial nerves intact", "facial function preserved", "useful hearing").
+- **Genetics & Cytogenetics**: Do NOT extract genotypes, chromosomal abnormalities, or molecular mechanisms, even if they are large-scale changes.
+   - *Exclude*: Specific gene mutations (e.g., "p.Arg506Gln").
+   - *Exclude*: Chromosomal findings (e.g., "Trisomy 15", "Monosomy", "Microdeletion", "Translocation", "15q11-13 deletion").
+- **Medical Actions/Outcomes**: Do not extract surgeries, medications, therapies, or treatment successes (e.g., "Deep brain stimulation", "Aspirin", "Tumor control", "Resection"). These belong to the Medical Action Ontology (MAXO).
+- **Disease Names**: Do NOT extract broad syndrome names if they are the diagnosis itself (e.g., "Prader-Willi syndrome", "Down syndrome"). Focus on the *features* of the disease (e.g., "Hyperphagia", "Hypotonia").
+- **Neutral Attributes**: Do not extract normal measurements (e.g., "Level of taurine"). Only extract if the value is abnormal (e.g., "High taurine level").
+- **Demographics**: Do NOT extract age, race, or gender unless part of a specific phenotype.
+
+### FORMATTING INSTRUCTIONS
+- Return a single JSON object with one key: **"phenotypes"**.
+- The value of "phenotypes" must be a list of objects, where each object has:
+  - **"phrase"**: The extracted phenotypic feature (string).
+  - **"category"**: Use **"Abnormal"** for features present in the primary patient. Use **"FamilyHistory"** for features present in relatives.
+- Output strictly valid JSON. Do not use markdown or conversational filler.
+
+### EXAMPLES
+
+**Example 1**
+Input: "Proband has urinary & faecal retention and hypotonia (central and peripheral). No fever or vomiting. MRI showed cortical and cerebellar atrophy. Mother has history of seizures."
+
+Output:
+{
+ "phenotypes": [
+  {"phrase": "urinary retention", "category": "Abnormal"},
+  {"phrase": "faecal retention", "category": "Abnormal"},
+  {"phrase": "central hypotonia", "category": "Abnormal"},
+  {"phrase": "peripheral hypotonia", "category": "Abnormal"},
+  {"phrase": "cortical atrophy", "category": "Abnormal"},
+  {"phrase": "cerebellar atrophy", "category": "Abnormal"},
+  {"phrase": "seizures", "category": "FamilyHistory"}
+ ]
+}
+
+**Example 2**
+Input: "Nevoid basal cell carcinoma syndrome is a hereditary condition transmitted as an autosomal dominant trait with complete penetrance and variable expressivity. The syndrome is characterised by numerous basal cell carcinomas, odontogenic keratocysts of the jaws, palmar and/or plantar pits, skeletal abnormalities and intracranial calcifications. In this paper, the clinical features of 37 Italian patients are reviewed. Jaw cysts and calcification of falx cerebri were the most frequently observed anomalies."
+
+Output:
+{
+ "phenotypes": [
+  {"phrase": "autosomal dominant trait", "category": "Abnormal"},
+  {"phrase": "complete penetrance", "category": "Abnormal"},
+  {"phrase": "variable expressivity", "category": "Abnormal"},
+  {"phrase": "numerous basal cell carcinomas", "category": "Abnormal"},
+  {"phrase": "odontogenic keratocysts of the jaws", "category": "Abnormal"},
+  {"phrase": "palmar pits", "category": "Abnormal"},
+  {"phrase": "plantar pits", "category": "Abnormal"},
+  {"phrase": "skeletal abnormalities", "category": "Abnormal"},
+  {"phrase": "intracranial calcifications", "category": "Abnormal"},
+  {"phrase": "Jaw cysts", "category": "Abnormal"},
+  {"phrase": "calcification of falx cerebri", "category": "Abnormal"}
+ ]
+}
+
+**Example 3**
+Input: "Significant devewlopmental regression; height dentile: 2nd; Weigh centile: >9th Head circum centile: >50th. renal failure with nephrocalcinosis. retro- and micrognathia with limited mouth opening; Brachydactyly; Arthrogryposis (bilateral fixed contractures of fingers and bilateral talipes); Primary refractory T-cell histiocyte-rich large B cell lymphoma; Known to have inherited 12q1.20 microduplication; GTF3C1 (Chr16:27499599G>A c.3649C>T p.R1217W) homozygous; Suggested R14 panel"
+
+Output:
+{
+ "phenotypes": [
+  {"phrase": "Significant developmental regression", "category": "Abnormal"},
+  {"phrase": "height dentile: 2nd", "category": "Abnormal"},
+  {"phrase": "renal failure", "category": "Abnormal"},
+  {"phrase": "nephrocalcinosis", "category": "Abnormal"},
+  {"phrase": "retrognathia", "category": "Abnormal"},
+  {"phrase": "micrognathia", "category": "Abnormal"},
+  {"phrase": "limited mouth opening", "category": "Abnormal"},
+ {"phrase": "Brachydactyly", "category": "Abnormal"},
+  {"phrase": "Arthrogryposis", "category": "Abnormal"},
+  {"phrase": "bilateral fixed contractures of fingers", "category": "Abnormal"},
+  {"phrase": "bilateral talipes", "category": "Abnormal"},
+  {"phrase": "Primary refractory T-cell histiocyte-rich large B cell lymphoma", "category": "Abnormal"}
+ ]
+}
+
+**Example 4**
+Input: "Patient presents with proximal and distal muscle weakness, and absence of some middle or distal phalanges."
+
+Output:
+{
+ "phenotypes": [
+  {"phrase": "proximal muscle weakness", "category": "Abnormal"},
+  {"phrase": "distal muscle weakness", "category": "Abnormal"},
+  {"phrase": "absence of some middle phalanges", "category": "Abnormal"},
+  {"phrase": "absence of some distal phalanges", "category": "Abnormal"}
+ ]
+}
+2026-03-01 12:11:29 - INFO: Processing findings. Phrases found: ['hyperuricaemia', 'chronic gout', 'recurrent nephrolithiasis', 'hypertension', 'psoriasis', 'elevated serum uric acid levels', 'gouty tophus over the right olecranon', 'tophi at the medial aspect of the first metatarsal–phalangeal joints', 'joint deformity at the third proximal interphalangeal joints', 'joint deformity at the left second distal interphalangeal joint', 'joint deformity at the right fifth proximal interphalangeal joint', 'joint deformity at the right fifth distal interphalangeal joint', 'scaling plaques on the extensor surfaces of the elbows', 'scaling plaques on the extensor surfaces of the knees', 'generalised hyperreflexia', 'weakness, power 4/5, in all muscle groups of the upper and lower limbs', 'hypoxanthine guanine phosphoribosyl transferase deficiency']
+2026-03-01 12:11:29 - INFO: --- Phrase Search Results for 'hyperuricaemia' ---
+2026-03-01 12:11:29 - INFO:   Rank 0: HP:0002149 ('hyperuricaemia') - Score: 1.0000
+2026-03-01 12:11:29 - INFO:   Rank 1: HP:0002149 ('Hyperuricaemia') - Score: 1.0000
+2026-03-01 12:11:29 - INFO:   Rank 2: HP:0002149 ('hyperuricemia') - Score: 0.9884
+2026-03-01 12:11:29 - INFO:   Rank 3: HP:0002149 ('Hyperuricemia') - Score: 0.9884
+2026-03-01 12:11:29 - INFO:   Rank 4: HP:0002149 ('hyperuricemia condition') - Score: 0.9682
+2026-03-01 12:11:29 - INFO:   Rank 5: HP:0002149 ('hyperuricemia disorder') - Score: 0.9651
+2026-03-01 12:11:29 - INFO:   Rank 6: HP:0002149 ('hyperuricaemic') - Score: 0.9514
+2026-03-01 12:11:29 - INFO:   Rank 7: HP:0003149 ('hyperuricosuria') - Score: 0.8735
+2026-03-01 12:11:29 - INFO:   Rank 8: HP:0003149 ('Hyperuricosuria') - Score: 0.8735
+2026-03-01 12:11:29 - INFO:   Rank 9: HP:0003537 ('hypouricaemia') - Score: 0.8526
+2026-03-01 12:11:29 - INFO:   Rank 10: HP:0002149 ('High blood uric acid level') - Score: 0.8495
+2026-03-01 12:11:29 - INFO:   Rank 11: HP:0003537 ('hypouricemia') - Score: 0.8339
+2026-03-01 12:11:29 - INFO:   Rank 12: HP:0003537 ('Hypouricemia') - Score: 0.8339
+2026-03-01 12:11:29 - INFO:   Rank 13: HP:0002149 ('uricacidaemia') - Score: 0.8329
+2026-03-01 12:11:29 - INFO:   Rank 14: HP:0002149 ('uricacidemia') - Score: 0.8257
+2026-03-01 12:11:29 - INFO:   Rank 15: HP:0002149 ('the patient is suffering from hyperuricemia, a condition characterized by excessive uric acid buildup in the blood.') - Score: 0.8248
+2026-03-01 12:11:29 - INFO:   Rank 16: HP:0002149 ('the patient suffered from hyperuricemia, a condition characterized by excess uric acid in the bloodstream.') - Score: 0.8222
+2026-03-01 12:11:29 - INFO:   Rank 17: HP:0003149 ('High urine uric acid level') - Score: 0.8124
+2026-03-01 12:11:29 - INFO:   Rank 18: HP:0003149 ('hyperuricosuria syndrome') - Score: 0.8008
+2026-03-01 12:11:29 - INFO:   Rank 19: HP:0001997 ('gouts') - Score: 0.7924
+2026-03-01 12:11:29 - INFO:   Rank 20: HP:0002149 ('the patient is experiencing hyperuricemia, characterized by an abnormally high concentration of uric acid in their blood.') - Score: 0.7924
+2026-03-01 12:11:29 - INFO:   Rank 21: HP:0002149 ('the patient's laboratory results revealed an increased blood uric acid concentration, indicating the presence of hyperuricemia.') - Score: 0.7838
+2026-03-01 12:11:29 - INFO:   Rank 22: HP:0003159 ('hyperoxaluria') - Score: 0.7738
+2026-03-01 12:11:29 - INFO:   Rank 23: HP:0003159 ('Hyperoxaluria') - Score: 0.7738
+2026-03-01 12:11:29 - INFO:   Rank 24: HP:0001997 ('gout disorder') - Score: 0.7673
+2026-03-01 12:11:29 - INFO:   Rank 25: HP:0003149 ('Increased urinary urate') - Score: 0.7647
+2026-03-01 12:11:29 - INFO:   Rank 26: HP:0001997 ('gout') - Score: 0.7614
+2026-03-01 12:11:29 - INFO:   Rank 27: HP:0001997 ('Gout') - Score: 0.7614
+2026-03-01 12:11:29 - INFO:   Rank 28: HP:0003149 ('kidney stone-prone hyperuricosuria') - Score: 0.7492
+2026-03-01 12:11:29 - INFO:   Rank 29: HP:0010934 ('Increased urinary xanthine') - Score: 0.7441
+2026-03-01 12:11:29 - INFO:   Rank 30: HP:0012406 ('Hypercitraturia') - Score: 0.7424
+2026-03-01 12:11:29 - INFO:   Rank 31: HP:6000746 ('Uric acid wasting') - Score: 0.7368
+2026-03-01 12:11:29 - INFO:   Rank 32: HP:0003138 ('bun elevated') - Score: 0.7366
+2026-03-01 12:11:29 - INFO:   Rank 33: HP:0012605 ('hypernatriuric state') - Score: 0.7342
+2026-03-01 12:11:29 - INFO:   Rank 34: HP:0003138 ('increased bun') - Score: 0.7309
+2026-03-01 12:11:29 - INFO:   Rank 35: HP:0003138 ('Increased BUN') - Score: 0.7309
+2026-03-01 12:11:29 - INFO:   Rank 36: HP:0033359 ('Hyperosthenuria') - Score: 0.7298
+2026-03-01 12:11:29 - INFO:   Rank 37: HP:0012127 ('High urine uracil levels') - Score: 0.7269
+2026-03-01 12:11:29 - INFO:   Rank 38: HP:0003138 ('blood urea increased') - Score: 0.7245
+2026-03-01 12:11:29 - INFO:   Rank 39: HP:0033139 ('Elevated circulating uracil concentration') - Score: 0.7185
+2026-03-01 12:11:29 - INFO:   Rank 40: HP:0003537 ('Low blood uric acid levels') - Score: 0.7131
+2026-03-01 12:11:29 - INFO:   Rank 41: HP:0000103 ('polyuric state') - Score: 0.7068
+2026-03-01 12:11:29 - INFO:   Rank 42: HP:0011814 ('Increased urinary hypoxanthine level') - Score: 0.7051
+2026-03-01 12:11:29 - INFO:   Rank 43: HP:0003159 ('High urine oxalate levels') - Score: 0.7044
+2026-03-01 12:11:29 - INFO:   Rank 44: HP:0034333 ('Hypoxanthine high in blood') - Score: 0.7025
+2026-03-01 12:11:29 - INFO: --- Final Search Results for 'hyperuricaemia' (Top 15) ---
+2026-03-01 12:11:29 - INFO:   Final Rank 0: HP:0002149 (Synonym: 'hyperuricaemia') - Score: 1.0000
+2026-03-01 12:11:29 - INFO:   Final Rank 1: HP:0003149 (Synonym: 'hyperuricosuria') - Score: 0.8735
+2026-03-01 12:11:29 - INFO:   Final Rank 2: HP:0003537 (Synonym: 'hypouricaemia') - Score: 0.8526
+2026-03-01 12:11:29 - INFO:   Final Rank 3: HP:0001997 (Synonym: 'gouts') - Score: 0.7924
+2026-03-01 12:11:29 - INFO:   Final Rank 4: HP:0003159 (Synonym: 'hyperoxaluria') - Score: 0.7738
+2026-03-01 12:11:29 - INFO:   Final Rank 5: HP:0010934 (Synonym: 'Increased urinary xanthine') - Score: 0.7441
+2026-03-01 12:11:29 - INFO:   Final Rank 6: HP:0012406 (Synonym: 'Hypercitraturia') - Score: 0.7424
+2026-03-01 12:11:29 - INFO:   Final Rank 7: HP:6000746 (Synonym: 'Uric acid wasting') - Score: 0.7368
+2026-03-01 12:11:29 - INFO:   Final Rank 8: HP:0003138 (Synonym: 'bun elevated') - Score: 0.7366
+2026-03-01 12:11:29 - INFO:   Final Rank 9: HP:0012605 (Synonym: 'hypernatriuric state') - Score: 0.7342
+2026-03-01 12:11:29 - INFO:   Final Rank 10: HP:0033359 (Synonym: 'Hyperosthenuria') - Score: 0.7298
+2026-03-01 12:11:29 - INFO:   Final Rank 11: HP:0012127 (Synonym: 'High urine uracil levels') - Score: 0.7269
+2026-03-01 12:11:29 - INFO:   Final Rank 12: HP:0033139 (Synonym: 'Elevated circulating uracil concentration') - Score: 0.7185
+2026-03-01 12:11:29 - INFO:   Final Rank 13: HP:0000103 (Synonym: 'polyuric state') - Score: 0.7068
+2026-03-01 12:11:29 - INFO:   Final Rank 14: HP:0011814 (Synonym: 'Increased urinary hypoxanthine level') - Score: 0.7051
+2026-03-01 12:11:29 - INFO: For phrase 'hyperuricaemia', matched context sentence: 'A 30-year-old Caucasian man was referred for further investigation and management of hyperuricaemia'
+2026-03-01 12:11:29 - INFO: --- Phrase Search Results for 'chronic gout' ---
+2026-03-01 12:11:29 - INFO:   Rank 0: HP:0001997 ('gout') - Score: 0.7944
+2026-03-01 12:11:29 - INFO:   Rank 1: HP:0001997 ('Gout') - Score: 0.7944
+2026-03-01 12:11:29 - INFO:   Rank 2: HP:0001997 ('gouts') - Score: 0.7569
+2026-03-01 12:11:29 - INFO:   Rank 3: HP:0001997 ('gout disorder') - Score: 0.7479
+2026-03-01 12:11:29 - INFO:   Rank 4: HP:0012468 ('Chronic acidosis') - Score: 0.7137
+2026-03-01 12:11:29 - INFO:   Rank 5: HP:0001997 ('Gouty arthritis') - Score: 0.7137
+2026-03-01 12:11:29 - INFO:   Rank 6: HP:0005231 ('gastritis chronic') - Score: 0.7110
+2026-03-01 12:11:29 - INFO:   Rank 7: HP:0005231 ('chronic gastritis') - Score: 0.7083
+2026-03-01 12:11:29 - INFO:   Rank 8: HP:0005231 ('Chronic gastritis') - Score: 0.7083
+2026-03-01 12:11:29 - INFO:   Rank 9: HP:0011010 ('chronic') - Score: 0.7031
+2026-03-01 12:11:29 - INFO:   Rank 10: HP:0011010 ('Chronic') - Score: 0.7031
+2026-03-01 12:11:29 - INFO:   Rank 11: HP:0011010 ('Chronic') - Score: 0.7031
+2026-03-01 12:11:29 - INFO:   Rank 12: HP:6000746 ('Uric acid wasting') - Score: 0.6756
+2026-03-01 12:11:29 - INFO:   Rank 13: HP:0031035 ('Chronic infection') - Score: 0.6717
+2026-03-01 12:11:29 - INFO:   Rank 14: HP:0004925 ('Chronic lactic acidosis') - Score: 0.6685
+2026-03-01 12:11:29 - INFO:   Rank 15: HP:0100281 ('chronic colitis') - Score: 0.6671
+2026-03-01 12:11:29 - INFO:   Rank 16: HP:0100281 ('Chronic colitis') - Score: 0.6671
+2026-03-01 12:11:29 - INFO:   Rank 17: HP:0005558 ('leukemia chronic') - Score: 0.6531
+2026-03-01 12:11:29 - INFO:   Rank 18: HP:0002257 ('rhinitis chronic') - Score: 0.6501
+2026-03-01 12:11:29 - INFO:   Rank 19: HP:0000791 ('Uric acid stones') - Score: 0.6487
+2026-03-01 12:11:29 - INFO:   Rank 20: HP:0011109 ('Chronic sinusitis') - Score: 0.6481
+2026-03-01 12:11:29 - INFO:   Rank 21: HP:0005558 ('chronic leukemia') - Score: 0.6458
+2026-03-01 12:11:29 - INFO:   Rank 22: HP:0005558 ('Chronic leukemia') - Score: 0.6458
+2026-03-01 12:11:29 - INFO:   Rank 23: HP:0012450 ('constipation chronic') - Score: 0.6441
+2026-03-01 12:11:29 - INFO:   Rank 24: HP:0001996 ('Chronic metabolic acidosis') - Score: 0.6430
+2026-03-01 12:11:29 - INFO:   Rank 25: HP:0005231 ('cg - chronic gastritis') - Score: 0.6413
+2026-03-01 12:11:29 - INFO:   Rank 26: HP:0002257 ('chronic rhinitis') - Score: 0.6407
+2026-03-01 12:11:29 - INFO:   Rank 27: HP:0002257 ('Chronic rhinitis') - Score: 0.6407
+2026-03-01 12:11:29 - INFO:   Rank 28: HP:0000389 ('Chronic ear infection') - Score: 0.6404
+2026-03-01 12:11:29 - INFO:   Rank 29: HP:0012622 ('renal disease chronic') - Score: 0.6381
+2026-03-01 12:11:29 - INFO:   Rank 30: HP:0200123 ('chronic hepatitis') - Score: 0.6363
+2026-03-01 12:11:29 - INFO:   Rank 31: HP:0200123 ('Chronic hepatitis') - Score: 0.6363
+2026-03-01 12:11:29 - INFO:   Rank 32: HP:0410133 ('Chronic urticaria') - Score: 0.6352
+2026-03-01 12:11:29 - INFO:   Rank 33: HP:0012532 ('chronic pain') - Score: 0.6338
+2026-03-01 12:11:29 - INFO:   Rank 34: HP:0012532 ('Chronic pain') - Score: 0.6338
+2026-03-01 12:11:29 - INFO:   Rank 35: HP:0012532 ('Chronic pain') - Score: 0.6338
+2026-03-01 12:11:29 - INFO:   Rank 36: HP:0008651 ('Uric acid urolithiasis independent of gout') - Score: 0.6333
+2026-03-01 12:11:29 - INFO:   Rank 37: HP:0200123 ('hepatitis chronic') - Score: 0.6321
+2026-03-01 12:11:29 - INFO:   Rank 38: HP:0005558 ('chronic leukaemia') - Score: 0.6304
+2026-03-01 12:11:29 - INFO:   Rank 39: HP:0005558 ('Chronic leukaemia') - Score: 0.6304
+2026-03-01 12:11:29 - INFO:   Rank 40: HP:0004469 ('bronchitis chronic') - Score: 0.6298
+2026-03-01 12:11:29 - INFO:   Rank 41: HP:0011109 ('Sinusitis, chronic') - Score: 0.6287
+2026-03-01 12:11:29 - INFO:   Rank 42: HP:0012450 ('chronic constipation') - Score: 0.6285
+2026-03-01 12:11:29 - INFO:   Rank 43: HP:0012450 ('Chronic constipation') - Score: 0.6285
+2026-03-01 12:11:29 - INFO:   Rank 44: HP:0012450 ('Chronic constipation') - Score: 0.6285
+2026-03-01 12:11:29 - INFO: --- Final Search Results for 'chronic gout' (Top 15) ---
+2026-03-01 12:11:29 - INFO:   Final Rank 0: HP:0001997 (Synonym: 'gout') - Score: 0.7944
+2026-03-01 12:11:29 - INFO:   Final Rank 1: HP:0012468 (Synonym: 'Chronic acidosis') - Score: 0.7137
+2026-03-01 12:11:29 - INFO:   Final Rank 2: HP:0005231 (Synonym: 'gastritis chronic') - Score: 0.7110
+2026-03-01 12:11:29 - INFO:   Final Rank 3: HP:0011010 (Synonym: 'chronic') - Score: 0.7031
+2026-03-01 12:11:29 - INFO:   Final Rank 4: HP:6000746 (Synonym: 'Uric acid wasting') - Score: 0.6756
+2026-03-01 12:11:29 - INFO:   Final Rank 5: HP:0031035 (Synonym: 'Chronic infection') - Score: 0.6717
+2026-03-01 12:11:29 - INFO:   Final Rank 6: HP:0004925 (Synonym: 'Chronic lactic acidosis') - Score: 0.6685
+2026-03-01 12:11:29 - INFO:   Final Rank 7: HP:0100281 (Synonym: 'chronic colitis') - Score: 0.6671
+2026-03-01 12:11:29 - INFO:   Final Rank 8: HP:0005558 (Synonym: 'leukemia chronic') - Score: 0.6531
+2026-03-01 12:11:29 - INFO:   Final Rank 9: HP:0002257 (Synonym: 'rhinitis chronic') - Score: 0.6501
+2026-03-01 12:11:29 - INFO:   Final Rank 10: HP:0000791 (Synonym: 'Uric acid stones') - Score: 0.6487
+2026-03-01 12:11:29 - INFO:   Final Rank 11: HP:0011109 (Synonym: 'Chronic sinusitis') - Score: 0.6481
+2026-03-01 12:11:29 - INFO:   Final Rank 12: HP:0012450 (Synonym: 'constipation chronic') - Score: 0.6441
+2026-03-01 12:11:29 - INFO:   Final Rank 13: HP:0001996 (Synonym: 'Chronic metabolic acidosis') - Score: 0.6430
+2026-03-01 12:11:29 - INFO:   Final Rank 14: HP:0000389 (Synonym: 'Chronic ear infection') - Score: 0.6404
+2026-03-01 12:11:29 - INFO: For phrase 'chronic gout', matched context sentence: 'The medical history included 14 years of chronic gout, recurrent nephrolithiasis, hypertension and psoriasis'
+2026-03-01 12:11:29 - INFO: --- Phrase Search Results for 'recurrent nephrolithiasis' ---
+2026-03-01 12:11:29 - INFO:   Rank 0: HP:0000787 ('nephrolithiasis') - Score: 0.7854
+2026-03-01 12:11:29 - INFO:   Rank 1: HP:0000787 ('Nephrolithiasis') - Score: 0.7854
+2026-03-01 12:11:29 - INFO:   Rank 2: HP:0012787 ('Recurrent pyelonephritis') - Score: 0.7782
+2026-03-01 12:11:29 - INFO:   Rank 3: HP:0000010 ('recurrent uti') - Score: 0.7691
+2026-03-01 12:11:29 - INFO:   Rank 4: HP:0002788 ('Recurrent URI') - Score: 0.7562
+2026-03-01 12:11:29 - INFO:   Rank 5: HP:0000010 ('Recurrent UTIs') - Score: 0.7510
+2026-03-01 12:11:29 - INFO:   Rank 6: HP:0000787 ('Renal stones') - Score: 0.7436
+2026-03-01 12:11:29 - INFO:   Rank 7: HP:0000787 ('renal stone') - Score: 0.7402
+2026-03-01 12:11:29 - INFO:   Rank 8: HP:0004724 ('Calcium nephrolithiasis') - Score: 0.7396
+2026-03-01 12:11:29 - INFO:   Rank 9: HP:0034368 ('Urolithiasis') - Score: 0.7393
+2026-03-01 12:11:29 - INFO:   Rank 10: HP:0012787 ('history of recurrent pyelonephritis') - Score: 0.7231
+2026-03-01 12:11:29 - INFO:   Rank 11: HP:0000787 ('renal calculus') - Score: 0.7206
+2026-03-01 12:11:29 - INFO:   Rank 12: HP:0000010 ('recurrent urinary tract infection') - Score: 0.7203
+2026-03-01 12:11:29 - INFO:   Rank 13: HP:0000010 ('Recurrent urinary tract infections') - Score: 0.7180
+2026-03-01 12:11:29 - INFO:   Rank 14: HP:0000787 ('Kidney stones') - Score: 0.7162
+2026-03-01 12:11:29 - INFO:   Rank 15: HP:0000787 ('renal lithiasis') - Score: 0.7160
+2026-03-01 12:11:29 - INFO:   Rank 16: HP:0000010 ('Repeated urinary tract infections') - Score: 0.7114
+2026-03-01 12:11:29 - INFO:   Rank 17: HP:0012786 ('recurrent cystitis') - Score: 0.7099
+2026-03-01 12:11:29 - INFO:   Rank 18: HP:0012786 ('Recurrent cystitis') - Score: 0.7099
+2026-03-01 12:11:29 - INFO:   Rank 19: HP:0000010 ('recurrent uti - urinary tract infection') - Score: 0.7089
+2026-03-01 12:11:29 - INFO:   Rank 20: HP:0002757 ('Recurrent fractures') - Score: 0.7088
+2026-03-01 12:11:29 - INFO:   Rank 21: HP:0002757 ('Recurrent fractures') - Score: 0.7088
+2026-03-01 12:11:29 - INFO:   Rank 22: HP:0000787 ('kidney stone') - Score: 0.7088
+2026-03-01 12:11:29 - INFO:   Rank 23: HP:0000787 ('lithiasis renal') - Score: 0.7083
+2026-03-01 12:11:29 - INFO:   Rank 24: HP:0012786 ('cystitis recurrent') - Score: 0.6997
+2026-03-01 12:11:29 - INFO:   Rank 25: HP:0000787 ('Renal calculi') - Score: 0.6997
+2026-03-01 12:11:29 - INFO:   Rank 26: HP:0030035 ('persistent struvite nephrolithiasis') - Score: 0.6975
+2026-03-01 12:11:29 - INFO:   Rank 27: HP:0012786 ('Recurrent bladder infections') - Score: 0.6911
+2026-03-01 12:11:29 - INFO:   Rank 28: HP:0000010 ('Urinary tract infections, recurrent') - Score: 0.6879
+2026-03-01 12:11:29 - INFO:   Rank 29: HP:0031949 ('Recurrent bacterial URI') - Score: 0.6835
+2026-03-01 12:11:29 - INFO:   Rank 30: HP:0004724 ('Ca nephrolithiasis') - Score: 0.6831
+2026-03-01 12:11:29 - INFO:   Rank 31: HP:0000787 ('kidney calculus') - Score: 0.6829
+2026-03-01 12:11:29 - INFO:   Rank 32: HP:0000010 ('Frequent urinary tract infections') - Score: 0.6777
+2026-03-01 12:11:29 - INFO:   Rank 33: HP:0000010 ('Repeated bladder infections') - Score: 0.6771
+2026-03-01 12:11:29 - INFO:   Rank 34: HP:0002722 ('Recurrent abscess formation') - Score: 0.6737
+2026-03-01 12:11:29 - INFO:   Rank 35: HP:0000791 ('Uric acid nephrolithiasis') - Score: 0.6727
+2026-03-01 12:11:29 - INFO:   Rank 36: HP:0010474 ('bladder stones manifestation') - Score: 0.6671
+2026-03-01 12:11:29 - INFO:   Rank 37: HP:0008672 ('Oxalate nephrolithiasis') - Score: 0.6658
+2026-03-01 12:11:29 - INFO:   Rank 38: HP:0000787 ('nephrolith') - Score: 0.6653
+2026-03-01 12:11:29 - INFO:   Rank 39: HP:0031869 ('Recurrent joint dislocation') - Score: 0.6651
+2026-03-01 12:11:29 - INFO:   Rank 40: HP:0004724 ('Ca2+ nephrolithiasis') - Score: 0.6634
+2026-03-01 12:11:29 - INFO:   Rank 41: HP:0000787 ('calculus of kidney') - Score: 0.6617
+2026-03-01 12:11:29 - INFO:   Rank 42: HP:0000403 ('recurrent otitis media episodes') - Score: 0.6576
+2026-03-01 12:11:29 - INFO:   Rank 43: HP:0006946 ('recurrent meningitis') - Score: 0.6557
+2026-03-01 12:11:29 - INFO:   Rank 44: HP:0006946 ('Recurrent meningitis') - Score: 0.6557
+2026-03-01 12:11:29 - INFO: --- Final Search Results for 'recurrent nephrolithiasis' (Top 15) ---
+2026-03-01 12:11:29 - INFO:   Final Rank 0: HP:0000787 (Synonym: 'nephrolithiasis') - Score: 0.7854
+2026-03-01 12:11:29 - INFO:   Final Rank 1: HP:0012787 (Synonym: 'Recurrent pyelonephritis') - Score: 0.7782
+2026-03-01 12:11:29 - INFO:   Final Rank 2: HP:0000010 (Synonym: 'recurrent uti') - Score: 0.7691
+2026-03-01 12:11:29 - INFO:   Final Rank 3: HP:0002788 (Synonym: 'Recurrent URI') - Score: 0.7562
+2026-03-01 12:11:29 - INFO:   Final Rank 4: HP:0004724 (Synonym: 'Calcium nephrolithiasis') - Score: 0.7396
+2026-03-01 12:11:29 - INFO:   Final Rank 5: HP:0034368 (Synonym: 'Urolithiasis') - Score: 0.7393
+2026-03-01 12:11:29 - INFO:   Final Rank 6: HP:0012786 (Synonym: 'recurrent cystitis') - Score: 0.7099
+2026-03-01 12:11:29 - INFO:   Final Rank 7: HP:0002757 (Synonym: 'Recurrent fractures') - Score: 0.7088
+2026-03-01 12:11:29 - INFO:   Final Rank 8: HP:0030035 (Synonym: 'persistent struvite nephrolithiasis') - Score: 0.6975
+2026-03-01 12:11:29 - INFO:   Final Rank 9: HP:0031949 (Synonym: 'Recurrent bacterial URI') - Score: 0.6835
+2026-03-01 12:11:29 - INFO:   Final Rank 10: HP:0002722 (Synonym: 'Recurrent abscess formation') - Score: 0.6737
+2026-03-01 12:11:29 - INFO:   Final Rank 11: HP:0000791 (Synonym: 'Uric acid nephrolithiasis') - Score: 0.6727
+2026-03-01 12:11:29 - INFO:   Final Rank 12: HP:0010474 (Synonym: 'bladder stones manifestation') - Score: 0.6671
+2026-03-01 12:11:29 - INFO:   Final Rank 13: HP:0008672 (Synonym: 'Oxalate nephrolithiasis') - Score: 0.6658
+2026-03-01 12:11:29 - INFO:   Final Rank 14: HP:0031869 (Synonym: 'Recurrent joint dislocation') - Score: 0.6651
+2026-03-01 12:11:29 - INFO: For phrase 'recurrent nephrolithiasis', matched context sentence: 'The medical history included 14 years of chronic gout, recurrent nephrolithiasis, hypertension and psoriasis'
+2026-03-01 12:11:29 - INFO: --- Phrase Search Results for 'hypertension' ---
+2026-03-01 12:11:29 - INFO:   Rank 0: HP:0000822 ('Hypertension') - Score: 1.0000
+2026-03-01 12:11:29 - INFO:   Rank 1: HP:0000822 ('Arterial hypertension') - Score: 0.9337
+2026-03-01 12:11:29 - INFO:   Rank 2: HP:0000822 ('Systemic hypertension') - Score: 0.8740
+2026-03-01 12:11:29 - INFO:   Rank 3: HP:0000822 ('High blood pressure') - Score: 0.8241
+2026-03-01 12:11:29 - INFO:   Rank 4: HP:0002516 ('hypertension intracranial') - Score: 0.8050
+2026-03-01 12:11:29 - INFO:   Rank 5: HP:0032263 ('Increased blood pressure') - Score: 0.8010
+2026-03-01 12:11:29 - INFO:   Rank 6: HP:0007906 ('Ocular hypertension') - Score: 0.8007
+2026-03-01 12:11:29 - INFO:   Rank 7: HP:0001409 ('hypertension portal') - Score: 0.7905
+2026-03-01 12:11:29 - INFO:   Rank 8: HP:0002516 ('intracranial hypertension') - Score: 0.7896
+2026-03-01 12:11:29 - INFO:   Rank 9: HP:0002516 ('Intracranial hypertension') - Score: 0.7896
+2026-03-01 12:11:29 - INFO:   Rank 10: HP:0008071 ('hypertension pregnancies') - Score: 0.7816
+2026-03-01 12:11:29 - INFO:   Rank 11: HP:0008071 ('hypertension pregnancy') - Score: 0.7753
+2026-03-01 12:11:29 - INFO:   Rank 12: HP:6000321 ('Labile Hypertension') - Score: 0.7748
+2026-03-01 12:11:29 - INFO:   Rank 13: HP:0032263 ('Increased BP') - Score: 0.7701
+2026-03-01 12:11:29 - INFO:   Rank 14: HP:0001409 ('portal hypertension') - Score: 0.7643
+2026-03-01 12:11:29 - INFO:   Rank 15: HP:0001409 ('Portal hypertension') - Score: 0.7643
+2026-03-01 12:11:29 - INFO:   Rank 16: HP:0002092 ('Pulmonary artery hypertension') - Score: 0.7594
+2026-03-01 12:11:29 - INFO:   Rank 17: HP:0002516 ('hypertensions intracranial') - Score: 0.7547
+2026-03-01 12:11:29 - INFO:   Rank 18: HP:0002516 ('pathological intracranial hypertension') - Score: 0.7502
+2026-03-01 12:11:29 - INFO:   Rank 19: HP:0002092 ('Pulmonary arterial hypertension') - Score: 0.7501
+2026-03-01 12:11:29 - INFO:   Rank 20: HP:0430034 ('Resistant hypertension') - Score: 0.7353
+2026-03-01 12:11:29 - INFO:   Rank 21: HP:0000875 ('Episodic hypertension') - Score: 0.7348
+2026-03-01 12:11:29 - INFO:   Rank 22: HP:0001095 ('retinopathy hypertensive') - Score: 0.7303
+2026-03-01 12:11:29 - INFO:   Rank 23: HP:0030852 ('high pressure pulse') - Score: 0.7282
+2026-03-01 12:11:29 - INFO:   Rank 24: HP:0100735 ('hypertensive crisis') - Score: 0.7260
+2026-03-01 12:11:29 - INFO:   Rank 25: HP:0100735 ('Hypertensive crisis') - Score: 0.7260
+2026-03-01 12:11:29 - INFO:   Rank 26: HP:0008071 ('maternal hypertension') - Score: 0.7253
+2026-03-01 12:11:29 - INFO:   Rank 27: HP:0008071 ('Maternal hypertension') - Score: 0.7253
+2026-03-01 12:11:29 - INFO:   Rank 28: HP:0001276 ('hypertonus') - Score: 0.7253
+2026-03-01 12:11:29 - INFO:   Rank 29: HP:0100817 ('hypertension renovascular') - Score: 0.7229
+2026-03-01 12:11:29 - INFO:   Rank 30: HP:0001095 ('hypertensive retinopathy') - Score: 0.7179
+2026-03-01 12:11:29 - INFO:   Rank 31: HP:0001095 ('Hypertensive retinopathy') - Score: 0.7179
+2026-03-01 12:11:29 - INFO:   Rank 32: HP:0030852 ('pressure high pulse') - Score: 0.7167
+2026-03-01 12:11:29 - INFO:   Rank 33: HP:0030852 ('high pulse pressure') - Score: 0.7142
+2026-03-01 12:11:29 - INFO:   Rank 34: HP:0030852 ('High pulse pressure') - Score: 0.7142
+2026-03-01 12:11:29 - INFO:   Rank 35: HP:0100817 ('renovascular hypertension') - Score: 0.7140
+2026-03-01 12:11:29 - INFO:   Rank 36: HP:0100817 ('Renovascular hypertension') - Score: 0.7140
+2026-03-01 12:11:29 - INFO:   Rank 37: HP:0001276 ('Hypertonicity') - Score: 0.7083
+2026-03-01 12:11:29 - INFO:   Rank 38: HP:0002092 ('Primary pulmonary hypertension') - Score: 0.7067
+2026-03-01 12:11:29 - INFO:   Rank 39: HP:0100735 ('crisis hypertensive') - Score: 0.7058
+2026-03-01 12:11:29 - INFO:   Rank 40: HP:0002615 ('hypotension') - Score: 0.6955
+2026-03-01 12:11:29 - INFO:   Rank 41: HP:0002615 ('Hypotension') - Score: 0.6955
+2026-03-01 12:11:29 - INFO:   Rank 42: HP:0004421 ('Elevated systolic BP') - Score: 0.6879
+2026-03-01 12:11:29 - INFO:   Rank 43: HP:0000875 ('Intermittent high blood pressure') - Score: 0.6871
+2026-03-01 12:11:29 - INFO:   Rank 44: HP:0002615 ('Low blood pressure') - Score: 0.6860
+2026-03-01 12:11:29 - INFO: --- Final Search Results for 'hypertension' (Top 15) ---
+2026-03-01 12:11:29 - INFO:   Final Rank 0: HP:0000822 (Synonym: 'Hypertension') - Score: 1.0000
+2026-03-01 12:11:29 - INFO:   Final Rank 1: HP:0002516 (Synonym: 'hypertension intracranial') - Score: 0.8050
+2026-03-01 12:11:29 - INFO:   Final Rank 2: HP:0032263 (Synonym: 'Increased blood pressure') - Score: 0.8010
+2026-03-01 12:11:29 - INFO:   Final Rank 3: HP:0007906 (Synonym: 'Ocular hypertension') - Score: 0.8007
+2026-03-01 12:11:29 - INFO:   Final Rank 4: HP:0001409 (Synonym: 'hypertension portal') - Score: 0.7905
+2026-03-01 12:11:29 - INFO:   Final Rank 5: HP:0008071 (Synonym: 'hypertension pregnancies') - Score: 0.7816
+2026-03-01 12:11:29 - INFO:   Final Rank 6: HP:6000321 (Synonym: 'Labile Hypertension') - Score: 0.7748
+2026-03-01 12:11:29 - INFO:   Final Rank 7: HP:0002092 (Synonym: 'Pulmonary artery hypertension') - Score: 0.7594
+2026-03-01 12:11:29 - INFO:   Final Rank 8: HP:0430034 (Synonym: 'Resistant hypertension') - Score: 0.7353
+2026-03-01 12:11:29 - INFO:   Final Rank 9: HP:0000875 (Synonym: 'Episodic hypertension') - Score: 0.7348
+2026-03-01 12:11:29 - INFO:   Final Rank 10: HP:0001095 (Synonym: 'retinopathy hypertensive') - Score: 0.7303
+2026-03-01 12:11:29 - INFO:   Final Rank 11: HP:0030852 (Synonym: 'high pressure pulse') - Score: 0.7282
+2026-03-01 12:11:29 - INFO:   Final Rank 12: HP:0100735 (Synonym: 'hypertensive crisis') - Score: 0.7260
+2026-03-01 12:11:29 - INFO:   Final Rank 13: HP:0001276 (Synonym: 'hypertonus') - Score: 0.7253
+2026-03-01 12:11:29 - INFO:   Final Rank 14: HP:0100817 (Synonym: 'hypertension renovascular') - Score: 0.7229
+2026-03-01 12:11:29 - INFO: For phrase 'hypertension', matched context sentence: 'The medical history included 14 years of chronic gout, recurrent nephrolithiasis, hypertension and psoriasis'
+2026-03-01 12:11:29 - INFO: --- Phrase Search Results for 'psoriasis' ---
+2026-03-01 12:11:29 - INFO:   Rank 0: HP:0003765 ('psoriasis') - Score: 1.0000
+2026-03-01 12:11:29 - INFO:   Rank 1: HP:0003765 ('Psoriasis') - Score: 1.0000
+2026-03-01 12:11:29 - INFO:   Rank 2: HP:0033327 ('Nail psoriasis') - Score: 0.7707
+2026-03-01 12:11:29 - INFO:   Rank 3: HP:0025526 ('Psoriatic-like lesion') - Score: 0.7415
+2026-03-01 12:11:29 - INFO:   Rank 4: HP:0003765 ('psoriasi') - Score: 0.7373
+2026-03-01 12:11:29 - INFO:   Rank 5: HP:0003765 ('psoriases') - Score: 0.7218
+2026-03-01 12:11:29 - INFO:   Rank 6: HP:0025817 ('Psoriasiform epidermis') - Score: 0.6988
+2026-03-01 12:11:29 - INFO:   Rank 7: HP:0001061 ('acne') - Score: 0.6797
+2026-03-01 12:11:29 - INFO:   Rank 8: HP:0001061 ('Acne') - Score: 0.6797
+2026-03-01 12:11:29 - INFO:   Rank 9: HP:0001061 ('Acne') - Score: 0.6797
+2026-03-01 12:11:29 - INFO:   Rank 10: HP:0003765 ('Psoriasiform dermatitis') - Score: 0.6772
+2026-03-01 12:11:29 - INFO:   Rank 11: HP:0025526 ('Psoriasiform lesion') - Score: 0.6680
+2026-03-01 12:11:29 - INFO:   Rank 12: HP:0003765 ('skin irritation with psoriasis-like symptoms') - Score: 0.6676
+2026-03-01 12:11:29 - INFO:   Rank 13: HP:0025817 ('Psoriasiform acanthosis') - Score: 0.6672
+2026-03-01 12:11:29 - INFO:   Rank 14: HP:0025817 ('Psoriasiform acanthosis') - Score: 0.6672
+2026-03-01 12:11:29 - INFO:   Rank 15: HP:0001596 ('Alopecia') - Score: 0.6639
+2026-03-01 12:11:29 - INFO:   Rank 16: HP:0000989 ('pruritus') - Score: 0.6558
+2026-03-01 12:11:29 - INFO:   Rank 17: HP:0000989 ('Pruritus') - Score: 0.6558
+2026-03-01 12:11:29 - INFO:   Rank 18: HP:0025524 ('Palmoplantar psoriasis') - Score: 0.6535
+2026-03-01 12:11:29 - INFO:   Rank 19: HP:0025817 ('Psoriasiform hyperplasia') - Score: 0.6461
+2026-03-01 12:11:29 - INFO:   Rank 20: HP:0002287 ('Progressive alopecia') - Score: 0.6434
+2026-03-01 12:11:29 - INFO:   Rank 21: HP:0000988 ('Rash') - Score: 0.6397
+2026-03-01 12:11:29 - INFO:   Rank 22: HP:0025817 ('Psoriasiform epidermal hyperplasia') - Score: 0.6346
+2026-03-01 12:11:29 - INFO:   Rank 23: HP:0033676 ('PTSD') - Score: 0.6332
+2026-03-01 12:11:29 - INFO:   Rank 24: HP:0100753 ('schizophrenia') - Score: 0.6332
+2026-03-01 12:11:29 - INFO:   Rank 25: HP:0100753 ('Schizophrenia') - Score: 0.6332
+2026-03-01 12:11:29 - INFO:   Rank 26: HP:0100256 ('plaques') - Score: 0.6313
+2026-03-01 12:11:29 - INFO:   Rank 27: HP:0034523 ('Parasitemia') - Score: 0.6297
+2026-03-01 12:11:29 - INFO:   Rank 28: HP:0001051 ('Seborrhea') - Score: 0.6293
+2026-03-01 12:11:29 - INFO:   Rank 29: HP:0200035 ('plaques skin') - Score: 0.6246
+2026-03-01 12:11:29 - INFO:   Rank 30: HP:0002290 ('poliosis') - Score: 0.6236
+2026-03-01 12:11:29 - INFO:   Rank 31: HP:0002290 ('Poliosis') - Score: 0.6236
+2026-03-01 12:11:29 - INFO:   Rank 32: HP:0000964 ('Dermatitis') - Score: 0.6232
+2026-03-01 12:11:29 - INFO:   Rank 33: HP:0001370 ('rheumatoid disease') - Score: 0.6202
+2026-03-01 12:11:29 - INFO:   Rank 34: HP:0100276 ('Skin pits') - Score: 0.6185
+2026-03-01 12:11:29 - INFO:   Rank 35: HP:0000992 ('Sun sensitivity') - Score: 0.6183
+2026-03-01 12:11:29 - INFO:   Rank 36: HP:0011500 ('polycoria') - Score: 0.6178
+2026-03-01 12:11:29 - INFO:   Rank 37: HP:0011500 ('Polycoria') - Score: 0.6178
+2026-03-01 12:11:29 - INFO:   Rank 38: HP:0002725 ('sle') - Score: 0.6177
+2026-03-01 12:11:29 - INFO:   Rank 39: HP:0002725 ('SLE') - Score: 0.6177
+2026-03-01 12:11:29 - INFO:   Rank 40: HP:0000951 ('dermatosis') - Score: 0.6159
+2026-03-01 12:11:29 - INFO:   Rank 41: HP:0004950 ('Peripheral arterial stenosis') - Score: 0.6152
+2026-03-01 12:11:29 - INFO:   Rank 42: HP:0001300 ('parkinsonism') - Score: 0.6146
+2026-03-01 12:11:29 - INFO:   Rank 43: HP:0001300 ('Parkinsonism') - Score: 0.6146
+2026-03-01 12:11:29 - INFO:   Rank 44: HP:0000704 ('Periodontitis') - Score: 0.6146
+2026-03-01 12:11:29 - INFO: --- Final Search Results for 'psoriasis' (Top 15) ---
+2026-03-01 12:11:29 - INFO:   Final Rank 0: HP:0003765 (Synonym: 'psoriasis') - Score: 1.0000
+2026-03-01 12:11:29 - INFO:   Final Rank 1: HP:0033327 (Synonym: 'Nail psoriasis') - Score: 0.7707
+2026-03-01 12:11:29 - INFO:   Final Rank 2: HP:0025526 (Synonym: 'Psoriatic-like lesion') - Score: 0.7415
+2026-03-01 12:11:29 - INFO:   Final Rank 3: HP:0025817 (Synonym: 'Psoriasiform epidermis') - Score: 0.6988
+2026-03-01 12:11:29 - INFO:   Final Rank 4: HP:0001061 (Synonym: 'acne') - Score: 0.6797
+2026-03-01 12:11:29 - INFO:   Final Rank 5: HP:0001596 (Synonym: 'Alopecia') - Score: 0.6639
+2026-03-01 12:11:29 - INFO:   Final Rank 6: HP:0000989 (Synonym: 'pruritus') - Score: 0.6558
+2026-03-01 12:11:29 - INFO:   Final Rank 7: HP:0025524 (Synonym: 'Palmoplantar psoriasis') - Score: 0.6535
+2026-03-01 12:11:29 - INFO:   Final Rank 8: HP:0002287 (Synonym: 'Progressive alopecia') - Score: 0.6434
+2026-03-01 12:11:29 - INFO:   Final Rank 9: HP:0000988 (Synonym: 'Rash') - Score: 0.6397
+2026-03-01 12:11:29 - INFO:   Final Rank 10: HP:0033676 (Synonym: 'PTSD') - Score: 0.6332
+2026-03-01 12:11:29 - INFO:   Final Rank 11: HP:0100753 (Synonym: 'schizophrenia') - Score: 0.6332
+2026-03-01 12:11:29 - INFO:   Final Rank 12: HP:0100256 (Synonym: 'plaques') - Score: 0.6313
+2026-03-01 12:11:29 - INFO:   Final Rank 13: HP:0034523 (Synonym: 'Parasitemia') - Score: 0.6297
+2026-03-01 12:11:29 - INFO:   Final Rank 14: HP:0001051 (Synonym: 'Seborrhea') - Score: 0.6293
+2026-03-01 12:11:29 - INFO: For phrase 'psoriasis', matched context sentence: 'The medical history included 14 years of chronic gout, recurrent nephrolithiasis, hypertension and psoriasis'
+2026-03-01 12:11:29 - INFO: --- Phrase Search Results for 'elevated serum uric acid levels' ---
+2026-03-01 12:11:29 - INFO:   Rank 0: HP:0002149 ('High blood uric acid level') - Score: 0.9077
+2026-03-01 12:11:29 - INFO:   Rank 1: HP:0003149 ('High urine uric acid level') - Score: 0.8567
+2026-03-01 12:11:29 - INFO:   Rank 2: HP:0002149 ('uricacidemia') - Score: 0.8335
+2026-03-01 12:11:29 - INFO:   Rank 3: HP:0002149 ('uricacidaemia') - Score: 0.8161
+2026-03-01 12:11:29 - INFO:   Rank 4: HP:0002149 ('hyperuricemia condition') - Score: 0.8156
+2026-03-01 12:11:29 - INFO:   Rank 5: HP:0002149 ('hyperuricemia') - Score: 0.8130
+2026-03-01 12:11:29 - INFO:   Rank 6: HP:0002149 ('Hyperuricemia') - Score: 0.8130
+2026-03-01 12:11:29 - INFO:   Rank 7: HP:0002149 ('hyperuricaemia') - Score: 0.8091
+2026-03-01 12:11:29 - INFO:   Rank 8: HP:0002149 ('Hyperuricaemia') - Score: 0.8091
+2026-03-01 12:11:29 - INFO:   Rank 9: HP:0002149 ('hyperuricemia disorder') - Score: 0.8080
+2026-03-01 12:11:29 - INFO:   Rank 10: HP:0002149 ('the patient's laboratory results revealed an increased blood uric acid concentration, indicating the presence of hyperuricemia.') - Score: 0.7918
+2026-03-01 12:11:29 - INFO:   Rank 11: HP:0002149 ('the patient is suffering from hyperuricemia, a condition characterized by excessive uric acid buildup in the blood.') - Score: 0.7850
+2026-03-01 12:11:29 - INFO:   Rank 12: HP:0003149 ('Increased urinary urate') - Score: 0.7837
+2026-03-01 12:11:29 - INFO:   Rank 13: HP:0002149 ('hyperuricaemic') - Score: 0.7826
+2026-03-01 12:11:29 - INFO:   Rank 14: HP:0002149 ('the patient suffered from hyperuricemia, a condition characterized by excess uric acid in the bloodstream.') - Score: 0.7734
+2026-03-01 12:11:29 - INFO:   Rank 15: HP:0002149 ('the patient is experiencing hyperuricemia, characterized by an abnormally high concentration of uric acid in their blood.') - Score: 0.7638
+2026-03-01 12:11:29 - INFO:   Rank 16: HP:0003149 ('Hyperuricosuria') - Score: 0.7466
+2026-03-01 12:11:29 - INFO:   Rank 17: HP:0003149 ('hyperuricosuria') - Score: 0.7466
+2026-03-01 12:11:29 - INFO:   Rank 18: HP:0004368 ('Increased purine levels') - Score: 0.7422
+2026-03-01 12:11:29 - INFO:   Rank 19: HP:0001997 ('gouts') - Score: 0.7352
+2026-03-01 12:11:29 - INFO:   Rank 20: HP:0033139 ('Elevated circulating uracil concentration') - Score: 0.7339
+2026-03-01 12:11:29 - INFO:   Rank 21: HP:0004368 ('Increased circulating purine concentration') - Score: 0.7330
+2026-03-01 12:11:29 - INFO:   Rank 22: HP:0003537 ('Low blood uric acid levels') - Score: 0.7294
+2026-03-01 12:11:29 - INFO:   Rank 23: HP:0004368 ('Increased purine level') - Score: 0.7279
+2026-03-01 12:11:29 - INFO:   Rank 24: HP:0010934 ('Increased urinary xanthine') - Score: 0.7243
+2026-03-01 12:11:29 - INFO:   Rank 25: HP:0010933 ('Increased circulating xanthine concentration') - Score: 0.7209
+2026-03-01 12:11:29 - INFO:   Rank 26: HP:0410199 ('Elevated CSF urate concentration') - Score: 0.7138
+2026-03-01 12:11:29 - INFO:   Rank 27: HP:6000701 ('Elevated urinary bile acid level') - Score: 0.7120
+2026-03-01 12:11:29 - INFO:   Rank 28: HP:0410199 ('Increased CSF urate concentration') - Score: 0.7106
+2026-03-01 12:11:29 - INFO:   Rank 29: HP:0003348 ('Increased serum alanine') - Score: 0.7095
+2026-03-01 12:11:29 - INFO:   Rank 30: HP:0003259 ('Elevated serum creatinine') - Score: 0.7081
+2026-03-01 12:11:29 - INFO:   Rank 31: HP:0003149 ('hyperuricosuria syndrome') - Score: 0.7081
+2026-03-01 12:11:29 - INFO:   Rank 32: HP:0002151 ('Increased serum lactate') - Score: 0.7066
+2026-03-01 12:11:29 - INFO:   Rank 33: HP:6000746 ('Uric acid wasting') - Score: 0.7036
+2026-03-01 12:11:29 - INFO:   Rank 34: HP:0012202 ('Increased serum bile acid concentration') - Score: 0.7007
+2026-03-01 12:11:29 - INFO:   Rank 35: HP:0410052 ('Increased level of allantoin in serum') - Score: 0.7004
+2026-03-01 12:11:29 - INFO:   Rank 36: HP:6000701 ('Increased urinary bile acid level') - Score: 0.6978
+2026-03-01 12:11:29 - INFO:   Rank 37: HP:0031964 ('Elevated serum ALT') - Score: 0.6978
+2026-03-01 12:11:29 - INFO:   Rank 38: HP:0003138 ('bun elevated') - Score: 0.6972
+2026-03-01 12:11:29 - INFO:   Rank 39: HP:6000702 ('Elevated urinary glyoxylic acid level') - Score: 0.6962
+2026-03-01 12:11:29 - INFO:   Rank 40: HP:6000121 ('Elevated urinary xanthurenic acid level') - Score: 0.6961
+2026-03-01 12:11:29 - INFO:   Rank 41: HP:0003138 ('blood urea increased') - Score: 0.6957
+2026-03-01 12:11:29 - INFO:   Rank 42: HP:0012127 ('High urine uracil levels') - Score: 0.6951
+2026-03-01 12:11:29 - INFO:   Rank 43: HP:0034744 ('Elevated urinary S-sulfocysteine level') - Score: 0.6915
+2026-03-01 12:11:29 - INFO:   Rank 44: HP:0003259 ('Increased serum creatinine') - Score: 0.6914
+2026-03-01 12:11:29 - INFO: --- Final Search Results for 'elevated serum uric acid levels' (Top 15) ---
+2026-03-01 12:11:29 - INFO:   Final Rank 0: HP:0002149 (Synonym: 'High blood uric acid level') - Score: 0.9077
+2026-03-01 12:11:29 - INFO:   Final Rank 1: HP:0003149 (Synonym: 'High urine uric acid level') - Score: 0.8567
+2026-03-01 12:11:29 - INFO:   Final Rank 2: HP:0004368 (Synonym: 'Increased purine levels') - Score: 0.7422
+2026-03-01 12:11:29 - INFO:   Final Rank 3: HP:0001997 (Synonym: 'gouts') - Score: 0.7352
+2026-03-01 12:11:29 - INFO:   Final Rank 4: HP:0033139 (Synonym: 'Elevated circulating uracil concentration') - Score: 0.7339
+2026-03-01 12:11:29 - INFO:   Final Rank 5: HP:0003537 (Synonym: 'Low blood uric acid levels') - Score: 0.7294
+2026-03-01 12:11:29 - INFO:   Final Rank 6: HP:0010934 (Synonym: 'Increased urinary xanthine') - Score: 0.7243
+2026-03-01 12:11:29 - INFO:   Final Rank 7: HP:0010933 (Synonym: 'Increased circulating xanthine concentration') - Score: 0.7209
+2026-03-01 12:11:29 - INFO:   Final Rank 8: HP:0410199 (Synonym: 'Elevated CSF urate concentration') - Score: 0.7138
+2026-03-01 12:11:29 - INFO:   Final Rank 9: HP:6000701 (Synonym: 'Elevated urinary bile acid level') - Score: 0.7120
+2026-03-01 12:11:29 - INFO:   Final Rank 10: HP:0003348 (Synonym: 'Increased serum alanine') - Score: 0.7095
+2026-03-01 12:11:29 - INFO:   Final Rank 11: HP:0003259 (Synonym: 'Elevated serum creatinine') - Score: 0.7081
+2026-03-01 12:11:29 - INFO:   Final Rank 12: HP:0002151 (Synonym: 'Increased serum lactate') - Score: 0.7066
+2026-03-01 12:11:29 - INFO:   Final Rank 13: HP:6000746 (Synonym: 'Uric acid wasting') - Score: 0.7036
+2026-03-01 12:11:29 - INFO:   Final Rank 14: HP:0012202 (Synonym: 'Increased serum bile acid concentration') - Score: 0.7007
+2026-03-01 12:11:29 - INFO: For phrase 'elevated serum uric acid levels', matched context sentence: 'His management included allopurinol, but serum uric acid levels had been consistently measured above 0.8 mmol/L (reference range 0.15–0.50)'
+2026-03-01 12:11:29 - INFO: --- Phrase Search Results for 'gouty tophus over the right olecranon' ---
+2026-03-01 12:11:29 - INFO:   Rank 0: HP:0033073 ('Urate tophus') - Score: 0.5781
+2026-03-01 12:11:29 - INFO:   Rank 1: HP:0033073 ('Urate tophi') - Score: 0.5201
+2026-03-01 12:11:29 - INFO:   Rank 2: HP:0001997 ('Gouty arthritis') - Score: 0.5084
+2026-03-01 12:11:29 - INFO:   Rank 3: HP:0001997 ('gout') - Score: 0.4889
+2026-03-01 12:11:29 - INFO:   Rank 4: HP:0001997 ('Gout') - Score: 0.4889
+2026-03-01 12:11:29 - INFO:   Rank 5: HP:0001997 ('gouts') - Score: 0.4648
+2026-03-01 12:11:29 - INFO:   Rank 6: HP:0001997 ('gout disorder') - Score: 0.4612
+2026-03-01 12:11:29 - INFO:   Rank 7: HP:0004780 ('Hairy elbow') - Score: 0.4323
+2026-03-01 12:11:29 - INFO:   Rank 8: HP:0001854 ('Gout of big toe') - Score: 0.4302
+2026-03-01 12:11:29 - INFO:   Rank 9: HP:6000002 ('Olecranon fracture') - Score: 0.4265
+2026-03-01 12:11:29 - INFO:   Rank 10: HP:0004034 ('Irregular olecranon') - Score: 0.4261
+2026-03-01 12:11:29 - INFO:   Rank 11: HP:0008651 ('Uric acid urolithiasis independent of gout') - Score: 0.4248
+2026-03-01 12:11:29 - INFO:   Rank 12: HP:0004032 ('Abnormal olecranon morphology') - Score: 0.4197
+2026-03-01 12:11:29 - INFO:   Rank 13: HP:0004033 ('Curved olecranon') - Score: 0.4145
+2026-03-01 12:11:29 - INFO:   Rank 14: HP:0030764 ('Ochronotic arthritis') - Score: 0.4097
+2026-03-01 12:11:29 - INFO:   Rank 15: HP:0003911 ('Flared humerus') - Score: 0.4036
+2026-03-01 12:11:29 - INFO:   Rank 16: HP:6001365 ('Golfer's elbow') - Score: 0.4021
+2026-03-01 12:11:29 - INFO:   Rank 17: HP:6001175 ('Pain at the medial aspect of the elbow') - Score: 0.4004
+2026-03-01 12:11:29 - INFO:   Rank 18: HP:0004032 ('Abnormality of the olecranon') - Score: 0.3966
+2026-03-01 12:11:29 - INFO:   Rank 19: HP:6001263 ('Medial epicondyle apophysitis') - Score: 0.3963
+2026-03-01 12:11:29 - INFO:   Rank 20: HP:0004780 ('Hairy elbow syndrome') - Score: 0.3948
+2026-03-01 12:11:29 - INFO:   Rank 21: HP:6001263 ('Little league elbow') - Score: 0.3923
+2026-03-01 12:11:29 - INFO:   Rank 22: HP:6001200 ('Ulnar wrist pain') - Score: 0.3910
+2026-03-01 12:11:29 - INFO:   Rank 23: HP:0030766 ('otalgia') - Score: 0.3906
+2026-03-01 12:11:29 - INFO:   Rank 24: HP:0030766 ('Otalgia') - Score: 0.3906
+2026-03-01 12:11:29 - INFO:   Rank 25: HP:0000791 ('Uric acid stones') - Score: 0.3905
+2026-03-01 12:11:29 - INFO:   Rank 26: HP:0030839 ('Pain under knee cap') - Score: 0.3893
+2026-03-01 12:11:29 - INFO:   Rank 27: HP:0033308 ('Patellar overgrowth') - Score: 0.3882
+2026-03-01 12:11:29 - INFO:   Rank 28: HP:0033000 ('Croup') - Score: 0.3880
+2026-03-01 12:11:29 - INFO:   Rank 29: HP:0003942 ('synovial chondromatosis of elbow') - Score: 0.3866
+2026-03-01 12:11:29 - INFO:   Rank 30: HP:0011229 ('Flared eyebrow') - Score: 0.3864
+2026-03-01 12:11:29 - INFO:   Rank 31: HP:0003950 ('Flared wide portion of elbow bone') - Score: 0.3862
+2026-03-01 12:11:29 - INFO:   Rank 32: HP:0100769 ('synovitis') - Score: 0.3855
+2026-03-01 12:11:29 - INFO:   Rank 33: HP:0100769 ('Synovitis') - Score: 0.3855
+2026-03-01 12:11:29 - INFO:   Rank 34: HP:0003942 ('Synovial chondromatosis of the elbow') - Score: 0.3845
+2026-03-01 12:11:29 - INFO:   Rank 35: HP:6001130 ('DRUJ arthritis') - Score: 0.3842
+2026-03-01 12:11:29 - INFO:   Rank 36: HP:0020076 ('Wrist ganglion') - Score: 0.3840
+2026-03-01 12:11:29 - INFO:   Rank 37: HP:6000112 ('Hockey-stick palmar crease') - Score: 0.3833
+2026-03-01 12:11:29 - INFO:   Rank 38: HP:0030835 ('pain of elbow region') - Score: 0.3823
+2026-03-01 12:11:29 - INFO:   Rank 39: HP:6001154 ('Pain at the medial aspect of the knee') - Score: 0.3816
+2026-03-01 12:11:29 - INFO:   Rank 40: HP:0001838 ('rocker bottom foot') - Score: 0.3814
+2026-03-01 12:11:29 - INFO:   Rank 41: HP:0001838 ('Rocker bottom foot') - Score: 0.3814
+2026-03-01 12:11:29 - INFO:   Rank 42: HP:0001838 ('Rocker bottom foot') - Score: 0.3814
+2026-03-01 12:11:29 - INFO:   Rank 43: HP:0004780 ('Elbow hypertrichosis') - Score: 0.3812
+2026-03-01 12:11:29 - INFO:   Rank 44: HP:6001365 ('Medial epicondylitis of the elbow') - Score: 0.3811
+2026-03-01 12:11:29 - INFO: --- Final Search Results for 'gouty tophus over the right olecranon' (Top 15) ---
+2026-03-01 12:11:29 - INFO:   Final Rank 0: HP:0033073 (Synonym: 'Urate tophus') - Score: 0.5781
+2026-03-01 12:11:29 - INFO:   Final Rank 1: HP:0001997 (Synonym: 'Gouty arthritis') - Score: 0.5084
+2026-03-01 12:11:29 - INFO:   Final Rank 2: HP:0004780 (Synonym: 'Hairy elbow') - Score: 0.4323
+2026-03-01 12:11:29 - INFO:   Final Rank 3: HP:0001854 (Synonym: 'Gout of big toe') - Score: 0.4302
+2026-03-01 12:11:29 - INFO:   Final Rank 4: HP:6000002 (Synonym: 'Olecranon fracture') - Score: 0.4265
+2026-03-01 12:11:29 - INFO:   Final Rank 5: HP:0004034 (Synonym: 'Irregular olecranon') - Score: 0.4261
+2026-03-01 12:11:29 - INFO:   Final Rank 6: HP:0008651 (Synonym: 'Uric acid urolithiasis independent of gout') - Score: 0.4248
+2026-03-01 12:11:29 - INFO:   Final Rank 7: HP:0004032 (Synonym: 'Abnormal olecranon morphology') - Score: 0.4197
+2026-03-01 12:11:29 - INFO:   Final Rank 8: HP:0004033 (Synonym: 'Curved olecranon') - Score: 0.4145
+2026-03-01 12:11:29 - INFO:   Final Rank 9: HP:0030764 (Synonym: 'Ochronotic arthritis') - Score: 0.4097
+2026-03-01 12:11:29 - INFO:   Final Rank 10: HP:0003911 (Synonym: 'Flared humerus') - Score: 0.4036
+2026-03-01 12:11:29 - INFO:   Final Rank 11: HP:6001365 (Synonym: 'Golfer's elbow') - Score: 0.4021
+2026-03-01 12:11:29 - INFO:   Final Rank 12: HP:6001175 (Synonym: 'Pain at the medial aspect of the elbow') - Score: 0.4004
+2026-03-01 12:11:29 - INFO:   Final Rank 13: HP:6001263 (Synonym: 'Medial epicondyle apophysitis') - Score: 0.3963
+2026-03-01 12:11:29 - INFO:   Final Rank 14: HP:6001200 (Synonym: 'Ulnar wrist pain') - Score: 0.3910
+2026-03-01 12:11:29 - INFO: For phrase 'gouty tophus over the right olecranon', matched context sentence: 'A gouty tophus was palpated over the right olecranon and tophi were observed at the medial aspect of the first metatarsal–phalangeal joints'
+2026-03-01 12:11:29 - INFO: --- Phrase Search Results for 'tophi at the medial aspect of the first metatarsal–phalangeal joints' ---
+2026-03-01 12:11:29 - INFO:   Rank 0: HP:0010159 ('Triangular epiphysis of the 1st metatarsal') - Score: 0.6278
+2026-03-01 12:11:29 - INFO:   Rank 1: HP:0033073 ('Urate tophi') - Score: 0.6110
+2026-03-01 12:11:29 - INFO:   Rank 2: HP:6001402 ('Pain on the medial aspect of the foot') - Score: 0.6038
+2026-03-01 12:11:29 - INFO:   Rank 3: HP:0010156 ('Pseudoepiphysis of the 1st metatarsal') - Score: 0.6033
+2026-03-01 12:11:29 - INFO:   Rank 4: HP:0033073 ('Urate tophus') - Score: 0.5956
+2026-03-01 12:11:29 - INFO:   Rank 5: HP:6001154 ('Pain at the medial aspect of the knee') - Score: 0.5907
+2026-03-01 12:11:29 - INFO:   Rank 6: HP:0010069 ('Bullet-shaped 1st metatarsal') - Score: 0.5803
+2026-03-01 12:11:29 - INFO:   Rank 7: HP:0010158 ('Stippling of the epiphysis of the 1st metatarsal') - Score: 0.5800
+2026-03-01 12:11:29 - INFO:   Rank 8: HP:0010025 ('Triangular epiphysis of the 1st metacarpal') - Score: 0.5769
+2026-03-01 12:11:29 - INFO:   Rank 9: HP:0010155 ('Ivory epiphysis of the 1st metatarsal') - Score: 0.5744
+2026-03-01 12:11:29 - INFO:   Rank 10: HP:0031173 ('medial tibial spur') - Score: 0.5730
+2026-03-01 12:11:29 - INFO:   Rank 11: HP:0010149 ('Absent epiphysis of the 1st metatarsal') - Score: 0.5697
+2026-03-01 12:11:29 - INFO:   Rank 12: HP:0010074 ('Triangular shaped 1st metatarsal') - Score: 0.5656
+2026-03-01 12:11:29 - INFO:   Rank 13: HP:0010152 ('Enlarged epiphysis of the 1st metatarsal') - Score: 0.5647
+2026-03-01 12:11:29 - INFO:   Rank 14: HP:6001175 ('Pain at the medial aspect of the elbow') - Score: 0.5554
+2026-03-01 12:11:29 - INFO:   Rank 15: HP:0041193 ('bone epiphysis of first metatarsal bone') - Score: 0.5550
+2026-03-01 12:11:29 - INFO:   Rank 16: HP:6001344 ('Fifth metatarsal apophysitis') - Score: 0.5542
+2026-03-01 12:11:29 - INFO:   Rank 17: HP:0009640 ('Synostosis of the proximal phalanx of the thumb with the 1st metacarpal') - Score: 0.5502
+2026-03-01 12:11:29 - INFO:   Rank 18: HP:0010071 ('Osteolytic defects of the 1st metatarsal') - Score: 0.5496
+2026-03-01 12:11:29 - INFO:   Rank 19: HP:6000951 ('Flared proximal tibial metaphysis') - Score: 0.5452
+2026-03-01 12:11:29 - INFO:   Rank 20: HP:0009674 ('Triangular epiphysis of the proximal phalanx of the thumb') - Score: 0.5447
+2026-03-01 12:11:29 - INFO:   Rank 21: HP:6001321 ('Medial ankle pain') - Score: 0.5434
+2026-03-01 12:11:29 - INFO:   Rank 22: HP:0100486 ('Symphalangism of the proximal phalanx of the 5th toe with the 5th metatarsal') - Score: 0.5434
+2026-03-01 12:11:29 - INFO:   Rank 23: HP:0041193 ('Fractured epiphysis of first metatarsal bone') - Score: 0.5432
+2026-03-01 12:11:29 - INFO:   Rank 24: HP:0100482 ('Proximal/middle symphalangism of 5th toe') - Score: 0.5412
+2026-03-01 12:11:29 - INFO:   Rank 25: HP:0010073 ('Synostosis involving the 1st metatarsal') - Score: 0.5406
+2026-03-01 12:11:29 - INFO:   Rank 26: HP:0010104 ('Absent first metatarsal') - Score: 0.5377
+2026-03-01 12:11:29 - INFO:   Rank 27: HP:0010104 ('Absent 1st metatarsal') - Score: 0.5366
+2026-03-01 12:11:29 - INFO:   Rank 28: HP:0010153 ('Fragmentation of the epiphysis of the 1st metatarsal') - Score: 0.5364
+2026-03-01 12:11:29 - INFO:   Rank 29: HP:0100488 ('Synostosis of the proximal phalanx of the hallux with the 1st metatarsal') - Score: 0.5360
+2026-03-01 12:11:29 - INFO:   Rank 30: HP:0010021 ('Ivory epiphysis of the 1st metacarpal') - Score: 0.5356
+2026-03-01 12:11:29 - INFO:   Rank 31: HP:0009670 ('Ivory epiphysis of the proximal phalanx of the thumb') - Score: 0.5348
+2026-03-01 12:11:29 - INFO:   Rank 32: HP:0010747 ('Medially flared eyebrows') - Score: 0.5347
+2026-03-01 12:11:29 - INFO:   Rank 33: HP:0006167 ('Prominent proximal interphalangeal joints') - Score: 0.5346
+2026-03-01 12:11:29 - INFO:   Rank 34: HP:0010024 ('Epiphyseal stippling of the first metacarpal') - Score: 0.5323
+2026-03-01 12:11:29 - INFO:   Rank 35: HP:0100482 ('Symphalangism of the middle and proximal phalanges of the 5th toe') - Score: 0.5317
+2026-03-01 12:11:29 - INFO:   Rank 36: HP:0010747 ('Medial flaring of the eyebrow') - Score: 0.5313
+2026-03-01 12:11:29 - INFO:   Rank 37: HP:0010154 ('Irregular epiphysis of the 1st metatarsal') - Score: 0.5305
+2026-03-01 12:11:29 - INFO:   Rank 38: HP:0010022 ('Pseudoepiphysis of the 1st metacarpal') - Score: 0.5299
+2026-03-01 12:11:29 - INFO:   Rank 39: HP:0010137 ('Triangular epiphysis of the proximal phalanx of the hallux') - Score: 0.5296
+2026-03-01 12:11:29 - INFO:   Rank 40: HP:0010015 ('Absent epiphysis of the 1st metacarpal') - Score: 0.5293
+2026-03-01 12:11:29 - INFO:   Rank 41: HP:0010024 ('Stippling of the epiphysis of the 1st metacarpal') - Score: 0.5289
+2026-03-01 12:11:29 - INFO:   Rank 42: HP:0003849 ('Flared metaphyses of the upper limbs') - Score: 0.5288
+2026-03-01 12:11:29 - INFO:   Rank 43: HP:0005194 ('Flattened metatarsal heads') - Score: 0.5282
+2026-03-01 12:11:29 - INFO:   Rank 44: HP:0009671 ('Pseudoepiphysis of the proximal phalanx of the thumb') - Score: 0.5263
+2026-03-01 12:11:29 - INFO: --- Final Search Results for 'tophi at the medial aspect of the first metatarsal–phalangeal joints' (Top 15) ---
+2026-03-01 12:11:29 - INFO:   Final Rank 0: HP:0010159 (Synonym: 'Triangular epiphysis of the 1st metatarsal') - Score: 0.6278
+2026-03-01 12:11:29 - INFO:   Final Rank 1: HP:0033073 (Synonym: 'Urate tophi') - Score: 0.6110
+2026-03-01 12:11:29 - INFO:   Final Rank 2: HP:6001402 (Synonym: 'Pain on the medial aspect of the foot') - Score: 0.6038
+2026-03-01 12:11:29 - INFO:   Final Rank 3: HP:0010156 (Synonym: 'Pseudoepiphysis of the 1st metatarsal') - Score: 0.6033
+2026-03-01 12:11:29 - INFO:   Final Rank 4: HP:6001154 (Synonym: 'Pain at the medial aspect of the knee') - Score: 0.5907
+2026-03-01 12:11:29 - INFO:   Final Rank 5: HP:0010069 (Synonym: 'Bullet-shaped 1st metatarsal') - Score: 0.5803
+2026-03-01 12:11:29 - INFO:   Final Rank 6: HP:0010158 (Synonym: 'Stippling of the epiphysis of the 1st metatarsal') - Score: 0.5800
+2026-03-01 12:11:29 - INFO:   Final Rank 7: HP:0010025 (Synonym: 'Triangular epiphysis of the 1st metacarpal') - Score: 0.5769
+2026-03-01 12:11:29 - INFO:   Final Rank 8: HP:0010155 (Synonym: 'Ivory epiphysis of the 1st metatarsal') - Score: 0.5744
+2026-03-01 12:11:29 - INFO:   Final Rank 9: HP:0031173 (Synonym: 'medial tibial spur') - Score: 0.5730
+2026-03-01 12:11:29 - INFO:   Final Rank 10: HP:0010149 (Synonym: 'Absent epiphysis of the 1st metatarsal') - Score: 0.5697
+2026-03-01 12:11:29 - INFO:   Final Rank 11: HP:0010074 (Synonym: 'Triangular shaped 1st metatarsal') - Score: 0.5656
+2026-03-01 12:11:29 - INFO:   Final Rank 12: HP:0010152 (Synonym: 'Enlarged epiphysis of the 1st metatarsal') - Score: 0.5647
+2026-03-01 12:11:29 - INFO:   Final Rank 13: HP:6001175 (Synonym: 'Pain at the medial aspect of the elbow') - Score: 0.5554
+2026-03-01 12:11:29 - INFO:   Final Rank 14: HP:0041193 (Synonym: 'bone epiphysis of first metatarsal bone') - Score: 0.5550
+2026-03-01 12:11:29 - INFO: For phrase 'tophi at the medial aspect of the first metatarsal–phalangeal joints', matched context sentence: 'A gouty tophus was palpated over the right olecranon and tophi were observed at the medial aspect of the first metatarsal–phalangeal joints'
+2026-03-01 12:11:29 - INFO: --- Phrase Search Results for 'joint deformity at the third proximal interphalangeal joints' ---
+2026-03-01 12:11:29 - INFO:   Rank 0: HP:0009316 ('Abnormality of 3rd finger phalanges') - Score: 0.6857
+2026-03-01 12:11:29 - INFO:   Rank 1: HP:0010011 ('Abnormality of the 3rd metacarpal') - Score: 0.6740
+2026-03-01 12:11:29 - INFO:   Rank 2: HP:0009358 ('Abnormality of the proximal phalanx of the 3rd finger') - Score: 0.6710
+2026-03-01 12:11:29 - INFO:   Rank 3: HP:0006261 ('Abnormal phalangeal joint morphology of the hand') - Score: 0.6673
+2026-03-01 12:11:29 - INFO:   Rank 4: HP:0004150 ('Abnormality of the 3rd finger') - Score: 0.6627
+2026-03-01 12:11:29 - INFO:   Rank 5: HP:0004150 ('Abnormal 3rd finger morphology') - Score: 0.6623
+2026-03-01 12:11:29 - INFO:   Rank 6: HP:0010011 ('Abnormal 3rd metacarpal morphology') - Score: 0.6617
+2026-03-01 12:11:29 - INFO:   Rank 7: HP:0009316 ('Abnormality of the phalanges of the 3rd finger') - Score: 0.6574
+2026-03-01 12:11:29 - INFO:   Rank 8: HP:0006261 ('Abnormality of phalangeal joints of the hand') - Score: 0.6448
+2026-03-01 12:11:29 - INFO:   Rank 9: HP:6001392 ('Proximal interphalangeal joint arthritis') - Score: 0.6428
+2026-03-01 12:11:29 - INFO:   Rank 10: HP:0006185 ('Enlarged proximal interphalangeal joints') - Score: 0.6419
+2026-03-01 12:11:29 - INFO:   Rank 11: HP:0010222 ('Abnormality of the epiphysis of the 3rd metacarpal') - Score: 0.6387
+2026-03-01 12:11:29 - INFO:   Rank 12: HP:0009471 ('Contracture of the proximal interphalangeal joint of the 3rd finger') - Score: 0.6381
+2026-03-01 12:11:29 - INFO:   Rank 13: HP:0010222 ('Abnormal 3rd metacarpal epiphysis morphology') - Score: 0.6353
+2026-03-01 12:11:29 - INFO:   Rank 14: HP:0006167 ('Prominent proximal interphalangeal joints') - Score: 0.6352
+2026-03-01 12:11:29 - INFO:   Rank 15: HP:0010320 ('Abnormal third toe morphology') - Score: 0.6340
+2026-03-01 12:11:29 - INFO:   Rank 16: HP:0010370 ('Abnormal morphology of the proximal phalanx of the 3rd toe') - Score: 0.6313
+2026-03-01 12:11:29 - INFO:   Rank 17: HP:0009333 ('Abnormality of the epiphysis of the proximal phalanx of the 3rd finger') - Score: 0.6312
+2026-03-01 12:11:29 - INFO:   Rank 18: HP:0006261 ('Abnormality of the small joints of the hand') - Score: 0.6293
+2026-03-01 12:11:29 - INFO:   Rank 19: HP:0100343 ('interphalangeal tibial deviation of the 3rd toe') - Score: 0.6286
+2026-03-01 12:11:29 - INFO:   Rank 20: HP:0010330 ('Abnormality of the phalanges of the 3rd toe') - Score: 0.6254
+2026-03-01 12:11:29 - INFO:   Rank 21: HP:0004172 ('Abnormality of the middle phalanx of the 3rd finger') - Score: 0.6253
+2026-03-01 12:11:29 - INFO:   Rank 22: HP:0009320 ('Abnormality of the epiphyses of the 3rd finger') - Score: 0.6241
+2026-03-01 12:11:29 - INFO:   Rank 23: HP:0009316 ('Abnormal 3rd finger phalanx morphology') - Score: 0.6237
+2026-03-01 12:11:29 - INFO:   Rank 24: HP:0010320 ('Abnormality of the 3rd toe') - Score: 0.6232
+2026-03-01 12:11:29 - INFO:   Rank 25: HP:0011911 ('Abnormal metacarpophalangeal joint morphology') - Score: 0.6201
+2026-03-01 12:11:29 - INFO:   Rank 26: HP:0010320 ('Abnormal 3rd toe morphology') - Score: 0.6192
+2026-03-01 12:11:29 - INFO:   Rank 27: HP:0009357 ('Abnormality of the distal phalanx of the 3rd finger') - Score: 0.6189
+2026-03-01 12:11:29 - INFO:   Rank 28: HP:0010011 ('Abnormality of the 3rd long bone of hand') - Score: 0.6166
+2026-03-01 12:11:29 - INFO:   Rank 29: HP:0009482 ('Proximal/middle symphalangism of 3rd finger') - Score: 0.6164
+2026-03-01 12:11:29 - INFO:   Rank 30: HP:0009833 ('Abnormality of the middle phalanges of the hand') - Score: 0.6163
+2026-03-01 12:11:29 - INFO:   Rank 31: HP:0100349 ('Contracture of the proximal interphalangeal joint of the 3rd toe') - Score: 0.6151
+2026-03-01 12:11:29 - INFO:   Rank 32: HP:0010369 ('Abnormality of the middle phalanx of the 3rd toe') - Score: 0.6127
+2026-03-01 12:11:29 - INFO:   Rank 33: HP:0006019 ('Reduced proximal interphalangeal joint space') - Score: 0.6110
+2026-03-01 12:11:29 - INFO:   Rank 34: HP:0009834 ('Abnormality of the proximal phalanges of the hand') - Score: 0.6102
+2026-03-01 12:11:29 - INFO:   Rank 35: HP:0011911 ('Abnormality of metacarpophalangeal joint') - Score: 0.6088
+2026-03-01 12:11:29 - INFO:   Rank 36: HP:0100093 ('Abnormality of the epiphysis of the proximal phalanx of the 3rd toe') - Score: 0.6081
+2026-03-01 12:11:29 - INFO:   Rank 37: HP:0010329 ('Abnormality of the end part of the 3rd toe bone') - Score: 0.6058
+2026-03-01 12:11:29 - INFO:   Rank 38: HP:0031010 ('Hyperphalangy of third finger') - Score: 0.6051
+2026-03-01 12:11:29 - INFO:   Rank 39: HP:0010368 ('Abnormality of the distal phalanx of the 3rd toe') - Score: 0.6036
+2026-03-01 12:11:29 - INFO:   Rank 40: HP:0031010 ('Hyperphalangy of the 3rd finger') - Score: 0.6024
+2026-03-01 12:11:29 - INFO:   Rank 41: HP:0006237 ('Prominent interphalangeal joints') - Score: 0.6014
+2026-03-01 12:11:29 - INFO:   Rank 42: HP:0010222 ('Abnormality of the end part of the 3rd long bone of hand') - Score: 0.6014
+2026-03-01 12:11:29 - INFO:   Rank 43: HP:0010369 ('Abnormality of the middle bone of 3rd toe') - Score: 0.6000
+2026-03-01 12:11:29 - INFO:   Rank 44: HP:0009358 ('Abnormality of proximal middle-finger phalanx') - Score: 0.5998
+2026-03-01 12:11:29 - INFO: --- Final Search Results for 'joint deformity at the third proximal interphalangeal joints' (Top 15) ---
+2026-03-01 12:11:29 - INFO:   Final Rank 0: HP:0009316 (Synonym: 'Abnormality of 3rd finger phalanges') - Score: 0.6857
+2026-03-01 12:11:29 - INFO:   Final Rank 1: HP:0010011 (Synonym: 'Abnormality of the 3rd metacarpal') - Score: 0.6740
+2026-03-01 12:11:29 - INFO:   Final Rank 2: HP:0009358 (Synonym: 'Abnormality of the proximal phalanx of the 3rd finger') - Score: 0.6710
+2026-03-01 12:11:29 - INFO:   Final Rank 3: HP:0006261 (Synonym: 'Abnormal phalangeal joint morphology of the hand') - Score: 0.6673
+2026-03-01 12:11:29 - INFO:   Final Rank 4: HP:0004150 (Synonym: 'Abnormality of the 3rd finger') - Score: 0.6627
+2026-03-01 12:11:29 - INFO:   Final Rank 5: HP:6001392 (Synonym: 'Proximal interphalangeal joint arthritis') - Score: 0.6428
+2026-03-01 12:11:29 - INFO:   Final Rank 6: HP:0006185 (Synonym: 'Enlarged proximal interphalangeal joints') - Score: 0.6419
+2026-03-01 12:11:29 - INFO:   Final Rank 7: HP:0010222 (Synonym: 'Abnormality of the epiphysis of the 3rd metacarpal') - Score: 0.6387
+2026-03-01 12:11:29 - INFO:   Final Rank 8: HP:0009471 (Synonym: 'Contracture of the proximal interphalangeal joint of the 3rd finger') - Score: 0.6381
+2026-03-01 12:11:29 - INFO:   Final Rank 9: HP:0006167 (Synonym: 'Prominent proximal interphalangeal joints') - Score: 0.6352
+2026-03-01 12:11:29 - INFO:   Final Rank 10: HP:0010320 (Synonym: 'Abnormal third toe morphology') - Score: 0.6340
+2026-03-01 12:11:29 - INFO:   Final Rank 11: HP:0010370 (Synonym: 'Abnormal morphology of the proximal phalanx of the 3rd toe') - Score: 0.6313
+2026-03-01 12:11:29 - INFO:   Final Rank 12: HP:0009333 (Synonym: 'Abnormality of the epiphysis of the proximal phalanx of the 3rd finger') - Score: 0.6312
+2026-03-01 12:11:29 - INFO:   Final Rank 13: HP:0100343 (Synonym: 'interphalangeal tibial deviation of the 3rd toe') - Score: 0.6286
+2026-03-01 12:11:29 - INFO:   Final Rank 14: HP:0010330 (Synonym: 'Abnormality of the phalanges of the 3rd toe') - Score: 0.6254
+2026-03-01 12:11:29 - INFO: For phrase 'joint deformity at the third proximal interphalangeal joints', matched context sentence: 'Tophi and joint deformity were also observed in the hands at the third proximal interphalangeal joints, the left second distal interphalangeal and the right fifth proximal and distal interphalangeal joints'
+2026-03-01 12:11:29 - INFO: --- Phrase Search Results for 'joint deformity at the left second distal interphalangeal joint' ---
+2026-03-01 12:11:29 - INFO:   Rank 0: HP:0004589 ('Dysplasia of second lumbar vertebra') - Score: 0.6072
+2026-03-01 12:11:29 - INFO:   Rank 1: HP:0100352 ('Contracture of the distal interphalangeal joint of the second toe') - Score: 0.5650
+2026-03-01 12:11:29 - INFO:   Rank 2: HP:0010356 ('Abnormality of the distal phalanx of the 2nd toe') - Score: 0.5650
+2026-03-01 12:11:29 - INFO:   Rank 3: HP:0006233 ('degenerative joint disease of distal interphalangeal joint') - Score: 0.5597
+2026-03-01 12:11:29 - INFO:   Rank 4: HP:0009542 ('Abnormality of the distal phalanx of the 2nd finger') - Score: 0.5589
+2026-03-01 12:11:29 - INFO:   Rank 5: HP:0100352 ('Contracture of the distal interphalangeal joint of the 2nd toe') - Score: 0.5582
+2026-03-01 12:11:29 - INFO:   Rank 6: HP:0009538 ('Contracture of the distal interphalangeal joint of the 2nd finger') - Score: 0.5522
+2026-03-01 12:11:29 - INFO:   Rank 7: HP:0004100 ('Abnormality of the 2nd finger') - Score: 0.5449
+2026-03-01 12:11:29 - INFO:   Rank 8: HP:0004100 ('Abnormal 2nd finger morphology') - Score: 0.5425
+2026-03-01 12:11:29 - INFO:   Rank 9: HP:0010010 ('Abnormality of the 2nd long bone of hand') - Score: 0.5334
+2026-03-01 12:11:29 - INFO:   Rank 10: HP:0010319 ('Abnormality of the 2nd toe') - Score: 0.5281
+2026-03-01 12:11:29 - INFO:   Rank 11: HP:0006233 ('Osteoarthritis of the distal interphalangeal joint') - Score: 0.5199
+2026-03-01 12:11:29 - INFO:   Rank 12: HP:0006233 ('osteoarthritis of distal interphalangeal joint') - Score: 0.5172
+2026-03-01 12:11:29 - INFO:   Rank 13: HP:0010010 ('Abnormality of the 2nd metacarpal') - Score: 0.5156
+2026-03-01 12:11:29 - INFO:   Rank 14: HP:0010319 ('Abnormal second toe morphology') - Score: 0.5138
+2026-03-01 12:11:29 - INFO:   Rank 15: HP:0009541 ('Abnormality of 2nd finger phalanges') - Score: 0.5120
+2026-03-01 12:11:29 - INFO:   Rank 16: HP:0009541 ('Abnormality of the phalanges of the 2nd finger') - Score: 0.5106
+2026-03-01 12:11:29 - INFO:   Rank 17: HP:0040034 ('Abnormality of the 2nd long bone of foot') - Score: 0.5093
+2026-03-01 12:11:29 - INFO:   Rank 18: HP:0010319 ('Abnormal 2nd toe morphology') - Score: 0.5074
+2026-03-01 12:11:29 - INFO:   Rank 19: HP:0004100 ('Abnormality of index finger') - Score: 0.5033
+2026-03-01 12:11:29 - INFO:   Rank 20: HP:0010324 ('Abnormality of the 2nd toe bone') - Score: 0.4982
+2026-03-01 12:11:29 - INFO:   Rank 21: HP:0040022 ('Clinodactyly of the 2nd finger') - Score: 0.4927
+2026-03-01 12:11:29 - INFO:   Rank 22: HP:0009468 ('Deviation of the 2nd finger') - Score: 0.4920
+2026-03-01 12:11:29 - INFO:   Rank 23: HP:0040022 ('Second finger clinodactyly') - Score: 0.4900
+2026-03-01 12:11:29 - INFO:   Rank 24: HP:0009468 ('Deviated index finger') - Score: 0.4891
+2026-03-01 12:11:29 - INFO:   Rank 25: HP:0005824 ('Clinodactyly of the 2nd toe') - Score: 0.4884
+2026-03-01 12:11:29 - INFO:   Rank 26: HP:0010324 ('Abnormal morphology of phalanx of the 2nd toe') - Score: 0.4877
+2026-03-01 12:11:29 - INFO:   Rank 27: HP:0010010 ('Abnormal 2nd metacarpal morphology') - Score: 0.4855
+2026-03-01 12:11:29 - INFO:   Rank 28: HP:0100088 ('Abnormality of the epiphysis of the distal phalanx of the 2nd toe') - Score: 0.4807
+2026-03-01 12:11:29 - INFO:   Rank 29: HP:0010220 ('Abnormality of the end part of the 2nd long bone of hand') - Score: 0.4795
+2026-03-01 12:11:29 - INFO:   Rank 30: HP:0006201 ('Hypermobility of distal interphalangeal joints') - Score: 0.4794
+2026-03-01 12:11:29 - INFO:   Rank 31: HP:0010357 ('Abnormality of the middle phalanx of the 2nd toe') - Score: 0.4776
+2026-03-01 12:11:29 - INFO:   Rank 32: HP:0005824 ('Clinodactyly of second toes') - Score: 0.4775
+2026-03-01 12:11:29 - INFO:   Rank 33: HP:0009541 ('Abnormal index finger bones') - Score: 0.4768
+2026-03-01 12:11:29 - INFO:   Rank 34: HP:0004225 ('Abnormality of the distal phalanx of the little finger') - Score: 0.4764
+2026-03-01 12:11:29 - INFO:   Rank 35: HP:0009499 ('Abnormality of the epiphysis of the distal phalanx of the 2nd finger') - Score: 0.4749
+2026-03-01 12:11:29 - INFO:   Rank 36: HP:0010326 ('Deviation of the 2nd toe') - Score: 0.4702
+2026-03-01 12:11:29 - INFO:   Rank 37: HP:0010053 ('Abnormality of the distal phalanx of the hallux') - Score: 0.4657
+2026-03-01 12:11:29 - INFO:   Rank 38: HP:0010357 ('Abnormality of the middle bone of the 2nd toe') - Score: 0.4652
+2026-03-01 12:11:29 - INFO:   Rank 39: HP:0009468 ('Displaced index finger') - Score: 0.4631
+2026-03-01 12:11:29 - INFO:   Rank 40: HP:0100491 ('Abnormality of lower limb joint') - Score: 0.4613
+2026-03-01 12:11:29 - INFO:   Rank 41: HP:0100491 ('Abnormality of lower limb joint') - Score: 0.4613
+2026-03-01 12:11:29 - INFO:   Rank 42: HP:0010323 ('Abnormality of the end part of the 2nd toe bone') - Score: 0.4607
+2026-03-01 12:11:29 - INFO:   Rank 43: HP:0009543 ('Abnormality of the middle phalanx of the 2nd finger') - Score: 0.4569
+2026-03-01 12:11:29 - INFO:   Rank 44: HP:0006263 ('Abnormality of the end part of the index finger bone') - Score: 0.4566
+2026-03-01 12:11:29 - INFO: --- Final Search Results for 'joint deformity at the left second distal interphalangeal joint' (Top 15) ---
+2026-03-01 12:11:29 - INFO:   Final Rank 0: HP:0004589 (Synonym: 'Dysplasia of second lumbar vertebra') - Score: 0.6072
+2026-03-01 12:11:29 - INFO:   Final Rank 1: HP:0100352 (Synonym: 'Contracture of the distal interphalangeal joint of the second toe') - Score: 0.5650
+2026-03-01 12:11:29 - INFO:   Final Rank 2: HP:0010356 (Synonym: 'Abnormality of the distal phalanx of the 2nd toe') - Score: 0.5650
+2026-03-01 12:11:29 - INFO:   Final Rank 3: HP:0006233 (Synonym: 'degenerative joint disease of distal interphalangeal joint') - Score: 0.5597
+2026-03-01 12:11:29 - INFO:   Final Rank 4: HP:0009542 (Synonym: 'Abnormality of the distal phalanx of the 2nd finger') - Score: 0.5589
+2026-03-01 12:11:29 - INFO:   Final Rank 5: HP:0009538 (Synonym: 'Contracture of the distal interphalangeal joint of the 2nd finger') - Score: 0.5522
+2026-03-01 12:11:29 - INFO:   Final Rank 6: HP:0004100 (Synonym: 'Abnormality of the 2nd finger') - Score: 0.5449
+2026-03-01 12:11:29 - INFO:   Final Rank 7: HP:0010010 (Synonym: 'Abnormality of the 2nd long bone of hand') - Score: 0.5334
+2026-03-01 12:11:29 - INFO:   Final Rank 8: HP:0010319 (Synonym: 'Abnormality of the 2nd toe') - Score: 0.5281
+2026-03-01 12:11:29 - INFO:   Final Rank 9: HP:0009541 (Synonym: 'Abnormality of 2nd finger phalanges') - Score: 0.5120
+2026-03-01 12:11:29 - INFO:   Final Rank 10: HP:0040034 (Synonym: 'Abnormality of the 2nd long bone of foot') - Score: 0.5093
+2026-03-01 12:11:29 - INFO:   Final Rank 11: HP:0010324 (Synonym: 'Abnormality of the 2nd toe bone') - Score: 0.4982
+2026-03-01 12:11:29 - INFO:   Final Rank 12: HP:0040022 (Synonym: 'Clinodactyly of the 2nd finger') - Score: 0.4927
+2026-03-01 12:11:29 - INFO:   Final Rank 13: HP:0009468 (Synonym: 'Deviation of the 2nd finger') - Score: 0.4920
+2026-03-01 12:11:29 - INFO:   Final Rank 14: HP:0005824 (Synonym: 'Clinodactyly of the 2nd toe') - Score: 0.4884
+2026-03-01 12:11:29 - INFO: For phrase 'joint deformity at the left second distal interphalangeal joint', matched context sentence: 'Tophi and joint deformity were also observed in the hands at the third proximal interphalangeal joints, the left second distal interphalangeal and the right fifth proximal and distal interphalangeal joints'
+2026-03-01 12:11:29 - INFO: --- Phrase Search Results for 'joint deformity at the right fifth proximal interphalangeal joint' ---
+2026-03-01 12:11:29 - INFO:   Rank 0: HP:0009150 ('Abnormality of the proximal phalanx of the 5th finger') - Score: 0.5888
+2026-03-01 12:11:29 - INFO:   Rank 1: HP:0010394 ('Abnormal morphology of the proximal phalanx of the 5th toe') - Score: 0.5762
+2026-03-01 12:11:29 - INFO:   Rank 2: HP:0006216 ('Single interphalangeal crease of fifth finger') - Score: 0.5482
+2026-03-01 12:11:29 - INFO:   Rank 3: HP:0006216 ('Fifth finger single interphalangeal crease') - Score: 0.5438
+2026-03-01 12:11:29 - INFO:   Rank 4: HP:0009185 ('Contracture of the proximal interphalangeal joint of the 5th finger') - Score: 0.5414
+2026-03-01 12:11:29 - INFO:   Rank 5: HP:0004213 ('Abnormality of the phalanges of the 5th finger') - Score: 0.5384
+2026-03-01 12:11:29 - INFO:   Rank 6: HP:0100351 ('Contractures of the proximal interphalangeal joint of the 5th toe') - Score: 0.5379
+2026-03-01 12:11:29 - INFO:   Rank 7: HP:0004207 ('Abnormality of the 5th finger') - Score: 0.5359
+2026-03-01 12:11:29 - INFO:   Rank 8: HP:0009153 ('Abnormality of the epiphysis of the proximal phalanx of the 5th finger') - Score: 0.5345
+2026-03-01 12:11:29 - INFO:   Rank 9: HP:0100099 ('Abnormality of the epiphysis of the proximal phalanx of the 5th toe') - Score: 0.5290
+2026-03-01 12:11:29 - INFO:   Rank 10: HP:0010342 ('Abnormality of the phalanges of the 5th toe') - Score: 0.5281
+2026-03-01 12:11:29 - INFO:   Rank 11: HP:0006167 ('Prominent proximal interphalangeal joints') - Score: 0.5279
+2026-03-01 12:11:29 - INFO:   Rank 12: HP:0009236 ('Rhomboid or triangular shaped 5th finger proximal phalanx') - Score: 0.5265
+2026-03-01 12:11:29 - INFO:   Rank 13: HP:0004207 ('Abnormal 5th finger morphology') - Score: 0.5256
+2026-03-01 12:11:29 - INFO:   Rank 14: HP:0010322 ('Abnormality of the 5th toe') - Score: 0.5191
+2026-03-01 12:11:29 - INFO:   Rank 15: HP:0004225 ('Abnormality of the distal phalanx of the 5th finger') - Score: 0.5185
+2026-03-01 12:11:29 - INFO:   Rank 16: HP:0040020 ('Radial deviation of the 5th finger') - Score: 0.5171
+2026-03-01 12:11:29 - INFO:   Rank 17: HP:0009199 ('Irregular epiphysis of the proximal phalanx of the 5th finger') - Score: 0.5137
+2026-03-01 12:11:29 - INFO:   Rank 18: HP:0010013 ('Abnormality of the 5th metacarpal') - Score: 0.5122
+2026-03-01 12:11:29 - INFO:   Rank 19: HP:0009155 ('Angel-shaped epiphysis of the proximal phalanx of the 5th finger') - Score: 0.5085
+2026-03-01 12:11:29 - INFO:   Rank 20: HP:0009226 ('Short proximal phalanx of the fifth finger') - Score: 0.5085
+2026-03-01 12:11:29 - INFO:   Rank 21: HP:0010013 ('Abnormal 5th metacarpal morphology') - Score: 0.5062
+2026-03-01 12:11:29 - INFO:   Rank 22: HP:0010392 ('Abnormality of the distal phalanx of the 5th toe') - Score: 0.5025
+2026-03-01 12:11:29 - INFO:   Rank 23: HP:0009200 ('Pseudoepiphysis of the proximal phalanx of the 5th finger') - Score: 0.5010
+2026-03-01 12:11:29 - INFO:   Rank 24: HP:0010322 ('Abnormal fifth toe morphology') - Score: 0.4997
+2026-03-01 12:11:29 - INFO:   Rank 25: HP:0009177 ('Proximal/middle symphalangism of 5th finger') - Score: 0.4996
+2026-03-01 12:11:29 - INFO:   Rank 26: HP:0100229 ('Irregular epiphysis of the proximal phalanx of the 5th toe') - Score: 0.4974
+2026-03-01 12:11:29 - INFO:   Rank 27: HP:0008089 ('Abnormality of the 5th long bone of foot') - Score: 0.4970
+2026-03-01 12:11:29 - INFO:   Rank 28: HP:0006019 ('Reduced proximal interphalangeal joint space') - Score: 0.4953
+2026-03-01 12:11:29 - INFO:   Rank 29: HP:0006185 ('Enlarged proximal interphalangeal joints') - Score: 0.4944
+2026-03-01 12:11:29 - INFO:   Rank 30: HP:0009996 ('Partial duplication of the proximal phalanx of the 5th finger') - Score: 0.4933
+2026-03-01 12:11:29 - INFO:   Rank 31: HP:0010322 ('Abnormal 5th toe morphology') - Score: 0.4923
+2026-03-01 12:11:29 - INFO:   Rank 32: HP:0010393 ('Abnormality of the middle phalanx of the 5th toe') - Score: 0.4913
+2026-03-01 12:11:29 - INFO:   Rank 33: HP:0100231 ('Pseudoepiphysis of the proximal phalanx of the 5th toe') - Score: 0.4904
+2026-03-01 12:11:29 - INFO:   Rank 34: HP:0004219 ('Abnormality of the middle phalanx of the 5th finger') - Score: 0.4903
+2026-03-01 12:11:29 - INFO:   Rank 35: HP:0100482 ('Proximal/middle symphalangism of 5th toe') - Score: 0.4900
+2026-03-01 12:11:29 - INFO:   Rank 36: HP:0100424 ('Partial duplication of the proximal phalanx of the fifth toe') - Score: 0.4894
+2026-03-01 12:11:29 - INFO:   Rank 37: HP:0009389 ('Pseudoepiphyses of the 5th finger') - Score: 0.4889
+2026-03-01 12:11:29 - INFO:   Rank 38: HP:0100084 ('Pseudoepiphyses of the 5th toe') - Score: 0.4887
+2026-03-01 12:11:29 - INFO:   Rank 39: HP:0009179 ('Deviation of the 5th finger') - Score: 0.4885
+2026-03-01 12:11:29 - INFO:   Rank 40: HP:0009990 ('Partial/complete duplication of the proximal phalanx of the 5th finger') - Score: 0.4881
+2026-03-01 12:11:29 - INFO:   Rank 41: HP:0004213 ('Abnormal 5th finger phalanx morphology') - Score: 0.4859
+2026-03-01 12:11:29 - INFO:   Rank 42: HP:6001392 ('Proximal interphalangeal joint arthritis') - Score: 0.4824
+2026-03-01 12:11:29 - INFO:   Rank 43: HP:0034448 ('Abnormal phytanic acid to pristanic acid ratio') - Score: 0.4822
+2026-03-01 12:11:29 - INFO:   Rank 44: HP:0009226 ('Short proximal phalanx of the 5th finger') - Score: 0.4810
+2026-03-01 12:11:29 - INFO: --- Final Search Results for 'joint deformity at the right fifth proximal interphalangeal joint' (Top 15) ---
+2026-03-01 12:11:29 - INFO:   Final Rank 0: HP:0009150 (Synonym: 'Abnormality of the proximal phalanx of the 5th finger') - Score: 0.5888
+2026-03-01 12:11:29 - INFO:   Final Rank 1: HP:0010394 (Synonym: 'Abnormal morphology of the proximal phalanx of the 5th toe') - Score: 0.5762
+2026-03-01 12:11:29 - INFO:   Final Rank 2: HP:0006216 (Synonym: 'Single interphalangeal crease of fifth finger') - Score: 0.5482
+2026-03-01 12:11:29 - INFO:   Final Rank 3: HP:0009185 (Synonym: 'Contracture of the proximal interphalangeal joint of the 5th finger') - Score: 0.5414
+2026-03-01 12:11:29 - INFO:   Final Rank 4: HP:0004213 (Synonym: 'Abnormality of the phalanges of the 5th finger') - Score: 0.5384
+2026-03-01 12:11:29 - INFO:   Final Rank 5: HP:0100351 (Synonym: 'Contractures of the proximal interphalangeal joint of the 5th toe') - Score: 0.5379
+2026-03-01 12:11:29 - INFO:   Final Rank 6: HP:0004207 (Synonym: 'Abnormality of the 5th finger') - Score: 0.5359
+2026-03-01 12:11:29 - INFO:   Final Rank 7: HP:0009153 (Synonym: 'Abnormality of the epiphysis of the proximal phalanx of the 5th finger') - Score: 0.5345
+2026-03-01 12:11:29 - INFO:   Final Rank 8: HP:0100099 (Synonym: 'Abnormality of the epiphysis of the proximal phalanx of the 5th toe') - Score: 0.5290
+2026-03-01 12:11:29 - INFO:   Final Rank 9: HP:0010342 (Synonym: 'Abnormality of the phalanges of the 5th toe') - Score: 0.5281
+2026-03-01 12:11:29 - INFO:   Final Rank 10: HP:0006167 (Synonym: 'Prominent proximal interphalangeal joints') - Score: 0.5279
+2026-03-01 12:11:29 - INFO:   Final Rank 11: HP:0009236 (Synonym: 'Rhomboid or triangular shaped 5th finger proximal phalanx') - Score: 0.5265
+2026-03-01 12:11:29 - INFO:   Final Rank 12: HP:0010322 (Synonym: 'Abnormality of the 5th toe') - Score: 0.5191
+2026-03-01 12:11:29 - INFO:   Final Rank 13: HP:0004225 (Synonym: 'Abnormality of the distal phalanx of the 5th finger') - Score: 0.5185
+2026-03-01 12:11:29 - INFO:   Final Rank 14: HP:0040020 (Synonym: 'Radial deviation of the 5th finger') - Score: 0.5171
+2026-03-01 12:11:29 - INFO: For phrase 'joint deformity at the right fifth proximal interphalangeal joint', matched context sentence: 'Tophi and joint deformity were also observed in the hands at the third proximal interphalangeal joints, the left second distal interphalangeal and the right fifth proximal and distal interphalangeal joints'
+2026-03-01 12:11:29 - INFO: --- Phrase Search Results for 'joint deformity at the right fifth distal interphalangeal joint' ---
+2026-03-01 12:11:29 - INFO:   Rank 0: HP:0010392 ('Abnormality of the distal phalanx of the 5th toe') - Score: 0.6003
+2026-03-01 12:11:29 - INFO:   Rank 1: HP:0004225 ('Abnormality of the distal phalanx of the 5th finger') - Score: 0.5958
+2026-03-01 12:11:29 - INFO:   Rank 2: HP:0100355 ('Contractures of the distal interphalangeal joint of the 5th toe') - Score: 0.5912
+2026-03-01 12:11:29 - INFO:   Rank 3: HP:0009184 ('Contracture of the distal interphalangeal joint of the 5th finger') - Score: 0.5784
+2026-03-01 12:11:29 - INFO:   Rank 4: HP:0040020 ('Radial deviation of the 5th finger') - Score: 0.5574
+2026-03-01 12:11:29 - INFO:   Rank 5: HP:0004227 ('Fifth digit distal phalangeal hypoplasia') - Score: 0.5570
+2026-03-01 12:11:29 - INFO:   Rank 6: HP:0010322 ('Abnormality of the 5th toe') - Score: 0.5474
+2026-03-01 12:11:29 - INFO:   Rank 7: HP:0004207 ('Abnormality of the 5th finger') - Score: 0.5438
+2026-03-01 12:11:29 - INFO:   Rank 8: HP:0009244 ('Fifth finger distal interphalangeal joint symphalangism') - Score: 0.5430
+2026-03-01 12:11:29 - INFO:   Rank 9: HP:0006233 ('degenerative joint disease of distal interphalangeal joint') - Score: 0.5412
+2026-03-01 12:11:29 - INFO:   Rank 10: HP:0010322 ('Abnormal fifth toe morphology') - Score: 0.5380
+2026-03-01 12:11:29 - INFO:   Rank 11: HP:0004207 ('Abnormal 5th finger morphology') - Score: 0.5313
+2026-03-01 12:11:29 - INFO:   Rank 12: HP:0009179 ('Deviation of the 5th finger') - Score: 0.5311
+2026-03-01 12:11:29 - INFO:   Rank 13: HP:0010322 ('Abnormal 5th toe morphology') - Score: 0.5244
+2026-03-01 12:11:29 - INFO:   Rank 14: HP:0005769 ('Fifth finger distal phalanx clinodactyly') - Score: 0.5229
+2026-03-01 12:11:29 - INFO:   Rank 15: HP:0010342 ('Abnormality of the phalanges of the 5th toe') - Score: 0.5210
+2026-03-01 12:11:29 - INFO:   Rank 16: HP:0010013 ('Abnormality of the 5th metacarpal') - Score: 0.5189
+2026-03-01 12:11:29 - INFO:   Rank 17: HP:0009198 ('Abnormality of the epiphysis of the distal phalanx of the 5th finger') - Score: 0.5184
+2026-03-01 12:11:29 - INFO:   Rank 18: HP:0009379 ('Rhomboid or triangular shaped 5th finger distal phalanx') - Score: 0.5163
+2026-03-01 12:11:29 - INFO:   Rank 19: HP:0100097 ('Abnormality of the epiphysis of the distal phalanx of the 5th toe') - Score: 0.5135
+2026-03-01 12:11:29 - INFO:   Rank 20: HP:0004213 ('Abnormality of the phalanges of the 5th finger') - Score: 0.5114
+2026-03-01 12:11:29 - INFO:   Rank 21: HP:0010013 ('Abnormal 5th metacarpal morphology') - Score: 0.5094
+2026-03-01 12:11:29 - INFO:   Rank 22: HP:0004227 ('Short distal phalanx of the fifth finger') - Score: 0.5040
+2026-03-01 12:11:29 - INFO:   Rank 23: HP:0009244 ('Distal/middle symphalangism of 5th finger') - Score: 0.5013
+2026-03-01 12:11:29 - INFO:   Rank 24: HP:0010344 ('Deviation of the 5th toe') - Score: 0.5012
+2026-03-01 12:11:29 - INFO:   Rank 25: HP:0008089 ('Abnormality of the fifth metatarsal bone') - Score: 0.4959
+2026-03-01 12:11:29 - INFO:   Rank 26: HP:0008089 ('Abnormality of the 5th long bone of foot') - Score: 0.4947
+2026-03-01 12:11:29 - INFO:   Rank 27: HP:0006201 ('Hypermobility of distal interphalangeal joints') - Score: 0.4937
+2026-03-01 12:11:29 - INFO:   Rank 28: HP:0004225 ('Abnormality of the distal phalanx of the little finger') - Score: 0.4913
+2026-03-01 12:11:29 - INFO:   Rank 29: HP:0010393 ('Abnormality of the middle phalanx of the 5th toe') - Score: 0.4897
+2026-03-01 12:11:29 - INFO:   Rank 30: HP:0010013 ('Abnormality of the 5th long bone of hand') - Score: 0.4895
+2026-03-01 12:11:29 - INFO:   Rank 31: HP:0100347 ('Tibial deviation of the 5th toe') - Score: 0.4877
+2026-03-01 12:11:29 - INFO:   Rank 32: HP:0100391 ('Short distal phalanx of the fifth toe') - Score: 0.4844
+2026-03-01 12:11:29 - INFO:   Rank 33: HP:0009167 ('Irregular epiphysis of the distal phalanx of the 5th finger') - Score: 0.4824
+2026-03-01 12:11:29 - INFO:   Rank 34: HP:0009150 ('Abnormality of the proximal phalanx of the 5th finger') - Score: 0.4820
+2026-03-01 12:11:29 - INFO:   Rank 35: HP:6001130 ('DRUJ arthritis') - Score: 0.4811
+2026-03-01 12:11:29 - INFO:   Rank 36: HP:0009617 ('Abnormality of the distal phalanx of the thumb') - Score: 0.4800
+2026-03-01 12:11:29 - INFO:   Rank 37: HP:0009994 ('Partial duplication of the distal phalanx of the 5th finger') - Score: 0.4799
+2026-03-01 12:11:29 - INFO:   Rank 38: HP:0100418 ('Partial duplication of the distal phalanx of the fifth toe') - Score: 0.4777
+2026-03-01 12:11:29 - INFO:   Rank 39: HP:0010394 ('Abnormal morphology of the proximal phalanx of the 5th toe') - Score: 0.4751
+2026-03-01 12:11:29 - INFO:   Rank 40: HP:0004219 ('Abnormality of the middle phalanx of the 5th finger') - Score: 0.4748
+2026-03-01 12:11:29 - INFO:   Rank 41: HP:0009988 ('Partial/complete duplication of the distal phalanx of the 5th finger') - Score: 0.4744
+2026-03-01 12:11:29 - INFO:   Rank 42: HP:0006233 ('osteoarthritis of distal interphalangeal joint') - Score: 0.4740
+2026-03-01 12:11:29 - INFO:   Rank 43: HP:0004227 ('Short distal phalanx of the 5th finger') - Score: 0.4731
+2026-03-01 12:11:29 - INFO:   Rank 44: HP:0100400 ('Duplication of the distal phalanx of the fifth toe') - Score: 0.4730
+2026-03-01 12:11:29 - INFO: --- Final Search Results for 'joint deformity at the right fifth distal interphalangeal joint' (Top 15) ---
+2026-03-01 12:11:29 - INFO:   Final Rank 0: HP:0010392 (Synonym: 'Abnormality of the distal phalanx of the 5th toe') - Score: 0.6003
+2026-03-01 12:11:29 - INFO:   Final Rank 1: HP:0004225 (Synonym: 'Abnormality of the distal phalanx of the 5th finger') - Score: 0.5958
+2026-03-01 12:11:29 - INFO:   Final Rank 2: HP:0100355 (Synonym: 'Contractures of the distal interphalangeal joint of the 5th toe') - Score: 0.5912
+2026-03-01 12:11:29 - INFO:   Final Rank 3: HP:0009184 (Synonym: 'Contracture of the distal interphalangeal joint of the 5th finger') - Score: 0.5784
+2026-03-01 12:11:29 - INFO:   Final Rank 4: HP:0040020 (Synonym: 'Radial deviation of the 5th finger') - Score: 0.5574
+2026-03-01 12:11:29 - INFO:   Final Rank 5: HP:0004227 (Synonym: 'Fifth digit distal phalangeal hypoplasia') - Score: 0.5570
+2026-03-01 12:11:29 - INFO:   Final Rank 6: HP:0010322 (Synonym: 'Abnormality of the 5th toe') - Score: 0.5474
+2026-03-01 12:11:29 - INFO:   Final Rank 7: HP:0004207 (Synonym: 'Abnormality of the 5th finger') - Score: 0.5438
+2026-03-01 12:11:29 - INFO:   Final Rank 8: HP:0009244 (Synonym: 'Fifth finger distal interphalangeal joint symphalangism') - Score: 0.5430
+2026-03-01 12:11:29 - INFO:   Final Rank 9: HP:0006233 (Synonym: 'degenerative joint disease of distal interphalangeal joint') - Score: 0.5412
+2026-03-01 12:11:29 - INFO:   Final Rank 10: HP:0009179 (Synonym: 'Deviation of the 5th finger') - Score: 0.5311
+2026-03-01 12:11:29 - INFO:   Final Rank 11: HP:0005769 (Synonym: 'Fifth finger distal phalanx clinodactyly') - Score: 0.5229
+2026-03-01 12:11:29 - INFO:   Final Rank 12: HP:0010342 (Synonym: 'Abnormality of the phalanges of the 5th toe') - Score: 0.5210
+2026-03-01 12:11:29 - INFO:   Final Rank 13: HP:0010013 (Synonym: 'Abnormality of the 5th metacarpal') - Score: 0.5189
+2026-03-01 12:11:29 - INFO:   Final Rank 14: HP:0009198 (Synonym: 'Abnormality of the epiphysis of the distal phalanx of the 5th finger') - Score: 0.5184
+2026-03-01 12:11:29 - INFO: For phrase 'joint deformity at the right fifth distal interphalangeal joint', matched context sentence: 'Tophi and joint deformity were also observed in the hands at the third proximal interphalangeal joints, the left second distal interphalangeal and the right fifth proximal and distal interphalangeal joints'
+2026-03-01 12:11:29 - INFO: --- Phrase Search Results for 'scaling plaques on the extensor surfaces of the elbows' ---
+2026-03-01 12:11:29 - INFO:   Rank 0: HP:0007621 ('Telangiectasia of extensor surfaces') - Score: 0.6385
+2026-03-01 12:11:29 - INFO:   Rank 1: HP:0003941 ('Stippled calcification of the elbow') - Score: 0.6155
+2026-03-01 12:11:29 - INFO:   Rank 2: HP:6001143 ('Posterior fat pad sign of the elbow') - Score: 0.6065
+2026-03-01 12:11:29 - INFO:   Rank 3: HP:0003945 ('Irregular articular surfaces of the elbow joints') - Score: 0.5998
+2026-03-01 12:11:29 - INFO:   Rank 4: HP:6001362 ('Flake sign of the elbow') - Score: 0.5970
+2026-03-01 12:11:29 - INFO:   Rank 5: HP:0025526 ('Erythemato-squamous plaque') - Score: 0.5831
+2026-03-01 12:11:29 - INFO:   Rank 6: HP:0009760 ('Webbed elbow') - Score: 0.5791
+2026-03-01 12:11:29 - INFO:   Rank 7: HP:0003948 ('Irregular epiphyses of the elbow') - Score: 0.5715
+2026-03-01 12:11:29 - INFO:   Rank 8: HP:0003948 ('Irregular end part of the elbow bone') - Score: 0.5677
+2026-03-01 12:11:29 - INFO:   Rank 9: HP:6001365 ('Golfer's elbow') - Score: 0.5636
+2026-03-01 12:11:29 - INFO:   Rank 10: HP:0004780 ('Hairy elbow syndrome') - Score: 0.5620
+2026-03-01 12:11:29 - INFO:   Rank 11: HP:0002967 ('Outward turned elbows') - Score: 0.5596
+2026-03-01 12:11:29 - INFO:   Rank 12: HP:0003952 ('Sclerotic foci of metaphyses of the elbow') - Score: 0.5497
+2026-03-01 12:11:29 - INFO:   Rank 13: HP:6001362 ('Fleck sign of elbow') - Score: 0.5486
+2026-03-01 12:11:29 - INFO:   Rank 14: HP:0009201 ('Speckled calcifications in end part of the innnermost bone of the pinkie finger') - Score: 0.5394
+2026-03-01 12:11:29 - INFO:   Rank 15: HP:0004780 ('Pilosity of elbow') - Score: 0.5344
+2026-03-01 12:11:29 - INFO:   Rank 16: HP:0003951 ('Irregular wide portion of elbow bone') - Score: 0.5343
+2026-03-01 12:11:29 - INFO:   Rank 17: HP:0009201 ('Speckled calcifications in end part of the innnermost bone of the pinky finger') - Score: 0.5331
+2026-03-01 12:11:29 - INFO:   Rank 18: HP:6001263 ('Medial epicondyle apophysitis') - Score: 0.5330
+2026-03-01 12:11:29 - INFO:   Rank 19: HP:0012859 ('esophageal leukoplakia patch') - Score: 0.5327
+2026-03-01 12:11:29 - INFO:   Rank 20: HP:0004780 ('Hairy elbow') - Score: 0.5321
+2026-03-01 12:11:29 - INFO:   Rank 21: HP:0033120 ('Discoid eczema') - Score: 0.5300
+2026-03-01 12:11:29 - INFO:   Rank 22: HP:0010255 ('Speckled calcifications in the end part of the outermost hand bones') - Score: 0.5299
+2026-03-01 12:11:29 - INFO:   Rank 23: HP:0025813 ('Scales on eyebrows') - Score: 0.5288
+2026-03-01 12:11:29 - INFO:   Rank 24: HP:0004007 ('Sclerotic radial epiphyses') - Score: 0.5278
+2026-03-01 12:11:29 - INFO:   Rank 25: HP:0004780 ('Elbow hypertrichosis') - Score: 0.5277
+2026-03-01 12:11:29 - INFO:   Rank 26: HP:0034820 ('Koeppe's nodules') - Score: 0.5247
+2026-03-01 12:11:29 - INFO:   Rank 27: HP:0004030 ('Patchy sclerosis of radial diaphysis') - Score: 0.5244
+2026-03-01 12:11:29 - INFO:   Rank 28: HP:0009165 ('Speckled calcifications in end part of the outermost bone of pinkie finger') - Score: 0.5237
+2026-03-01 12:11:29 - INFO:   Rank 29: HP:0025813 ('Eyebrow scaling skin') - Score: 0.5230
+2026-03-01 12:11:29 - INFO:   Rank 30: HP:6001263 ('Little league elbow') - Score: 0.5225
+2026-03-01 12:11:29 - INFO:   Rank 31: HP:0012344 ('morphea plaques') - Score: 0.5225
+2026-03-01 12:11:29 - INFO:   Rank 32: HP:6000858 ('Muscle extensor surface location') - Score: 0.5208
+2026-03-01 12:11:29 - INFO:   Rank 33: HP:0006370 ('Distal ulnar epiphyseal stippling') - Score: 0.5206
+2026-03-01 12:11:29 - INFO:   Rank 34: HP:0009165 ('Speckled calcifications in end part of the outermost bone of pinky finger') - Score: 0.5189
+2026-03-01 12:11:29 - INFO:   Rank 35: HP:0003942 ('Synovial chondromatosis of the elbow') - Score: 0.5186
+2026-03-01 12:11:29 - INFO:   Rank 36: HP:0003942 ('synovial chondromatosis of elbow') - Score: 0.5181
+2026-03-01 12:11:29 - INFO:   Rank 37: HP:0009259 ('Speckled calcifications in the end part of the outermost bone of the ring finger') - Score: 0.5158
+2026-03-01 12:11:29 - INFO:   Rank 38: HP:0025525 ('Scaling skin on fingertip') - Score: 0.5148
+2026-03-01 12:11:29 - INFO:   Rank 39: HP:0007526 ('Hypopigmented upper extremeity skin patches') - Score: 0.5144
+2026-03-01 12:11:29 - INFO:   Rank 40: HP:0009201 ('Speckled calcifications in end part of the innnermost bone of the little finger') - Score: 0.5128
+2026-03-01 12:11:29 - INFO:   Rank 41: HP:0030865 ('Prominent elbow') - Score: 0.5112
+2026-03-01 12:11:29 - INFO:   Rank 42: HP:0003949 ('Abnormal wide portion of elbow bone') - Score: 0.5108
+2026-03-01 12:11:29 - INFO:   Rank 43: HP:0009402 ('Speckled calcifications in end part of ring finger bone') - Score: 0.5107
+2026-03-01 12:11:29 - INFO:   Rank 44: HP:0031359 ('Cutaneous sclerotic plaque') - Score: 0.5106
+2026-03-01 12:11:29 - INFO: --- Final Search Results for 'scaling plaques on the extensor surfaces of the elbows' (Top 15) ---
+2026-03-01 12:11:29 - INFO:   Final Rank 0: HP:0007621 (Synonym: 'Telangiectasia of extensor surfaces') - Score: 0.6385
+2026-03-01 12:11:29 - INFO:   Final Rank 1: HP:0003941 (Synonym: 'Stippled calcification of the elbow') - Score: 0.6155
+2026-03-01 12:11:29 - INFO:   Final Rank 2: HP:6001143 (Synonym: 'Posterior fat pad sign of the elbow') - Score: 0.6065
+2026-03-01 12:11:29 - INFO:   Final Rank 3: HP:0003945 (Synonym: 'Irregular articular surfaces of the elbow joints') - Score: 0.5998
+2026-03-01 12:11:29 - INFO:   Final Rank 4: HP:6001362 (Synonym: 'Flake sign of the elbow') - Score: 0.5970
+2026-03-01 12:11:29 - INFO:   Final Rank 5: HP:0025526 (Synonym: 'Erythemato-squamous plaque') - Score: 0.5831
+2026-03-01 12:11:29 - INFO:   Final Rank 6: HP:0009760 (Synonym: 'Webbed elbow') - Score: 0.5791
+2026-03-01 12:11:29 - INFO:   Final Rank 7: HP:0003948 (Synonym: 'Irregular epiphyses of the elbow') - Score: 0.5715
+2026-03-01 12:11:29 - INFO:   Final Rank 8: HP:6001365 (Synonym: 'Golfer's elbow') - Score: 0.5636
+2026-03-01 12:11:29 - INFO:   Final Rank 9: HP:0004780 (Synonym: 'Hairy elbow syndrome') - Score: 0.5620
+2026-03-01 12:11:29 - INFO:   Final Rank 10: HP:0002967 (Synonym: 'Outward turned elbows') - Score: 0.5596
+2026-03-01 12:11:29 - INFO:   Final Rank 11: HP:0003952 (Synonym: 'Sclerotic foci of metaphyses of the elbow') - Score: 0.5497
+2026-03-01 12:11:29 - INFO:   Final Rank 12: HP:0009201 (Synonym: 'Speckled calcifications in end part of the innnermost bone of the pinkie finger') - Score: 0.5394
+2026-03-01 12:11:29 - INFO:   Final Rank 13: HP:0003951 (Synonym: 'Irregular wide portion of elbow bone') - Score: 0.5343
+2026-03-01 12:11:29 - INFO:   Final Rank 14: HP:6001263 (Synonym: 'Medial epicondyle apophysitis') - Score: 0.5330
+2026-03-01 12:11:29 - INFO: For phrase 'scaling plaques on the extensor surfaces of the elbows', matched context sentence: 'Scaling plaques were noted on the extensor surfaces of the elbows and knees'
+2026-03-01 12:11:29 - INFO: --- Phrase Search Results for 'scaling plaques on the extensor surfaces of the knees' ---
+2026-03-01 12:11:29 - INFO:   Rank 0: HP:0007621 ('Telangiectasia of extensor surfaces') - Score: 0.6298
+2026-03-01 12:11:29 - INFO:   Rank 1: HP:0005715 ('Flattened end part of knee bone') - Score: 0.5978
+2026-03-01 12:11:29 - INFO:   Rank 2: HP:0005715 ('Flattened knee epiphyses') - Score: 0.5785
+2026-03-01 12:11:29 - INFO:   Rank 3: HP:0003065 ('Small kneecap') - Score: 0.5719
+2026-03-01 12:11:29 - INFO:   Rank 4: HP:0040190 ('White scaling skin') - Score: 0.5623
+2026-03-01 12:11:29 - INFO:   Rank 5: HP:0040190 ('White scaling skin') - Score: 0.5623
+2026-03-01 12:11:29 - INFO:   Rank 6: HP:0006369 ('Irregular patellae') - Score: 0.5531
+2026-03-01 12:11:29 - INFO:   Rank 7: HP:6001377 ('Spur at inferior pole of patella') - Score: 0.5512
+2026-03-01 12:11:29 - INFO:   Rank 8: HP:0025809 ('Diffuse scaling') - Score: 0.5473
+2026-03-01 12:11:29 - INFO:   Rank 9: HP:0025813 ('Eyebrow scaling skin') - Score: 0.5470
+2026-03-01 12:11:29 - INFO:   Rank 10: HP:0001102 ('Knapp streaks') - Score: 0.5456
+2026-03-01 12:11:29 - INFO:   Rank 11: HP:0040189 ('scaling skin') - Score: 0.5454
+2026-03-01 12:11:29 - INFO:   Rank 12: HP:0040189 ('Scaling skin') - Score: 0.5454
+2026-03-01 12:11:29 - INFO:   Rank 13: HP:0040189 ('Scaling skin') - Score: 0.5454
+2026-03-01 12:11:29 - INFO:   Rank 14: HP:6000858 ('Muscle extensor surface location') - Score: 0.5432
+2026-03-01 12:11:29 - INFO:   Rank 15: HP:0025810 ('Serpiginous scaling') - Score: 0.5402
+2026-03-01 12:11:29 - INFO:   Rank 16: HP:0025524 ('Palmoplantar scaling skin') - Score: 0.5382
+2026-03-01 12:11:29 - INFO:   Rank 17: HP:0025813 ('Scales on eyebrows') - Score: 0.5362
+2026-03-01 12:11:29 - INFO:   Rank 18: HP:0034969 ('Endosteal scalloping') - Score: 0.5357
+2026-03-01 12:11:29 - INFO:   Rank 19: HP:0003065 ('Small patellae') - Score: 0.5354
+2026-03-01 12:11:29 - INFO:   Rank 20: HP:0025810 ('Double-edged scaling') - Score: 0.5350
+2026-03-01 12:11:29 - INFO:   Rank 21: HP:0032539 ('Joint extensor surface localization') - Score: 0.5340
+2026-03-01 12:11:29 - INFO:   Rank 22: HP:0025809 ('Generalized scaling') - Score: 0.5326
+2026-03-01 12:11:29 - INFO:   Rank 23: HP:0003945 ('Irregular articular surfaces of the elbow joints') - Score: 0.5309
+2026-03-01 12:11:29 - INFO:   Rank 24: HP:6001263 ('Medial epicondyle apophysitis') - Score: 0.5305
+2026-03-01 12:11:29 - INFO:   Rank 25: HP:0010498 ('bipartite kneecap') - Score: 0.5303
+2026-03-01 12:11:29 - INFO:   Rank 26: HP:0034820 ('Koeppe's nodules') - Score: 0.5293
+2026-03-01 12:11:29 - INFO:   Rank 27: HP:0003045 ('Abnormal kneecap') - Score: 0.5293
+2026-03-01 12:11:29 - INFO:   Rank 28: HP:0034820 ('Koeppe iris nodules') - Score: 0.5283
+2026-03-01 12:11:29 - INFO:   Rank 29: HP:0008131 ('Tarsal stippling') - Score: 0.5281
+2026-03-01 12:11:29 - INFO:   Rank 30: HP:0006400 ('Absent knee end part') - Score: 0.5267
+2026-03-01 12:11:29 - INFO:   Rank 31: HP:0034820 ('Koeppe nodules') - Score: 0.5263
+2026-03-01 12:11:29 - INFO:   Rank 32: HP:0006498 ('Absent/small kneecap') - Score: 0.5246
+2026-03-01 12:11:29 - INFO:   Rank 33: HP:0003065 ('Underdeveloped kneecap') - Score: 0.5246
+2026-03-01 12:11:29 - INFO:   Rank 34: HP:0031174 ('Double-layered patella') - Score: 0.5221
+2026-03-01 12:11:29 - INFO:   Rank 35: HP:0025525 ('Scaling skin on fingertip') - Score: 0.5221
+2026-03-01 12:11:29 - INFO:   Rank 36: HP:0030866 ('disproportionately large knee') - Score: 0.5219
+2026-03-01 12:11:29 - INFO:   Rank 37: HP:6001020 ('Knee joint effusion') - Score: 0.5215
+2026-03-01 12:11:29 - INFO:   Rank 38: HP:0010655 ('Stippling of the epiphyses') - Score: 0.5213
+2026-03-01 12:11:29 - INFO:   Rank 39: HP:0004008 ('Sloping radial epiphyses') - Score: 0.5208
+2026-03-01 12:11:29 - INFO:   Rank 40: HP:0010171 ('Stippling of the epiphyses of the toes') - Score: 0.5207
+2026-03-01 12:11:29 - INFO:   Rank 41: HP:0006400 ('Absent knee epiphyses') - Score: 0.5202
+2026-03-01 12:11:29 - INFO:   Rank 42: HP:0012038 ('cornea guttata') - Score: 0.5200
+2026-03-01 12:11:29 - INFO:   Rank 43: HP:0006443 ('Aplastic patellae') - Score: 0.5197
+2026-03-01 12:11:29 - INFO:   Rank 44: HP:0012038 ('Corneal guttae') - Score: 0.5194
+2026-03-01 12:11:29 - INFO: --- Final Search Results for 'scaling plaques on the extensor surfaces of the knees' (Top 15) ---
+2026-03-01 12:11:29 - INFO:   Final Rank 0: HP:0007621 (Synonym: 'Telangiectasia of extensor surfaces') - Score: 0.6298
+2026-03-01 12:11:29 - INFO:   Final Rank 1: HP:0005715 (Synonym: 'Flattened end part of knee bone') - Score: 0.5978
+2026-03-01 12:11:29 - INFO:   Final Rank 2: HP:0003065 (Synonym: 'Small kneecap') - Score: 0.5719
+2026-03-01 12:11:29 - INFO:   Final Rank 3: HP:0040190 (Synonym: 'White scaling skin') - Score: 0.5623
+2026-03-01 12:11:29 - INFO:   Final Rank 4: HP:0006369 (Synonym: 'Irregular patellae') - Score: 0.5531
+2026-03-01 12:11:29 - INFO:   Final Rank 5: HP:6001377 (Synonym: 'Spur at inferior pole of patella') - Score: 0.5512
+2026-03-01 12:11:29 - INFO:   Final Rank 6: HP:0025809 (Synonym: 'Diffuse scaling') - Score: 0.5473
+2026-03-01 12:11:29 - INFO:   Final Rank 7: HP:0025813 (Synonym: 'Eyebrow scaling skin') - Score: 0.5470
+2026-03-01 12:11:29 - INFO:   Final Rank 8: HP:0001102 (Synonym: 'Knapp streaks') - Score: 0.5456
+2026-03-01 12:11:29 - INFO:   Final Rank 9: HP:0040189 (Synonym: 'scaling skin') - Score: 0.5454
+2026-03-01 12:11:29 - INFO:   Final Rank 10: HP:6000858 (Synonym: 'Muscle extensor surface location') - Score: 0.5432
+2026-03-01 12:11:29 - INFO:   Final Rank 11: HP:0025810 (Synonym: 'Serpiginous scaling') - Score: 0.5402
+2026-03-01 12:11:29 - INFO:   Final Rank 12: HP:0025524 (Synonym: 'Palmoplantar scaling skin') - Score: 0.5382
+2026-03-01 12:11:29 - INFO:   Final Rank 13: HP:0034969 (Synonym: 'Endosteal scalloping') - Score: 0.5357
+2026-03-01 12:11:29 - INFO:   Final Rank 14: HP:0032539 (Synonym: 'Joint extensor surface localization') - Score: 0.5340
+2026-03-01 12:11:29 - INFO: For phrase 'scaling plaques on the extensor surfaces of the knees', matched context sentence: 'Scaling plaques were noted on the extensor surfaces of the elbows and knees'
+2026-03-01 12:11:30 - INFO: --- Phrase Search Results for 'generalised hyperreflexia' ---
+2026-03-01 12:11:30 - INFO:   Rank 0: HP:0007034 ('Generalised hyperreflexia') - Score: 1.0000
+2026-03-01 12:11:30 - INFO:   Rank 1: HP:0007034 ('Generalized hyperreflexia') - Score: 0.9888
+2026-03-01 12:11:30 - INFO:   Rank 2: HP:0001347 ('hyperreflexia') - Score: 0.9135
+2026-03-01 12:11:30 - INFO:   Rank 3: HP:0001347 ('Hyperreflexia') - Score: 0.9135
+2026-03-01 12:11:30 - INFO:   Rank 4: HP:0001347 ('hyperreflexic') - Score: 0.8654
+2026-03-01 12:11:30 - INFO:   Rank 5: HP:0007054 ('Proximal hyperreflexia') - Score: 0.8251
+2026-03-01 12:11:30 - INFO:   Rank 6: HP:0002395 ('Lower limb hyperreflexia') - Score: 0.8033
+2026-03-01 12:11:30 - INFO:   Rank 7: HP:0002395 ('Leg hyperreflexia') - Score: 0.8003
+2026-03-01 12:11:30 - INFO:   Rank 8: HP:0007054 ('Hyperreflexia proximally') - Score: 0.7962
+2026-03-01 12:11:30 - INFO:   Rank 9: HP:0007350 ('Upper limb hyperreflexia') - Score: 0.7957
+2026-03-01 12:11:30 - INFO:   Rank 10: HP:0001265 ('Hyporeflexia') - Score: 0.7840
+2026-03-01 12:11:30 - INFO:   Rank 11: HP:0007350 ('Hyperreflexia in upper limbs') - Score: 0.7740
+2026-03-01 12:11:30 - INFO:   Rank 12: HP:0002395 ('Hyperreflexia in lower limbs') - Score: 0.7687
+2026-03-01 12:11:30 - INFO:   Rank 13: HP:0002395 ('Hyperreflexia in the lower limbs') - Score: 0.7617
+2026-03-01 12:11:30 - INFO:   Rank 14: HP:0002267 ('Hyperekplexia') - Score: 0.7610
+2026-03-01 12:11:30 - INFO:   Rank 15: HP:0033683 ('Jaw hyperreflexia') - Score: 0.7549
+2026-03-01 12:11:30 - INFO:   Rank 16: HP:0001756 ('Vestibular hyporeflexia') - Score: 0.7280
+2026-03-01 12:11:30 - INFO:   Rank 17: HP:0001756 ('Vestibular hyporeflexia') - Score: 0.7280
+2026-03-01 12:11:30 - INFO:   Rank 18: HP:0001347 ('Increased reflexes') - Score: 0.7140
+2026-03-01 12:11:30 - INFO:   Rank 19: HP:0033204 ('Triceps hyperreflexia') - Score: 0.7066
+2026-03-01 12:11:30 - INFO:   Rank 20: HP:0033205 ('Biceps hyperreflexia') - Score: 0.7016
+2026-03-01 12:11:30 - INFO:   Rank 21: HP:0007083 ('Hyperreflexia in knees') - Score: 0.7016
+2026-03-01 12:11:30 - INFO:   Rank 22: HP:0033206 ('Hyperactive ankle reflex') - Score: 0.6995
+2026-03-01 12:11:30 - INFO:   Rank 23: HP:0003559 ('Muscle hyperirritability') - Score: 0.6869
+2026-03-01 12:11:30 - INFO:   Rank 24: HP:0012391 ('Hyporeflexia of upper limbs') - Score: 0.6831
+2026-03-01 12:11:30 - INFO:   Rank 25: HP:0001348 ('Brisk reflexes') - Score: 0.6804
+2026-03-01 12:11:30 - INFO:   Rank 26: HP:0003324 ('Generalised weakness') - Score: 0.6698
+2026-03-01 12:11:30 - INFO:   Rank 27: HP:0007083 ('Overactive knee reflex') - Score: 0.6693
+2026-03-01 12:11:30 - INFO:   Rank 28: HP:0002395 ('Overactive lower leg reflex') - Score: 0.6630
+2026-03-01 12:11:30 - INFO:   Rank 29: HP:0033031 ('Hyperpyrexia') - Score: 0.6607
+2026-03-01 12:11:30 - INFO:   Rank 30: HP:0012392 ('Jaw hyporeflexia') - Score: 0.6605
+2026-03-01 12:11:30 - INFO:   Rank 31: HP:0002600 ('Hyporeflexia, lower limbs') - Score: 0.6588
+2026-03-01 12:11:30 - INFO:   Rank 32: HP:0001382 ('Joint hyperflexibility') - Score: 0.6572
+2026-03-01 12:11:30 - INFO:   Rank 33: HP:0034351 ('Peripheral nerve hyperexcitability') - Score: 0.6571
+2026-03-01 12:11:30 - INFO:   Rank 34: HP:0033206 ('Hyperactive Achilles reflex') - Score: 0.6545
+2026-03-01 12:11:30 - INFO:   Rank 35: HP:0003324 ('Generalized weakness') - Score: 0.6540
+2026-03-01 12:11:30 - INFO:   Rank 36: HP:0002600 ('Hyporeflexia of lower limbs') - Score: 0.6533
+2026-03-01 12:11:30 - INFO:   Rank 37: HP:0000737 ('Hyperreactivity') - Score: 0.6516
+2026-03-01 12:11:30 - INFO:   Rank 38: HP:0012392 ('Mandibular hyporeflexia') - Score: 0.6464
+2026-03-01 12:11:30 - INFO:   Rank 39: HP:0007083 ('Hyperactive patellar reflex') - Score: 0.6458
+2026-03-01 12:11:30 - INFO:   Rank 40: HP:0033200 ('Triceps hyporeflexia') - Score: 0.6443
+2026-03-01 12:11:30 - INFO:   Rank 41: HP:0012534 ('Hyperpathia') - Score: 0.6440
+2026-03-01 12:11:30 - INFO:   Rank 42: HP:0002600 ('Hyporeflexia of the lower limbs') - Score: 0.6415
+2026-03-01 12:11:30 - INFO:   Rank 43: HP:0002600 ('Hyporeflexia in lower limbs') - Score: 0.6395
+2026-03-01 12:11:30 - INFO:   Rank 44: HP:0033203 ('Brachioradialis hyperreflexia') - Score: 0.6389
+2026-03-01 12:11:30 - INFO: --- Final Search Results for 'generalised hyperreflexia' (Top 15) ---
+2026-03-01 12:11:30 - INFO:   Final Rank 0: HP:0007034 (Synonym: 'Generalised hyperreflexia') - Score: 1.0000
+2026-03-01 12:11:30 - INFO:   Final Rank 1: HP:0001347 (Synonym: 'hyperreflexia') - Score: 0.9135
+2026-03-01 12:11:30 - INFO:   Final Rank 2: HP:0007054 (Synonym: 'Proximal hyperreflexia') - Score: 0.8251
+2026-03-01 12:11:30 - INFO:   Final Rank 3: HP:0002395 (Synonym: 'Lower limb hyperreflexia') - Score: 0.8033
+2026-03-01 12:11:30 - INFO:   Final Rank 4: HP:0007350 (Synonym: 'Upper limb hyperreflexia') - Score: 0.7957
+2026-03-01 12:11:30 - INFO:   Final Rank 5: HP:0001265 (Synonym: 'Hyporeflexia') - Score: 0.7840
+2026-03-01 12:11:30 - INFO:   Final Rank 6: HP:0002267 (Synonym: 'Hyperekplexia') - Score: 0.7610
+2026-03-01 12:11:30 - INFO:   Final Rank 7: HP:0033683 (Synonym: 'Jaw hyperreflexia') - Score: 0.7549
+2026-03-01 12:11:30 - INFO:   Final Rank 8: HP:0001756 (Synonym: 'Vestibular hyporeflexia') - Score: 0.7280
+2026-03-01 12:11:30 - INFO:   Final Rank 9: HP:0033204 (Synonym: 'Triceps hyperreflexia') - Score: 0.7066
+2026-03-01 12:11:30 - INFO:   Final Rank 10: HP:0033205 (Synonym: 'Biceps hyperreflexia') - Score: 0.7016
+2026-03-01 12:11:30 - INFO:   Final Rank 11: HP:0007083 (Synonym: 'Hyperreflexia in knees') - Score: 0.7016
+2026-03-01 12:11:30 - INFO:   Final Rank 12: HP:0033206 (Synonym: 'Hyperactive ankle reflex') - Score: 0.6995
+2026-03-01 12:11:30 - INFO:   Final Rank 13: HP:0003559 (Synonym: 'Muscle hyperirritability') - Score: 0.6869
+2026-03-01 12:11:30 - INFO:   Final Rank 14: HP:0012391 (Synonym: 'Hyporeflexia of upper limbs') - Score: 0.6831
+2026-03-01 12:11:30 - INFO: For phrase 'generalised hyperreflexia', matched context sentence: 'Neurological examination revealed generalised hyperreflexia and weakness, power 4/5, in all muscle groups of the upper and lower limbs'
+2026-03-01 12:11:30 - INFO: --- Phrase Search Results for 'weakness, power 4/5, in all muscle groups of the upper and lower limbs' ---
+2026-03-01 12:11:30 - INFO:   Rank 0: HP:0002445 ('Paralysis of all four limbs') - Score: 0.7196
+2026-03-01 12:11:30 - INFO:   Rank 1: HP:0003701 ('Weakness in muscles of upper arms and upper legs') - Score: 0.6904
+2026-03-01 12:11:30 - INFO:   Rank 2: HP:0009028 ('Generalized weakness of limb muscles') - Score: 0.6493
+2026-03-01 12:11:30 - INFO:   Rank 3: HP:0003484 ('muscle weakness of upper limb') - Score: 0.6484
+2026-03-01 12:11:30 - INFO:   Rank 4: HP:0009028 ('Generalised weakness of limb muscles') - Score: 0.6474
+2026-03-01 12:11:30 - INFO:   Rank 5: HP:0003484 ('Upper limb muscle weakness') - Score: 0.6355
+2026-03-01 12:11:30 - INFO:   Rank 6: HP:0003690 ('extremities weakness') - Score: 0.6309
+2026-03-01 12:11:30 - INFO:   Rank 7: HP:0003690 ('muscle weakness of limb') - Score: 0.6256
+2026-03-01 12:11:30 - INFO:   Rank 8: HP:0001467 ('Absent/underdeveloped upper limb muscles') - Score: 0.6248
+2026-03-01 12:11:30 - INFO:   Rank 9: HP:0003690 ('extremity weakness') - Score: 0.6244
+2026-03-01 12:11:30 - INFO:   Rank 10: HP:0003324 ('Muscle weakness, generalised') - Score: 0.6229
+2026-03-01 12:11:30 - INFO:   Rank 11: HP:0001467 ('Absent/small upper limb muscles') - Score: 0.6228
+2026-03-01 12:11:30 - INFO:   Rank 12: HP:0003324 ('Muscle weakness, generalized') - Score: 0.6195
+2026-03-01 12:11:30 - INFO:   Rank 13: HP:0003690 ('limbs weakness') - Score: 0.6193
+2026-03-01 12:11:30 - INFO:   Rank 14: HP:0009128 ('Absent/underdeveloped muscles of extremities') - Score: 0.6175
+2026-03-01 12:11:30 - INFO:   Rank 15: HP:0003324 ('Generalised muscle weakness') - Score: 0.6154
+2026-03-01 12:11:30 - INFO:   Rank 16: HP:0009128 ('Absent/small muscles of extremities') - Score: 0.6141
+2026-03-01 12:11:30 - INFO:   Rank 17: HP:0010549 ('Weakness due to upper motor neuron dysfunction') - Score: 0.6138
+2026-03-01 12:11:30 - INFO:   Rank 18: HP:0002273 ('tetraparesis') - Score: 0.6132
+2026-03-01 12:11:30 - INFO:   Rank 19: HP:0002273 ('Tetraparesis') - Score: 0.6132
+2026-03-01 12:11:30 - INFO:   Rank 20: HP:0003324 ('Generalized muscle weakness') - Score: 0.6110
+2026-03-01 12:11:30 - INFO:   Rank 21: HP:0002273 ('quadriparesis') - Score: 0.6107
+2026-03-01 12:11:30 - INFO:   Rank 22: HP:0002273 ('Quadriparesis') - Score: 0.6107
+2026-03-01 12:11:30 - INFO:   Rank 23: HP:0430025 ('Weakness of both sides of the face') - Score: 0.6105
+2026-03-01 12:11:30 - INFO:   Rank 24: HP:0001283 ('Bulbar muscle weakness') - Score: 0.6104
+2026-03-01 12:11:30 - INFO:   Rank 25: HP:0002460 ('Weakness of outermost muscles') - Score: 0.6100
+2026-03-01 12:11:30 - INFO:   Rank 26: HP:0008997 ('Proximal muscle weakness in upper limbs') - Score: 0.6079
+2026-03-01 12:11:30 - INFO:   Rank 27: HP:0001468 ('Absent/small upper arm muscles') - Score: 0.6077
+2026-03-01 12:11:30 - INFO:   Rank 28: HP:0008997 ('Proximal upper limb muscle weakness') - Score: 0.6038
+2026-03-01 12:11:30 - INFO:   Rank 29: HP:0003690 ('Limb muscle weakness') - Score: 0.6028
+2026-03-01 12:11:30 - INFO:   Rank 30: HP:0003690 ('Limb muscle weakness') - Score: 0.6028
+2026-03-01 12:11:30 - INFO:   Rank 31: HP:0002445 ('Quadriplegia') - Score: 0.6009
+2026-03-01 12:11:30 - INFO:   Rank 32: HP:0003324 ('Generalised weakness') - Score: 0.6003
+2026-03-01 12:11:30 - INFO:   Rank 33: HP:0001283 ('Bulbar weakness') - Score: 0.6000
+2026-03-01 12:11:30 - INFO:   Rank 34: HP:0001468 ('Absent/underdeveloped upper arm muscles') - Score: 0.5994
+2026-03-01 12:11:30 - INFO:   Rank 35: HP:0001467 ('Aplasia/Hypoplasia involving the musculature of the upper limbs') - Score: 0.5985
+2026-03-01 12:11:30 - INFO:   Rank 36: HP:0030182 ('Tetraplegia/tetraparesis') - Score: 0.5966
+2026-03-01 12:11:30 - INFO:   Rank 37: HP:0003324 ('Generalized weakness') - Score: 0.5960
+2026-03-01 12:11:30 - INFO:   Rank 38: HP:0009016 ('Underdevelopment of upper limb muscles') - Score: 0.5941
+2026-03-01 12:11:30 - INFO:   Rank 39: HP:0003690 ('limb weakness') - Score: 0.5913
+2026-03-01 12:11:30 - INFO:   Rank 40: HP:0003690 ('Limb weakness') - Score: 0.5913
+2026-03-01 12:11:30 - INFO:   Rank 41: HP:0003324 ('Muscle weakness, diffuse') - Score: 0.5895
+2026-03-01 12:11:30 - INFO:   Rank 42: HP:0007011 ('fourth cranial nerve paresis') - Score: 0.5894
+2026-03-01 12:11:30 - INFO:   Rank 43: HP:0002936 ('Distal sensory loss, upper and lower limbs') - Score: 0.5891
+2026-03-01 12:11:30 - INFO:   Rank 44: HP:0001324 ('muscular weakness') - Score: 0.5864
+2026-03-01 12:11:30 - INFO: --- Final Search Results for 'weakness, power 4/5, in all muscle groups of the upper and lower limbs' (Top 15) ---
+2026-03-01 12:11:30 - INFO:   Final Rank 0: HP:0002445 (Synonym: 'Paralysis of all four limbs') - Score: 0.7196
+2026-03-01 12:11:30 - INFO:   Final Rank 1: HP:0003701 (Synonym: 'Weakness in muscles of upper arms and upper legs') - Score: 0.6904
+2026-03-01 12:11:30 - INFO:   Final Rank 2: HP:0009028 (Synonym: 'Generalized weakness of limb muscles') - Score: 0.6493
+2026-03-01 12:11:30 - INFO:   Final Rank 3: HP:0003484 (Synonym: 'muscle weakness of upper limb') - Score: 0.6484
+2026-03-01 12:11:30 - INFO:   Final Rank 4: HP:0003690 (Synonym: 'extremities weakness') - Score: 0.6309
+2026-03-01 12:11:30 - INFO:   Final Rank 5: HP:0001467 (Synonym: 'Absent/underdeveloped upper limb muscles') - Score: 0.6248
+2026-03-01 12:11:30 - INFO:   Final Rank 6: HP:0003324 (Synonym: 'Muscle weakness, generalised') - Score: 0.6229
+2026-03-01 12:11:30 - INFO:   Final Rank 7: HP:0009128 (Synonym: 'Absent/underdeveloped muscles of extremities') - Score: 0.6175
+2026-03-01 12:11:30 - INFO:   Final Rank 8: HP:0010549 (Synonym: 'Weakness due to upper motor neuron dysfunction') - Score: 0.6138
+2026-03-01 12:11:30 - INFO:   Final Rank 9: HP:0002273 (Synonym: 'tetraparesis') - Score: 0.6132
+2026-03-01 12:11:30 - INFO:   Final Rank 10: HP:0430025 (Synonym: 'Weakness of both sides of the face') - Score: 0.6105
+2026-03-01 12:11:30 - INFO:   Final Rank 11: HP:0001283 (Synonym: 'Bulbar muscle weakness') - Score: 0.6104
+2026-03-01 12:11:30 - INFO:   Final Rank 12: HP:0002460 (Synonym: 'Weakness of outermost muscles') - Score: 0.6100
+2026-03-01 12:11:30 - INFO:   Final Rank 13: HP:0008997 (Synonym: 'Proximal muscle weakness in upper limbs') - Score: 0.6079
+2026-03-01 12:11:30 - INFO:   Final Rank 14: HP:0001468 (Synonym: 'Absent/small upper arm muscles') - Score: 0.6077
+2026-03-01 12:11:30 - INFO: For phrase 'weakness, power 4/5, in all muscle groups of the upper and lower limbs', matched context sentence: 'Neurological examination revealed generalised hyperreflexia and weakness, power 4/5, in all muscle groups of the upper and lower limbs'
+2026-03-01 12:11:30 - INFO: --- Phrase Search Results for 'hypoxanthine guanine phosphoribosyl transferase deficiency' ---
+2026-03-01 12:11:30 - INFO:   Rank 0: HP:0031822 ('Elevated hypoxanthine-guanine phosphoribosyltransferase level') - Score: 0.8609
+2026-03-01 12:11:30 - INFO:   Rank 1: HP:0031821 ('Abnormal hypoxanthine-guanine phosphoribosyltransferase level') - Score: 0.8567
+2026-03-01 12:11:30 - INFO:   Rank 2: HP:0031823 ('Reduced hypoxanthine-guanine phosphoribosyltransferase level') - Score: 0.8451
+2026-03-01 12:11:30 - INFO:   Rank 3: HP:0031821 ('Abnormal 6-hydroxypurine phosphoribosyltransferase level') - Score: 0.7588
+2026-03-01 12:11:30 - INFO:   Rank 4: HP:0031822 ('Elevated 6-hydroxypurine phosphoribosyltransferase level') - Score: 0.7485
+2026-03-01 12:11:30 - INFO:   Rank 5: HP:0031823 ('Reduced 6-hydroxypurine phosphoribosyltransferase level') - Score: 0.7096
+2026-03-01 12:11:30 - INFO:   Rank 6: HP:0031822 ('Elevated 6-mercaptopurine phosphoribosyltransferase level') - Score: 0.6860
+2026-03-01 12:11:30 - INFO:   Rank 7: HP:0034333 ('Hypoxanthine high in blood') - Score: 0.6795
+2026-03-01 12:11:30 - INFO:   Rank 8: HP:0031823 ('Reduced 6-mercaptopurine phosphoribosyltransferase level') - Score: 0.6451
+2026-03-01 12:11:30 - INFO:   Rank 9: HP:0033159 ('decreased level of inosine in urine. inosine is a purine nucleoside in which hypoxanthine is attached to ribofuranose via a beta-n -glycosidic bond.') - Score: 0.6324
+2026-03-01 12:11:30 - INFO:   Rank 10: HP:0011814 ('Increased urinary hypoxanthine level') - Score: 0.6253
+2026-03-01 12:11:30 - INFO:   Rank 11: HP:0034333 ('Increased circulating hypoxanthine concentration') - Score: 0.6164
+2026-03-01 12:11:30 - INFO:   Rank 12: HP:0040426 ('Decreased urinary hypoxanthine level') - Score: 0.6084
+2026-03-01 12:11:30 - INFO:   Rank 13: HP:6000511 ('Reduced erythrocyte inosine triphosphatase activity') - Score: 0.5934
+2026-03-01 12:11:30 - INFO:   Rank 14: HP:0031822 ('Elevated GMP pyrophosphorylase level') - Score: 0.5838
+2026-03-01 12:11:30 - INFO:   Rank 15: HP:0040425 ('Abnormal urinary hypoxanthine level') - Score: 0.5834
+2026-03-01 12:11:30 - INFO:   Rank 16: HP:0031821 ('Abnormal GMP pyrophosphorylase level') - Score: 0.5771
+2026-03-01 12:11:30 - INFO:   Rank 17: HP:0500134 ('Hypertryptophanemia') - Score: 0.5767
+2026-03-01 12:11:30 - INFO:   Rank 18: HP:0032460 ('Decreased phosphoribosylpyrophosphate synthetase level') - Score: 0.5761
+2026-03-01 12:11:30 - INFO:   Rank 19: HP:0003568 ('deficiency of hexosephosphate isomerase') - Score: 0.5751
+2026-03-01 12:11:30 - INFO:   Rank 20: HP:0003534 ('xanthine oxidoreductase deficiency') - Score: 0.5656
+2026-03-01 12:11:30 - INFO:   Rank 21: HP:0032459 ('Abnormal phosphoribosylpyrophosphate synthetase level') - Score: 0.5637
+2026-03-01 12:11:30 - INFO:   Rank 22: HP:0040422 ('Elevated urinary inosine level') - Score: 0.5631
+2026-03-01 12:11:30 - INFO:   Rank 23: HP:0003240 ('Increased phosphoribosylpyrophosphate synthetase level') - Score: 0.5609
+2026-03-01 12:11:30 - INFO:   Rank 24: HP:0008666 ('Impaired histidine renal tubular absorption') - Score: 0.5581
+2026-03-01 12:11:30 - INFO:   Rank 25: HP:0008358 ('Prolinemia') - Score: 0.5573
+2026-03-01 12:11:30 - INFO:   Rank 26: HP:6000510 ('Elevated erythrocyte inosine triphosphate concentration') - Score: 0.5571
+2026-03-01 12:11:30 - INFO:   Rank 27: HP:0004368 ('Increased purine level') - Score: 0.5556
+2026-03-01 12:11:30 - INFO:   Rank 28: HP:0004369 ('Decreased purine level') - Score: 0.5519
+2026-03-01 12:11:30 - INFO:   Rank 29: HP:0033160 ('decreased level of guanosine in urine. guanosine is a purine nucleoside in which guanine is attached to ribofuranose via a beta-n -glycosidic bond.') - Score: 0.5518
+2026-03-01 12:11:30 - INFO:   Rank 30: HP:0003534 ('xanthine dehydrogenase deficiency') - Score: 0.5491
+2026-03-01 12:11:30 - INFO:   Rank 31: HP:0003534 ('Xanthine dehydrogenase deficiency') - Score: 0.5491
+2026-03-01 12:11:30 - INFO:   Rank 32: HP:0003654 ('dihydrouracil dehydrogenase (nadp) deficiency') - Score: 0.5481
+2026-03-01 12:11:30 - INFO:   Rank 33: HP:0004368 ('Increased purine levels') - Score: 0.5432
+2026-03-01 12:11:30 - INFO:   Rank 34: HP:0010906 ('Histidinemia') - Score: 0.5417
+2026-03-01 12:11:30 - INFO:   Rank 35: HP:0004922 ('Atypical hyperphenylalaninemia') - Score: 0.5395
+2026-03-01 12:11:30 - INFO:   Rank 36: HP:0004369 ('Decreased purine levels') - Score: 0.5375
+2026-03-01 12:11:30 - INFO:   Rank 37: HP:0033159 ('Reduced urinary inosine level') - Score: 0.5374
+2026-03-01 12:11:30 - INFO:   Rank 38: HP:0500135 ('Hypotryptophanemia') - Score: 0.5373
+2026-03-01 12:11:30 - INFO:   Rank 39: HP:6000621 ('Elevated urinary N-tau-ribosylhistidine level') - Score: 0.5371
+2026-03-01 12:11:30 - INFO:   Rank 40: HP:0003231 ('Tyrosinemia') - Score: 0.5370
+2026-03-01 12:11:30 - INFO:   Rank 41: HP:0410186 ('Increased G6PD level in tissue') - Score: 0.5369
+2026-03-01 12:11:30 - INFO:   Rank 42: HP:0003654 ('dihydropyrimidine dehydrogenase deficiency') - Score: 0.5364
+2026-03-01 12:11:30 - INFO:   Rank 43: HP:0003654 ('Dihydropyrimidine dehydrogenase deficiency') - Score: 0.5364
+2026-03-01 12:11:30 - INFO:   Rank 44: HP:0003654 ('dihydrouracil dehydrogenase (nadp^+^) deficiency') - Score: 0.5355
+2026-03-01 12:11:30 - INFO: --- Final Search Results for 'hypoxanthine guanine phosphoribosyl transferase deficiency' (Top 15) ---
+2026-03-01 12:11:30 - INFO:   Final Rank 0: HP:0031822 (Synonym: 'Elevated hypoxanthine-guanine phosphoribosyltransferase level') - Score: 0.8609
+2026-03-01 12:11:30 - INFO:   Final Rank 1: HP:0031821 (Synonym: 'Abnormal hypoxanthine-guanine phosphoribosyltransferase level') - Score: 0.8567
+2026-03-01 12:11:30 - INFO:   Final Rank 2: HP:0031823 (Synonym: 'Reduced hypoxanthine-guanine phosphoribosyltransferase level') - Score: 0.8451
+2026-03-01 12:11:30 - INFO:   Final Rank 3: HP:0034333 (Synonym: 'Hypoxanthine high in blood') - Score: 0.6795
+2026-03-01 12:11:30 - INFO:   Final Rank 4: HP:0033159 (Synonym: 'decreased level of inosine in urine. inosine is a purine nucleoside in which hypoxanthine is attached to ribofuranose via a beta-n -glycosidic bond.') - Score: 0.6324
+2026-03-01 12:11:30 - INFO:   Final Rank 5: HP:0011814 (Synonym: 'Increased urinary hypoxanthine level') - Score: 0.6253
+2026-03-01 12:11:30 - INFO:   Final Rank 6: HP:0040426 (Synonym: 'Decreased urinary hypoxanthine level') - Score: 0.6084
+2026-03-01 12:11:30 - INFO:   Final Rank 7: HP:6000511 (Synonym: 'Reduced erythrocyte inosine triphosphatase activity') - Score: 0.5934
+2026-03-01 12:11:30 - INFO:   Final Rank 8: HP:0040425 (Synonym: 'Abnormal urinary hypoxanthine level') - Score: 0.5834
+2026-03-01 12:11:30 - INFO:   Final Rank 9: HP:0500134 (Synonym: 'Hypertryptophanemia') - Score: 0.5767
+2026-03-01 12:11:30 - INFO:   Final Rank 10: HP:0032460 (Synonym: 'Decreased phosphoribosylpyrophosphate synthetase level') - Score: 0.5761
+2026-03-01 12:11:30 - INFO:   Final Rank 11: HP:0003568 (Synonym: 'deficiency of hexosephosphate isomerase') - Score: 0.5751
+2026-03-01 12:11:30 - INFO:   Final Rank 12: HP:0003534 (Synonym: 'xanthine oxidoreductase deficiency') - Score: 0.5656
+2026-03-01 12:11:30 - INFO:   Final Rank 13: HP:0032459 (Synonym: 'Abnormal phosphoribosylpyrophosphate synthetase level') - Score: 0.5637
+2026-03-01 12:11:30 - INFO:   Final Rank 14: HP:0040422 (Synonym: 'Elevated urinary inosine level') - Score: 0.5631
+2026-03-01 12:11:30 - INFO: For phrase 'hypoxanthine guanine phosphoribosyl transferase deficiency', matched context sentence: 'hypoxanthine guanine phosphoribosyl transferase activity was investigated with erythrocyte enzymology testing and the result of 0.1 U/g haemoglobin (reference range 3.0–6.7) confirmed the diagnosis of hypoxanthine guanine phosphoribosyl transferase deficiency'
+Processing Log for Patient ID: 64
+============================================================
+2026-03-01 13:22:59 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'chronic gout'
+2026-03-01 13:23:01 - INFO: Mapping Result: Phrase='chronic gout' -> HPO='HP:0001997' (Reason: ok)
+2026-03-01 13:23:01 - INFO: Generated HPO Term for index 1043: HP:0001997
+Processing Log for Patient ID: 64
+============================================================
+2026-03-01 13:23:01 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'recurrent nephrolithiasis'
+2026-03-01 13:23:04 - INFO: Mapping Result: Phrase='recurrent nephrolithiasis' -> HPO='HP:0000787' (Reason: ok)
+2026-03-01 13:23:04 - INFO: Generated HPO Term for index 1044: HP:0000787
+Processing Log for Patient ID: 64
+============================================================
+2026-03-01 13:23:04 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'elevated serum uric acid levels'
+2026-03-01 13:23:07 - INFO: Mapping Result: Phrase='elevated serum uric acid levels' -> HPO='HP:0002149' (Reason: ok)
+2026-03-01 13:23:07 - INFO: Generated HPO Term for index 1047: HP:0002149
+Processing Log for Patient ID: 64
+============================================================
+2026-03-01 13:23:07 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'gouty tophus over the right olecranon'
+2026-03-01 13:23:09 - INFO: Mapping Result: Phrase='gouty tophus over the right olecranon' -> HPO='HP:0033073' (Reason: ok)
+2026-03-01 13:23:09 - INFO: Generated HPO Term for index 1048: HP:0033073
+Processing Log for Patient ID: 64
+============================================================
+2026-03-01 13:23:09 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'tophi at the medial aspect of the first metatarsal–phalangeal joints'
+2026-03-01 13:23:12 - INFO: Mapping Result: Phrase='tophi at the medial aspect of the first metatarsal–phalangeal joints' -> HPO='HP:0033073' (Reason: ok)
+2026-03-01 13:23:12 - INFO: Generated HPO Term for index 1049: HP:0033073
+Processing Log for Patient ID: 64
+============================================================
+2026-03-01 13:23:12 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'joint deformity at the third proximal interphalangeal joints'
+2026-03-01 13:23:15 - INFO: Mapping Result: Phrase='joint deformity at the third proximal interphalangeal joints' -> HPO='HP:6001392' (Reason: ok)
+2026-03-01 13:23:15 - INFO: Generated HPO Term for index 1050: HP:6001392
+Processing Log for Patient ID: 64
+============================================================
+2026-03-01 13:23:15 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'joint deformity at the left second distal interphalangeal joint'
+2026-03-01 13:23:17 - INFO: Mapping Result: Phrase='joint deformity at the left second distal interphalangeal joint' -> HPO='HP:0009538' (Reason: ok)
+2026-03-01 13:23:17 - INFO: Generated HPO Term for index 1051: HP:0009538
+Processing Log for Patient ID: 64
+============================================================
+2026-03-01 13:23:17 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'joint deformity at the right fifth proximal interphalangeal joint'
+2026-03-01 13:23:20 - INFO: Mapping Result: Phrase='joint deformity at the right fifth proximal interphalangeal joint' -> HPO='HP:0009185' (Reason: ok)
+2026-03-01 13:23:20 - INFO: Generated HPO Term for index 1052: HP:0009185
+Processing Log for Patient ID: 64
+============================================================
+2026-03-01 13:23:20 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'joint deformity at the right fifth distal interphalangeal joint'
+2026-03-01 13:23:22 - INFO: Mapping Result: Phrase='joint deformity at the right fifth distal interphalangeal joint' -> HPO='HP:0009184' (Reason: ok)
+2026-03-01 13:23:22 - INFO: Generated HPO Term for index 1053: HP:0009184
+Processing Log for Patient ID: 64
+============================================================
+2026-03-01 13:23:22 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'scaling plaques on the extensor surfaces of the elbows'
+2026-03-01 13:23:25 - INFO: Mapping Result: Phrase='scaling plaques on the extensor surfaces of the elbows' -> HPO='HP:0025526' (Reason: ok)
+2026-03-01 13:23:25 - INFO: Generated HPO Term for index 1054: HP:0025526
+Processing Log for Patient ID: 64
+============================================================
+2026-03-01 13:23:25 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'scaling plaques on the extensor surfaces of the knees'
+2026-03-01 13:23:28 - INFO: Mapping Result: Phrase='scaling plaques on the extensor surfaces of the knees' -> HPO='HP:0040189' (Reason: ok)
+2026-03-01 13:23:28 - INFO: Generated HPO Term for index 1055: HP:0040189
+Processing Log for Patient ID: 64
+============================================================
+2026-03-01 13:23:28 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'weakness, power 4/5, in all muscle groups of the upper and lower limbs'
+2026-03-01 13:23:30 - INFO: Mapping Result: Phrase='weakness, power 4/5, in all muscle groups of the upper and lower limbs' -> HPO='HP:0009028' (Reason: ok)
+2026-03-01 13:23:30 - INFO: Generated HPO Term for index 1057: HP:0009028
+Processing Log for Patient ID: 64
+============================================================
+2026-03-01 13:23:30 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'hypoxanthine guanine phosphoribosyl transferase deficiency'
+2026-03-01 13:23:33 - INFO: Mapping Result: Phrase='hypoxanthine guanine phosphoribosyl transferase deficiency' -> HPO='HP:0031823' (Reason: ok)
+2026-03-01 13:23:33 - INFO: Generated HPO Term for index 1058: HP:0031823

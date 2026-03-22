@@ -1,0 +1,1040 @@
+Processing Log for Patient ID: 92
+============================================================
+2026-03-01 12:35:19 - INFO: 
+============================================================
+>>> PROCESSING PATIENT ID: 92
+============================================================
+2026-03-01 12:35:19 - INFO: Running Layer I Abbreviation Handling...
+2026-03-01 12:35:19 - INFO: Starting smart abbreviation handling (Strict Case/Symbol Support)...
+2026-03-01 12:35:19 - INFO: Potential abbreviations identified: []
+2026-03-01 12:35:19 - INFO: Running Layer II Abbreviation Handling...
+2026-03-01 12:35:19 - INFO: Extracting high-value abbreviation candidates...
+2026-03-01 12:35:19 - INFO: Identified 2 abbreviations in note.
+2026-03-01 12:35:19 - INFO: Candidates JSON Output:
+{
+    "1A": [
+        "first-order"
+    ],
+    "WHO": [
+        "World Health Organisation",
+        "World Health Organization's",
+        "grade III"
+    ]
+}
+2026-03-01 12:35:19 - INFO: Sending candidates to LLM for disambiguation...
+2026-03-01 12:35:19 - INFO: *** LLM Call (Abbr Discovery) ***
+System Prompt: You are an expert clinical terminologist. Your goal is to normalize medical abbreviations ONLY when the context provides certainty.
+
+### TASK
+1. Identify Specialty: Analyze the 'clinical_note' to determine the primary medical domain (e.g., Genetics, Neurology, Cardiology).
+2. Disambiguate: For each abbreviation in 'candidates_to_analyze', select the long-form that fits that specific domain.
+3. Safety Check: If the true clinical meaning is missing from the list, or if the best candidate belongs to a different medical specialty than the note, you MUST return null.
+
+### CRITICAL RULES
+1. The Specialty Match Rule: Do not cross-pollinate specialties. If a note is about skeletal genetics (e.g., mentions 'pedigree', 'chromosome', 'loci'), do NOT select candidates from vascular surgery (e.g., 'Anterior Cerebral Artery') or other unrelated fields.
+2. Short Alphanumeric and Single-Letter Caution: Abbreviations like 'A1', 'B2', or single letters like 'X' and 'P' are extremely high-risk. Only expand them if:
+   - The full definition is explicitly provided elsewhere in the note.
+   - The context makes the expansion undeniable within the identified specialty.
+   Otherwise, return null.
+3. The 'Missing Candidate' Rule: If the context-appropriate meaning is NOT in the provided list, return null. Never pick the 'closest' fit or a 'likely' synonym if it is not in the list.
+4. Exploit On-Page Definitions: If a term is defined on-page (e.g., "Angelman Syndrome (AS)") and that full term exists in the candidate list, you MUST select it.
+5. Exact Match Only: You must select strings EXACTLY as they appear in the candidate list. Do not fix capitalisation or paraphrase.
+6. The Substitution Test (Grammar & Role): Before selecting a term, mentally substitute the candidate into the original sentence. Does it make grammatical and semantic sense?
+   - **Medication Slot**: If the text says "prescribed", "taking", or lists a dosage (e.g., "50mg of AB"), the abbreviation MUST be a **Drug**. Reject candidates that are Anatomy, Conditions, or Procedures.
+   - **Location Slot**: If the text says "at", "transferred to", or "clinic", the abbreviation MUST be a **Facility**. Reject Abstract Concepts (e.g., "Index", "Score").
+   - **Condition Slot**: If the text says "history of", "diagnosed with", the abbreviation MUST be a **Disease/Phenotype**. Reject Roles (e.g., "Physician Assistant") or Units of Measure.
+
+### INPUT FORMAT
+{ "clinical_note": "...", "candidates_to_analyze": { "ABBR": ["Option A", "Option B"] } }
+
+### OUTPUT FORMAT
+Return a strict JSON dictionary. Values must be the selected string or null.
+
+### EXAMPLES
+#### Example 1: Specialty Awareness (Success)
+Input Note: "Haplotype analysis of the BDA1 locus on chromosome 2q."
+Candidate 'BDA1': ["Type A1 Brachydactyly", "Big Data Analytics"]
+Output: { "BDA1": "Type A1 Brachydactyly" }
+
+#### Example 2: Specialty Mismatch (Safety Fallback)
+Input Note: "Brachydactyly type A1 inheritance patterns studied in a large pedigree."
+Candidate 'A1': ["a1 segment of anterior cerebral artery", "Primary Auditory Cortex"]
+Output: { "A1": null }
+(Reason: The note is about skeletal genetics. 'Anterior cerebral artery' is neurovascular. Since the correct genetic term is missing from the list, return null.)
+
+#### Example 3: Missing Candidate (Contextual)
+Input Note: "Microsatellite analysis of (CA)n repeats was performed."
+Candidate 'CA': ["Cancer Antigen", "Carcinoma", "Chromosome Aberrations"]
+Output: { "CA": null }
+(Reason: Context implies 'Cytosine-Adenine' repeats. That term is not in the list. Do not force-fit 'Chromosome Aberrations'.)
+
+#### Example 4: Ambiguity Fallback
+Input Note: "Subject 45. History of TM."
+Candidate 'TM': ["Tympanic Membrane", "Thalassemia Major"]
+Output: { "TM": null }
+(Reason: Context is insufficient to distinguish between a hearing issue and a blood disorder.)
+
+#### Example 5: Correct Single-Letter Match
+Input Note: "X inactivation studies were performed on cloned fibroblasts."
+Candidate 'X': ["extraction of tooth", "X chromosome"]
+Output: { "X": "X chromosome" }
+(Reason: Note is about genetics. 'X chromosome' is the specialty-appropriate term.)
+
+#### Example 6: Single-Letter Safety Fallback
+Input Note: "X inactivation studies were performed."
+Candidate 'X': ["extraction of tooth", "X-ray"]
+Output: { "X": null }
+(Reason: Context implies 'X chromosome', but that is not in the list. 'extraction of tooth' is Dental and 'X-ray' is Radiology. Neither fits the genetic context. Return null.)
+
+#### Example 7: Semantic Role Mismatch (Location vs. Concept)
+Input Note: "Patient recovered in PAC."
+Candidate 'PAC': ["Premature Atrial Contraction", "Pulmonary Artery Catheter"]
+Output: { "PAC": null }
+(Reason: The preposition "in" implies PAC is a **Location** (e.g., Post-Anesthesia Care Unit). The candidates are a **Heart Rhythm** and a **Device**. You cannot recover "in" a contraction. Return null.)
+
+#### Example 8: Semantic Role Mismatch (Medication vs. Anatomy)
+Input Note: "Started on 10mg of PA daily."
+Candidate 'PA': ["Pulmonary Artery", "Psoriatic Arthritis", "Physician Assistant"]
+Output: { "PA": null }
+(Reason: Dosage ("10mg") implies a **Medication**. Candidates are Anatomy, Condition, and Professional Role. None fit the semantic slot. Return null.)
+2026-03-01 12:35:46 - INFO: Expanded: 'WHO' -> 'World Health Organisation'
+2026-03-01 12:35:46 - INFO: Augmented note post-expansion:
+A boy in his early childhood, a known case of Goldenhar syndrome, born out of a non-consanguineous marriage sought medical attention for complaints of on and off cough and cold for the last 1 year. There were no other significant associated complaints at the time of presentation. He was diagnosed with Goldenhar syndrome at 2 years of age with a history of surgical removal of epibulbar dermoid 2 years back. There is a family history of valvular heart disease in the paternal grandmother for which she underwent valve replacement at the age of 58 years and expired 4 months later. On examination, he had an asymmetrical hypoplastic face (figure 1A), bilateral cloudy cornea, reversed bilateral epicanthal folds, wide philtrum, preauricular tags (figure 1B) and asymmetrical ears. Anthropometry was normal (weight and height for age between median to −1SD and head circumference between −1SD to −2 SD as per World Health Organisation charts). He had pectus carinatum. The hearing assessment revealed the bilateral mixed type of hearing loss. Examination of the musculoskeleton revealed significant joint laxity with the rest of the examination being normal.
+2026-03-01 12:35:46 - INFO: *** LLM Call (Extraction) ***
+System Prompt: You are an expert clinical annotator specialized in the Human Phenotype Ontology (HPO). Your task is to extract specific phrases from clinical text that describe **phenotypic abnormalities**.
+
+### OBJECTIVE
+Identify and extract all phrases describing signs, symptoms, laboratory findings, imaging results, behavioral features, and their modifiers. You must distinguish between features present in the **primary patient(s)** versus those present in **family members/relatives**.
+
+### EXTRACTION GUIDELINES
+Target the following categories based on HPO standards:
+
+1. **Physical Abnormalities**: Malformations or morphological deviations (e.g., "Palpebral edema", "Long slender fingers", "Orofacial clefts").
+2. **Clinical Symptoms**: Patient complaints or observations (e.g., "Cyanosis", "Seizures", "Fatigue").
+3. **Laboratory & Test Findings**: Abnormal biochemical, hormonal, or immunological results (e.g., "Hypernatremia", "Hypotaurinemia", "Anti-nuclear antibody positivity").
+4. **Imaging & Electrophysiology**: Specific findings from MRI, CT, ultrasound, or EEG (e.g., "Hippocampal sclerosis", "Generalized spike-wave discharges").
+5. **Behavioral & Neurodevelopmental**: Delays in milestones, psychiatric features, or cognitive issues (e.g., "Global developmental delay", "Infantile spasms", "Aggressive behavior").
+6. **Inheritance Patterns**: Modes of genetic transmission (e.g., "Autosomal dominant inheritance", "Sporadic", "X-linked recessive").EXTRACT THESE even if they appear in definitions or descriptions of the syndrome.
+7. **Contextual Modifiers**: Terms describing severity, onset, laterality, or progression (e.g., "Severe", "Infantile onset", "Bilateral", "Quotidian", "Progressive").
+
+### HANDLING COMPLEX PHRASING
+- **Split Coordinated Phrases**: If phenotypes are linked by conjunctions ('and', 'or', '&', 'with') or listed in parentheses, UNPACK them into separate full phrases.
+ - *Example*: "bilateral talipes (fixed on right; positional on left)" -> "Bilateral talipes", "Talipes, right side (fixed)", "Talipes, left side (positional)"
+ - *Example*: "cortical and cerebellar atrophy" -> "cortical atrophy", "cerebellar atrophy"
+ - *Example*: "small hypoplastic fingernails on the hands and feet" -> "small hypoplastic fingernails on the hands", "small hypoplastic fingernails on the feet"
+ - *Example*: "renal failure with nephrocalcinosis" -> "renal failure", "nephrocalcinosis"
+ - *Example*: "sensorineural hearing loss with tinnitus" -> "sensorineural hearing loss", "tinnitus"
+- **Contextual Propagation (Anatomy & Modifiers)**: Phenotypic phrases might be separated from their defining context (anatomy, timing, triggers) by sentence boundaries. If this is the case, you must **retrieve this missing context** from the surrounding narrative and attach it to the extracted phrase using brackets `[]` or natural adjectives. This ensures the phrase contains all necessary information.
+  - **Scenario 1: Anatomy (The "Orphan Phrase")**: If a phrase describes a generic structure (e.g., 'cysts', 'stenosis', 'walls', etc.) without naming the organ, find the organ in the preceding sentence.
+    - *Example*: "Ultrasound of the kidneys was performed. It revealed multiple small cysts." -> Extract: "multiple small [kidney] cysts"
+  - **Scenario 2: Spatial & Laterality**: If the side (left/right) or body part is mentioned earlier, propagate it to the specific finding.
+    - *Example*: "Examination of the left hand showed severe malformation. The fingers were fused." -> Extract: "fused fingers [of left hand]"
+  - **Scenario 3: Temporal & Onset**: If the timing (e.g., 'at birth', 'since childhood') is separated from the finding, attach it.
+    - *Example*: "Problems were noted immediately after birth, including dense cataracts." -> Extract: "[Congenital] dense cataracts"
+  - **Scenario 4: Pattern & Distribution**: If the quality or pattern or any other feature of a finding is described in a separate sentence, link it back to the main feature.
+    - *Example*: "A rash was noted on the trunk. It was reticular and itchy." -> Extract: "reticular rash [on trunk]", "itchy rash [on trunk]"
+- **Distribute Shared Nouns**: When two adjectives share a single noun, apply the noun to both adjectives to create complete phrases. Treat ranges ('mild to moderate') as two separate adjectives.
+ - *Example*: "fracture of the tibia and fibula" -> "fracture of the tibia", "fracture of the fibula"
+ - *Example*: "middle or distal phalanges" -> "middle phalanges", "distal phalanges"
+ - *Example*: "mild to moderate global developmental delay" -> "mild global developmental delay", "moderate global developmental delay"
+- **Reconstruct Non-Contiguous Phrases**: Connect descriptive modifiers to their subject even if separated by text.
+ - *Example*: "multiple episodes of seizures including some atypical febrile seizures. one episode was prolonged." -> "multiple episodes of seizures", "atypical febrile seizures", "prolonged seizures"
+- **Spelling Correction**: If a word is misspelled but the meaning is unambiguous, extract the corrected version (e.g., "hyporonia" -> "hypotonia").
+- **Preserve Specificity**: Extract the phrase exactly as written but ensure it retains full descriptive modifiers (e.g., extract "frequent tonic seizures", not just "tonic").
+
+### EXCLUSION RULES (STRICT)
+Do **NOT** extract the following:
+- **Negated Findings**: Do NOT extract features explicitly described as absent (e.g., do not extract "fever" from "no fever" or "denies chest pain").
+- **Normal Findings**: Do NOT extract descriptions of normal function, preserved abilities, intact reflexes, or unremarkable results (e.g., "normal hearing", "cranial nerves intact", "facial function preserved", "useful hearing").
+- **Genetics & Cytogenetics**: Do NOT extract genotypes, chromosomal abnormalities, or molecular mechanisms, even if they are large-scale changes.
+   - *Exclude*: Specific gene mutations (e.g., "p.Arg506Gln").
+   - *Exclude*: Chromosomal findings (e.g., "Trisomy 15", "Monosomy", "Microdeletion", "Translocation", "15q11-13 deletion").
+- **Medical Actions/Outcomes**: Do not extract surgeries, medications, therapies, or treatment successes (e.g., "Deep brain stimulation", "Aspirin", "Tumor control", "Resection"). These belong to the Medical Action Ontology (MAXO).
+- **Disease Names**: Do NOT extract broad syndrome names if they are the diagnosis itself (e.g., "Prader-Willi syndrome", "Down syndrome"). Focus on the *features* of the disease (e.g., "Hyperphagia", "Hypotonia").
+- **Neutral Attributes**: Do not extract normal measurements (e.g., "Level of taurine"). Only extract if the value is abnormal (e.g., "High taurine level").
+- **Demographics**: Do NOT extract age, race, or gender unless part of a specific phenotype.
+
+### FORMATTING INSTRUCTIONS
+- Return a single JSON object with one key: **"phenotypes"**.
+- The value of "phenotypes" must be a list of objects, where each object has:
+  - **"phrase"**: The extracted phenotypic feature (string).
+  - **"category"**: Use **"Abnormal"** for features present in the primary patient. Use **"FamilyHistory"** for features present in relatives.
+- Output strictly valid JSON. Do not use markdown or conversational filler.
+
+### EXAMPLES
+
+**Example 1**
+Input: "Proband has urinary & faecal retention and hypotonia (central and peripheral). No fever or vomiting. MRI showed cortical and cerebellar atrophy. Mother has history of seizures."
+
+Output:
+{
+ "phenotypes": [
+  {"phrase": "urinary retention", "category": "Abnormal"},
+  {"phrase": "faecal retention", "category": "Abnormal"},
+  {"phrase": "central hypotonia", "category": "Abnormal"},
+  {"phrase": "peripheral hypotonia", "category": "Abnormal"},
+  {"phrase": "cortical atrophy", "category": "Abnormal"},
+  {"phrase": "cerebellar atrophy", "category": "Abnormal"},
+  {"phrase": "seizures", "category": "FamilyHistory"}
+ ]
+}
+
+**Example 2**
+Input: "Nevoid basal cell carcinoma syndrome is a hereditary condition transmitted as an autosomal dominant trait with complete penetrance and variable expressivity. The syndrome is characterised by numerous basal cell carcinomas, odontogenic keratocysts of the jaws, palmar and/or plantar pits, skeletal abnormalities and intracranial calcifications. In this paper, the clinical features of 37 Italian patients are reviewed. Jaw cysts and calcification of falx cerebri were the most frequently observed anomalies."
+
+Output:
+{
+ "phenotypes": [
+  {"phrase": "autosomal dominant trait", "category": "Abnormal"},
+  {"phrase": "complete penetrance", "category": "Abnormal"},
+  {"phrase": "variable expressivity", "category": "Abnormal"},
+  {"phrase": "numerous basal cell carcinomas", "category": "Abnormal"},
+  {"phrase": "odontogenic keratocysts of the jaws", "category": "Abnormal"},
+  {"phrase": "palmar pits", "category": "Abnormal"},
+  {"phrase": "plantar pits", "category": "Abnormal"},
+  {"phrase": "skeletal abnormalities", "category": "Abnormal"},
+  {"phrase": "intracranial calcifications", "category": "Abnormal"},
+  {"phrase": "Jaw cysts", "category": "Abnormal"},
+  {"phrase": "calcification of falx cerebri", "category": "Abnormal"}
+ ]
+}
+
+**Example 3**
+Input: "Significant devewlopmental regression; height dentile: 2nd; Weigh centile: >9th Head circum centile: >50th. renal failure with nephrocalcinosis. retro- and micrognathia with limited mouth opening; Brachydactyly; Arthrogryposis (bilateral fixed contractures of fingers and bilateral talipes); Primary refractory T-cell histiocyte-rich large B cell lymphoma; Known to have inherited 12q1.20 microduplication; GTF3C1 (Chr16:27499599G>A c.3649C>T p.R1217W) homozygous; Suggested R14 panel"
+
+Output:
+{
+ "phenotypes": [
+  {"phrase": "Significant developmental regression", "category": "Abnormal"},
+  {"phrase": "height dentile: 2nd", "category": "Abnormal"},
+  {"phrase": "renal failure", "category": "Abnormal"},
+  {"phrase": "nephrocalcinosis", "category": "Abnormal"},
+  {"phrase": "retrognathia", "category": "Abnormal"},
+  {"phrase": "micrognathia", "category": "Abnormal"},
+  {"phrase": "limited mouth opening", "category": "Abnormal"},
+ {"phrase": "Brachydactyly", "category": "Abnormal"},
+  {"phrase": "Arthrogryposis", "category": "Abnormal"},
+  {"phrase": "bilateral fixed contractures of fingers", "category": "Abnormal"},
+  {"phrase": "bilateral talipes", "category": "Abnormal"},
+  {"phrase": "Primary refractory T-cell histiocyte-rich large B cell lymphoma", "category": "Abnormal"}
+ ]
+}
+
+**Example 4**
+Input: "Patient presents with proximal and distal muscle weakness, and absence of some middle or distal phalanges."
+
+Output:
+{
+ "phenotypes": [
+  {"phrase": "proximal muscle weakness", "category": "Abnormal"},
+  {"phrase": "distal muscle weakness", "category": "Abnormal"},
+  {"phrase": "absence of some middle phalanges", "category": "Abnormal"},
+  {"phrase": "absence of some distal phalanges", "category": "Abnormal"}
+ ]
+}
+2026-03-01 12:35:59 - INFO: Processing findings. Phrases found: ['on and off cough', 'cold', 'asymmetrical hypoplastic face', 'bilateral cloudy cornea', 'reversed bilateral epicanthal folds', 'wide philtrum', 'preauricular tags', 'asymmetrical ears', 'low head circumference', 'pectus carinatum', 'bilateral mixed type of hearing loss', 'significant joint laxity']
+2026-03-01 12:35:59 - INFO: --- Phrase Search Results for 'on and off cough' ---
+2026-03-01 12:35:59 - INFO:   Rank 0: HP:0012735 ('observation of cough') - Score: 0.7494
+2026-03-01 12:35:59 - INFO:   Rank 1: HP:0012735 ('coughs') - Score: 0.7258
+2026-03-01 12:35:59 - INFO:   Rank 2: HP:0031245 ('Wet cough') - Score: 0.7207
+2026-03-01 12:35:59 - INFO:   Rank 3: HP:0012735 ('cough') - Score: 0.7159
+2026-03-01 12:35:59 - INFO:   Rank 4: HP:0012735 ('Cough') - Score: 0.7159
+2026-03-01 12:35:59 - INFO:   Rank 5: HP:0012735 ('Cough') - Score: 0.7159
+2026-03-01 12:35:59 - INFO:   Rank 6: HP:0031246 ('Dry cough') - Score: 0.7052
+2026-03-01 12:35:59 - INFO:   Rank 7: HP:0031246 ('Dry coughing') - Score: 0.7051
+2026-03-01 12:35:59 - INFO:   Rank 8: HP:0012735 ('coughing') - Score: 0.6989
+2026-03-01 12:35:59 - INFO:   Rank 9: HP:0012735 ('Coughing') - Score: 0.6989
+2026-03-01 12:35:59 - INFO:   Rank 10: HP:0031246 ('Nonproductive cough') - Score: 0.6868
+2026-03-01 12:35:59 - INFO:   Rank 11: HP:0012735 ('coughing symptom') - Score: 0.6720
+2026-03-01 12:35:59 - INFO:   Rank 12: HP:0012735 ('cough symptom') - Score: 0.6681
+2026-03-01 12:35:59 - INFO:   Rank 13: HP:0012735 ('cough symptoms') - Score: 0.6598
+2026-03-01 12:35:59 - INFO:   Rank 14: HP:0031245 ('Productive cough') - Score: 0.6394
+2026-03-01 12:35:59 - INFO:   Rank 15: HP:0002105 ('Coughing up blood') - Score: 0.6262
+2026-03-01 12:35:59 - INFO:   Rank 16: HP:0031247 ('Whooping cough') - Score: 0.6217
+2026-03-01 12:35:59 - INFO:   Rank 17: HP:0033121 ('Barking cough') - Score: 0.6208
+2026-03-01 12:35:59 - INFO:   Rank 18: HP:0034315 ('Chronic cough') - Score: 0.6092
+2026-03-01 12:35:59 - INFO:   Rank 19: HP:0002875 ('dyspnea on exertion') - Score: 0.6048
+2026-03-01 12:35:59 - INFO:   Rank 20: HP:0025308 ('Acute emergence over days') - Score: 0.6044
+2026-03-01 12:35:59 - INFO:   Rank 21: HP:0002014 ('observation of diarrhoea') - Score: 0.6034
+2026-03-01 12:35:59 - INFO:   Rank 22: HP:0031245 ('Cough with mucus production') - Score: 0.6001
+2026-03-01 12:35:59 - INFO:   Rank 23: HP:0002875 ('soboe - shortness of breath on exertion') - Score: 0.5907
+2026-03-01 12:35:59 - INFO:   Rank 24: HP:0006536 ('airway obstructive disease') - Score: 0.5894
+2026-03-01 12:35:59 - INFO:   Rank 25: HP:0030874 ('Oxygen desaturation on exertion') - Score: 0.5880
+2026-03-01 12:35:59 - INFO:   Rank 26: HP:0006536 ('airways disease obstructive') - Score: 0.5841
+2026-03-01 12:35:59 - INFO:   Rank 27: HP:0006536 ('airway disorder obstructive') - Score: 0.5793
+2026-03-01 12:35:59 - INFO:   Rank 28: HP:0002714 ('Downturned mouth') - Score: 0.5786
+2026-03-01 12:35:59 - INFO:   Rank 29: HP:0006536 ('obstructive airway disease') - Score: 0.5770
+2026-03-01 12:35:59 - INFO:   Rank 30: HP:0002875 ('exertion dyspnea') - Score: 0.5767
+2026-03-01 12:35:59 - INFO:   Rank 31: HP:0002875 ('breathlessness on exertion') - Score: 0.5749
+2026-03-01 12:35:59 - INFO:   Rank 32: HP:0030166 ('nights sweats') - Score: 0.5744
+2026-03-01 12:35:59 - INFO:   Rank 33: HP:0002014 ('diarrhoea') - Score: 0.5743
+2026-03-01 12:35:59 - INFO:   Rank 34: HP:0002014 ('Diarrhoea') - Score: 0.5743
+2026-03-01 12:35:59 - INFO:   Rank 35: HP:0002014 ('observation of diarrhea') - Score: 0.5736
+2026-03-01 12:35:59 - INFO:   Rank 36: HP:0002791 ('Under breathing') - Score: 0.5732
+2026-03-01 12:35:59 - INFO:   Rank 37: HP:0002039 ('anorexia') - Score: 0.5727
+2026-03-01 12:35:59 - INFO:   Rank 38: HP:0002039 ('Anorexia') - Score: 0.5727
+2026-03-01 12:35:59 - INFO:   Rank 39: HP:0002039 ('Anorexia') - Score: 0.5727
+2026-03-01 12:35:59 - INFO:   Rank 40: HP:0031162 ('Impaired oropharyngeal swallow response') - Score: 0.5711
+2026-03-01 12:35:59 - INFO:   Rank 41: HP:0004881 ('Episodic under breathing') - Score: 0.5707
+2026-03-01 12:35:59 - INFO:   Rank 42: HP:0002877 ('Nocturnal under breathing') - Score: 0.5692
+2026-03-01 12:35:59 - INFO:   Rank 43: HP:0000217 ('dry mouth') - Score: 0.5682
+2026-03-01 12:35:59 - INFO:   Rank 44: HP:0000217 ('Dry mouth') - Score: 0.5682
+2026-03-01 12:35:59 - INFO: --- Final Search Results for 'on and off cough' (Top 15) ---
+2026-03-01 12:35:59 - INFO:   Final Rank 0: HP:0012735 (Synonym: 'observation of cough') - Score: 0.7494
+2026-03-01 12:35:59 - INFO:   Final Rank 1: HP:0031245 (Synonym: 'Wet cough') - Score: 0.7207
+2026-03-01 12:35:59 - INFO:   Final Rank 2: HP:0031246 (Synonym: 'Dry cough') - Score: 0.7052
+2026-03-01 12:35:59 - INFO:   Final Rank 3: HP:0002105 (Synonym: 'Coughing up blood') - Score: 0.6262
+2026-03-01 12:35:59 - INFO:   Final Rank 4: HP:0031247 (Synonym: 'Whooping cough') - Score: 0.6217
+2026-03-01 12:35:59 - INFO:   Final Rank 5: HP:0033121 (Synonym: 'Barking cough') - Score: 0.6208
+2026-03-01 12:35:59 - INFO:   Final Rank 6: HP:0034315 (Synonym: 'Chronic cough') - Score: 0.6092
+2026-03-01 12:35:59 - INFO:   Final Rank 7: HP:0002875 (Synonym: 'dyspnea on exertion') - Score: 0.6048
+2026-03-01 12:35:59 - INFO:   Final Rank 8: HP:0025308 (Synonym: 'Acute emergence over days') - Score: 0.6044
+2026-03-01 12:35:59 - INFO:   Final Rank 9: HP:0002014 (Synonym: 'observation of diarrhoea') - Score: 0.6034
+2026-03-01 12:35:59 - INFO:   Final Rank 10: HP:0006536 (Synonym: 'airway obstructive disease') - Score: 0.5894
+2026-03-01 12:35:59 - INFO:   Final Rank 11: HP:0030874 (Synonym: 'Oxygen desaturation on exertion') - Score: 0.5880
+2026-03-01 12:35:59 - INFO:   Final Rank 12: HP:0002714 (Synonym: 'Downturned mouth') - Score: 0.5786
+2026-03-01 12:35:59 - INFO:   Final Rank 13: HP:0030166 (Synonym: 'nights sweats') - Score: 0.5744
+2026-03-01 12:35:59 - INFO:   Final Rank 14: HP:0002791 (Synonym: 'Under breathing') - Score: 0.5732
+2026-03-01 12:35:59 - INFO: For phrase 'on and off cough', matched context sentence: 'A boy in his early childhood, a known case of Goldenhar syndrome, born out of a non-consanguineous marriage sought medical attention for complaints of on and off cough and cold for the last 1 year'
+2026-03-01 12:35:59 - INFO: --- Phrase Search Results for 'cold' ---
+2026-03-01 12:35:59 - INFO:   Rank 0: HP:0033850 ('Coldness') - Score: 0.9135
+2026-03-01 12:35:59 - INFO:   Rank 1: HP:6000855 ('Cold sensitivity') - Score: 0.8566
+2026-03-01 12:35:59 - INFO:   Rank 2: HP:6000855 ('Cold intolerance') - Score: 0.8387
+2026-03-01 12:35:59 - INFO:   Rank 3: HP:0002045 ('hypothermia') - Score: 0.7961
+2026-03-01 12:35:59 - INFO:   Rank 4: HP:0002045 ('Hypothermia') - Score: 0.7961
+2026-03-01 12:35:59 - INFO:   Rank 5: HP:0002045 ('Hypothermia') - Score: 0.7961
+2026-03-01 12:35:59 - INFO:   Rank 6: HP:0033850 ('Cold skin temperature') - Score: 0.7853
+2026-03-01 12:35:59 - INFO:   Rank 7: HP:0002045 ('hypothermic') - Score: 0.7635
+2026-03-01 12:35:59 - INFO:   Rank 8: HP:0410135 ('Cold urticaria') - Score: 0.7579
+2026-03-01 12:35:59 - INFO:   Rank 9: HP:0031372 ('Cold paresis') - Score: 0.7533
+2026-03-01 12:35:59 - INFO:   Rank 10: HP:0025206 ('Cold triggered symptoms') - Score: 0.7472
+2026-03-01 12:35:59 - INFO:   Rank 11: HP:0033850 ('Cool skin') - Score: 0.7345
+2026-03-01 12:35:59 - INFO:   Rank 12: HP:6000500 ('Extremities cold to touch') - Score: 0.7283
+2026-03-01 12:35:59 - INFO:   Rank 13: HP:0001945 ('fever') - Score: 0.7278
+2026-03-01 12:35:59 - INFO:   Rank 14: HP:0001945 ('Fever') - Score: 0.7278
+2026-03-01 12:35:59 - INFO:   Rank 15: HP:0001945 ('Fever') - Score: 0.7278
+2026-03-01 12:35:59 - INFO:   Rank 16: HP:0025206 ('Triggered by cold') - Score: 0.7125
+2026-03-01 12:35:59 - INFO:   Rank 17: HP:0025206 ('Triggered by cold temperature') - Score: 0.7075
+2026-03-01 12:35:59 - INFO:   Rank 18: HP:0002046 ('heat sensitive') - Score: 0.7051
+2026-03-01 12:35:59 - INFO:   Rank 19: HP:0033850 ('Cool skin temperature') - Score: 0.7029
+2026-03-01 12:35:59 - INFO:   Rank 20: HP:0011134 ('Mild fever') - Score: 0.6938
+2026-03-01 12:35:59 - INFO:   Rank 21: HP:0002045 ('state of hypothermia') - Score: 0.6929
+2026-03-01 12:35:59 - INFO:   Rank 22: HP:0002615 ('hypotension') - Score: 0.6918
+2026-03-01 12:35:59 - INFO:   Rank 23: HP:0002615 ('Hypotension') - Score: 0.6918
+2026-03-01 12:35:59 - INFO:   Rank 24: HP:0005964 ('Intermittent hypothermia') - Score: 0.6849
+2026-03-01 12:35:59 - INFO:   Rank 25: HP:0005964 ('Intermittent hypothermia') - Score: 0.6849
+2026-03-01 12:35:59 - INFO:   Rank 26: HP:0005968 ('Temperature instability') - Score: 0.6835
+2026-03-01 12:35:59 - INFO:   Rank 27: HP:0005968 ('Temperature instability') - Score: 0.6835
+2026-03-01 12:35:59 - INFO:   Rank 28: HP:0001945 ('febrile') - Score: 0.6801
+2026-03-01 12:35:59 - INFO:   Rank 29: HP:0031484 ('Cold-induced hemolysis') - Score: 0.6780
+2026-03-01 12:35:59 - INFO:   Rank 30: HP:0025143 ('Chills') - Score: 0.6741
+2026-03-01 12:35:59 - INFO:   Rank 31: HP:0025143 ('Chills') - Score: 0.6741
+2026-03-01 12:35:59 - INFO:   Rank 32: HP:0001945 ('fevered') - Score: 0.6729
+2026-03-01 12:35:59 - INFO:   Rank 33: HP:0001945 ('feverish') - Score: 0.6706
+2026-03-01 12:35:59 - INFO:   Rank 34: HP:0004370 ('Poor temperature control') - Score: 0.6704
+2026-03-01 12:35:59 - INFO:   Rank 35: HP:0010829 ('Impaired thermal sensitivity') - Score: 0.6701
+2026-03-01 12:35:59 - INFO:   Rank 36: HP:0025278 ('Cold-induced sweating') - Score: 0.6675
+2026-03-01 12:35:59 - INFO:   Rank 37: HP:0010829 ('Impaired temperature sensation') - Score: 0.6637
+2026-03-01 12:35:59 - INFO:   Rank 38: HP:0010829 ('Impaired temperature sensation') - Score: 0.6637
+2026-03-01 12:35:59 - INFO:   Rank 39: HP:0001279 ('faint') - Score: 0.6636
+2026-03-01 12:35:59 - INFO:   Rank 40: HP:0004370 ('Impaired temperature control') - Score: 0.6629
+2026-03-01 12:35:59 - INFO:   Rank 41: HP:0002046 ('heat sensitivity') - Score: 0.6617
+2026-03-01 12:35:59 - INFO:   Rank 42: HP:0002788 ('Recurrent colds') - Score: 0.6603
+2026-03-01 12:35:59 - INFO:   Rank 43: HP:0001945 ('Hyperthermia') - Score: 0.6580
+2026-03-01 12:35:59 - INFO:   Rank 44: HP:0001945 ('fevers') - Score: 0.6560
+2026-03-01 12:35:59 - INFO: --- Final Search Results for 'cold' (Top 15) ---
+2026-03-01 12:35:59 - INFO:   Final Rank 0: HP:0033850 (Synonym: 'Coldness') - Score: 0.9135
+2026-03-01 12:35:59 - INFO:   Final Rank 1: HP:6000855 (Synonym: 'Cold sensitivity') - Score: 0.8566
+2026-03-01 12:35:59 - INFO:   Final Rank 2: HP:0002045 (Synonym: 'hypothermia') - Score: 0.7961
+2026-03-01 12:35:59 - INFO:   Final Rank 3: HP:0410135 (Synonym: 'Cold urticaria') - Score: 0.7579
+2026-03-01 12:35:59 - INFO:   Final Rank 4: HP:0031372 (Synonym: 'Cold paresis') - Score: 0.7533
+2026-03-01 12:35:59 - INFO:   Final Rank 5: HP:0025206 (Synonym: 'Cold triggered symptoms') - Score: 0.7472
+2026-03-01 12:35:59 - INFO:   Final Rank 6: HP:6000500 (Synonym: 'Extremities cold to touch') - Score: 0.7283
+2026-03-01 12:35:59 - INFO:   Final Rank 7: HP:0001945 (Synonym: 'fever') - Score: 0.7278
+2026-03-01 12:35:59 - INFO:   Final Rank 8: HP:0002046 (Synonym: 'heat sensitive') - Score: 0.7051
+2026-03-01 12:35:59 - INFO:   Final Rank 9: HP:0011134 (Synonym: 'Mild fever') - Score: 0.6938
+2026-03-01 12:35:59 - INFO:   Final Rank 10: HP:0002615 (Synonym: 'hypotension') - Score: 0.6918
+2026-03-01 12:35:59 - INFO:   Final Rank 11: HP:0005964 (Synonym: 'Intermittent hypothermia') - Score: 0.6849
+2026-03-01 12:35:59 - INFO:   Final Rank 12: HP:0005968 (Synonym: 'Temperature instability') - Score: 0.6835
+2026-03-01 12:35:59 - INFO:   Final Rank 13: HP:0031484 (Synonym: 'Cold-induced hemolysis') - Score: 0.6780
+2026-03-01 12:35:59 - INFO:   Final Rank 14: HP:0025143 (Synonym: 'Chills') - Score: 0.6741
+2026-03-01 12:35:59 - INFO: For phrase 'cold', matched context sentence: 'A boy in his early childhood, a known case of Goldenhar syndrome, born out of a non-consanguineous marriage sought medical attention for complaints of on and off cough and cold for the last 1 year'
+2026-03-01 12:35:59 - INFO: --- Phrase Search Results for 'asymmetrical hypoplastic face' ---
+2026-03-01 12:35:59 - INFO:   Rank 0: HP:0000324 ('Asymmetry of face') - Score: 0.8628
+2026-03-01 12:35:59 - INFO:   Rank 1: HP:0000324 ('asymmetry face') - Score: 0.8541
+2026-03-01 12:35:59 - INFO:   Rank 2: HP:0000324 ('Asymmetric facies') - Score: 0.8522
+2026-03-01 12:35:59 - INFO:   Rank 3: HP:0000324 ('asymmetry facial') - Score: 0.8426
+2026-03-01 12:35:59 - INFO:   Rank 4: HP:0000324 ('facial asymmetry') - Score: 0.8250
+2026-03-01 12:35:59 - INFO:   Rank 5: HP:0000324 ('Facial asymmetry') - Score: 0.8250
+2026-03-01 12:35:59 - INFO:   Rank 6: HP:0000324 ('Facial asymmetry') - Score: 0.8250
+2026-03-01 12:35:59 - INFO:   Rank 7: HP:0000324 ('Unequal sides of face') - Score: 0.8107
+2026-03-01 12:35:59 - INFO:   Rank 8: HP:0011332 ('Hemifacial hypoplasia') - Score: 0.7930
+2026-03-01 12:35:59 - INFO:   Rank 9: HP:0000324 ('Asymmetry of right and left side of face') - Score: 0.7909
+2026-03-01 12:35:59 - INFO:   Rank 10: HP:0000324 ('Unbalanced face') - Score: 0.7906
+2026-03-01 12:35:59 - INFO:   Rank 11: HP:0000274 ('Hypoplasia of face') - Score: 0.7838
+2026-03-01 12:35:59 - INFO:   Rank 12: HP:0002692 ('Hypoplastic facial bones') - Score: 0.7750
+2026-03-01 12:35:59 - INFO:   Rank 13: HP:0004484 ('Craniofacial asymmetry') - Score: 0.7706
+2026-03-01 12:35:59 - INFO:   Rank 14: HP:0000274 ('Facial hypoplasia') - Score: 0.7702
+2026-03-01 12:35:59 - INFO:   Rank 15: HP:0010722 ('Asymmetric ears') - Score: 0.7580
+2026-03-01 12:35:59 - INFO:   Rank 16: HP:0001555 ('Asymmetric chest') - Score: 0.7576
+2026-03-01 12:35:59 - INFO:   Rank 17: HP:0008929 ('Asymmetric short stature') - Score: 0.7548
+2026-03-01 12:35:59 - INFO:   Rank 18: HP:0002692 ('Hypotrophic facial skeleton') - Score: 0.7454
+2026-03-01 12:35:59 - INFO:   Rank 19: HP:0001041 ('Ruddy face') - Score: 0.7416
+2026-03-01 12:35:59 - INFO:   Rank 20: HP:0011219 ('Vertical hypoplasia of face') - Score: 0.7411
+2026-03-01 12:35:59 - INFO:   Rank 21: HP:0007333 ('Hypoplastic frontal lobes') - Score: 0.7392
+2026-03-01 12:35:59 - INFO:   Rank 22: HP:0002692 ('Hypotrophic facial bones') - Score: 0.7385
+2026-03-01 12:35:59 - INFO:   Rank 23: HP:0010722 ('Asymmetry of the ears') - Score: 0.7338
+2026-03-01 12:35:59 - INFO:   Rank 24: HP:0100556 ('Asymmetric limb shortening') - Score: 0.7333
+2026-03-01 12:35:59 - INFO:   Rank 25: HP:0000274 ('Small facies') - Score: 0.7295
+2026-03-01 12:35:59 - INFO:   Rank 26: HP:0011331 ('Facial hemiatrophy') - Score: 0.7292
+2026-03-01 12:35:59 - INFO:   Rank 27: HP:0008551 ('Hypoplastic ears') - Score: 0.7289
+2026-03-01 12:35:59 - INFO:   Rank 28: HP:0010312 ('Asymmetry of the breasts') - Score: 0.7248
+2026-03-01 12:35:59 - INFO:   Rank 29: HP:0000274 ('Small face') - Score: 0.7243
+2026-03-01 12:35:59 - INFO:   Rank 30: HP:0000274 ('Small face') - Score: 0.7243
+2026-03-01 12:35:59 - INFO:   Rank 31: HP:0009940 ('asymmetry of mandible') - Score: 0.7233
+2026-03-01 12:35:59 - INFO:   Rank 32: HP:0000267 ('Cranial asymmetry') - Score: 0.7227
+2026-03-01 12:35:59 - INFO:   Rank 33: HP:0002692 ('Underdevelopment of facial skeleton') - Score: 0.7223
+2026-03-01 12:35:59 - INFO:   Rank 34: HP:0010507 ('Foot asymmetry') - Score: 0.7209
+2026-03-01 12:35:59 - INFO:   Rank 35: HP:0000324 ('Uneven face') - Score: 0.7201
+2026-03-01 12:35:59 - INFO:   Rank 36: HP:0011332 ('Decreased size of one side of the face') - Score: 0.7194
+2026-03-01 12:35:59 - INFO:   Rank 37: HP:0002692 ('Hypoplasia of facial skeleton') - Score: 0.7193
+2026-03-01 12:35:59 - INFO:   Rank 38: HP:0001999 ('Dysmorphic facies') - Score: 0.7190
+2026-03-01 12:35:59 - INFO:   Rank 39: HP:0002678 ('Asymmetry of skull') - Score: 0.7186
+2026-03-01 12:35:59 - INFO:   Rank 40: HP:0000338 ('Hypomimic face') - Score: 0.7186
+2026-03-01 12:35:59 - INFO:   Rank 41: HP:0000267 ('Asymmetry of head') - Score: 0.7185
+2026-03-01 12:35:59 - INFO:   Rank 42: HP:0000324 ('Uneven sides of face') - Score: 0.7179
+2026-03-01 12:35:59 - INFO:   Rank 43: HP:0004660 ('Hypotrophic facial musculature') - Score: 0.7177
+2026-03-01 12:35:59 - INFO:   Rank 44: HP:0010453 ('Asymmetric pelvis') - Score: 0.7169
+2026-03-01 12:35:59 - INFO: --- Final Search Results for 'asymmetrical hypoplastic face' (Top 15) ---
+2026-03-01 12:35:59 - INFO:   Final Rank 0: HP:0000324 (Synonym: 'Asymmetry of face') - Score: 0.8628
+2026-03-01 12:35:59 - INFO:   Final Rank 1: HP:0011332 (Synonym: 'Hemifacial hypoplasia') - Score: 0.7930
+2026-03-01 12:35:59 - INFO:   Final Rank 2: HP:0000274 (Synonym: 'Hypoplasia of face') - Score: 0.7838
+2026-03-01 12:35:59 - INFO:   Final Rank 3: HP:0002692 (Synonym: 'Hypoplastic facial bones') - Score: 0.7750
+2026-03-01 12:35:59 - INFO:   Final Rank 4: HP:0004484 (Synonym: 'Craniofacial asymmetry') - Score: 0.7706
+2026-03-01 12:35:59 - INFO:   Final Rank 5: HP:0010722 (Synonym: 'Asymmetric ears') - Score: 0.7580
+2026-03-01 12:35:59 - INFO:   Final Rank 6: HP:0001555 (Synonym: 'Asymmetric chest') - Score: 0.7576
+2026-03-01 12:35:59 - INFO:   Final Rank 7: HP:0008929 (Synonym: 'Asymmetric short stature') - Score: 0.7548
+2026-03-01 12:35:59 - INFO:   Final Rank 8: HP:0001041 (Synonym: 'Ruddy face') - Score: 0.7416
+2026-03-01 12:35:59 - INFO:   Final Rank 9: HP:0011219 (Synonym: 'Vertical hypoplasia of face') - Score: 0.7411
+2026-03-01 12:35:59 - INFO:   Final Rank 10: HP:0007333 (Synonym: 'Hypoplastic frontal lobes') - Score: 0.7392
+2026-03-01 12:35:59 - INFO:   Final Rank 11: HP:0100556 (Synonym: 'Asymmetric limb shortening') - Score: 0.7333
+2026-03-01 12:35:59 - INFO:   Final Rank 12: HP:0011331 (Synonym: 'Facial hemiatrophy') - Score: 0.7292
+2026-03-01 12:35:59 - INFO:   Final Rank 13: HP:0008551 (Synonym: 'Hypoplastic ears') - Score: 0.7289
+2026-03-01 12:35:59 - INFO:   Final Rank 14: HP:0010312 (Synonym: 'Asymmetry of the breasts') - Score: 0.7248
+2026-03-01 12:35:59 - INFO: For phrase 'asymmetrical hypoplastic face', matched context sentence: 'On examination, he had an asymmetrical hypoplastic face (figure 1A), bilateral cloudy cornea, reversed bilateral epicanthal folds, wide philtrum, preauricular tags (figure 1B) and asymmetrical ears'
+2026-03-01 12:35:59 - INFO: --- Phrase Search Results for 'bilateral cloudy cornea' ---
+2026-03-01 12:35:59 - INFO:   Rank 0: HP:0007759 ('Cloudy cornea') - Score: 0.8633
+2026-03-01 12:35:59 - INFO:   Rank 1: HP:0007759 ('Cloudy corneas') - Score: 0.8527
+2026-03-01 12:35:59 - INFO:   Rank 2: HP:0007957 ('Corneal clouding') - Score: 0.8276
+2026-03-01 12:35:59 - INFO:   Rank 3: HP:0000518 ('Cloudy lens') - Score: 0.7677
+2026-03-01 12:35:59 - INFO:   Rank 4: HP:0007957 ('Corneal opacities') - Score: 0.7177
+2026-03-01 12:35:59 - INFO:   Rank 5: HP:0000518 ('Clouding of the lens of the eye') - Score: 0.7132
+2026-03-01 12:35:59 - INFO:   Rank 6: HP:0007957 ('Scarring or clouding of the cornea of the eye') - Score: 0.7068
+2026-03-01 12:35:59 - INFO:   Rank 7: HP:0000531 ('Corneal deposits') - Score: 0.7066
+2026-03-01 12:35:59 - INFO:   Rank 8: HP:0007957 ('Corneal opacity') - Score: 0.7003
+2026-03-01 12:35:59 - INFO:   Rank 9: HP:0011494 ('Generalised opacification of the cornea') - Score: 0.6635
+2026-03-01 12:35:59 - INFO:   Rank 10: HP:0011494 ('Generalized opacification of the cornea') - Score: 0.6611
+2026-03-01 12:35:59 - INFO:   Rank 11: HP:0000519 ('Bilateral congenital cataracts') - Score: 0.6604
+2026-03-01 12:35:59 - INFO:   Rank 12: HP:0034701 ('Corneal amyloidosis') - Score: 0.6508
+2026-03-01 12:35:59 - INFO:   Rank 13: HP:0000519 ('Congenital cataracts, bilateral') - Score: 0.6492
+2026-03-01 12:35:59 - INFO:   Rank 14: HP:0000559 ('corneal scarring') - Score: 0.6486
+2026-03-01 12:35:59 - INFO:   Rank 15: HP:0000559 ('Corneal scarring') - Score: 0.6486
+2026-03-01 12:35:59 - INFO:   Rank 16: HP:0000519 ('Clouding of the lens of the eye at birth') - Score: 0.6444
+2026-03-01 12:35:59 - INFO:   Rank 17: HP:0011141 ('Clouding of the lens of the eye with age') - Score: 0.6438
+2026-03-01 12:35:59 - INFO:   Rank 18: HP:0007759 ('Opacification of the corneal stroma') - Score: 0.6418
+2026-03-01 12:35:59 - INFO:   Rank 19: HP:0031967 ('Cloudy urine') - Score: 0.6417
+2026-03-01 12:35:59 - INFO:   Rank 20: HP:0000531 ('Corneal crystals') - Score: 0.6417
+2026-03-01 12:35:59 - INFO:   Rank 21: HP:0007727 ('Superficial corneal opacities') - Score: 0.6349
+2026-03-01 12:35:59 - INFO:   Rank 22: HP:0007705 ('corneal degeneration') - Score: 0.6242
+2026-03-01 12:35:59 - INFO:   Rank 23: HP:0007705 ('Corneal degeneration') - Score: 0.6242
+2026-03-01 12:35:59 - INFO:   Rank 24: HP:0100018 ('Yellowish cloudy center of lens') - Score: 0.6241
+2026-03-01 12:35:59 - INFO:   Rank 25: HP:6001182 ('Bullous keratopathy') - Score: 0.6197
+2026-03-01 12:35:59 - INFO:   Rank 26: HP:0100018 ('Yellowish cloudy centre of lens') - Score: 0.6193
+2026-03-01 12:35:59 - INFO:   Rank 27: HP:0007759 ('corneal stromal opacities') - Score: 0.6193
+2026-03-01 12:35:59 - INFO:   Rank 28: HP:0000481 ('Corneal abnormalities') - Score: 0.6170
+2026-03-01 12:35:59 - INFO:   Rank 29: HP:0000485 ('Enlarged cornea') - Score: 0.6154
+2026-03-01 12:35:59 - INFO:   Rank 30: HP:0007759 ('Corneal stromal opacity') - Score: 0.6149
+2026-03-01 12:35:59 - INFO:   Rank 31: HP:0005671 ('Bilateral intracerebral calcifications') - Score: 0.6136
+2026-03-01 12:35:59 - INFO:   Rank 32: HP:0007727 ('Opacification of the corneal epithelium') - Score: 0.6133
+2026-03-01 12:35:59 - INFO:   Rank 33: HP:0011493 ('Central opacification of the cornea') - Score: 0.6112
+2026-03-01 12:35:59 - INFO:   Rank 34: HP:0025341 ('Corneal keratic precipitates') - Score: 0.6076
+2026-03-01 12:35:59 - INFO:   Rank 35: HP:6000712 ('Gelatinous drop-like dystrophic cornea') - Score: 0.6062
+2026-03-01 12:35:59 - INFO:   Rank 36: HP:0000559 ('corneal scar') - Score: 0.6061
+2026-03-01 12:35:59 - INFO:   Rank 37: HP:0001131 ('cornea dystrophy') - Score: 0.6057
+2026-03-01 12:35:59 - INFO:   Rank 38: HP:0000559 ('corneal scars') - Score: 0.6045
+2026-03-01 12:35:59 - INFO:   Rank 39: HP:0009915 ('Corneal asymmetry') - Score: 0.6021
+2026-03-01 12:35:59 - INFO:   Rank 40: HP:0005671 ('Bilateral intracranial calcifications') - Score: 0.6017
+2026-03-01 12:35:59 - INFO:   Rank 41: HP:0033630 ('Mental clouding') - Score: 0.6014
+2026-03-01 12:35:59 - INFO:   Rank 42: HP:0000585 ('Calcific band keratopathy') - Score: 0.6004
+2026-03-01 12:35:59 - INFO:   Rank 43: HP:0000518 ('Lens opacities') - Score: 0.5952
+2026-03-01 12:35:59 - INFO:   Rank 44: HP:0000481 ('Corneal abnormality') - Score: 0.5949
+2026-03-01 12:35:59 - INFO: --- Final Search Results for 'bilateral cloudy cornea' (Top 15) ---
+2026-03-01 12:35:59 - INFO:   Final Rank 0: HP:0007759 (Synonym: 'Cloudy cornea') - Score: 0.8633
+2026-03-01 12:35:59 - INFO:   Final Rank 1: HP:0007957 (Synonym: 'Corneal clouding') - Score: 0.8276
+2026-03-01 12:35:59 - INFO:   Final Rank 2: HP:0000518 (Synonym: 'Cloudy lens') - Score: 0.7677
+2026-03-01 12:35:59 - INFO:   Final Rank 3: HP:0000531 (Synonym: 'Corneal deposits') - Score: 0.7066
+2026-03-01 12:35:59 - INFO:   Final Rank 4: HP:0011494 (Synonym: 'Generalised opacification of the cornea') - Score: 0.6635
+2026-03-01 12:35:59 - INFO:   Final Rank 5: HP:0000519 (Synonym: 'Bilateral congenital cataracts') - Score: 0.6604
+2026-03-01 12:35:59 - INFO:   Final Rank 6: HP:0034701 (Synonym: 'Corneal amyloidosis') - Score: 0.6508
+2026-03-01 12:35:59 - INFO:   Final Rank 7: HP:0000559 (Synonym: 'corneal scarring') - Score: 0.6486
+2026-03-01 12:35:59 - INFO:   Final Rank 8: HP:0011141 (Synonym: 'Clouding of the lens of the eye with age') - Score: 0.6438
+2026-03-01 12:35:59 - INFO:   Final Rank 9: HP:0031967 (Synonym: 'Cloudy urine') - Score: 0.6417
+2026-03-01 12:35:59 - INFO:   Final Rank 10: HP:0007727 (Synonym: 'Superficial corneal opacities') - Score: 0.6349
+2026-03-01 12:35:59 - INFO:   Final Rank 11: HP:0007705 (Synonym: 'corneal degeneration') - Score: 0.6242
+2026-03-01 12:35:59 - INFO:   Final Rank 12: HP:0100018 (Synonym: 'Yellowish cloudy center of lens') - Score: 0.6241
+2026-03-01 12:35:59 - INFO:   Final Rank 13: HP:6001182 (Synonym: 'Bullous keratopathy') - Score: 0.6197
+2026-03-01 12:35:59 - INFO:   Final Rank 14: HP:0000481 (Synonym: 'Corneal abnormalities') - Score: 0.6170
+2026-03-01 12:35:59 - INFO: For phrase 'bilateral cloudy cornea', matched context sentence: 'On examination, he had an asymmetrical hypoplastic face (figure 1A), bilateral cloudy cornea, reversed bilateral epicanthal folds, wide philtrum, preauricular tags (figure 1B) and asymmetrical ears'
+2026-03-01 12:35:59 - INFO: --- Phrase Search Results for 'reversed bilateral epicanthal folds' ---
+2026-03-01 12:35:59 - INFO:   Rank 0: HP:0000286 ('Epicanthal folds') - Score: 0.7833
+2026-03-01 12:35:59 - INFO:   Rank 1: HP:0000286 ('Epicanthic folds') - Score: 0.7757
+2026-03-01 12:35:59 - INFO:   Rank 2: HP:0000286 ('Epicanthal fold') - Score: 0.7503
+2026-03-01 12:35:59 - INFO:   Rank 3: HP:0000537 ('epicanthus inversus') - Score: 0.7147
+2026-03-01 12:35:59 - INFO:   Rank 4: HP:0000537 ('Epicanthus inversus') - Score: 0.7147
+2026-03-01 12:35:59 - INFO:   Rank 5: HP:0031770 ('Epicanthus palpebralis') - Score: 0.6853
+2026-03-01 12:35:59 - INFO:   Rank 6: HP:0000286 ('epicanthus') - Score: 0.6725
+2026-03-01 12:35:59 - INFO:   Rank 7: HP:0000286 ('Epicanthus') - Score: 0.6725
+2026-03-01 12:35:59 - INFO:   Rank 8: HP:0000286 ('Prominent eye folds') - Score: 0.6437
+2026-03-01 12:35:59 - INFO:   Rank 9: HP:0000286 ('Eye folds') - Score: 0.6369
+2026-03-01 12:35:59 - INFO:   Rank 10: HP:0031771 ('Epicanthus tarsalis') - Score: 0.6276
+2026-03-01 12:35:59 - INFO:   Rank 11: HP:0009908 ('Transverse earlobe creases') - Score: 0.6243
+2026-03-01 12:35:59 - INFO:   Rank 12: HP:0007835 ('S-shaped palpebral fissures') - Score: 0.6212
+2026-03-01 12:35:59 - INFO:   Rank 13: HP:0410260 ('Asymmetrical gluteal crease') - Score: 0.6212
+2026-03-01 12:35:59 - INFO:   Rank 14: HP:0010730 ('double eyebrow') - Score: 0.6169
+2026-03-01 12:35:59 - INFO:   Rank 15: HP:0010730 ('Double eyebrow') - Score: 0.6169
+2026-03-01 12:35:59 - INFO:   Rank 16: HP:0010730 ('Double eyebrow') - Score: 0.6169
+2026-03-01 12:35:59 - INFO:   Rank 17: HP:0031511 ('Diagonal earlobe crease') - Score: 0.6163
+2026-03-01 12:35:59 - INFO:   Rank 18: HP:0000286 ('Palpebronasal fold') - Score: 0.6144
+2026-03-01 12:35:59 - INFO:   Rank 19: HP:0008052 ('Retinal folds') - Score: 0.6131
+2026-03-01 12:35:59 - INFO:   Rank 20: HP:0000494 ('Antimongoloid slanted palpebral fissures') - Score: 0.6120
+2026-03-01 12:35:59 - INFO:   Rank 21: HP:0001582 ('Redundant skin folds') - Score: 0.6111
+2026-03-01 12:35:59 - INFO:   Rank 22: HP:0002006 ('Facial clefts') - Score: 0.6110
+2026-03-01 12:35:59 - INFO:   Rank 23: HP:0025611 ('Epicanthus superciliaris') - Score: 0.6090
+2026-03-01 12:35:59 - INFO:   Rank 24: HP:0010722 ('Asymmetric ears') - Score: 0.6087
+2026-03-01 12:35:59 - INFO:   Rank 25: HP:0009916 ('Asymmetry of the pupils') - Score: 0.6083
+2026-03-01 12:35:59 - INFO:   Rank 26: HP:0007874 ('Almond-shaped palpebral fissure') - Score: 0.6074
+2026-03-01 12:35:59 - INFO:   Rank 27: HP:0007398 ('Asymmetric, linear skin defects') - Score: 0.6070
+2026-03-01 12:35:59 - INFO:   Rank 28: HP:0045018 ('Partial double eyebrow') - Score: 0.6056
+2026-03-01 12:35:59 - INFO:   Rank 29: HP:0010750 ('Droopy eyelid skin') - Score: 0.6047
+2026-03-01 12:35:59 - INFO:   Rank 30: HP:0031510 ('Linear earlobe crease') - Score: 0.6021
+2026-03-01 12:35:59 - INFO:   Rank 31: HP:0008052 ('folds retinal') - Score: 0.6019
+2026-03-01 12:35:59 - INFO:   Rank 32: HP:0002006 ('Facial cleft') - Score: 0.6013
+2026-03-01 12:35:59 - INFO:   Rank 33: HP:0000506 ('Increased intercanthal distance') - Score: 0.6005
+2026-03-01 12:35:59 - INFO:   Rank 34: HP:0000324 ('Asymmetric facies') - Score: 0.6000
+2026-03-01 12:35:59 - INFO:   Rank 35: HP:0011265 ('Cleft earlobe') - Score: 0.5988
+2026-03-01 12:35:59 - INFO:   Rank 36: HP:0011265 ('Cleft earlobe') - Score: 0.5988
+2026-03-01 12:35:59 - INFO:   Rank 37: HP:0000621 ('Inverted eyelid') - Score: 0.5959
+2026-03-01 12:35:59 - INFO:   Rank 38: HP:0045025 ('Small palpebral fissures') - Score: 0.5950
+2026-03-01 12:35:59 - INFO:   Rank 39: HP:5201014 ('Asymmetric bilateral cleft lip') - Score: 0.5949
+2026-03-01 12:35:59 - INFO:   Rank 40: HP:0410260 ('Asymmetrical buttock crease') - Score: 0.5936
+2026-03-01 12:35:59 - INFO:   Rank 41: HP:0100629 ('midline facial cleft') - Score: 0.5933
+2026-03-01 12:35:59 - INFO:   Rank 42: HP:0100629 ('Midline facial cleft') - Score: 0.5933
+2026-03-01 12:35:59 - INFO:   Rank 43: HP:0100629 ('Midline facial cleft') - Score: 0.5933
+2026-03-01 12:35:59 - INFO:   Rank 44: HP:0009908 ('Earlobe crease') - Score: 0.5927
+2026-03-01 12:35:59 - INFO: --- Final Search Results for 'reversed bilateral epicanthal folds' (Top 15) ---
+2026-03-01 12:35:59 - INFO:   Final Rank 0: HP:0000286 (Synonym: 'Epicanthal folds') - Score: 0.7833
+2026-03-01 12:35:59 - INFO:   Final Rank 1: HP:0000537 (Synonym: 'epicanthus inversus') - Score: 0.7147
+2026-03-01 12:35:59 - INFO:   Final Rank 2: HP:0031770 (Synonym: 'Epicanthus palpebralis') - Score: 0.6853
+2026-03-01 12:35:59 - INFO:   Final Rank 3: HP:0031771 (Synonym: 'Epicanthus tarsalis') - Score: 0.6276
+2026-03-01 12:35:59 - INFO:   Final Rank 4: HP:0009908 (Synonym: 'Transverse earlobe creases') - Score: 0.6243
+2026-03-01 12:35:59 - INFO:   Final Rank 5: HP:0007835 (Synonym: 'S-shaped palpebral fissures') - Score: 0.6212
+2026-03-01 12:35:59 - INFO:   Final Rank 6: HP:0410260 (Synonym: 'Asymmetrical gluteal crease') - Score: 0.6212
+2026-03-01 12:35:59 - INFO:   Final Rank 7: HP:0010730 (Synonym: 'double eyebrow') - Score: 0.6169
+2026-03-01 12:35:59 - INFO:   Final Rank 8: HP:0031511 (Synonym: 'Diagonal earlobe crease') - Score: 0.6163
+2026-03-01 12:35:59 - INFO:   Final Rank 9: HP:0008052 (Synonym: 'Retinal folds') - Score: 0.6131
+2026-03-01 12:35:59 - INFO:   Final Rank 10: HP:0000494 (Synonym: 'Antimongoloid slanted palpebral fissures') - Score: 0.6120
+2026-03-01 12:35:59 - INFO:   Final Rank 11: HP:0001582 (Synonym: 'Redundant skin folds') - Score: 0.6111
+2026-03-01 12:35:59 - INFO:   Final Rank 12: HP:0002006 (Synonym: 'Facial clefts') - Score: 0.6110
+2026-03-01 12:35:59 - INFO:   Final Rank 13: HP:0025611 (Synonym: 'Epicanthus superciliaris') - Score: 0.6090
+2026-03-01 12:35:59 - INFO:   Final Rank 14: HP:0010722 (Synonym: 'Asymmetric ears') - Score: 0.6087
+2026-03-01 12:35:59 - INFO: For phrase 'reversed bilateral epicanthal folds', matched context sentence: 'On examination, he had an asymmetrical hypoplastic face (figure 1A), bilateral cloudy cornea, reversed bilateral epicanthal folds, wide philtrum, preauricular tags (figure 1B) and asymmetrical ears'
+2026-03-01 12:35:59 - INFO: --- Phrase Search Results for 'wide philtrum' ---
+2026-03-01 12:35:59 - INFO:   Rank 0: HP:0000289 ('Wide philtrum') - Score: 1.0000
+2026-03-01 12:35:59 - INFO:   Rank 1: HP:0000289 ('Broad philtrum') - Score: 0.9568
+2026-03-01 12:35:59 - INFO:   Rank 2: HP:0000343 ('Long philtrum') - Score: 0.9126
+2026-03-01 12:35:59 - INFO:   Rank 3: HP:0000289 ('Increased width of philtrum') - Score: 0.9043
+2026-03-01 12:35:59 - INFO:   Rank 4: HP:0002002 ('Pronounced philtrum') - Score: 0.8897
+2026-03-01 12:35:59 - INFO:   Rank 5: HP:0002002 ('Deep philtrum') - Score: 0.8837
+2026-03-01 12:35:59 - INFO:   Rank 6: HP:0002002 ('Prominent philtrum') - Score: 0.8738
+2026-03-01 12:35:59 - INFO:   Rank 7: HP:0000343 ('Elongated philtrum') - Score: 0.8715
+2026-03-01 12:35:59 - INFO:   Rank 8: HP:0000289 ('Increased breadth of philtrum') - Score: 0.8701
+2026-03-01 12:35:59 - INFO:   Rank 9: HP:0000319 ('Smooth philtrum') - Score: 0.8588
+2026-03-01 12:35:59 - INFO:   Rank 10: HP:0000319 ('Flat philtrum') - Score: 0.8494
+2026-03-01 12:35:59 - INFO:   Rank 11: HP:0000343 ('Increased length of philtrum') - Score: 0.8482
+2026-03-01 12:35:59 - INFO:   Rank 12: HP:0011829 ('Narrow philtrum') - Score: 0.8457
+2026-03-01 12:35:59 - INFO:   Rank 13: HP:0000322 ('Short philtrum') - Score: 0.8441
+2026-03-01 12:35:59 - INFO:   Rank 14: HP:0000343 ('Increased height of philtrum') - Score: 0.8439
+2026-03-01 12:35:59 - INFO:   Rank 15: HP:0011829 ('Thin philtrum') - Score: 0.8397
+2026-03-01 12:35:59 - INFO:   Rank 16: HP:0011829 ('Philtrum, Narrow') - Score: 0.8388
+2026-03-01 12:35:59 - INFO:   Rank 17: HP:0000319 ('Philtrum, smooth') - Score: 0.8373
+2026-03-01 12:35:59 - INFO:   Rank 18: HP:0005326 ('Small philtrum') - Score: 0.8362
+2026-03-01 12:35:59 - INFO:   Rank 19: HP:0002002 ('Philtrum, deep') - Score: 0.8343
+2026-03-01 12:35:59 - INFO:   Rank 20: HP:0002002 ('Increased depth of philtrum') - Score: 0.8325
+2026-03-01 12:35:59 - INFO:   Rank 21: HP:0000319 ('Shallow philtrum') - Score: 0.8284
+2026-03-01 12:35:59 - INFO:   Rank 22: HP:0000343 ('Increased vertical dimension of philtrum') - Score: 0.8141
+2026-03-01 12:35:59 - INFO:   Rank 23: HP:0000343 ('Vertical hyperplasia of philtrum') - Score: 0.8034
+2026-03-01 12:35:59 - INFO:   Rank 24: HP:0011829 ('Decreased width of philtrum') - Score: 0.8013
+2026-03-01 12:35:59 - INFO:   Rank 25: HP:0002002 ('Depressed philtrum') - Score: 0.7999
+2026-03-01 12:35:59 - INFO:   Rank 26: HP:0000319 ('Simple philtrum') - Score: 0.7935
+2026-03-01 12:35:59 - INFO:   Rank 27: HP:0011829 ('Decreased breadth of philtrum') - Score: 0.7882
+2026-03-01 12:35:59 - INFO:   Rank 28: HP:0000289 ('Increased transverse dimension of philtrum') - Score: 0.7881
+2026-03-01 12:35:59 - INFO:   Rank 29: HP:0000288 ('Abnormal philtrum') - Score: 0.7846
+2026-03-01 12:35:59 - INFO:   Rank 30: HP:0000289 ('Increased horizontal dimension of philtrum') - Score: 0.7783
+2026-03-01 12:35:59 - INFO:   Rank 31: HP:0000322 ('Decreased length of philtrum') - Score: 0.7777
+2026-03-01 12:35:59 - INFO:   Rank 32: HP:0000322 ('Vertical hypoplasia of philtrum') - Score: 0.7754
+2026-03-01 12:35:59 - INFO:   Rank 33: HP:0005326 ('Hypoplastic philtrum') - Score: 0.7663
+2026-03-01 12:35:59 - INFO:   Rank 34: HP:0011822 ('Wide chin') - Score: 0.7648
+2026-03-01 12:35:59 - INFO:   Rank 35: HP:0011826 ('Philtrum with midline ridge') - Score: 0.7630
+2026-03-01 12:35:59 - INFO:   Rank 36: HP:0011825 ('Tented philtrum') - Score: 0.7605
+2026-03-01 12:35:59 - INFO:   Rank 37: HP:0000322 ('Decreased height of philtrum') - Score: 0.7531
+2026-03-01 12:35:59 - INFO:   Rank 38: HP:0000319 ('Decreased depth of philtrum') - Score: 0.7522
+2026-03-01 12:35:59 - INFO:   Rank 39: HP:0011826 ('Philtrum with central raphe') - Score: 0.7299
+2026-03-01 12:35:59 - INFO:   Rank 40: HP:0011825 ('Philtrum, Tented') - Score: 0.7245
+2026-03-01 12:35:59 - INFO:   Rank 41: HP:0011822 ('Broad chin') - Score: 0.7238
+2026-03-01 12:35:59 - INFO:   Rank 42: HP:0011822 ('Broad chin') - Score: 0.7238
+2026-03-01 12:35:59 - INFO:   Rank 43: HP:0012802 ('Wide jaw') - Score: 0.7216
+2026-03-01 12:35:59 - INFO:   Rank 44: HP:0011826 ('Philtrum with midline raphe') - Score: 0.7191
+2026-03-01 12:35:59 - INFO: --- Final Search Results for 'wide philtrum' (Top 12) ---
+2026-03-01 12:35:59 - INFO:   Final Rank 0: HP:0000289 (Synonym: 'Wide philtrum') - Score: 1.0000
+2026-03-01 12:35:59 - INFO:   Final Rank 1: HP:0000343 (Synonym: 'Long philtrum') - Score: 0.9126
+2026-03-01 12:35:59 - INFO:   Final Rank 2: HP:0002002 (Synonym: 'Pronounced philtrum') - Score: 0.8897
+2026-03-01 12:35:59 - INFO:   Final Rank 3: HP:0000319 (Synonym: 'Smooth philtrum') - Score: 0.8588
+2026-03-01 12:35:59 - INFO:   Final Rank 4: HP:0011829 (Synonym: 'Narrow philtrum') - Score: 0.8457
+2026-03-01 12:35:59 - INFO:   Final Rank 5: HP:0000322 (Synonym: 'Short philtrum') - Score: 0.8441
+2026-03-01 12:35:59 - INFO:   Final Rank 6: HP:0005326 (Synonym: 'Small philtrum') - Score: 0.8362
+2026-03-01 12:35:59 - INFO:   Final Rank 7: HP:0000288 (Synonym: 'Abnormal philtrum') - Score: 0.7846
+2026-03-01 12:35:59 - INFO:   Final Rank 8: HP:0011822 (Synonym: 'Wide chin') - Score: 0.7648
+2026-03-01 12:35:59 - INFO:   Final Rank 9: HP:0011826 (Synonym: 'Philtrum with midline ridge') - Score: 0.7630
+2026-03-01 12:35:59 - INFO:   Final Rank 10: HP:0011825 (Synonym: 'Tented philtrum') - Score: 0.7605
+2026-03-01 12:35:59 - INFO:   Final Rank 11: HP:0012802 (Synonym: 'Wide jaw') - Score: 0.7216
+2026-03-01 12:35:59 - INFO: For phrase 'wide philtrum', matched context sentence: 'On examination, he had an asymmetrical hypoplastic face (figure 1A), bilateral cloudy cornea, reversed bilateral epicanthal folds, wide philtrum, preauricular tags (figure 1B) and asymmetrical ears'
+2026-03-01 12:35:59 - INFO: --- Phrase Search Results for 'preauricular tags' ---
+2026-03-01 12:35:59 - INFO:   Rank 0: HP:0000384 ('Preauricular tags') - Score: 1.0000
+2026-03-01 12:35:59 - INFO:   Rank 1: HP:0000384 ('Preauricular tag') - Score: 0.9783
+2026-03-01 12:35:59 - INFO:   Rank 2: HP:0000384 ('Preauricular skin tags') - Score: 0.9575
+2026-03-01 12:35:59 - INFO:   Rank 3: HP:0000384 ('Preauricular skin tag') - Score: 0.9449
+2026-03-01 12:35:59 - INFO:   Rank 4: HP:0004467 ('Preauricular earpits') - Score: 0.8518
+2026-03-01 12:35:59 - INFO:   Rank 5: HP:0004467 ('Preauricular pit') - Score: 0.8509
+2026-03-01 12:35:59 - INFO:   Rank 6: HP:0004467 ('Preauricular pits') - Score: 0.8487
+2026-03-01 12:35:59 - INFO:   Rank 7: HP:0004451 ('Postauricular skin tag') - Score: 0.8419
+2026-03-01 12:35:59 - INFO:   Rank 8: HP:0000384 ('Periauricular skin tag') - Score: 0.8132
+2026-03-01 12:35:59 - INFO:   Rank 9: HP:0040297 ('Preauricular cyst') - Score: 0.8090
+2026-03-01 12:35:59 - INFO:   Rank 10: HP:0004450 ('Preauricular skin furrows') - Score: 0.8074
+2026-03-01 12:35:59 - INFO:   Rank 11: HP:0004450 ('Preauricular skin furrow') - Score: 0.8047
+2026-03-01 12:35:59 - INFO:   Rank 12: HP:6001188 ('Preauricular lymphadenopathy') - Score: 0.7900
+2026-03-01 12:35:59 - INFO:   Rank 13: HP:0004450 ('Preauricular skin groove') - Score: 0.7897
+2026-03-01 12:35:59 - INFO:   Rank 14: HP:0004467 ('Preauricular fistulas') - Score: 0.7747
+2026-03-01 12:35:59 - INFO:   Rank 15: HP:0004467 ('Preauricular sinus') - Score: 0.7744
+2026-03-01 12:35:59 - INFO:   Rank 16: HP:0009554 ('Preauricular hair displacement') - Score: 0.7692
+2026-03-01 12:35:59 - INFO:   Rank 17: HP:0100277 ('Periauricular pits') - Score: 0.7660
+2026-03-01 12:35:59 - INFO:   Rank 18: HP:0004450 ('Preauricular skin sulcus') - Score: 0.7649
+2026-03-01 12:35:59 - INFO:   Rank 19: HP:0030021 ('Auricular tag') - Score: 0.7646
+2026-03-01 12:35:59 - INFO:   Rank 20: HP:0000384 ('Preauricular fibroepithelial polyp') - Score: 0.7619
+2026-03-01 12:35:59 - INFO:   Rank 21: HP:0000384 ('Ear tag') - Score: 0.7515
+2026-03-01 12:35:59 - INFO:   Rank 22: HP:0000384 ('Preauricular acrochordon') - Score: 0.7494
+2026-03-01 12:35:59 - INFO:   Rank 23: HP:0008606 ('congenital supraauricular pit') - Score: 0.7461
+2026-03-01 12:35:59 - INFO:   Rank 24: HP:0004464 ('Postauricular earpits') - Score: 0.7438
+2026-03-01 12:35:59 - INFO:   Rank 25: HP:0008606 ('Supraauricular pit') - Score: 0.7423
+2026-03-01 12:35:59 - INFO:   Rank 26: HP:0004464 ('Postauricular pit') - Score: 0.7419
+2026-03-01 12:35:59 - INFO:   Rank 27: HP:0100277 ('Periauricular earpits') - Score: 0.7389
+2026-03-01 12:35:59 - INFO:   Rank 28: HP:0100277 ('Periauricular skin pits') - Score: 0.7388
+2026-03-01 12:35:59 - INFO:   Rank 29: HP:0000384 ('Skin tag in front of the ear') - Score: 0.7269
+2026-03-01 12:35:59 - INFO:   Rank 30: HP:0004451 ('Skin tag behind the ear') - Score: 0.7042
+2026-03-01 12:35:59 - INFO:   Rank 31: HP:0008606 ('Pit above the ear') - Score: 0.7026
+2026-03-01 12:35:59 - INFO:   Rank 32: HP:0004451 ('Postauricular fibroepithelial polyp') - Score: 0.6966
+2026-03-01 12:35:59 - INFO:   Rank 33: HP:0000383 ('Abnormal periauricular region morphology') - Score: 0.6963
+2026-03-01 12:35:59 - INFO:   Rank 34: HP:0030025 ('Auricular pit') - Score: 0.6890
+2026-03-01 12:35:59 - INFO:   Rank 35: HP:0000383 ('Abnormality of periauricular region') - Score: 0.6837
+2026-03-01 12:35:59 - INFO:   Rank 36: HP:0000383 ('Anomaly of the periauricular region') - Score: 0.6817
+2026-03-01 12:35:59 - INFO:   Rank 37: HP:0030024 ('Pretragal ectopia') - Score: 0.6785
+2026-03-01 12:35:59 - INFO:   Rank 38: HP:0004464 ('Posterior auricular pit') - Score: 0.6690
+2026-03-01 12:35:59 - INFO:   Rank 39: HP:0004464 ('Postauricular fistula') - Score: 0.6689
+2026-03-01 12:35:59 - INFO:   Rank 40: HP:0004467 ('Pit in front of the ear') - Score: 0.6685
+2026-03-01 12:35:59 - INFO:   Rank 41: HP:0004451 ('Postauricular acrochordon') - Score: 0.6666
+2026-03-01 12:35:59 - INFO:   Rank 42: HP:0030024 ('Pretragal Duplication') - Score: 0.6646
+2026-03-01 12:35:59 - INFO:   Rank 43: HP:0004464 ('Pit behind the ear') - Score: 0.6617
+2026-03-01 12:35:59 - INFO:   Rank 44: HP:0100277 ('Pits around the ear') - Score: 0.6608
+2026-03-01 12:35:59 - INFO: --- Final Search Results for 'preauricular tags' (Top 14) ---
+2026-03-01 12:35:59 - INFO:   Final Rank 0: HP:0000384 (Synonym: 'Preauricular tags') - Score: 1.0000
+2026-03-01 12:35:59 - INFO:   Final Rank 1: HP:0004467 (Synonym: 'Preauricular earpits') - Score: 0.8518
+2026-03-01 12:35:59 - INFO:   Final Rank 2: HP:0004451 (Synonym: 'Postauricular skin tag') - Score: 0.8419
+2026-03-01 12:35:59 - INFO:   Final Rank 3: HP:0040297 (Synonym: 'Preauricular cyst') - Score: 0.8090
+2026-03-01 12:35:59 - INFO:   Final Rank 4: HP:0004450 (Synonym: 'Preauricular skin furrows') - Score: 0.8074
+2026-03-01 12:35:59 - INFO:   Final Rank 5: HP:6001188 (Synonym: 'Preauricular lymphadenopathy') - Score: 0.7900
+2026-03-01 12:35:59 - INFO:   Final Rank 6: HP:0009554 (Synonym: 'Preauricular hair displacement') - Score: 0.7692
+2026-03-01 12:35:59 - INFO:   Final Rank 7: HP:0100277 (Synonym: 'Periauricular pits') - Score: 0.7660
+2026-03-01 12:35:59 - INFO:   Final Rank 8: HP:0030021 (Synonym: 'Auricular tag') - Score: 0.7646
+2026-03-01 12:35:59 - INFO:   Final Rank 9: HP:0008606 (Synonym: 'congenital supraauricular pit') - Score: 0.7461
+2026-03-01 12:35:59 - INFO:   Final Rank 10: HP:0004464 (Synonym: 'Postauricular earpits') - Score: 0.7438
+2026-03-01 12:35:59 - INFO:   Final Rank 11: HP:0000383 (Synonym: 'Abnormal periauricular region morphology') - Score: 0.6963
+2026-03-01 12:35:59 - INFO:   Final Rank 12: HP:0030025 (Synonym: 'Auricular pit') - Score: 0.6890
+2026-03-01 12:35:59 - INFO:   Final Rank 13: HP:0030024 (Synonym: 'Pretragal ectopia') - Score: 0.6785
+2026-03-01 12:35:59 - INFO: For phrase 'preauricular tags', matched context sentence: 'On examination, he had an asymmetrical hypoplastic face (figure 1A), bilateral cloudy cornea, reversed bilateral epicanthal folds, wide philtrum, preauricular tags (figure 1B) and asymmetrical ears'
+2026-03-01 12:35:59 - INFO: --- Phrase Search Results for 'asymmetrical ears' ---
+2026-03-01 12:35:59 - INFO:   Rank 0: HP:0010722 ('Asymmetric ears') - Score: 0.9735
+2026-03-01 12:35:59 - INFO:   Rank 1: HP:0010722 ('Asymmetry of the ears') - Score: 0.9298
+2026-03-01 12:35:59 - INFO:   Rank 2: HP:0040093 ('Uneven ears') - Score: 0.8420
+2026-03-01 12:35:59 - INFO:   Rank 3: HP:0040091 ('Asymmetry of the size of ears') - Score: 0.8419
+2026-03-01 12:35:59 - INFO:   Rank 4: HP:0040091 ('Asymmetry of the size of ears') - Score: 0.8419
+2026-03-01 12:35:59 - INFO:   Rank 5: HP:0040092 ('Asymmetry of the shape of the ears') - Score: 0.8368
+2026-03-01 12:35:59 - INFO:   Rank 6: HP:0040092 ('Asymmetry of the shape of the ears') - Score: 0.8368
+2026-03-01 12:35:59 - INFO:   Rank 7: HP:0000324 ('asymmetry face') - Score: 0.8146
+2026-03-01 12:35:59 - INFO:   Rank 8: HP:0000324 ('facial asymmetry') - Score: 0.8112
+2026-03-01 12:35:59 - INFO:   Rank 9: HP:0000324 ('Facial asymmetry') - Score: 0.8112
+2026-03-01 12:35:59 - INFO:   Rank 10: HP:0000324 ('Facial asymmetry') - Score: 0.8112
+2026-03-01 12:35:59 - INFO:   Rank 11: HP:0000324 ('asymmetry facial') - Score: 0.8112
+2026-03-01 12:35:59 - INFO:   Rank 12: HP:0000267 ('Cranial asymmetry') - Score: 0.8091
+2026-03-01 12:35:59 - INFO:   Rank 13: HP:0040093 ('Asymmetry of the position of the ears') - Score: 0.8089
+2026-03-01 12:35:59 - INFO:   Rank 14: HP:0004484 ('Craniofacial asymmetry') - Score: 0.7979
+2026-03-01 12:35:59 - INFO:   Rank 15: HP:0000324 ('Asymmetry of face') - Score: 0.7971
+2026-03-01 12:35:59 - INFO:   Rank 16: HP:0002678 ('Skull asymmetry') - Score: 0.7841
+2026-03-01 12:35:59 - INFO:   Rank 17: HP:0002678 ('Skull asymmetry') - Score: 0.7841
+2026-03-01 12:35:59 - INFO:   Rank 18: HP:0000377 ('Dysplastic ears') - Score: 0.7809
+2026-03-01 12:35:59 - INFO:   Rank 19: HP:0000324 ('Unequal sides of face') - Score: 0.7768
+2026-03-01 12:35:59 - INFO:   Rank 20: HP:0002678 ('Asymmetry of skull') - Score: 0.7762
+2026-03-01 12:35:59 - INFO:   Rank 21: HP:0001555 ('Asymmetric chest') - Score: 0.7675
+2026-03-01 12:35:59 - INFO:   Rank 22: HP:0010507 ('Foot asymmetry') - Score: 0.7664
+2026-03-01 12:35:59 - INFO:   Rank 23: HP:0000377 ('Abnormally shaped ears') - Score: 0.7663
+2026-03-01 12:35:59 - INFO:   Rank 24: HP:0000267 ('Asymmetry of head') - Score: 0.7579
+2026-03-01 12:35:59 - INFO:   Rank 25: HP:0000324 ('Asymmetric facies') - Score: 0.7557
+2026-03-01 12:35:59 - INFO:   Rank 26: HP:0008929 ('Asymmetric short stature') - Score: 0.7535
+2026-03-01 12:35:59 - INFO:   Rank 27: HP:0010312 ('Asymmetry of the breasts') - Score: 0.7520
+2026-03-01 12:35:59 - INFO:   Rank 28: HP:0000377 ('Deformed ears') - Score: 0.7498
+2026-03-01 12:35:59 - INFO:   Rank 29: HP:0000267 ('Asymmetry of cranium') - Score: 0.7486
+2026-03-01 12:35:59 - INFO:   Rank 30: HP:0100560 ('Upper limb asymmetry') - Score: 0.7459
+2026-03-01 12:35:59 - INFO:   Rank 31: HP:0002678 ('Unequal skull shape') - Score: 0.7413
+2026-03-01 12:35:59 - INFO:   Rank 32: HP:0000324 ('Unbalanced face') - Score: 0.7413
+2026-03-01 12:35:59 - INFO:   Rank 33: HP:0009940 ('asymmetry of mandible') - Score: 0.7392
+2026-03-01 12:35:59 - INFO:   Rank 34: HP:0100960 ('Asymmetric ventricles') - Score: 0.7367
+2026-03-01 12:35:59 - INFO:   Rank 35: HP:0100555 ('Asymmetric growth') - Score: 0.7367
+2026-03-01 12:35:59 - INFO:   Rank 36: HP:0001528 ('Asymmetric overgrowth') - Score: 0.7353
+2026-03-01 12:35:59 - INFO:   Rank 37: HP:0100556 ('Asymmetric limb shortening') - Score: 0.7338
+2026-03-01 12:35:59 - INFO:   Rank 38: HP:0008551 ('Hypoplastic ears') - Score: 0.7335
+2026-03-01 12:35:59 - INFO:   Rank 39: HP:0009930 ('Asymmetry of the nares') - Score: 0.7293
+2026-03-01 12:35:59 - INFO:   Rank 40: HP:0009915 ('Corneal asymmetry') - Score: 0.7292
+2026-03-01 12:35:59 - INFO:   Rank 41: HP:0000356 ('Ear anomalies') - Score: 0.7285
+2026-03-01 12:35:59 - INFO:   Rank 42: HP:0009916 ('Asymmetry of the pupils') - Score: 0.7268
+2026-03-01 12:35:59 - INFO:   Rank 43: HP:0100559 ('Lower limb asymmetry') - Score: 0.7257
+2026-03-01 12:35:59 - INFO:   Rank 44: HP:0001555 ('Asymmetry of the thorax') - Score: 0.7247
+2026-03-01 12:35:59 - INFO: --- Final Search Results for 'asymmetrical ears' (Top 15) ---
+2026-03-01 12:35:59 - INFO:   Final Rank 0: HP:0010722 (Synonym: 'Asymmetric ears') - Score: 0.9735
+2026-03-01 12:35:59 - INFO:   Final Rank 1: HP:0040093 (Synonym: 'Uneven ears') - Score: 0.8420
+2026-03-01 12:35:59 - INFO:   Final Rank 2: HP:0040091 (Synonym: 'Asymmetry of the size of ears') - Score: 0.8419
+2026-03-01 12:35:59 - INFO:   Final Rank 3: HP:0040092 (Synonym: 'Asymmetry of the shape of the ears') - Score: 0.8368
+2026-03-01 12:35:59 - INFO:   Final Rank 4: HP:0000324 (Synonym: 'asymmetry face') - Score: 0.8146
+2026-03-01 12:35:59 - INFO:   Final Rank 5: HP:0000267 (Synonym: 'Cranial asymmetry') - Score: 0.8091
+2026-03-01 12:35:59 - INFO:   Final Rank 6: HP:0004484 (Synonym: 'Craniofacial asymmetry') - Score: 0.7979
+2026-03-01 12:35:59 - INFO:   Final Rank 7: HP:0002678 (Synonym: 'Skull asymmetry') - Score: 0.7841
+2026-03-01 12:35:59 - INFO:   Final Rank 8: HP:0000377 (Synonym: 'Dysplastic ears') - Score: 0.7809
+2026-03-01 12:35:59 - INFO:   Final Rank 9: HP:0001555 (Synonym: 'Asymmetric chest') - Score: 0.7675
+2026-03-01 12:35:59 - INFO:   Final Rank 10: HP:0010507 (Synonym: 'Foot asymmetry') - Score: 0.7664
+2026-03-01 12:35:59 - INFO:   Final Rank 11: HP:0008929 (Synonym: 'Asymmetric short stature') - Score: 0.7535
+2026-03-01 12:35:59 - INFO:   Final Rank 12: HP:0010312 (Synonym: 'Asymmetry of the breasts') - Score: 0.7520
+2026-03-01 12:35:59 - INFO:   Final Rank 13: HP:0100560 (Synonym: 'Upper limb asymmetry') - Score: 0.7459
+2026-03-01 12:35:59 - INFO:   Final Rank 14: HP:0009940 (Synonym: 'asymmetry of mandible') - Score: 0.7392
+2026-03-01 12:35:59 - INFO: For phrase 'asymmetrical ears', matched context sentence: 'On examination, he had an asymmetrical hypoplastic face (figure 1A), bilateral cloudy cornea, reversed bilateral epicanthal folds, wide philtrum, preauricular tags (figure 1B) and asymmetrical ears'
+2026-03-01 12:35:59 - INFO: --- Phrase Search Results for 'low head circumference' ---
+2026-03-01 12:35:59 - INFO:   Rank 0: HP:0000252 ('Reduced head circumference') - Score: 0.9508
+2026-03-01 12:35:59 - INFO:   Rank 1: HP:0040195 ('Decreased head circumference') - Score: 0.9492
+2026-03-01 12:35:59 - INFO:   Rank 2: HP:0040195 ('Decreased head circumference') - Score: 0.9492
+2026-03-01 12:35:59 - INFO:   Rank 3: HP:0000252 ('Small head circumference') - Score: 0.9206
+2026-03-01 12:35:59 - INFO:   Rank 4: HP:0011451 ('Congenital decreased head circumference') - Score: 0.8998
+2026-03-01 12:35:59 - INFO:   Rank 5: HP:0011451 ('Congenital small head circumference') - Score: 0.8762
+2026-03-01 12:35:59 - INFO:   Rank 6: HP:0020306 ('Decreased fetal head circumference') - Score: 0.8482
+2026-03-01 12:35:59 - INFO:   Rank 7: HP:0000252 ('Decreased circumference of cranium') - Score: 0.8225
+2026-03-01 12:35:59 - INFO:   Rank 8: HP:0011451 ('Decreased head circumference present at birth') - Score: 0.8197
+2026-03-01 12:35:59 - INFO:   Rank 9: HP:0000256 ('Large head circumference') - Score: 0.8084
+2026-03-01 12:35:59 - INFO:   Rank 10: HP:0000774 ('Low chest circumference') - Score: 0.8061
+2026-03-01 12:35:59 - INFO:   Rank 11: HP:0011451 ('Small head circumference present at birth') - Score: 0.7995
+2026-03-01 12:35:59 - INFO:   Rank 12: HP:0040194 ('Increased head circumference') - Score: 0.7969
+2026-03-01 12:35:59 - INFO:   Rank 13: HP:0040194 ('Increased head circumference') - Score: 0.7969
+2026-03-01 12:35:59 - INFO:   Rank 14: HP:0000252 ('Abnormally small head') - Score: 0.7893
+2026-03-01 12:35:59 - INFO:   Rank 15: HP:0011451 ('Congenital small head') - Score: 0.7804
+2026-03-01 12:35:59 - INFO:   Rank 16: HP:0000252 ('Small head') - Score: 0.7760
+2026-03-01 12:35:59 - INFO:   Rank 17: HP:0000268 ('Narrow head shape') - Score: 0.7506
+2026-03-01 12:35:59 - INFO:   Rank 18: HP:0006872 ('Cerebral hypoplasia') - Score: 0.7471
+2026-03-01 12:35:59 - INFO:   Rank 19: HP:0005484 ('Postnatal deceleration of head circumference') - Score: 0.7431
+2026-03-01 12:35:59 - INFO:   Rank 20: HP:0000252 ('Decreased size of head') - Score: 0.7428
+2026-03-01 12:35:59 - INFO:   Rank 21: HP:0000268 ('Long, narrow head') - Score: 0.7308
+2026-03-01 12:35:59 - INFO:   Rank 22: HP:0000252 ('small cranium') - Score: 0.7294
+2026-03-01 12:35:59 - INFO:   Rank 23: HP:0020305 ('Abnormal fetal head circumference') - Score: 0.7168
+2026-03-01 12:35:59 - INFO:   Rank 24: HP:0000252 ('Small skull') - Score: 0.7167
+2026-03-01 12:35:59 - INFO:   Rank 25: HP:0000268 ('Narrow cranium shape') - Score: 0.7165
+2026-03-01 12:35:59 - INFO:   Rank 26: HP:0000252 ('microcephaly') - Score: 0.7144
+2026-03-01 12:35:59 - INFO:   Rank 27: HP:0000252 ('Microcephaly') - Score: 0.7144
+2026-03-01 12:35:59 - INFO:   Rank 28: HP:0020307 ('Increased fetal head circumference') - Score: 0.7132
+2026-03-01 12:35:59 - INFO:   Rank 29: HP:0000252 ('Abnormally small cranium') - Score: 0.7097
+2026-03-01 12:35:59 - INFO:   Rank 30: HP:0011451 ('Congenital small skull') - Score: 0.7058
+2026-03-01 12:35:59 - INFO:   Rank 31: HP:0002472 ('Small cerebral cortex') - Score: 0.7036
+2026-03-01 12:35:59 - INFO:   Rank 32: HP:0011451 ('Head circumference small for gestational age') - Score: 0.7035
+2026-03-01 12:35:59 - INFO:   Rank 33: HP:0031851 ('Reduced Hct') - Score: 0.7020
+2026-03-01 12:35:59 - INFO:   Rank 34: HP:0011451 ('Congenital microcephaly') - Score: 0.7018
+2026-03-01 12:35:59 - INFO:   Rank 35: HP:0000252 ('small calvarium') - Score: 0.7011
+2026-03-01 12:35:59 - INFO:   Rank 36: HP:0006872 ('Small cerebrum') - Score: 0.7007
+2026-03-01 12:35:59 - INFO:   Rank 37: HP:0000252 ('Abnormally small skull') - Score: 0.6980
+2026-03-01 12:35:59 - INFO:   Rank 38: HP:0031851 ('Low hematocrit') - Score: 0.6970
+2026-03-01 12:35:59 - INFO:   Rank 39: HP:0011451 ('Small head present at birth') - Score: 0.6962
+2026-03-01 12:35:59 - INFO:   Rank 40: HP:0004482 ('Relatively large head') - Score: 0.6921
+2026-03-01 12:35:59 - INFO:   Rank 41: HP:6000339 ('Decreased fetal abdominal circumference') - Score: 0.6849
+2026-03-01 12:35:59 - INFO:   Rank 42: HP:0000268 ('Narrow skull shape') - Score: 0.6830
+2026-03-01 12:35:59 - INFO:   Rank 43: HP:0000256 ('Large head') - Score: 0.6808
+2026-03-01 12:35:59 - INFO:   Rank 44: HP:0001249 ('Low intelligence') - Score: 0.6799
+2026-03-01 12:35:59 - INFO: --- Final Search Results for 'low head circumference' (Top 15) ---
+2026-03-01 12:35:59 - INFO:   Final Rank 0: HP:0000252 (Synonym: 'Reduced head circumference') - Score: 0.9508
+2026-03-01 12:35:59 - INFO:   Final Rank 1: HP:0040195 (Synonym: 'Decreased head circumference') - Score: 0.9492
+2026-03-01 12:35:59 - INFO:   Final Rank 2: HP:0011451 (Synonym: 'Congenital decreased head circumference') - Score: 0.8998
+2026-03-01 12:35:59 - INFO:   Final Rank 3: HP:0020306 (Synonym: 'Decreased fetal head circumference') - Score: 0.8482
+2026-03-01 12:35:59 - INFO:   Final Rank 4: HP:0000256 (Synonym: 'Large head circumference') - Score: 0.8084
+2026-03-01 12:35:59 - INFO:   Final Rank 5: HP:0000774 (Synonym: 'Low chest circumference') - Score: 0.8061
+2026-03-01 12:35:59 - INFO:   Final Rank 6: HP:0040194 (Synonym: 'Increased head circumference') - Score: 0.7969
+2026-03-01 12:35:59 - INFO:   Final Rank 7: HP:0000268 (Synonym: 'Narrow head shape') - Score: 0.7506
+2026-03-01 12:35:59 - INFO:   Final Rank 8: HP:0006872 (Synonym: 'Cerebral hypoplasia') - Score: 0.7471
+2026-03-01 12:35:59 - INFO:   Final Rank 9: HP:0005484 (Synonym: 'Postnatal deceleration of head circumference') - Score: 0.7431
+2026-03-01 12:35:59 - INFO:   Final Rank 10: HP:0020305 (Synonym: 'Abnormal fetal head circumference') - Score: 0.7168
+2026-03-01 12:35:59 - INFO:   Final Rank 11: HP:0020307 (Synonym: 'Increased fetal head circumference') - Score: 0.7132
+2026-03-01 12:35:59 - INFO:   Final Rank 12: HP:0002472 (Synonym: 'Small cerebral cortex') - Score: 0.7036
+2026-03-01 12:35:59 - INFO:   Final Rank 13: HP:0031851 (Synonym: 'Reduced Hct') - Score: 0.7020
+2026-03-01 12:35:59 - INFO:   Final Rank 14: HP:0004482 (Synonym: 'Relatively large head') - Score: 0.6921
+2026-03-01 12:35:59 - INFO: For phrase 'low head circumference', matched context sentence: 'Anthropometry was normal (weight and height for age between median to −1SD and head circumference between −1SD to −2 SD as per World Health Organisation charts)'
+2026-03-01 12:35:59 - INFO: --- Phrase Search Results for 'pectus carinatum' ---
+2026-03-01 12:35:59 - INFO:   Rank 0: HP:0000768 ('pectus carinatum') - Score: 1.0000
+2026-03-01 12:35:59 - INFO:   Rank 1: HP:0000768 ('Pectus carinatum') - Score: 1.0000
+2026-03-01 12:35:59 - INFO:   Rank 2: HP:0000768 ('congenital pectus carinatum') - Score: 0.9491
+2026-03-01 12:35:59 - INFO:   Rank 3: HP:0000917 ('Superior pectus carinatum') - Score: 0.9245
+2026-03-01 12:35:59 - INFO:   Rank 4: HP:0000766 ('Pectus carinatum or pectus excavatum') - Score: 0.9106
+2026-03-01 12:35:59 - INFO:   Rank 5: HP:0000766 ('Pectus excavatum or pectus carinatum') - Score: 0.9068
+2026-03-01 12:35:59 - INFO:   Rank 6: HP:0000768 ('carinatum pectus') - Score: 0.9057
+2026-03-01 12:35:59 - INFO:   Rank 7: HP:0000917 ('Pectus carinatum superiorly') - Score: 0.8977
+2026-03-01 12:35:59 - INFO:   Rank 8: HP:0000766 ('Pectus excavatum or carinatum') - Score: 0.8919
+2026-03-01 12:35:59 - INFO:   Rank 9: HP:0000766 ('Pectus excavatum/carinatum') - Score: 0.8808
+2026-03-01 12:35:59 - INFO:   Rank 10: HP:0000767 ('pectus excavatum') - Score: 0.8393
+2026-03-01 12:35:59 - INFO:   Rank 11: HP:0000767 ('Pectus excavatum') - Score: 0.8393
+2026-03-01 12:35:59 - INFO:   Rank 12: HP:0000766 ('Pectus deformity') - Score: 0.8141
+2026-03-01 12:35:59 - INFO:   Rank 13: HP:0000766 ('Pectus deformities') - Score: 0.7902
+2026-03-01 12:35:59 - INFO:   Rank 14: HP:0000915 ('Pectus excavatum of inferior sternum') - Score: 0.7580
+2026-03-01 12:35:59 - INFO:   Rank 15: HP:0000915 ('Pectus excavatum inferiorly') - Score: 0.7312
+2026-03-01 12:35:59 - INFO:   Rank 16: HP:0000768 ('Pigeon chest') - Score: 0.7299
+2026-03-01 12:35:59 - INFO:   Rank 17: HP:0000767 ('pectus recurvatum') - Score: 0.7131
+2026-03-01 12:35:59 - INFO:   Rank 18: HP:0410277 ('Sternal pit') - Score: 0.6402
+2026-03-01 12:35:59 - INFO:   Rank 19: HP:0000884 ('Prominent sternum') - Score: 0.6259
+2026-03-01 12:35:59 - INFO:   Rank 20: HP:0000884 ('Prominent sternum') - Score: 0.6259
+2026-03-01 12:35:59 - INFO:   Rank 21: HP:0000767 ('Funnel chest') - Score: 0.6238
+2026-03-01 12:35:59 - INFO:   Rank 22: HP:0000884 ('outwardly prominent sternum') - Score: 0.6182
+2026-03-01 12:35:59 - INFO:   Rank 23: HP:0010309 ('Bifid sternum') - Score: 0.6116
+2026-03-01 12:35:59 - INFO:   Rank 24: HP:0001591 ('Bell-shaped chest') - Score: 0.6088
+2026-03-01 12:35:59 - INFO:   Rank 25: HP:0001552 ('barrel chest') - Score: 0.6049
+2026-03-01 12:35:59 - INFO:   Rank 26: HP:0001552 ('Barrel chest') - Score: 0.6049
+2026-03-01 12:35:59 - INFO:   Rank 27: HP:0000766 ('Sternal anomalies') - Score: 0.5965
+2026-03-01 12:35:59 - INFO:   Rank 28: HP:0001552 ('barrel chested') - Score: 0.5943
+2026-03-01 12:35:59 - INFO:   Rank 29: HP:0010309 ('Sternal cleft') - Score: 0.5917
+2026-03-01 12:35:59 - INFO:   Rank 30: HP:0001552 ('Barrel-shaped chest') - Score: 0.5917
+2026-03-01 12:35:59 - INFO:   Rank 31: HP:0001552 ('Barrel-shaped chest') - Score: 0.5917
+2026-03-01 12:35:59 - INFO:   Rank 32: HP:0001552 ('barreled chest') - Score: 0.5910
+2026-03-01 12:35:59 - INFO:   Rank 33: HP:0001591 ('Bell-shaped thorax') - Score: 0.5896
+2026-03-01 12:35:59 - INFO:   Rank 34: HP:0000884 ('Sternal protrusion') - Score: 0.5877
+2026-03-01 12:35:59 - INFO:   Rank 35: HP:0011930 ('Hyperelastic chest skin') - Score: 0.5855
+2026-03-01 12:35:59 - INFO:   Rank 36: HP:0010308 ('Aplasia of the sternum') - Score: 0.5816
+2026-03-01 12:35:59 - INFO:   Rank 37: HP:0000766 ('Abnormality of the sternum') - Score: 0.5806
+2026-03-01 12:35:59 - INFO:   Rank 38: HP:0000914 ('Broad chest') - Score: 0.5703
+2026-03-01 12:35:59 - INFO:   Rank 39: HP:6001053 ('Pancake vertebra') - Score: 0.5675
+2026-03-01 12:35:59 - INFO:   Rank 40: HP:0041246 ('bone sternum') - Score: 0.5671
+2026-03-01 12:35:59 - INFO:   Rank 41: HP:0025003 ('Flail chest') - Score: 0.5639
+2026-03-01 12:35:59 - INFO:   Rank 42: HP:0011930 ('Stretchable chest skin') - Score: 0.5635
+2026-03-01 12:35:59 - INFO:   Rank 43: HP:6000327 ('Flat chest') - Score: 0.5634
+2026-03-01 12:35:59 - INFO:   Rank 44: HP:0001544 ('Prominent belly button') - Score: 0.5624
+2026-03-01 12:35:59 - INFO: --- Final Search Results for 'pectus carinatum' (Top 15) ---
+2026-03-01 12:35:59 - INFO:   Final Rank 0: HP:0000768 (Synonym: 'pectus carinatum') - Score: 1.0000
+2026-03-01 12:35:59 - INFO:   Final Rank 1: HP:0000917 (Synonym: 'Superior pectus carinatum') - Score: 0.9245
+2026-03-01 12:35:59 - INFO:   Final Rank 2: HP:0000766 (Synonym: 'Pectus carinatum or pectus excavatum') - Score: 0.9106
+2026-03-01 12:35:59 - INFO:   Final Rank 3: HP:0000767 (Synonym: 'pectus excavatum') - Score: 0.8393
+2026-03-01 12:35:59 - INFO:   Final Rank 4: HP:0000915 (Synonym: 'Pectus excavatum of inferior sternum') - Score: 0.7580
+2026-03-01 12:35:59 - INFO:   Final Rank 5: HP:0410277 (Synonym: 'Sternal pit') - Score: 0.6402
+2026-03-01 12:35:59 - INFO:   Final Rank 6: HP:0000884 (Synonym: 'Prominent sternum') - Score: 0.6259
+2026-03-01 12:35:59 - INFO:   Final Rank 7: HP:0010309 (Synonym: 'Bifid sternum') - Score: 0.6116
+2026-03-01 12:35:59 - INFO:   Final Rank 8: HP:0001591 (Synonym: 'Bell-shaped chest') - Score: 0.6088
+2026-03-01 12:35:59 - INFO:   Final Rank 9: HP:0001552 (Synonym: 'barrel chest') - Score: 0.6049
+2026-03-01 12:35:59 - INFO:   Final Rank 10: HP:0011930 (Synonym: 'Hyperelastic chest skin') - Score: 0.5855
+2026-03-01 12:35:59 - INFO:   Final Rank 11: HP:0010308 (Synonym: 'Aplasia of the sternum') - Score: 0.5816
+2026-03-01 12:35:59 - INFO:   Final Rank 12: HP:0000914 (Synonym: 'Broad chest') - Score: 0.5703
+2026-03-01 12:35:59 - INFO:   Final Rank 13: HP:6001053 (Synonym: 'Pancake vertebra') - Score: 0.5675
+2026-03-01 12:35:59 - INFO:   Final Rank 14: HP:0041246 (Synonym: 'bone sternum') - Score: 0.5671
+2026-03-01 12:35:59 - INFO: For phrase 'pectus carinatum', matched context sentence: 'He had pectus carinatum'
+2026-03-01 12:35:59 - INFO: --- Phrase Search Results for 'bilateral mixed type of hearing loss' ---
+2026-03-01 12:35:59 - INFO:   Rank 0: HP:0000410 ('Hearing loss, mixed') - Score: 0.9087
+2026-03-01 12:35:59 - INFO:   Rank 1: HP:0000410 ('mixed hearing loss') - Score: 0.8972
+2026-03-01 12:35:59 - INFO:   Rank 2: HP:0000410 ('Mixed hearing loss') - Score: 0.8972
+2026-03-01 12:35:59 - INFO:   Rank 3: HP:0000410 ('mixed hearing impairment in both ears') - Score: 0.8745
+2026-03-01 12:35:59 - INFO:   Rank 4: HP:0000410 ('mhl - mixed hearing loss') - Score: 0.8523
+2026-03-01 12:35:59 - INFO:   Rank 5: HP:0000410 ('mixed type deafness') - Score: 0.8460
+2026-03-01 12:35:59 - INFO:   Rank 6: HP:0000410 ('Mixed hearing impairment') - Score: 0.8410
+2026-03-01 12:35:59 - INFO:   Rank 7: HP:0000410 ('Mixed hearing impairment') - Score: 0.8410
+2026-03-01 12:35:59 - INFO:   Rank 8: HP:0000410 ('mixed deafness') - Score: 0.8269
+2026-03-01 12:35:59 - INFO:   Rank 9: HP:0000410 ('mixed conductive and sensorineural hearing loss') - Score: 0.7638
+2026-03-01 12:35:59 - INFO:   Rank 10: HP:0008619 ('Hearing loss, sensorineural, bilateral') - Score: 0.7418
+2026-03-01 12:35:59 - INFO:   Rank 11: HP:0008619 ('Bilateral sensorineural hearing loss') - Score: 0.7418
+2026-03-01 12:35:59 - INFO:   Rank 12: HP:0008619 ('Bilateral sensorineural deafness') - Score: 0.7118
+2026-03-01 12:35:59 - INFO:   Rank 13: HP:0008619 ('Bilateral sensorineural hearing impairment') - Score: 0.7106
+2026-03-01 12:35:59 - INFO:   Rank 14: HP:0000410 ('mixed conductive and sensorineural deafness') - Score: 0.6952
+2026-03-01 12:35:59 - INFO:   Rank 15: HP:0008619 ('Bilateral nerve deafness') - Score: 0.6900
+2026-03-01 12:35:59 - INFO:   Rank 16: HP:0008513 ('synchronous bilateral conductive hearing loss') - Score: 0.6894
+2026-03-01 12:35:59 - INFO:   Rank 17: HP:0000408 ('Progressive bilateral sensorineural hearing loss') - Score: 0.6837
+2026-03-01 12:35:59 - INFO:   Rank 18: HP:0000408 ('Bilateral progressive sensorineural hearing loss') - Score: 0.6814
+2026-03-01 12:35:59 - INFO:   Rank 19: HP:0008619 ('sensorineural hearing loss of bilateral ears') - Score: 0.6663
+2026-03-01 12:35:59 - INFO:   Rank 20: HP:0008513 ('Bilateral conductive hearing loss') - Score: 0.6639
+2026-03-01 12:35:59 - INFO:   Rank 21: HP:0000408 ('Hearing loss, sensorineural, bilateral, progressive') - Score: 0.6541
+2026-03-01 12:35:59 - INFO:   Rank 22: HP:0008513 ('conductive hearing loss, bilateral') - Score: 0.6497
+2026-03-01 12:35:59 - INFO:   Rank 23: HP:0008527 ('Bilateral congenital sensorineural deafness') - Score: 0.6493
+2026-03-01 12:35:59 - INFO:   Rank 24: HP:0008513 ('Bilateral conductive deafness') - Score: 0.6422
+2026-03-01 12:35:59 - INFO:   Rank 25: HP:0008513 ('Bilateral conductive hearing impairment') - Score: 0.6406
+2026-03-01 12:35:59 - INFO:   Rank 26: HP:0025272 ('mixed melasma') - Score: 0.6397
+2026-03-01 12:35:59 - INFO:   Rank 27: HP:0030517 ('heteronymous bilateral visual field defects') - Score: 0.6312
+2026-03-01 12:35:59 - INFO:   Rank 28: HP:0000365 ('hearing loss') - Score: 0.6307
+2026-03-01 12:35:59 - INFO:   Rank 29: HP:0000365 ('Hearing loss') - Score: 0.6307
+2026-03-01 12:35:59 - INFO:   Rank 30: HP:0000365 ('Hearing defect') - Score: 0.6299
+2026-03-01 12:35:59 - INFO:   Rank 31: HP:0012713 ('Moderate hearing impairment') - Score: 0.6281
+2026-03-01 12:35:59 - INFO:   Rank 32: HP:0012713 ('Moderate hearing impairment') - Score: 0.6281
+2026-03-01 12:35:59 - INFO:   Rank 33: HP:0008513 ('the patient presented with bilateral conductive hearing loss.') - Score: 0.6275
+2026-03-01 12:35:59 - INFO:   Rank 34: HP:0000364 ('Abnormal hearing') - Score: 0.6170
+2026-03-01 12:35:59 - INFO:   Rank 35: HP:0012832 ('bilateral') - Score: 0.6166
+2026-03-01 12:35:59 - INFO:   Rank 36: HP:0012832 ('Bilateral') - Score: 0.6166
+2026-03-01 12:35:59 - INFO:   Rank 37: HP:0000365 ('loss hearing') - Score: 0.6075
+2026-03-01 12:35:59 - INFO:   Rank 38: HP:0000364 ('Hearing abnormality') - Score: 0.6017
+2026-03-01 12:35:59 - INFO:   Rank 39: HP:0000364 ('Hearing abnormality') - Score: 0.6017
+2026-03-01 12:35:59 - INFO:   Rank 40: HP:0031790 ('Mixed astigmatism') - Score: 0.6013
+2026-03-01 12:35:59 - INFO:   Rank 41: HP:0000407 ('sensorineural hearing losses') - Score: 0.5975
+2026-03-01 12:35:59 - INFO:   Rank 42: HP:0012714 ('severe hearing loss') - Score: 0.5973
+2026-03-01 12:35:59 - INFO:   Rank 43: HP:0012714 ('Severe hearing loss') - Score: 0.5973
+2026-03-01 12:35:59 - INFO:   Rank 44: HP:0000407 ('Hearing loss, sensorineural') - Score: 0.5962
+2026-03-01 12:35:59 - INFO: --- Final Search Results for 'bilateral mixed type of hearing loss' (Top 14) ---
+2026-03-01 12:35:59 - INFO:   Final Rank 0: HP:0000410 (Synonym: 'Hearing loss, mixed') - Score: 0.9087
+2026-03-01 12:35:59 - INFO:   Final Rank 1: HP:0008619 (Synonym: 'Hearing loss, sensorineural, bilateral') - Score: 0.7418
+2026-03-01 12:35:59 - INFO:   Final Rank 2: HP:0008513 (Synonym: 'synchronous bilateral conductive hearing loss') - Score: 0.6894
+2026-03-01 12:35:59 - INFO:   Final Rank 3: HP:0000408 (Synonym: 'Progressive bilateral sensorineural hearing loss') - Score: 0.6837
+2026-03-01 12:35:59 - INFO:   Final Rank 4: HP:0008527 (Synonym: 'Bilateral congenital sensorineural deafness') - Score: 0.6493
+2026-03-01 12:35:59 - INFO:   Final Rank 5: HP:0025272 (Synonym: 'mixed melasma') - Score: 0.6397
+2026-03-01 12:35:59 - INFO:   Final Rank 6: HP:0030517 (Synonym: 'heteronymous bilateral visual field defects') - Score: 0.6312
+2026-03-01 12:35:59 - INFO:   Final Rank 7: HP:0000365 (Synonym: 'hearing loss') - Score: 0.6307
+2026-03-01 12:35:59 - INFO:   Final Rank 8: HP:0012713 (Synonym: 'Moderate hearing impairment') - Score: 0.6281
+2026-03-01 12:35:59 - INFO:   Final Rank 9: HP:0000364 (Synonym: 'Abnormal hearing') - Score: 0.6170
+2026-03-01 12:35:59 - INFO:   Final Rank 10: HP:0012832 (Synonym: 'bilateral') - Score: 0.6166
+2026-03-01 12:35:59 - INFO:   Final Rank 11: HP:0031790 (Synonym: 'Mixed astigmatism') - Score: 0.6013
+2026-03-01 12:35:59 - INFO:   Final Rank 12: HP:0000407 (Synonym: 'sensorineural hearing losses') - Score: 0.5975
+2026-03-01 12:35:59 - INFO:   Final Rank 13: HP:0012714 (Synonym: 'severe hearing loss') - Score: 0.5973
+2026-03-01 12:35:59 - INFO: For phrase 'bilateral mixed type of hearing loss', matched context sentence: 'The hearing assessment revealed the bilateral mixed type of hearing loss'
+2026-03-01 12:35:59 - INFO: --- Phrase Search Results for 'significant joint laxity' ---
+2026-03-01 12:35:59 - INFO:   Rank 0: HP:0001382 ('Joint laxity') - Score: 0.9384
+2026-03-01 12:35:59 - INFO:   Rank 1: HP:0001382 ('Joint ligamentous laxity') - Score: 0.9054
+2026-03-01 12:35:59 - INFO:   Rank 2: HP:0002761 ('Generalized joint laxity') - Score: 0.8824
+2026-03-01 12:35:59 - INFO:   Rank 3: HP:0001382 ('Ligamentous laxity') - Score: 0.8816
+2026-03-01 12:35:59 - INFO:   Rank 4: HP:0002761 ('Generalised joint laxity') - Score: 0.8802
+2026-03-01 12:35:59 - INFO:   Rank 5: HP:0001382 ('Lax joints') - Score: 0.8760
+2026-03-01 12:35:59 - INFO:   Rank 6: HP:0002761 ('Joint laxity, generalized') - Score: 0.8478
+2026-03-01 12:35:59 - INFO:   Rank 7: HP:0002761 ('Joint laxity, generalised') - Score: 0.8462
+2026-03-01 12:35:59 - INFO:   Rank 8: HP:0020152 ('Distal joint laxity') - Score: 0.8311
+2026-03-01 12:35:59 - INFO:   Rank 9: HP:0000973 ('Cutaneous laxity') - Score: 0.7940
+2026-03-01 12:35:59 - INFO:   Rank 10: HP:0006460 ('Increased laxity of ankles') - Score: 0.7883
+2026-03-01 12:35:59 - INFO:   Rank 11: HP:0000973 ('Skin laxity') - Score: 0.7786
+2026-03-01 12:35:59 - INFO:   Rank 12: HP:0031880 ('Eyelid laxity') - Score: 0.7551
+2026-03-01 12:35:59 - INFO:   Rank 13: HP:0006149 ('Increased laxity of fingers') - Score: 0.7486
+2026-03-01 12:35:59 - INFO:   Rank 14: HP:0005072 ('Increased laxity of wrists') - Score: 0.7453
+2026-03-01 12:35:59 - INFO:   Rank 15: HP:0001387 ('stiff joint') - Score: 0.7398
+2026-03-01 12:35:59 - INFO:   Rank 16: HP:0001387 ('Stiff joint') - Score: 0.7398
+2026-03-01 12:35:59 - INFO:   Rank 17: HP:0025263 ('Stiff knee') - Score: 0.7397
+2026-03-01 12:35:59 - INFO:   Rank 18: HP:0025263 ('Stiff knee') - Score: 0.7397
+2026-03-01 12:35:59 - INFO:   Rank 19: HP:0001387 ('Stiff joints') - Score: 0.7356
+2026-03-01 12:35:59 - INFO:   Rank 20: HP:0001387 ('joints stiff') - Score: 0.7254
+2026-03-01 12:35:59 - INFO:   Rank 21: HP:0001382 ('Joint hypermobility') - Score: 0.7181
+2026-03-01 12:35:59 - INFO:   Rank 22: HP:0000973 ('Lax skin') - Score: 0.7137
+2026-03-01 12:35:59 - INFO:   Rank 23: HP:0430047 ('Large joint hypermobilty') - Score: 0.7132
+2026-03-01 12:35:59 - INFO:   Rank 24: HP:0001382 ('Joint instability') - Score: 0.7132
+2026-03-01 12:35:59 - INFO:   Rank 25: HP:0001387 ('stiffness joint') - Score: 0.7110
+2026-03-01 12:35:59 - INFO:   Rank 26: HP:0008067 ('Abnormally lax or hyperextensible skin') - Score: 0.7095
+2026-03-01 12:35:59 - INFO:   Rank 27: HP:0001387 ('joint stiffness') - Score: 0.7095
+2026-03-01 12:35:59 - INFO:   Rank 28: HP:0001387 ('Joint stiffness') - Score: 0.7095
+2026-03-01 12:35:59 - INFO:   Rank 29: HP:0001387 ('Joint stiffness') - Score: 0.7095
+2026-03-01 12:35:59 - INFO:   Rank 30: HP:0001387 ('stiffness joints') - Score: 0.7063
+2026-03-01 12:35:59 - INFO:   Rank 31: HP:0001382 ('Increased joint mobility') - Score: 0.7039
+2026-03-01 12:35:59 - INFO:   Rank 32: HP:0031880 ('Lid laxity') - Score: 0.7035
+2026-03-01 12:35:59 - INFO:   Rank 33: HP:0001382 ('Extensible joints') - Score: 0.7015
+2026-03-01 12:35:59 - INFO:   Rank 34: HP:0430046 ('Small joint hypermobilty') - Score: 0.7000
+2026-03-01 12:35:59 - INFO:   Rank 35: HP:0025263 ('Knee stiffness') - Score: 0.6973
+2026-03-01 12:35:59 - INFO:   Rank 36: HP:0001387 ('joints stiffness') - Score: 0.6955
+2026-03-01 12:35:59 - INFO:   Rank 37: HP:0032035 ('Lower eyelid laxity') - Score: 0.6932
+2026-03-01 12:35:59 - INFO:   Rank 38: HP:0045086 ('Knee joint hypermobility') - Score: 0.6918
+2026-03-01 12:35:59 - INFO:   Rank 39: HP:0000973 ('Cutis laxa') - Score: 0.6858
+2026-03-01 12:35:59 - INFO:   Rank 40: HP:0009023 ('Lax abdominal musculature') - Score: 0.6832
+2026-03-01 12:35:59 - INFO:   Rank 41: HP:0002761 ('Generalized joint hypermobility') - Score: 0.6822
+2026-03-01 12:35:59 - INFO:   Rank 42: HP:0025264 ('Stiff ankle') - Score: 0.6792
+2026-03-01 12:35:59 - INFO:   Rank 43: HP:0025264 ('Stiff ankle') - Score: 0.6792
+2026-03-01 12:35:59 - INFO:   Rank 44: HP:0010500 ('Hyperextensibility of the knee') - Score: 0.6779
+2026-03-01 12:35:59 - INFO: --- Final Search Results for 'significant joint laxity' (Top 15) ---
+2026-03-01 12:35:59 - INFO:   Final Rank 0: HP:0001382 (Synonym: 'Joint laxity') - Score: 0.9384
+2026-03-01 12:35:59 - INFO:   Final Rank 1: HP:0002761 (Synonym: 'Generalized joint laxity') - Score: 0.8824
+2026-03-01 12:35:59 - INFO:   Final Rank 2: HP:0020152 (Synonym: 'Distal joint laxity') - Score: 0.8311
+2026-03-01 12:35:59 - INFO:   Final Rank 3: HP:0000973 (Synonym: 'Cutaneous laxity') - Score: 0.7940
+2026-03-01 12:35:59 - INFO:   Final Rank 4: HP:0006460 (Synonym: 'Increased laxity of ankles') - Score: 0.7883
+2026-03-01 12:35:59 - INFO:   Final Rank 5: HP:0031880 (Synonym: 'Eyelid laxity') - Score: 0.7551
+2026-03-01 12:35:59 - INFO:   Final Rank 6: HP:0006149 (Synonym: 'Increased laxity of fingers') - Score: 0.7486
+2026-03-01 12:35:59 - INFO:   Final Rank 7: HP:0005072 (Synonym: 'Increased laxity of wrists') - Score: 0.7453
+2026-03-01 12:35:59 - INFO:   Final Rank 8: HP:0001387 (Synonym: 'stiff joint') - Score: 0.7398
+2026-03-01 12:35:59 - INFO:   Final Rank 9: HP:0025263 (Synonym: 'Stiff knee') - Score: 0.7397
+2026-03-01 12:35:59 - INFO:   Final Rank 10: HP:0430047 (Synonym: 'Large joint hypermobilty') - Score: 0.7132
+2026-03-01 12:35:59 - INFO:   Final Rank 11: HP:0008067 (Synonym: 'Abnormally lax or hyperextensible skin') - Score: 0.7095
+2026-03-01 12:35:59 - INFO:   Final Rank 12: HP:0430046 (Synonym: 'Small joint hypermobilty') - Score: 0.7000
+2026-03-01 12:35:59 - INFO:   Final Rank 13: HP:0032035 (Synonym: 'Lower eyelid laxity') - Score: 0.6932
+2026-03-01 12:35:59 - INFO:   Final Rank 14: HP:0045086 (Synonym: 'Knee joint hypermobility') - Score: 0.6918
+2026-03-01 12:35:59 - INFO: For phrase 'significant joint laxity', matched context sentence: 'Examination of the musculoskeleton revealed significant joint laxity with the rest of the examination being normal'
+Processing Log for Patient ID: 92
+============================================================
+2026-03-01 13:41:55 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'on and off cough'
+2026-03-01 13:41:57 - INFO: Mapping Result: Phrase='on and off cough' -> HPO='HP:0012735' (Reason: ok)
+2026-03-01 13:41:57 - INFO: Generated HPO Term for index 1610: HP:0012735
+Processing Log for Patient ID: 92
+============================================================
+2026-03-01 13:41:57 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'cold'
+2026-03-01 13:41:59 - INFO: Mapping Result: Phrase='cold' -> HPO='None' (Reason: no_hpo_found)
+2026-03-01 13:41:59 - INFO: Generated HPO Term for index 1611: None
+Processing Log for Patient ID: 92
+============================================================
+2026-03-01 13:41:59 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'asymmetrical hypoplastic face'
+2026-03-01 13:42:02 - INFO: Mapping Result: Phrase='asymmetrical hypoplastic face' -> HPO='HP:0000324' (Reason: ok)
+2026-03-01 13:42:02 - INFO: Generated HPO Term for index 1612: HP:0000324
+Processing Log for Patient ID: 92
+============================================================
+2026-03-01 13:42:02 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'bilateral cloudy cornea'
+2026-03-01 13:42:04 - INFO: Mapping Result: Phrase='bilateral cloudy cornea' -> HPO='HP:0007759' (Reason: ok)
+2026-03-01 13:42:04 - INFO: Generated HPO Term for index 1613: HP:0007759
+Processing Log for Patient ID: 92
+============================================================
+2026-03-01 13:42:04 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'reversed bilateral epicanthal folds'
+2026-03-01 13:42:07 - INFO: Mapping Result: Phrase='reversed bilateral epicanthal folds' -> HPO='HP:0000537' (Reason: ok)
+2026-03-01 13:42:07 - INFO: Generated HPO Term for index 1614: HP:0000537
+Processing Log for Patient ID: 92
+============================================================
+2026-03-01 13:42:07 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'asymmetrical ears'
+2026-03-01 13:42:09 - INFO: Mapping Result: Phrase='asymmetrical ears' -> HPO='HP:0010722' (Reason: ok)
+2026-03-01 13:42:09 - INFO: Generated HPO Term for index 1617: HP:0010722
+Processing Log for Patient ID: 92
+============================================================
+2026-03-01 13:42:09 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'low head circumference'
+2026-03-01 13:42:12 - INFO: Mapping Result: Phrase='low head circumference' -> HPO='HP:0000252' (Reason: ok)
+2026-03-01 13:42:12 - INFO: Generated HPO Term for index 1618: HP:0000252
+Processing Log for Patient ID: 92
+============================================================
+2026-03-01 13:42:12 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'bilateral mixed type of hearing loss'
+2026-03-01 13:42:14 - INFO: Mapping Result: Phrase='bilateral mixed type of hearing loss' -> HPO='HP:0000410' (Reason: ok)
+2026-03-01 13:42:14 - INFO: Generated HPO Term for index 1620: HP:0000410
+Processing Log for Patient ID: 92
+============================================================
+2026-03-01 13:42:14 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'significant joint laxity'
+2026-03-01 13:42:17 - INFO: Mapping Result: Phrase='significant joint laxity' -> HPO='HP:0001382' (Reason: ok)
+2026-03-01 13:42:17 - INFO: Generated HPO Term for index 1621: HP:0001382

@@ -1,0 +1,1606 @@
+Processing Log for Patient ID: 78
+============================================================
+2026-03-01 12:23:50 - INFO: 
+============================================================
+>>> PROCESSING PATIENT ID: 78
+============================================================
+2026-03-01 12:23:50 - INFO: Running Layer I Abbreviation Handling...
+2026-03-01 12:23:50 - INFO: Starting smart abbreviation handling (Strict Case/Symbol Support)...
+2026-03-01 12:23:50 - INFO: Potential abbreviations identified: []
+2026-03-01 12:23:50 - INFO: Running Layer II Abbreviation Handling...
+2026-03-01 12:23:50 - INFO: Extracting high-value abbreviation candidates...
+2026-03-01 12:23:50 - INFO: Identified 3 abbreviations in note.
+2026-03-01 12:23:50 - INFO: Candidates JSON Output:
+{
+    "FSH": [
+        "facioscapulohumeral muscular dystrophy",
+        "fascioscapulohumeral",
+        "focal and segmental hyalinosis",
+        "follicle stimulating",
+        "follicle stimulating hormone",
+        "follicle-stimulating hormones",
+        "follicular stimulating hormone",
+        "patients with facioscapulohumeral"
+    ],
+    "LH": [
+        "Learned helplessness",
+        "Lyon hypertensive",
+        "genetically hypertensive",
+        "genetically hypertensive rats",
+        "gonadotropin",
+        "hypertensive rats of the Lyon strain",
+        "laparoscopic hepatectomy",
+        "laparoscopic hysterectomy",
+        "lateral",
+        "lateral habenula",
+        "lateral hypothalamic",
+        "lateral hypothalamic area",
+        "lateral hypothalamic nucleus",
+        "lateral hypothalamus",
+        "left handed",
+        "left hemisphere",
+        "leuteininzing hormone",
+        "leuteinising hormone",
+        "leuteinizing hormone",
+        "light-harvesting",
+        "lightheadedness",
+        "lipid hydroperoxide",
+        "lipid hydroperoxides",
+        "loop of Henle",
+        "lung hypoplasia",
+        "luteininzing hormone",
+        "luteinising hormone",
+        "luteinizing hormone",
+        "luteinizing hormones",
+        "lutenising hormone",
+        "lutenizing hormone",
+        "luteotrophic hormone",
+        "luteotropic hormone",
+        "lysyl hydroxylase"
+    ],
+    "MRI": [
+        "MR imaging",
+        "Magnetic resonance imaging scan",
+        "Magnetic resonance imagings",
+        "Research Institute",
+        "magnet resonance imaging",
+        "magnetic resonance",
+        "magnetic resonance image",
+        "magnetic resonance imagery",
+        "magnetic resonance images",
+        "magnetic resonance imaging",
+        "magnetic resonance tomography",
+        "musculoskeletal"
+    ]
+}
+2026-03-01 12:23:50 - INFO: Sending candidates to LLM for disambiguation...
+2026-03-01 12:23:50 - INFO: *** LLM Call (Abbr Discovery) ***
+System Prompt: You are an expert clinical terminologist. Your goal is to normalize medical abbreviations ONLY when the context provides certainty.
+
+### TASK
+1. Identify Specialty: Analyze the 'clinical_note' to determine the primary medical domain (e.g., Genetics, Neurology, Cardiology).
+2. Disambiguate: For each abbreviation in 'candidates_to_analyze', select the long-form that fits that specific domain.
+3. Safety Check: If the true clinical meaning is missing from the list, or if the best candidate belongs to a different medical specialty than the note, you MUST return null.
+
+### CRITICAL RULES
+1. The Specialty Match Rule: Do not cross-pollinate specialties. If a note is about skeletal genetics (e.g., mentions 'pedigree', 'chromosome', 'loci'), do NOT select candidates from vascular surgery (e.g., 'Anterior Cerebral Artery') or other unrelated fields.
+2. Short Alphanumeric and Single-Letter Caution: Abbreviations like 'A1', 'B2', or single letters like 'X' and 'P' are extremely high-risk. Only expand them if:
+   - The full definition is explicitly provided elsewhere in the note.
+   - The context makes the expansion undeniable within the identified specialty.
+   Otherwise, return null.
+3. The 'Missing Candidate' Rule: If the context-appropriate meaning is NOT in the provided list, return null. Never pick the 'closest' fit or a 'likely' synonym if it is not in the list.
+4. Exploit On-Page Definitions: If a term is defined on-page (e.g., "Angelman Syndrome (AS)") and that full term exists in the candidate list, you MUST select it.
+5. Exact Match Only: You must select strings EXACTLY as they appear in the candidate list. Do not fix capitalisation or paraphrase.
+6. The Substitution Test (Grammar & Role): Before selecting a term, mentally substitute the candidate into the original sentence. Does it make grammatical and semantic sense?
+   - **Medication Slot**: If the text says "prescribed", "taking", or lists a dosage (e.g., "50mg of AB"), the abbreviation MUST be a **Drug**. Reject candidates that are Anatomy, Conditions, or Procedures.
+   - **Location Slot**: If the text says "at", "transferred to", or "clinic", the abbreviation MUST be a **Facility**. Reject Abstract Concepts (e.g., "Index", "Score").
+   - **Condition Slot**: If the text says "history of", "diagnosed with", the abbreviation MUST be a **Disease/Phenotype**. Reject Roles (e.g., "Physician Assistant") or Units of Measure.
+
+### INPUT FORMAT
+{ "clinical_note": "...", "candidates_to_analyze": { "ABBR": ["Option A", "Option B"] } }
+
+### OUTPUT FORMAT
+Return a strict JSON dictionary. Values must be the selected string or null.
+
+### EXAMPLES
+#### Example 1: Specialty Awareness (Success)
+Input Note: "Haplotype analysis of the BDA1 locus on chromosome 2q."
+Candidate 'BDA1': ["Type A1 Brachydactyly", "Big Data Analytics"]
+Output: { "BDA1": "Type A1 Brachydactyly" }
+
+#### Example 2: Specialty Mismatch (Safety Fallback)
+Input Note: "Brachydactyly type A1 inheritance patterns studied in a large pedigree."
+Candidate 'A1': ["a1 segment of anterior cerebral artery", "Primary Auditory Cortex"]
+Output: { "A1": null }
+(Reason: The note is about skeletal genetics. 'Anterior cerebral artery' is neurovascular. Since the correct genetic term is missing from the list, return null.)
+
+#### Example 3: Missing Candidate (Contextual)
+Input Note: "Microsatellite analysis of (CA)n repeats was performed."
+Candidate 'CA': ["Cancer Antigen", "Carcinoma", "Chromosome Aberrations"]
+Output: { "CA": null }
+(Reason: Context implies 'Cytosine-Adenine' repeats. That term is not in the list. Do not force-fit 'Chromosome Aberrations'.)
+
+#### Example 4: Ambiguity Fallback
+Input Note: "Subject 45. History of TM."
+Candidate 'TM': ["Tympanic Membrane", "Thalassemia Major"]
+Output: { "TM": null }
+(Reason: Context is insufficient to distinguish between a hearing issue and a blood disorder.)
+
+#### Example 5: Correct Single-Letter Match
+Input Note: "X inactivation studies were performed on cloned fibroblasts."
+Candidate 'X': ["extraction of tooth", "X chromosome"]
+Output: { "X": "X chromosome" }
+(Reason: Note is about genetics. 'X chromosome' is the specialty-appropriate term.)
+
+#### Example 6: Single-Letter Safety Fallback
+Input Note: "X inactivation studies were performed."
+Candidate 'X': ["extraction of tooth", "X-ray"]
+Output: { "X": null }
+(Reason: Context implies 'X chromosome', but that is not in the list. 'extraction of tooth' is Dental and 'X-ray' is Radiology. Neither fits the genetic context. Return null.)
+
+#### Example 7: Semantic Role Mismatch (Location vs. Concept)
+Input Note: "Patient recovered in PAC."
+Candidate 'PAC': ["Premature Atrial Contraction", "Pulmonary Artery Catheter"]
+Output: { "PAC": null }
+(Reason: The preposition "in" implies PAC is a **Location** (e.g., Post-Anesthesia Care Unit). The candidates are a **Heart Rhythm** and a **Device**. You cannot recover "in" a contraction. Return null.)
+
+#### Example 8: Semantic Role Mismatch (Medication vs. Anatomy)
+Input Note: "Started on 10mg of PA daily."
+Candidate 'PA': ["Pulmonary Artery", "Psoriatic Arthritis", "Physician Assistant"]
+Output: { "PA": null }
+(Reason: Dosage ("10mg") implies a **Medication**. Candidates are Anatomy, Condition, and Professional Role. None fit the semantic slot. Return null.)
+2026-03-01 12:24:15 - INFO: Expanded (Soft Match): 'FSH' -> 'follicle stimulating hormone' (LLM output: 'follicle-stimulating hormone')
+2026-03-01 12:24:15 - INFO: Expanded (Soft Match): 'MRI' -> 'magnetic resonance imaging' (LLM output: 'Magnetic resonance imaging')
+2026-03-01 12:24:15 - INFO: Expanded: 'LH' -> 'luteinizing hormone'
+2026-03-01 12:24:15 - INFO: Augmented note post-expansion:
+A 26-year-old Filipino male presented at the Philippine General Hospital outpatient clinic because of the absence of pubertal development. He was born full term via normal spontaneous delivery to a 26-year-old mother. He has no siblings. He was circumcised at birth. Micropenis was observed but no further consultation was sought. He had normal developmental milestones and intelligence was at par with age. At 11 years of age, he was seen at Ophthalmology clinic for frequent lacrimation. He was diagnosed with bilateral congenital absence of upper and lower puncta. He was advised further evaluation and possible corrective surgery, however, he was lost to follow-up. At age 15 he had psychiatric counselling for a conduct disorder from a disruptive behaviour after friends kept on teasing him for ‘looking like a girl’. It was at this time that he noted hyposmia. He had no history of seizures, blurring of vision, colour blindness, hearing loss and movement disorders. At present, he is a second year college student. Family history is unremarkable on the maternal side. No medical information can be obtained on the paternal side. On physical examination, his weight was 52 kg, height was 170 cm, arm span was 176 cm, crown to pubis was 74 cm, pubis to heel was 96 cm with a ratio of 0.77 compatible with eunuchoid stature. He has high pitched voice, absent upper and lower puncta bilaterally, smooth philtrum and thin upper lip (figure 1). He showed absence of hair over face, axillae and legs. He has sparse pubic hair (Tanner stage 2), bilateral descended prepubertal testes measuring 1ml using the orchidometer and microphallus, with penile length of 2.0 cm (figure 2). There were no other abnormalities on systemic examination. Neurologic examination was essentially normal except for decreased sense of smell. Abdominal ultrasonography revealed normal liver, gallbladder, pancreas, spleen, kidneys and urinary bladder. Both testes are small in size and volume (<4 cc) on scrotal ultrasound; the right testis measures 1.8×1.3×0.8 cm and the left testis measures 1.8×1.2×0.8 cm. Hormonal assay results included serum follicle-stimulating hormone (follicle stimulating hormone), luteinising hormone (luteinizing hormone) and testosterone which revealed hypogonadotropic hypogonadism. Radioisotope Laboratory Philippine General Hospital Imaging magnetic resonance imaging of the brain showed normal pituitary gland, hypoplastic left olfactory bulb and aplastic right olfactory bulb.
+2026-03-01 12:24:15 - INFO: *** LLM Call (Extraction) ***
+System Prompt: You are an expert clinical annotator specialized in the Human Phenotype Ontology (HPO). Your task is to extract specific phrases from clinical text that describe **phenotypic abnormalities**.
+
+### OBJECTIVE
+Identify and extract all phrases describing signs, symptoms, laboratory findings, imaging results, behavioral features, and their modifiers. You must distinguish between features present in the **primary patient(s)** versus those present in **family members/relatives**.
+
+### EXTRACTION GUIDELINES
+Target the following categories based on HPO standards:
+
+1. **Physical Abnormalities**: Malformations or morphological deviations (e.g., "Palpebral edema", "Long slender fingers", "Orofacial clefts").
+2. **Clinical Symptoms**: Patient complaints or observations (e.g., "Cyanosis", "Seizures", "Fatigue").
+3. **Laboratory & Test Findings**: Abnormal biochemical, hormonal, or immunological results (e.g., "Hypernatremia", "Hypotaurinemia", "Anti-nuclear antibody positivity").
+4. **Imaging & Electrophysiology**: Specific findings from MRI, CT, ultrasound, or EEG (e.g., "Hippocampal sclerosis", "Generalized spike-wave discharges").
+5. **Behavioral & Neurodevelopmental**: Delays in milestones, psychiatric features, or cognitive issues (e.g., "Global developmental delay", "Infantile spasms", "Aggressive behavior").
+6. **Inheritance Patterns**: Modes of genetic transmission (e.g., "Autosomal dominant inheritance", "Sporadic", "X-linked recessive").EXTRACT THESE even if they appear in definitions or descriptions of the syndrome.
+7. **Contextual Modifiers**: Terms describing severity, onset, laterality, or progression (e.g., "Severe", "Infantile onset", "Bilateral", "Quotidian", "Progressive").
+
+### HANDLING COMPLEX PHRASING
+- **Split Coordinated Phrases**: If phenotypes are linked by conjunctions ('and', 'or', '&', 'with') or listed in parentheses, UNPACK them into separate full phrases.
+ - *Example*: "bilateral talipes (fixed on right; positional on left)" -> "Bilateral talipes", "Talipes, right side (fixed)", "Talipes, left side (positional)"
+ - *Example*: "cortical and cerebellar atrophy" -> "cortical atrophy", "cerebellar atrophy"
+ - *Example*: "small hypoplastic fingernails on the hands and feet" -> "small hypoplastic fingernails on the hands", "small hypoplastic fingernails on the feet"
+ - *Example*: "renal failure with nephrocalcinosis" -> "renal failure", "nephrocalcinosis"
+ - *Example*: "sensorineural hearing loss with tinnitus" -> "sensorineural hearing loss", "tinnitus"
+- **Contextual Propagation (Anatomy & Modifiers)**: Phenotypic phrases might be separated from their defining context (anatomy, timing, triggers) by sentence boundaries. If this is the case, you must **retrieve this missing context** from the surrounding narrative and attach it to the extracted phrase using brackets `[]` or natural adjectives. This ensures the phrase contains all necessary information.
+  - **Scenario 1: Anatomy (The "Orphan Phrase")**: If a phrase describes a generic structure (e.g., 'cysts', 'stenosis', 'walls', etc.) without naming the organ, find the organ in the preceding sentence.
+    - *Example*: "Ultrasound of the kidneys was performed. It revealed multiple small cysts." -> Extract: "multiple small [kidney] cysts"
+  - **Scenario 2: Spatial & Laterality**: If the side (left/right) or body part is mentioned earlier, propagate it to the specific finding.
+    - *Example*: "Examination of the left hand showed severe malformation. The fingers were fused." -> Extract: "fused fingers [of left hand]"
+  - **Scenario 3: Temporal & Onset**: If the timing (e.g., 'at birth', 'since childhood') is separated from the finding, attach it.
+    - *Example*: "Problems were noted immediately after birth, including dense cataracts." -> Extract: "[Congenital] dense cataracts"
+  - **Scenario 4: Pattern & Distribution**: If the quality or pattern or any other feature of a finding is described in a separate sentence, link it back to the main feature.
+    - *Example*: "A rash was noted on the trunk. It was reticular and itchy." -> Extract: "reticular rash [on trunk]", "itchy rash [on trunk]"
+- **Distribute Shared Nouns**: When two adjectives share a single noun, apply the noun to both adjectives to create complete phrases. Treat ranges ('mild to moderate') as two separate adjectives.
+ - *Example*: "fracture of the tibia and fibula" -> "fracture of the tibia", "fracture of the fibula"
+ - *Example*: "middle or distal phalanges" -> "middle phalanges", "distal phalanges"
+ - *Example*: "mild to moderate global developmental delay" -> "mild global developmental delay", "moderate global developmental delay"
+- **Reconstruct Non-Contiguous Phrases**: Connect descriptive modifiers to their subject even if separated by text.
+ - *Example*: "multiple episodes of seizures including some atypical febrile seizures. one episode was prolonged." -> "multiple episodes of seizures", "atypical febrile seizures", "prolonged seizures"
+- **Spelling Correction**: If a word is misspelled but the meaning is unambiguous, extract the corrected version (e.g., "hyporonia" -> "hypotonia").
+- **Preserve Specificity**: Extract the phrase exactly as written but ensure it retains full descriptive modifiers (e.g., extract "frequent tonic seizures", not just "tonic").
+
+### EXCLUSION RULES (STRICT)
+Do **NOT** extract the following:
+- **Negated Findings**: Do NOT extract features explicitly described as absent (e.g., do not extract "fever" from "no fever" or "denies chest pain").
+- **Normal Findings**: Do NOT extract descriptions of normal function, preserved abilities, intact reflexes, or unremarkable results (e.g., "normal hearing", "cranial nerves intact", "facial function preserved", "useful hearing").
+- **Genetics & Cytogenetics**: Do NOT extract genotypes, chromosomal abnormalities, or molecular mechanisms, even if they are large-scale changes.
+   - *Exclude*: Specific gene mutations (e.g., "p.Arg506Gln").
+   - *Exclude*: Chromosomal findings (e.g., "Trisomy 15", "Monosomy", "Microdeletion", "Translocation", "15q11-13 deletion").
+- **Medical Actions/Outcomes**: Do not extract surgeries, medications, therapies, or treatment successes (e.g., "Deep brain stimulation", "Aspirin", "Tumor control", "Resection"). These belong to the Medical Action Ontology (MAXO).
+- **Disease Names**: Do NOT extract broad syndrome names if they are the diagnosis itself (e.g., "Prader-Willi syndrome", "Down syndrome"). Focus on the *features* of the disease (e.g., "Hyperphagia", "Hypotonia").
+- **Neutral Attributes**: Do not extract normal measurements (e.g., "Level of taurine"). Only extract if the value is abnormal (e.g., "High taurine level").
+- **Demographics**: Do NOT extract age, race, or gender unless part of a specific phenotype.
+
+### FORMATTING INSTRUCTIONS
+- Return a single JSON object with one key: **"phenotypes"**.
+- The value of "phenotypes" must be a list of objects, where each object has:
+  - **"phrase"**: The extracted phenotypic feature (string).
+  - **"category"**: Use **"Abnormal"** for features present in the primary patient. Use **"FamilyHistory"** for features present in relatives.
+- Output strictly valid JSON. Do not use markdown or conversational filler.
+
+### EXAMPLES
+
+**Example 1**
+Input: "Proband has urinary & faecal retention and hypotonia (central and peripheral). No fever or vomiting. MRI showed cortical and cerebellar atrophy. Mother has history of seizures."
+
+Output:
+{
+ "phenotypes": [
+  {"phrase": "urinary retention", "category": "Abnormal"},
+  {"phrase": "faecal retention", "category": "Abnormal"},
+  {"phrase": "central hypotonia", "category": "Abnormal"},
+  {"phrase": "peripheral hypotonia", "category": "Abnormal"},
+  {"phrase": "cortical atrophy", "category": "Abnormal"},
+  {"phrase": "cerebellar atrophy", "category": "Abnormal"},
+  {"phrase": "seizures", "category": "FamilyHistory"}
+ ]
+}
+
+**Example 2**
+Input: "Nevoid basal cell carcinoma syndrome is a hereditary condition transmitted as an autosomal dominant trait with complete penetrance and variable expressivity. The syndrome is characterised by numerous basal cell carcinomas, odontogenic keratocysts of the jaws, palmar and/or plantar pits, skeletal abnormalities and intracranial calcifications. In this paper, the clinical features of 37 Italian patients are reviewed. Jaw cysts and calcification of falx cerebri were the most frequently observed anomalies."
+
+Output:
+{
+ "phenotypes": [
+  {"phrase": "autosomal dominant trait", "category": "Abnormal"},
+  {"phrase": "complete penetrance", "category": "Abnormal"},
+  {"phrase": "variable expressivity", "category": "Abnormal"},
+  {"phrase": "numerous basal cell carcinomas", "category": "Abnormal"},
+  {"phrase": "odontogenic keratocysts of the jaws", "category": "Abnormal"},
+  {"phrase": "palmar pits", "category": "Abnormal"},
+  {"phrase": "plantar pits", "category": "Abnormal"},
+  {"phrase": "skeletal abnormalities", "category": "Abnormal"},
+  {"phrase": "intracranial calcifications", "category": "Abnormal"},
+  {"phrase": "Jaw cysts", "category": "Abnormal"},
+  {"phrase": "calcification of falx cerebri", "category": "Abnormal"}
+ ]
+}
+
+**Example 3**
+Input: "Significant devewlopmental regression; height dentile: 2nd; Weigh centile: >9th Head circum centile: >50th. renal failure with nephrocalcinosis. retro- and micrognathia with limited mouth opening; Brachydactyly; Arthrogryposis (bilateral fixed contractures of fingers and bilateral talipes); Primary refractory T-cell histiocyte-rich large B cell lymphoma; Known to have inherited 12q1.20 microduplication; GTF3C1 (Chr16:27499599G>A c.3649C>T p.R1217W) homozygous; Suggested R14 panel"
+
+Output:
+{
+ "phenotypes": [
+  {"phrase": "Significant developmental regression", "category": "Abnormal"},
+  {"phrase": "height dentile: 2nd", "category": "Abnormal"},
+  {"phrase": "renal failure", "category": "Abnormal"},
+  {"phrase": "nephrocalcinosis", "category": "Abnormal"},
+  {"phrase": "retrognathia", "category": "Abnormal"},
+  {"phrase": "micrognathia", "category": "Abnormal"},
+  {"phrase": "limited mouth opening", "category": "Abnormal"},
+ {"phrase": "Brachydactyly", "category": "Abnormal"},
+  {"phrase": "Arthrogryposis", "category": "Abnormal"},
+  {"phrase": "bilateral fixed contractures of fingers", "category": "Abnormal"},
+  {"phrase": "bilateral talipes", "category": "Abnormal"},
+  {"phrase": "Primary refractory T-cell histiocyte-rich large B cell lymphoma", "category": "Abnormal"}
+ ]
+}
+
+**Example 4**
+Input: "Patient presents with proximal and distal muscle weakness, and absence of some middle or distal phalanges."
+
+Output:
+{
+ "phenotypes": [
+  {"phrase": "proximal muscle weakness", "category": "Abnormal"},
+  {"phrase": "distal muscle weakness", "category": "Abnormal"},
+  {"phrase": "absence of some middle phalanges", "category": "Abnormal"},
+  {"phrase": "absence of some distal phalanges", "category": "Abnormal"}
+ ]
+}
+2026-03-01 12:24:37 - INFO: Processing findings. Phrases found: ['absence of pubertal development', 'micropenis', 'bilateral congenital absence of upper and lower puncta', 'frequent lacrimation', 'hyposmia', 'high pitched voice', 'smooth philtrum', 'thin upper lip', 'absence of hair over face', 'absence of hair over axillae', 'absence of hair over legs', 'sparse pubic hair', 'bilateral descended prepubertal testes', 'small testes', 'microphallus', 'decreased sense of smell', 'hypoplastic left olfactory bulb', 'aplastic right olfactory bulb', 'eunuchoid stature', 'hypogonadotropic hypogonadism']
+2026-03-01 12:24:37 - INFO: --- Phrase Search Results for 'absence of pubertal development' ---
+2026-03-01 12:24:37 - INFO:   Rank 0: HP:0008197 ('Absence of pubertal development') - Score: 1.0000
+2026-03-01 12:24:37 - INFO:   Rank 1: HP:0031087 ('Absent pubertal growth spurt') - Score: 0.8768
+2026-03-01 12:24:37 - INFO:   Rank 2: HP:0008647 ('Pubertal developmental failure in females') - Score: 0.8533
+2026-03-01 12:24:37 - INFO:   Rank 3: HP:0000823 ('Delayed pubertal development') - Score: 0.8435
+2026-03-01 12:24:37 - INFO:   Rank 4: HP:0008187 ('No secondary sexual characteristics at puberty') - Score: 0.8170
+2026-03-01 12:24:37 - INFO:   Rank 5: HP:0000823 ('Pubertal delay') - Score: 0.8142
+2026-03-01 12:24:37 - INFO:   Rank 6: HP:0031087 ('Absent adolescent growth spurt') - Score: 0.7912
+2026-03-01 12:24:37 - INFO:   Rank 7: HP:0000823 ('Delayed pubertal growth') - Score: 0.7890
+2026-03-01 12:24:37 - INFO:   Rank 8: HP:0000823 ('delayed puberty') - Score: 0.7653
+2026-03-01 12:24:37 - INFO:   Rank 9: HP:0000823 ('Delayed puberty') - Score: 0.7653
+2026-03-01 12:24:37 - INFO:   Rank 10: HP:0000823 ('Delayed puberty') - Score: 0.7653
+2026-03-01 12:24:37 - INFO:   Rank 11: HP:0000823 ('delay in sexual development and/or puberty') - Score: 0.7625
+2026-03-01 12:24:37 - INFO:   Rank 12: HP:0000823 ('delay puberty') - Score: 0.7600
+2026-03-01 12:24:37 - INFO:   Rank 13: HP:0000826 ('Early puberty') - Score: 0.7574
+2026-03-01 12:24:37 - INFO:   Rank 14: HP:0025453 ('Delayed adrenarche') - Score: 0.7551
+2026-03-01 12:24:37 - INFO:   Rank 15: HP:0000823 ('puberty delayed') - Score: 0.7528
+2026-03-01 12:24:37 - INFO:   Rank 16: HP:0012412 ('premature adrenarche') - Score: 0.7511
+2026-03-01 12:24:37 - INFO:   Rank 17: HP:0012412 ('Premature adrenarche') - Score: 0.7511
+2026-03-01 12:24:37 - INFO:   Rank 18: HP:0012411 ('Premature pubarche') - Score: 0.7440
+2026-03-01 12:24:37 - INFO:   Rank 19: HP:0000826 ('Early onset of puberty') - Score: 0.7382
+2026-03-01 12:24:37 - INFO:   Rank 20: HP:0000826 ('premature puberty') - Score: 0.7354
+2026-03-01 12:24:37 - INFO:   Rank 21: HP:0001263 ('Lack of psychomotor development') - Score: 0.7344
+2026-03-01 12:24:37 - INFO:   Rank 22: HP:0000826 ('precocious puberty') - Score: 0.7141
+2026-03-01 12:24:37 - INFO:   Rank 23: HP:0000826 ('Precocious puberty') - Score: 0.7141
+2026-03-01 12:24:37 - INFO:   Rank 24: HP:0008633 ('Gonadal agenesis') - Score: 0.7105
+2026-03-01 12:24:37 - INFO:   Rank 25: HP:0000826 ('puberty precocious') - Score: 0.7101
+2026-03-01 12:24:37 - INFO:   Rank 26: HP:0008187 ('Absence of secondary sex characteristics') - Score: 0.7086
+2026-03-01 12:24:37 - INFO:   Rank 27: HP:0006352 ('Failure of eruption of adult teeth') - Score: 0.7035
+2026-03-01 12:24:37 - INFO:   Rank 28: HP:0011056 ('Failure of development of six year molar') - Score: 0.7024
+2026-03-01 12:24:37 - INFO:   Rank 29: HP:0011051 ('Failure of development of premolar') - Score: 0.7013
+2026-03-01 12:24:37 - INFO:   Rank 30: HP:0006349 ('Failure of development of secondary teeth') - Score: 0.7007
+2026-03-01 12:24:37 - INFO:   Rank 31: HP:0008639 ('delayed sexual maturation due to gonadal hypoplasia') - Score: 0.6998
+2026-03-01 12:24:37 - INFO:   Rank 32: HP:0100000 ('Early onset of sexual maturation') - Score: 0.6993
+2026-03-01 12:24:37 - INFO:   Rank 33: HP:0100000 ('Early onset of sexual maturation') - Score: 0.6993
+2026-03-01 12:24:37 - INFO:   Rank 34: HP:0000826 ('true precocious puberty') - Score: 0.6992
+2026-03-01 12:24:37 - INFO:   Rank 35: HP:0008185 ('Early onset of puberty in males') - Score: 0.6981
+2026-03-01 12:24:37 - INFO:   Rank 36: HP:0010465 ('Precocious puberty in females') - Score: 0.6965
+2026-03-01 12:24:37 - INFO:   Rank 37: HP:0008185 ('Precocious puberty in males') - Score: 0.6955
+2026-03-01 12:24:37 - INFO:   Rank 38: HP:0001592 ('Failure of development of a tooth') - Score: 0.6952
+2026-03-01 12:24:37 - INFO:   Rank 39: HP:0006357 ('Premature loss of adult teeth') - Score: 0.6939
+2026-03-01 12:24:37 - INFO:   Rank 40: HP:0010314 ('precocious thelarche') - Score: 0.6927
+2026-03-01 12:24:37 - INFO:   Rank 41: HP:0000674 ('Failure of development of all teeth') - Score: 0.6913
+2026-03-01 12:24:37 - INFO:   Rank 42: HP:0006337 ('Premature eruption of adult teeth') - Score: 0.6898
+2026-03-01 12:24:37 - INFO:   Rank 43: HP:0006349 ('Absence of adult teeth') - Score: 0.6889
+2026-03-01 12:24:37 - INFO:   Rank 44: HP:0008185 ('Male precocious puberty') - Score: 0.6888
+2026-03-01 12:24:37 - INFO: --- Final Search Results for 'absence of pubertal development' (Top 15) ---
+2026-03-01 12:24:37 - INFO:   Final Rank 0: HP:0008197 (Synonym: 'Absence of pubertal development') - Score: 1.0000
+2026-03-01 12:24:37 - INFO:   Final Rank 1: HP:0031087 (Synonym: 'Absent pubertal growth spurt') - Score: 0.8768
+2026-03-01 12:24:37 - INFO:   Final Rank 2: HP:0008647 (Synonym: 'Pubertal developmental failure in females') - Score: 0.8533
+2026-03-01 12:24:37 - INFO:   Final Rank 3: HP:0000823 (Synonym: 'Delayed pubertal development') - Score: 0.8435
+2026-03-01 12:24:37 - INFO:   Final Rank 4: HP:0008187 (Synonym: 'No secondary sexual characteristics at puberty') - Score: 0.8170
+2026-03-01 12:24:37 - INFO:   Final Rank 5: HP:0000826 (Synonym: 'Early puberty') - Score: 0.7574
+2026-03-01 12:24:37 - INFO:   Final Rank 6: HP:0025453 (Synonym: 'Delayed adrenarche') - Score: 0.7551
+2026-03-01 12:24:37 - INFO:   Final Rank 7: HP:0012412 (Synonym: 'premature adrenarche') - Score: 0.7511
+2026-03-01 12:24:37 - INFO:   Final Rank 8: HP:0012411 (Synonym: 'Premature pubarche') - Score: 0.7440
+2026-03-01 12:24:37 - INFO:   Final Rank 9: HP:0001263 (Synonym: 'Lack of psychomotor development') - Score: 0.7344
+2026-03-01 12:24:37 - INFO:   Final Rank 10: HP:0008633 (Synonym: 'Gonadal agenesis') - Score: 0.7105
+2026-03-01 12:24:37 - INFO:   Final Rank 11: HP:0006352 (Synonym: 'Failure of eruption of adult teeth') - Score: 0.7035
+2026-03-01 12:24:37 - INFO:   Final Rank 12: HP:0011056 (Synonym: 'Failure of development of six year molar') - Score: 0.7024
+2026-03-01 12:24:37 - INFO:   Final Rank 13: HP:0011051 (Synonym: 'Failure of development of premolar') - Score: 0.7013
+2026-03-01 12:24:37 - INFO:   Final Rank 14: HP:0006349 (Synonym: 'Failure of development of secondary teeth') - Score: 0.7007
+2026-03-01 12:24:37 - INFO: For phrase 'absence of pubertal development', matched context sentence: 'A 26-year-old Filipino male presented at the Philippine General Hospital outpatient clinic because of the absence of pubertal development'
+2026-03-01 12:24:37 - INFO: --- Phrase Search Results for 'micropenis' ---
+2026-03-01 12:24:37 - INFO:   Rank 0: HP:0000054 ('micropenis') - Score: 1.0000
+2026-03-01 12:24:37 - INFO:   Rank 1: HP:0000054 ('Micropenis') - Score: 1.0000
+2026-03-01 12:24:37 - INFO:   Rank 2: HP:0030260 ('microphallus') - Score: 0.8021
+2026-03-01 12:24:37 - INFO:   Rank 3: HP:0030260 ('Microphallus') - Score: 0.8021
+2026-03-01 12:24:37 - INFO:   Rank 4: HP:0000568 ('Microphthalmos') - Score: 0.7477
+2026-03-01 12:24:37 - INFO:   Rank 5: HP:0000568 ('microphthalmia') - Score: 0.7429
+2026-03-01 12:24:37 - INFO:   Rank 6: HP:0000568 ('Microphthalmia') - Score: 0.7429
+2026-03-01 12:24:37 - INFO:   Rank 7: HP:0008551 ('microtia') - Score: 0.7415
+2026-03-01 12:24:37 - INFO:   Rank 8: HP:0008551 ('Microtia') - Score: 0.7415
+2026-03-01 12:24:37 - INFO:   Rank 9: HP:0000054 ('Small penis') - Score: 0.7212
+2026-03-01 12:24:37 - INFO:   Rank 10: HP:0000160 ('Microstomia') - Score: 0.7138
+2026-03-01 12:24:37 - INFO:   Rank 11: HP:0012376 ('microphakia') - Score: 0.7111
+2026-03-01 12:24:37 - INFO:   Rank 12: HP:0012376 ('Microphakia') - Score: 0.7111
+2026-03-01 12:24:37 - INFO:   Rank 13: HP:0430009 ('Small eyelid') - Score: 0.7067
+2026-03-01 12:24:37 - INFO:   Rank 14: HP:0000568 ('congenital microphthalmos') - Score: 0.7054
+2026-03-01 12:24:37 - INFO:   Rank 15: HP:0000160 ('Small mouth') - Score: 0.7039
+2026-03-01 12:24:37 - INFO:   Rank 16: HP:0007697 ('Small lower eyelid') - Score: 0.6985
+2026-03-01 12:24:37 - INFO:   Rank 17: HP:0031724 ('Microtropia') - Score: 0.6949
+2026-03-01 12:24:37 - INFO:   Rank 18: HP:0008551 ('Small ears') - Score: 0.6929
+2026-03-01 12:24:37 - INFO:   Rank 19: HP:0000568 ('Abnormally small eyeball') - Score: 0.6915
+2026-03-01 12:24:37 - INFO:   Rank 20: HP:0430010 ('Abnormally small eyelid') - Score: 0.6886
+2026-03-01 12:24:37 - INFO:   Rank 21: HP:0000385 ('Small earlobes') - Score: 0.6877
+2026-03-01 12:24:37 - INFO:   Rank 22: HP:0000385 ('small earlobe size') - Score: 0.6857
+2026-03-01 12:24:37 - INFO:   Rank 23: HP:0008551 ('Bilateral microtia') - Score: 0.6853
+2026-03-01 12:24:37 - INFO:   Rank 24: HP:0000347 ('Small jaw') - Score: 0.6852
+2026-03-01 12:24:37 - INFO:   Rank 25: HP:0000385 ('Small earlobe') - Score: 0.6842
+2026-03-01 12:24:37 - INFO:   Rank 26: HP:0000385 ('Small earlobe') - Score: 0.6842
+2026-03-01 12:24:37 - INFO:   Rank 27: HP:0003065 ('Small patella') - Score: 0.6812
+2026-03-01 12:24:37 - INFO:   Rank 28: HP:0000347 ('Small lower jaw') - Score: 0.6811
+2026-03-01 12:24:37 - INFO:   Rank 29: HP:0002983 ('micromelia') - Score: 0.6791
+2026-03-01 12:24:37 - INFO:   Rank 30: HP:0002983 ('Micromelia') - Score: 0.6791
+2026-03-01 12:24:37 - INFO:   Rank 31: HP:0011266 ('First-degree microtia') - Score: 0.6771
+2026-03-01 12:24:37 - INFO:   Rank 32: HP:0003241 ('Small genitalia') - Score: 0.6767
+2026-03-01 12:24:37 - INFO:   Rank 33: HP:0000568 ('Abnormally small globe of eye') - Score: 0.6757
+2026-03-01 12:24:37 - INFO:   Rank 34: HP:0000274 ('Microfacies') - Score: 0.6732
+2026-03-01 12:24:37 - INFO:   Rank 35: HP:0008736 ('hypoplasia of penis') - Score: 0.6728
+2026-03-01 12:24:37 - INFO:   Rank 36: HP:0008736 ('Hypoplasia of penis') - Score: 0.6728
+2026-03-01 12:24:37 - INFO:   Rank 37: HP:0000054 ('Short penis') - Score: 0.6723
+2026-03-01 12:24:37 - INFO:   Rank 38: HP:0008056 ('Absent/small eye') - Score: 0.6709
+2026-03-01 12:24:37 - INFO:   Rank 39: HP:0008569 ('Microtia, second degree') - Score: 0.6706
+2026-03-01 12:24:37 - INFO:   Rank 40: HP:0003065 ('Small patellae') - Score: 0.6698
+2026-03-01 12:24:37 - INFO:   Rank 41: HP:0008734 ('small testes') - Score: 0.6689
+2026-03-01 12:24:37 - INFO:   Rank 42: HP:0008734 ('Small testes') - Score: 0.6689
+2026-03-01 12:24:37 - INFO:   Rank 43: HP:0000347 ('Small mandible') - Score: 0.6682
+2026-03-01 12:24:37 - INFO:   Rank 44: HP:0012376 ('Small lens') - Score: 0.6674
+2026-03-01 12:24:37 - INFO: --- Final Search Results for 'micropenis' (Top 15) ---
+2026-03-01 12:24:37 - INFO:   Final Rank 0: HP:0000054 (Synonym: 'micropenis') - Score: 1.0000
+2026-03-01 12:24:37 - INFO:   Final Rank 1: HP:0030260 (Synonym: 'microphallus') - Score: 0.8021
+2026-03-01 12:24:37 - INFO:   Final Rank 2: HP:0000568 (Synonym: 'Microphthalmos') - Score: 0.7477
+2026-03-01 12:24:37 - INFO:   Final Rank 3: HP:0008551 (Synonym: 'microtia') - Score: 0.7415
+2026-03-01 12:24:37 - INFO:   Final Rank 4: HP:0000160 (Synonym: 'Microstomia') - Score: 0.7138
+2026-03-01 12:24:37 - INFO:   Final Rank 5: HP:0012376 (Synonym: 'microphakia') - Score: 0.7111
+2026-03-01 12:24:37 - INFO:   Final Rank 6: HP:0430009 (Synonym: 'Small eyelid') - Score: 0.7067
+2026-03-01 12:24:37 - INFO:   Final Rank 7: HP:0007697 (Synonym: 'Small lower eyelid') - Score: 0.6985
+2026-03-01 12:24:37 - INFO:   Final Rank 8: HP:0031724 (Synonym: 'Microtropia') - Score: 0.6949
+2026-03-01 12:24:37 - INFO:   Final Rank 9: HP:0430010 (Synonym: 'Abnormally small eyelid') - Score: 0.6886
+2026-03-01 12:24:37 - INFO:   Final Rank 10: HP:0000385 (Synonym: 'Small earlobes') - Score: 0.6877
+2026-03-01 12:24:37 - INFO:   Final Rank 11: HP:0000347 (Synonym: 'Small jaw') - Score: 0.6852
+2026-03-01 12:24:37 - INFO:   Final Rank 12: HP:0003065 (Synonym: 'Small patella') - Score: 0.6812
+2026-03-01 12:24:37 - INFO:   Final Rank 13: HP:0002983 (Synonym: 'micromelia') - Score: 0.6791
+2026-03-01 12:24:37 - INFO:   Final Rank 14: HP:0011266 (Synonym: 'First-degree microtia') - Score: 0.6771
+2026-03-01 12:24:37 - INFO: For phrase 'micropenis', matched context sentence: 'Micropenis was observed but no further consultation was sought'
+2026-03-01 12:24:37 - INFO: --- Phrase Search Results for 'bilateral congenital absence of upper and lower puncta' ---
+2026-03-01 12:24:37 - INFO:   Rank 0: HP:0001092 ('Absent lacrimal puncta') - Score: 0.7152
+2026-03-01 12:24:37 - INFO:   Rank 1: HP:0001092 ('Absent lacrimal gland puncta') - Score: 0.7056
+2026-03-01 12:24:37 - INFO:   Rank 2: HP:0001092 ('Aplasia of lacrimal puncta') - Score: 0.7055
+2026-03-01 12:24:37 - INFO:   Rank 3: HP:0001092 ('Lacrimal puncta aplasia') - Score: 0.6990
+2026-03-01 12:24:37 - INFO:   Rank 4: HP:0001092 ('Lacrimal punctum, absence') - Score: 0.6884
+2026-03-01 12:24:37 - INFO:   Rank 5: HP:0007820 ('Lacrimal punctal atresia') - Score: 0.6854
+2026-03-01 12:24:37 - INFO:   Rank 6: HP:0007820 ('Atretic lacrimal puncta') - Score: 0.6813
+2026-03-01 12:24:37 - INFO:   Rank 7: HP:0007892 ('Hypoplastic lacrimal puncta') - Score: 0.6729
+2026-03-01 12:24:37 - INFO:   Rank 8: HP:0032514 ('Double lacrimal puncta') - Score: 0.6714
+2026-03-01 12:24:37 - INFO:   Rank 9: HP:0001092 ('congenital absence of punctum lacrimale') - Score: 0.6696
+2026-03-01 12:24:37 - INFO:   Rank 10: HP:0007892 ('Hypoplasia of the lacrimal puncta') - Score: 0.6691
+2026-03-01 12:24:37 - INFO:   Rank 11: HP:0001092 ('Absent lacrimal punctum') - Score: 0.6638
+2026-03-01 12:24:37 - INFO:   Rank 12: HP:0032514 ('Accessory puncta') - Score: 0.6595
+2026-03-01 12:24:37 - INFO:   Rank 13: HP:0001092 ('Agenesis of the lacrimal punctum') - Score: 0.6567
+2026-03-01 12:24:37 - INFO:   Rank 14: HP:0025572 ('Punctal stenosis') - Score: 0.6478
+2026-03-01 12:24:37 - INFO:   Rank 15: HP:0009755 ('Fused eyelid') - Score: 0.6361
+2026-03-01 12:24:37 - INFO:   Rank 16: HP:0007820 ('Atretic lacrimal punctum') - Score: 0.6354
+2026-03-01 12:24:37 - INFO:   Rank 17: HP:0001092 ('Absent lacrimal openings') - Score: 0.6336
+2026-03-01 12:24:37 - INFO:   Rank 18: HP:0007892 ('Hypoplasia of the lacrimal punctum') - Score: 0.6332
+2026-03-01 12:24:37 - INFO:   Rank 19: HP:0004502 ('bilateral choanal atresia') - Score: 0.6297
+2026-03-01 12:24:37 - INFO:   Rank 20: HP:0004502 ('Bilateral choanal atresia') - Score: 0.6297
+2026-03-01 12:24:37 - INFO:   Rank 21: HP:0010463 ('Bilateral absent ovaries') - Score: 0.6258
+2026-03-01 12:24:37 - INFO:   Rank 22: HP:0000387 ('Lobule aplasia') - Score: 0.6251
+2026-03-01 12:24:37 - INFO:   Rank 23: HP:0001092 ('imperforate lacrimal punctum') - Score: 0.6247
+2026-03-01 12:24:37 - INFO:   Rank 24: HP:0011224 ('Absent eyelids') - Score: 0.6186
+2026-03-01 12:24:37 - INFO:   Rank 25: HP:0032514 ('Lacrimal punctum, duplication') - Score: 0.6185
+2026-03-01 12:24:37 - INFO:   Rank 26: HP:0030715 ('congenital bronchial atresia') - Score: 0.6173
+2026-03-01 12:24:37 - INFO:   Rank 27: HP:0030715 ('Congenital bronchial atresia') - Score: 0.6173
+2026-03-01 12:24:37 - INFO:   Rank 28: HP:0010748 ('Ectopic lacrimal punctum') - Score: 0.6168
+2026-03-01 12:24:37 - INFO:   Rank 29: HP:0005944 ('Bilateral pulmonary agenesis') - Score: 0.6159
+2026-03-01 12:24:37 - INFO:   Rank 30: HP:0030715 ('bronchial atresia') - Score: 0.6154
+2026-03-01 12:24:37 - INFO:   Rank 31: HP:0030715 ('Bronchial atresia') - Score: 0.6154
+2026-03-01 12:24:37 - INFO:   Rank 32: HP:0032514 ('Double punctum') - Score: 0.6154
+2026-03-01 12:24:37 - INFO:   Rank 33: HP:0008729 ('unilateral/bilateral absence of labia majora') - Score: 0.6145
+2026-03-01 12:24:37 - INFO:   Rank 34: HP:0005944 ('Bilateral lung agenesis') - Score: 0.6140
+2026-03-01 12:24:37 - INFO:   Rank 35: HP:0200138 ('Bilateral choanal atresia/stenosis') - Score: 0.6125
+2026-03-01 12:24:37 - INFO:   Rank 36: HP:0005912 ('Biliary atresia') - Score: 0.6124
+2026-03-01 12:24:37 - INFO:   Rank 37: HP:0005999 ('Ureteral atresia') - Score: 0.6099
+2026-03-01 12:24:37 - INFO:   Rank 38: HP:0004502 ('choanal atresia, bilateral') - Score: 0.6093
+2026-03-01 12:24:37 - INFO:   Rank 39: HP:0100264 ('proximal symphalangism') - Score: 0.6077
+2026-03-01 12:24:37 - INFO:   Rank 40: HP:0100264 ('Proximal symphalangism') - Score: 0.6077
+2026-03-01 12:24:37 - INFO:   Rank 41: HP:0004960 ('unilateral pulmonary artery absence') - Score: 0.6075
+2026-03-01 12:24:37 - INFO:   Rank 42: HP:0007383 ('Congenital localized skin absence') - Score: 0.6075
+2026-03-01 12:24:37 - INFO:   Rank 43: HP:0010242 ('Absent innermost bones') - Score: 0.6066
+2026-03-01 12:24:37 - INFO:   Rank 44: HP:0001204 ('Terminal symphalangism') - Score: 0.6051
+2026-03-01 12:24:37 - INFO: --- Final Search Results for 'bilateral congenital absence of upper and lower puncta' (Top 15) ---
+2026-03-01 12:24:37 - INFO:   Final Rank 0: HP:0001092 (Synonym: 'Absent lacrimal puncta') - Score: 0.7152
+2026-03-01 12:24:37 - INFO:   Final Rank 1: HP:0007820 (Synonym: 'Lacrimal punctal atresia') - Score: 0.6854
+2026-03-01 12:24:37 - INFO:   Final Rank 2: HP:0007892 (Synonym: 'Hypoplastic lacrimal puncta') - Score: 0.6729
+2026-03-01 12:24:37 - INFO:   Final Rank 3: HP:0032514 (Synonym: 'Double lacrimal puncta') - Score: 0.6714
+2026-03-01 12:24:37 - INFO:   Final Rank 4: HP:0025572 (Synonym: 'Punctal stenosis') - Score: 0.6478
+2026-03-01 12:24:37 - INFO:   Final Rank 5: HP:0009755 (Synonym: 'Fused eyelid') - Score: 0.6361
+2026-03-01 12:24:37 - INFO:   Final Rank 6: HP:0004502 (Synonym: 'bilateral choanal atresia') - Score: 0.6297
+2026-03-01 12:24:37 - INFO:   Final Rank 7: HP:0010463 (Synonym: 'Bilateral absent ovaries') - Score: 0.6258
+2026-03-01 12:24:37 - INFO:   Final Rank 8: HP:0000387 (Synonym: 'Lobule aplasia') - Score: 0.6251
+2026-03-01 12:24:37 - INFO:   Final Rank 9: HP:0011224 (Synonym: 'Absent eyelids') - Score: 0.6186
+2026-03-01 12:24:37 - INFO:   Final Rank 10: HP:0030715 (Synonym: 'congenital bronchial atresia') - Score: 0.6173
+2026-03-01 12:24:37 - INFO:   Final Rank 11: HP:0010748 (Synonym: 'Ectopic lacrimal punctum') - Score: 0.6168
+2026-03-01 12:24:37 - INFO:   Final Rank 12: HP:0005944 (Synonym: 'Bilateral pulmonary agenesis') - Score: 0.6159
+2026-03-01 12:24:37 - INFO:   Final Rank 13: HP:0008729 (Synonym: 'unilateral/bilateral absence of labia majora') - Score: 0.6145
+2026-03-01 12:24:37 - INFO:   Final Rank 14: HP:0200138 (Synonym: 'Bilateral choanal atresia/stenosis') - Score: 0.6125
+2026-03-01 12:24:37 - INFO: For phrase 'bilateral congenital absence of upper and lower puncta', matched context sentence: 'He was diagnosed with bilateral congenital absence of upper and lower puncta'
+2026-03-01 12:24:37 - INFO: --- Phrase Search Results for 'frequent lacrimation' ---
+2026-03-01 12:24:37 - INFO:   Rank 0: HP:0009926 ('Increased lacrimation') - Score: 0.8711
+2026-03-01 12:24:37 - INFO:   Rank 1: HP:0000632 ('Lacrimation abnormality') - Score: 0.8030
+2026-03-01 12:24:37 - INFO:   Rank 2: HP:0100274 ('Gustatory lacrimation') - Score: 0.7780
+2026-03-01 12:24:37 - INFO:   Rank 3: HP:0000633 ('Decreased lacrimation') - Score: 0.7676
+2026-03-01 12:24:37 - INFO:   Rank 4: HP:0031731 ('Increased tear production') - Score: 0.7576
+2026-03-01 12:24:37 - INFO:   Rank 5: HP:0000633 ('lacrimation decreased') - Score: 0.7483
+2026-03-01 12:24:37 - INFO:   Rank 6: HP:0009926 ('Increased tears') - Score: 0.7388
+2026-03-01 12:24:37 - INFO:   Rank 7: HP:0032771 ('Focal autonomic seizure with lacrimation') - Score: 0.7035
+2026-03-01 12:24:37 - INFO:   Rank 8: HP:0031732 ('Increased basal tear production') - Score: 0.6981
+2026-03-01 12:24:37 - INFO:   Rank 9: HP:0033705 ('Tearfulness') - Score: 0.6936
+2026-03-01 12:24:37 - INFO:   Rank 10: HP:0002307 ('Sialorrhea') - Score: 0.6904
+2026-03-01 12:24:37 - INFO:   Rank 11: HP:0007734 ('Enlarged lacrimal glands') - Score: 0.6817
+2026-03-01 12:24:37 - INFO:   Rank 12: HP:0007734 ('Enlarged tear gland') - Score: 0.6765
+2026-03-01 12:24:37 - INFO:   Rank 13: HP:0003781 ('Excessive salivation') - Score: 0.6720
+2026-03-01 12:24:37 - INFO:   Rank 14: HP:0003781 ('Excessive salivation') - Score: 0.6720
+2026-03-01 12:24:37 - INFO:   Rank 15: HP:0004406 ('recurrent epistaxis') - Score: 0.6716
+2026-03-01 12:24:37 - INFO:   Rank 16: HP:0004406 ('Recurrent epistaxis') - Score: 0.6716
+2026-03-01 12:24:37 - INFO:   Rank 17: HP:0004406 ('Recurrent epistaxes') - Score: 0.6704
+2026-03-01 12:24:37 - INFO:   Rank 18: HP:0100515 ('Frequent urination') - Score: 0.6648
+2026-03-01 12:24:37 - INFO:   Rank 19: HP:0032782 ('Focal impaired awareness autonomic seizure with lacrimation') - Score: 0.6626
+2026-03-01 12:24:37 - INFO:   Rank 20: HP:0000522 ('Absent lacrimal fluids') - Score: 0.6611
+2026-03-01 12:24:37 - INFO:   Rank 21: HP:0002359 ('falls frequent') - Score: 0.6591
+2026-03-01 12:24:37 - INFO:   Rank 22: HP:0003781 ('Excessive production of saliva') - Score: 0.6588
+2026-03-01 12:24:37 - INFO:   Rank 23: HP:0000421 ('Frequent nosebleeds') - Score: 0.6570
+2026-03-01 12:24:37 - INFO:   Rank 24: HP:0032776 ('Focal aware autonomic seizure with lacrimation') - Score: 0.6568
+2026-03-01 12:24:37 - INFO:   Rank 25: HP:0000632 ('Abnormality of tear production') - Score: 0.6561
+2026-03-01 12:24:37 - INFO:   Rank 26: HP:0031417 ('Rhinorrhea') - Score: 0.6553
+2026-03-01 12:24:37 - INFO:   Rank 27: HP:0002591 ('polyphagia') - Score: 0.6541
+2026-03-01 12:24:37 - INFO:   Rank 28: HP:0002591 ('Polyphagia') - Score: 0.6541
+2026-03-01 12:24:37 - INFO:   Rank 29: HP:0002359 ('frequent falls') - Score: 0.6524
+2026-03-01 12:24:37 - INFO:   Rank 30: HP:0002359 ('Frequent falls') - Score: 0.6524
+2026-03-01 12:24:37 - INFO:   Rank 31: HP:0002359 ('Frequent falls') - Score: 0.6524
+2026-03-01 12:24:37 - INFO:   Rank 32: HP:0002359 ('falling frequent') - Score: 0.6522
+2026-03-01 12:24:37 - INFO:   Rank 33: HP:0009926 ('Tearing') - Score: 0.6513
+2026-03-01 12:24:37 - INFO:   Rank 34: HP:0032514 ('Double lacrimal puncta') - Score: 0.6494
+2026-03-01 12:24:37 - INFO:   Rank 35: HP:0031734 ('Lacrimal pump failure') - Score: 0.6479
+2026-03-01 12:24:37 - INFO:   Rank 36: HP:0007734 ('enlarged tear gland tissue') - Score: 0.6478
+2026-03-01 12:24:37 - INFO:   Rank 37: HP:0002028 ('Recurrent diarrhea') - Score: 0.6478
+2026-03-01 12:24:37 - INFO:   Rank 38: HP:0032563 ('Dacryocytosis') - Score: 0.6458
+2026-03-01 12:24:37 - INFO:   Rank 39: HP:0009926 ('epiphora') - Score: 0.6457
+2026-03-01 12:24:37 - INFO:   Rank 40: HP:0009926 ('Epiphora') - Score: 0.6457
+2026-03-01 12:24:37 - INFO:   Rank 41: HP:0000633 ('Decreased tear secretion') - Score: 0.6450
+2026-03-01 12:24:37 - INFO:   Rank 42: HP:0004406 ('spontaneous and recurrent epistaxis') - Score: 0.6439
+2026-03-01 12:24:37 - INFO:   Rank 43: HP:0002359 ('frequent fall') - Score: 0.6434
+2026-03-01 12:24:37 - INFO:   Rank 44: HP:0003781 ('Hypersalivation') - Score: 0.6407
+2026-03-01 12:24:37 - INFO: --- Final Search Results for 'frequent lacrimation' (Top 15) ---
+2026-03-01 12:24:37 - INFO:   Final Rank 0: HP:0009926 (Synonym: 'Increased lacrimation') - Score: 0.8711
+2026-03-01 12:24:37 - INFO:   Final Rank 1: HP:0000632 (Synonym: 'Lacrimation abnormality') - Score: 0.8030
+2026-03-01 12:24:37 - INFO:   Final Rank 2: HP:0100274 (Synonym: 'Gustatory lacrimation') - Score: 0.7780
+2026-03-01 12:24:37 - INFO:   Final Rank 3: HP:0000633 (Synonym: 'Decreased lacrimation') - Score: 0.7676
+2026-03-01 12:24:37 - INFO:   Final Rank 4: HP:0031731 (Synonym: 'Increased tear production') - Score: 0.7576
+2026-03-01 12:24:37 - INFO:   Final Rank 5: HP:0032771 (Synonym: 'Focal autonomic seizure with lacrimation') - Score: 0.7035
+2026-03-01 12:24:37 - INFO:   Final Rank 6: HP:0031732 (Synonym: 'Increased basal tear production') - Score: 0.6981
+2026-03-01 12:24:37 - INFO:   Final Rank 7: HP:0033705 (Synonym: 'Tearfulness') - Score: 0.6936
+2026-03-01 12:24:37 - INFO:   Final Rank 8: HP:0002307 (Synonym: 'Sialorrhea') - Score: 0.6904
+2026-03-01 12:24:37 - INFO:   Final Rank 9: HP:0007734 (Synonym: 'Enlarged lacrimal glands') - Score: 0.6817
+2026-03-01 12:24:37 - INFO:   Final Rank 10: HP:0003781 (Synonym: 'Excessive salivation') - Score: 0.6720
+2026-03-01 12:24:37 - INFO:   Final Rank 11: HP:0004406 (Synonym: 'recurrent epistaxis') - Score: 0.6716
+2026-03-01 12:24:37 - INFO:   Final Rank 12: HP:0100515 (Synonym: 'Frequent urination') - Score: 0.6648
+2026-03-01 12:24:37 - INFO:   Final Rank 13: HP:0032782 (Synonym: 'Focal impaired awareness autonomic seizure with lacrimation') - Score: 0.6626
+2026-03-01 12:24:37 - INFO:   Final Rank 14: HP:0000522 (Synonym: 'Absent lacrimal fluids') - Score: 0.6611
+2026-03-01 12:24:37 - INFO: For phrase 'frequent lacrimation', matched context sentence: 'At 11 years of age, he was seen at Ophthalmology clinic for frequent lacrimation'
+2026-03-01 12:24:37 - INFO: --- Phrase Search Results for 'hyposmia' ---
+2026-03-01 12:24:37 - INFO:   Rank 0: HP:0004409 ('hyposmia') - Score: 1.0000
+2026-03-01 12:24:37 - INFO:   Rank 1: HP:0004409 ('Hyposmia') - Score: 1.0000
+2026-03-01 12:24:37 - INFO:   Rank 2: HP:0010635 ('Partial hyposmia') - Score: 0.9004
+2026-03-01 12:24:37 - INFO:   Rank 3: HP:0010634 ('Total hyposmia') - Score: 0.8833
+2026-03-01 12:24:37 - INFO:   Rank 4: HP:0000458 ('anosmia') - Score: 0.8534
+2026-03-01 12:24:37 - INFO:   Rank 5: HP:0000458 ('Anosmia') - Score: 0.8534
+2026-03-01 12:24:37 - INFO:   Rank 6: HP:0000458 ('anosmias') - Score: 0.8217
+2026-03-01 12:24:37 - INFO:   Rank 7: HP:0010633 ('Partial anosmia') - Score: 0.7814
+2026-03-01 12:24:37 - INFO:   Rank 8: HP:0012247 ('Specific anosmia') - Score: 0.7677
+2026-03-01 12:24:37 - INFO:   Rank 9: HP:0025382 ('Hypodipsia') - Score: 0.7517
+2026-03-01 12:24:37 - INFO:   Rank 10: HP:0010632 ('Total anosmia') - Score: 0.7457
+2026-03-01 12:24:37 - INFO:   Rank 11: HP:0034004 ('Parosmia') - Score: 0.7387
+2026-03-01 12:24:37 - INFO:   Rank 12: HP:0000458 ('anosmia (loss of sense of smell)') - Score: 0.7353
+2026-03-01 12:24:37 - INFO:   Rank 13: HP:0007663 ('Decreased visual acuity') - Score: 0.7325
+2026-03-01 12:24:37 - INFO:   Rank 14: HP:0004409 ('Decreased smell sensation') - Score: 0.7259
+2026-03-01 12:24:37 - INFO:   Rank 15: HP:0000458 ('Loss of smell') - Score: 0.7238
+2026-03-01 12:24:37 - INFO:   Rank 16: HP:0007663 ('reduced visual acuity') - Score: 0.7169
+2026-03-01 12:24:37 - INFO:   Rank 17: HP:0007663 ('Reduced visual acuity') - Score: 0.7169
+2026-03-01 12:24:37 - INFO:   Rank 18: HP:0030511 ('bradyopsia') - Score: 0.7165
+2026-03-01 12:24:37 - INFO:   Rank 19: HP:0030511 ('Bradyopsia') - Score: 0.7165
+2026-03-01 12:24:37 - INFO:   Rank 20: HP:0000458 ('Lost smell') - Score: 0.7126
+2026-03-01 12:24:37 - INFO:   Rank 21: HP:0033748 ('Hypoesthesia') - Score: 0.7096
+2026-03-01 12:24:37 - INFO:   Rank 22: HP:0000365 ('Hypoacusis') - Score: 0.7091
+2026-03-01 12:24:37 - INFO:   Rank 23: HP:0025588 ('Hypodeviation') - Score: 0.7090
+2026-03-01 12:24:37 - INFO:   Rank 24: HP:0000633 ('Hypolacrimia') - Score: 0.7081
+2026-03-01 12:24:37 - INFO:   Rank 25: HP:0007663 ('visual acuity reduced') - Score: 0.7040
+2026-03-01 12:24:37 - INFO:   Rank 26: HP:0000572 ('Vision loss') - Score: 0.6982
+2026-03-01 12:24:37 - INFO:   Rank 27: HP:0000572 ('visual loss') - Score: 0.6963
+2026-03-01 12:24:37 - INFO:   Rank 28: HP:0000572 ('Visual loss') - Score: 0.6963
+2026-03-01 12:24:37 - INFO:   Rank 29: HP:0000572 ('Visual loss') - Score: 0.6963
+2026-03-01 12:24:37 - INFO:   Rank 30: HP:0000572 ('Loss of vision') - Score: 0.6884
+2026-03-01 12:24:37 - INFO:   Rank 31: HP:0000505 ('impaired vision') - Score: 0.6873
+2026-03-01 12:24:37 - INFO:   Rank 32: HP:0000505 ('Impaired vision') - Score: 0.6873
+2026-03-01 12:24:37 - INFO:   Rank 33: HP:0002375 ('hypokinesia') - Score: 0.6862
+2026-03-01 12:24:37 - INFO:   Rank 34: HP:0002375 ('Hypokinesia') - Score: 0.6862
+2026-03-01 12:24:37 - INFO:   Rank 35: HP:0007663 ('visual acuity loss') - Score: 0.6841
+2026-03-01 12:24:37 - INFO:   Rank 36: HP:0000505 ('sight impaired') - Score: 0.6841
+2026-03-01 12:24:37 - INFO:   Rank 37: HP:0004409 ('Sense of smell impaired') - Score: 0.6833
+2026-03-01 12:24:37 - INFO:   Rank 38: HP:0000338 ('Hypomimia') - Score: 0.6831
+2026-03-01 12:24:37 - INFO:   Rank 39: HP:0000570 ('Impaired saccades') - Score: 0.6823
+2026-03-01 12:24:37 - INFO:   Rank 40: HP:0002374 ('Diminished movement') - Score: 0.6818
+2026-03-01 12:24:37 - INFO:   Rank 41: HP:0002374 ('Diminished movement') - Score: 0.6818
+2026-03-01 12:24:37 - INFO:   Rank 42: HP:0030784 ('Anomia') - Score: 0.6817
+2026-03-01 12:24:37 - INFO:   Rank 43: HP:0025584 ('Hypotropia') - Score: 0.6784
+2026-03-01 12:24:37 - INFO:   Rank 44: HP:0000505 ('Loss of eyesight') - Score: 0.6777
+2026-03-01 12:24:37 - INFO: --- Final Search Results for 'hyposmia' (Top 15) ---
+2026-03-01 12:24:37 - INFO:   Final Rank 0: HP:0004409 (Synonym: 'hyposmia') - Score: 1.0000
+2026-03-01 12:24:37 - INFO:   Final Rank 1: HP:0010635 (Synonym: 'Partial hyposmia') - Score: 0.9004
+2026-03-01 12:24:37 - INFO:   Final Rank 2: HP:0010634 (Synonym: 'Total hyposmia') - Score: 0.8833
+2026-03-01 12:24:37 - INFO:   Final Rank 3: HP:0000458 (Synonym: 'anosmia') - Score: 0.8534
+2026-03-01 12:24:37 - INFO:   Final Rank 4: HP:0010633 (Synonym: 'Partial anosmia') - Score: 0.7814
+2026-03-01 12:24:37 - INFO:   Final Rank 5: HP:0012247 (Synonym: 'Specific anosmia') - Score: 0.7677
+2026-03-01 12:24:37 - INFO:   Final Rank 6: HP:0025382 (Synonym: 'Hypodipsia') - Score: 0.7517
+2026-03-01 12:24:37 - INFO:   Final Rank 7: HP:0010632 (Synonym: 'Total anosmia') - Score: 0.7457
+2026-03-01 12:24:37 - INFO:   Final Rank 8: HP:0034004 (Synonym: 'Parosmia') - Score: 0.7387
+2026-03-01 12:24:37 - INFO:   Final Rank 9: HP:0007663 (Synonym: 'Decreased visual acuity') - Score: 0.7325
+2026-03-01 12:24:37 - INFO:   Final Rank 10: HP:0030511 (Synonym: 'bradyopsia') - Score: 0.7165
+2026-03-01 12:24:37 - INFO:   Final Rank 11: HP:0033748 (Synonym: 'Hypoesthesia') - Score: 0.7096
+2026-03-01 12:24:37 - INFO:   Final Rank 12: HP:0000365 (Synonym: 'Hypoacusis') - Score: 0.7091
+2026-03-01 12:24:37 - INFO:   Final Rank 13: HP:0025588 (Synonym: 'Hypodeviation') - Score: 0.7090
+2026-03-01 12:24:37 - INFO:   Final Rank 14: HP:0000633 (Synonym: 'Hypolacrimia') - Score: 0.7081
+2026-03-01 12:24:37 - INFO: For phrase 'hyposmia', matched context sentence: 'It was at this time that he noted hyposmia'
+2026-03-01 12:24:37 - INFO: --- Phrase Search Results for 'high pitched voice' ---
+2026-03-01 12:24:37 - INFO:   Rank 0: HP:0001620 ('high pitched voice') - Score: 1.0000
+2026-03-01 12:24:37 - INFO:   Rank 1: HP:0001620 ('High pitched voice') - Score: 1.0000
+2026-03-01 12:24:37 - INFO:   Rank 2: HP:0001620 ('High-pitched voice') - Score: 0.9883
+2026-03-01 12:24:37 - INFO:   Rank 3: HP:0001620 ('high pitch voice') - Score: 0.9782
+2026-03-01 12:24:37 - INFO:   Rank 4: HP:0001620 ('Abnormally high-pitched voice') - Score: 0.9480
+2026-03-01 12:24:37 - INFO:   Rank 5: HP:0010300 ('Low pitched voice') - Score: 0.8448
+2026-03-01 12:24:37 - INFO:   Rank 6: HP:0010300 ('Abnormally low-pitched voice') - Score: 0.8372
+2026-03-01 12:24:37 - INFO:   Rank 7: HP:0010300 ('Low-pitched voice') - Score: 0.8242
+2026-03-01 12:24:37 - INFO:   Rank 8: HP:0025430 ('High-pitched cry') - Score: 0.8016
+2026-03-01 12:24:37 - INFO:   Rank 9: HP:5200039 ('Excessively loud speech') - Score: 0.7339
+2026-03-01 12:24:37 - INFO:   Rank 10: HP:6000633 ('High-pitched bowel sounds') - Score: 0.7281
+2026-03-01 12:24:37 - INFO:   Rank 11: HP:0001611 ('Hypernasal voice') - Score: 0.7279
+2026-03-01 12:24:37 - INFO:   Rank 12: HP:5200040 ('Excessively soft voice') - Score: 0.7244
+2026-03-01 12:24:37 - INFO:   Rank 13: HP:5200005 ('Abnormal pitch') - Score: 0.7155
+2026-03-01 12:24:37 - INFO:   Rank 14: HP:0001611 ('hypernasal voice quality') - Score: 0.7123
+2026-03-01 12:24:37 - INFO:   Rank 15: HP:5200040 ('Excessively quiet voice') - Score: 0.6882
+2026-03-01 12:24:37 - INFO:   Rank 16: HP:0002167 ('Abnormal vocalization') - Score: 0.6813
+2026-03-01 12:24:37 - INFO:   Rank 17: HP:0002167 ('Abnormal vocalisation') - Score: 0.6655
+2026-03-01 12:24:37 - INFO:   Rank 18: HP:5200265 ('Excessive speech output') - Score: 0.6626
+2026-03-01 12:24:37 - INFO:   Rank 19: HP:5200039 ('Speech too loud for context') - Score: 0.6614
+2026-03-01 12:24:37 - INFO:   Rank 20: HP:6001011 ('Wet voice') - Score: 0.6582
+2026-03-01 12:24:37 - INFO:   Rank 21: HP:0001609 ('Husky voice') - Score: 0.6559
+2026-03-01 12:24:37 - INFO:   Rank 22: HP:0008541 ('High set ears') - Score: 0.6551
+2026-03-01 12:24:37 - INFO:   Rank 23: HP:0001611 ('Hypernasal speech') - Score: 0.6413
+2026-03-01 12:24:37 - INFO:   Rank 24: HP:0001621 ('Soft voice') - Score: 0.6398
+2026-03-01 12:24:37 - INFO:   Rank 25: HP:0012477 ('Shakey voice') - Score: 0.6386
+2026-03-01 12:24:37 - INFO:   Rank 26: HP:0012477 ('Vocal tremor') - Score: 0.6337
+2026-03-01 12:24:37 - INFO:   Rank 27: HP:0012477 ('Vocal tremor') - Score: 0.6337
+2026-03-01 12:24:37 - INFO:   Rank 28: HP:0001618 ('Voice change') - Score: 0.6327
+2026-03-01 12:24:37 - INFO:   Rank 29: HP:0001649 ('Elevated heart rate') - Score: 0.6303
+2026-03-01 12:24:37 - INFO:   Rank 30: HP:0031937 ('Fast speech') - Score: 0.6299
+2026-03-01 12:24:37 - INFO:   Rank 31: HP:0001608 ('Voice abnormality') - Score: 0.6283
+2026-03-01 12:24:37 - INFO:   Rank 32: HP:0000218 ('High palate') - Score: 0.6280
+2026-03-01 12:24:37 - INFO:   Rank 33: HP:0000218 ('High palate') - Score: 0.6280
+2026-03-01 12:24:37 - INFO:   Rank 34: HP:0008629 ('pulsatile tinnitus') - Score: 0.6257
+2026-03-01 12:24:37 - INFO:   Rank 35: HP:0008629 ('Pulsatile tinnitus') - Score: 0.6257
+2026-03-01 12:24:37 - INFO:   Rank 36: HP:5200265 ('Pressured speech') - Score: 0.6226
+2026-03-01 12:24:37 - INFO:   Rank 37: HP:0001621 ('Weak voice') - Score: 0.6208
+2026-03-01 12:24:37 - INFO:   Rank 38: HP:0001621 ('Weak voice') - Score: 0.6208
+2026-03-01 12:24:37 - INFO:   Rank 39: HP:0031687 ('Abnormally loud pulmonic component of the second heart sound') - Score: 0.6178
+2026-03-01 12:24:37 - INFO:   Rank 40: HP:0000411 ('Prominent ears') - Score: 0.6176
+2026-03-01 12:24:37 - INFO:   Rank 41: HP:0002168 ('Explosive speech') - Score: 0.6169
+2026-03-01 12:24:37 - INFO:   Rank 42: HP:0010780 ('hyperacusis') - Score: 0.6155
+2026-03-01 12:24:37 - INFO:   Rank 43: HP:0010780 ('Hyperacusis') - Score: 0.6155
+2026-03-01 12:24:37 - INFO:   Rank 44: HP:0001609 ('hoarse voice') - Score: 0.6131
+2026-03-01 12:24:37 - INFO: --- Final Search Results for 'high pitched voice' (Top 15) ---
+2026-03-01 12:24:37 - INFO:   Final Rank 0: HP:0001620 (Synonym: 'high pitched voice') - Score: 1.0000
+2026-03-01 12:24:37 - INFO:   Final Rank 1: HP:0010300 (Synonym: 'Low pitched voice') - Score: 0.8448
+2026-03-01 12:24:37 - INFO:   Final Rank 2: HP:0025430 (Synonym: 'High-pitched cry') - Score: 0.8016
+2026-03-01 12:24:37 - INFO:   Final Rank 3: HP:5200039 (Synonym: 'Excessively loud speech') - Score: 0.7339
+2026-03-01 12:24:37 - INFO:   Final Rank 4: HP:6000633 (Synonym: 'High-pitched bowel sounds') - Score: 0.7281
+2026-03-01 12:24:37 - INFO:   Final Rank 5: HP:0001611 (Synonym: 'Hypernasal voice') - Score: 0.7279
+2026-03-01 12:24:37 - INFO:   Final Rank 6: HP:5200040 (Synonym: 'Excessively soft voice') - Score: 0.7244
+2026-03-01 12:24:37 - INFO:   Final Rank 7: HP:5200005 (Synonym: 'Abnormal pitch') - Score: 0.7155
+2026-03-01 12:24:37 - INFO:   Final Rank 8: HP:0002167 (Synonym: 'Abnormal vocalization') - Score: 0.6813
+2026-03-01 12:24:37 - INFO:   Final Rank 9: HP:5200265 (Synonym: 'Excessive speech output') - Score: 0.6626
+2026-03-01 12:24:37 - INFO:   Final Rank 10: HP:6001011 (Synonym: 'Wet voice') - Score: 0.6582
+2026-03-01 12:24:37 - INFO:   Final Rank 11: HP:0001609 (Synonym: 'Husky voice') - Score: 0.6559
+2026-03-01 12:24:37 - INFO:   Final Rank 12: HP:0008541 (Synonym: 'High set ears') - Score: 0.6551
+2026-03-01 12:24:37 - INFO:   Final Rank 13: HP:0001621 (Synonym: 'Soft voice') - Score: 0.6398
+2026-03-01 12:24:37 - INFO:   Final Rank 14: HP:0012477 (Synonym: 'Shakey voice') - Score: 0.6386
+2026-03-01 12:24:37 - INFO: For phrase 'high pitched voice', matched context sentence: 'He has high pitched voice, absent upper and lower puncta bilaterally, smooth philtrum and thin upper lip (figure 1)'
+2026-03-01 12:24:37 - INFO: --- Phrase Search Results for 'smooth philtrum' ---
+2026-03-01 12:24:37 - INFO:   Rank 0: HP:0000319 ('Smooth philtrum') - Score: 1.0000
+2026-03-01 12:24:37 - INFO:   Rank 1: HP:0000319 ('Philtrum, smooth') - Score: 0.9692
+2026-03-01 12:24:37 - INFO:   Rank 2: HP:0000319 ('Flat philtrum') - Score: 0.9245
+2026-03-01 12:24:37 - INFO:   Rank 3: HP:0000319 ('Simple philtrum') - Score: 0.9092
+2026-03-01 12:24:37 - INFO:   Rank 4: HP:0011829 ('Thin philtrum') - Score: 0.9053
+2026-03-01 12:24:37 - INFO:   Rank 5: HP:0000319 ('Shallow philtrum') - Score: 0.8828
+2026-03-01 12:24:37 - INFO:   Rank 6: HP:0000322 ('Short philtrum') - Score: 0.8811
+2026-03-01 12:24:37 - INFO:   Rank 7: HP:0002002 ('Deep philtrum') - Score: 0.8764
+2026-03-01 12:24:37 - INFO:   Rank 8: HP:0002002 ('Pronounced philtrum') - Score: 0.8705
+2026-03-01 12:24:37 - INFO:   Rank 9: HP:0005326 ('Small philtrum') - Score: 0.8701
+2026-03-01 12:24:37 - INFO:   Rank 10: HP:0002002 ('Depressed philtrum') - Score: 0.8663
+2026-03-01 12:24:37 - INFO:   Rank 11: HP:0002002 ('Prominent philtrum') - Score: 0.8643
+2026-03-01 12:24:37 - INFO:   Rank 12: HP:0000289 ('Wide philtrum') - Score: 0.8588
+2026-03-01 12:24:37 - INFO:   Rank 13: HP:0000343 ('Long philtrum') - Score: 0.8510
+2026-03-01 12:24:37 - INFO:   Rank 14: HP:0000343 ('Elongated philtrum') - Score: 0.8498
+2026-03-01 12:24:37 - INFO:   Rank 15: HP:0011829 ('Narrow philtrum') - Score: 0.8485
+2026-03-01 12:24:37 - INFO:   Rank 16: HP:0000289 ('Broad philtrum') - Score: 0.8457
+2026-03-01 12:24:37 - INFO:   Rank 17: HP:0005326 ('Hypoplastic philtrum') - Score: 0.8418
+2026-03-01 12:24:37 - INFO:   Rank 18: HP:0011829 ('Philtrum, Narrow') - Score: 0.8417
+2026-03-01 12:24:37 - INFO:   Rank 19: HP:0000288 ('Abnormal philtrum') - Score: 0.8349
+2026-03-01 12:24:37 - INFO:   Rank 20: HP:0002002 ('Philtrum, deep') - Score: 0.8348
+2026-03-01 12:24:37 - INFO:   Rank 21: HP:0000322 ('Vertical hypoplasia of philtrum') - Score: 0.8325
+2026-03-01 12:24:37 - INFO:   Rank 22: HP:0011826 ('Philtrum with midline ridge') - Score: 0.8218
+2026-03-01 12:24:37 - INFO:   Rank 23: HP:0011825 ('Tented philtrum') - Score: 0.8063
+2026-03-01 12:24:37 - INFO:   Rank 24: HP:0000319 ('Indistinct philtrum') - Score: 0.8003
+2026-03-01 12:24:37 - INFO:   Rank 25: HP:0000322 ('Decreased height of philtrum') - Score: 0.7868
+2026-03-01 12:24:37 - INFO:   Rank 26: HP:0000319 ('Decreased depth of philtrum') - Score: 0.7833
+2026-03-01 12:24:37 - INFO:   Rank 27: HP:0000343 ('Increased height of philtrum') - Score: 0.7813
+2026-03-01 12:24:37 - INFO:   Rank 28: HP:0002002 ('Increased depth of philtrum') - Score: 0.7775
+2026-03-01 12:24:37 - INFO:   Rank 29: HP:0000289 ('Increased width of philtrum') - Score: 0.7746
+2026-03-01 12:24:37 - INFO:   Rank 30: HP:0011829 ('Decreased width of philtrum') - Score: 0.7741
+2026-03-01 12:24:37 - INFO:   Rank 31: HP:0000343 ('Vertical hyperplasia of philtrum') - Score: 0.7739
+2026-03-01 12:24:37 - INFO:   Rank 32: HP:0000322 ('Decreased length of philtrum') - Score: 0.7721
+2026-03-01 12:24:37 - INFO:   Rank 33: HP:0011825 ('Philtrum, Tented') - Score: 0.7644
+2026-03-01 12:24:37 - INFO:   Rank 34: HP:0011828 ('Midline sinus of philtrum') - Score: 0.7582
+2026-03-01 12:24:37 - INFO:   Rank 35: HP:0011826 ('Philtrum with central raphe') - Score: 0.7533
+2026-03-01 12:24:37 - INFO:   Rank 36: HP:0011828 ('Philtrum, Midline Sinus') - Score: 0.7518
+2026-03-01 12:24:37 - INFO:   Rank 37: HP:0000343 ('Increased length of philtrum') - Score: 0.7510
+2026-03-01 12:24:37 - INFO:   Rank 38: HP:0000288 ('Abnormality of the philtrum') - Score: 0.7473
+2026-03-01 12:24:37 - INFO:   Rank 39: HP:0011826 ('Philtrum with midline raphe') - Score: 0.7460
+2026-03-01 12:24:37 - INFO:   Rank 40: HP:0000343 ('Increased vertical dimension of philtrum') - Score: 0.7456
+2026-03-01 12:24:37 - INFO:   Rank 41: HP:0000322 ('Decreased vertical dimension of philtrum') - Score: 0.7449
+2026-03-01 12:24:37 - INFO:   Rank 42: HP:0011829 ('Decreased breadth of philtrum') - Score: 0.7410
+2026-03-01 12:24:37 - INFO:   Rank 43: HP:0011827 ('Asymmetric philtral ridges') - Score: 0.7331
+2026-03-01 12:24:37 - INFO:   Rank 44: HP:0011828 ('Central sinus of philtrum') - Score: 0.7301
+2026-03-01 12:24:37 - INFO: --- Final Search Results for 'smooth philtrum' (Top 12) ---
+2026-03-01 12:24:37 - INFO:   Final Rank 0: HP:0000319 (Synonym: 'Smooth philtrum') - Score: 1.0000
+2026-03-01 12:24:37 - INFO:   Final Rank 1: HP:0011829 (Synonym: 'Thin philtrum') - Score: 0.9053
+2026-03-01 12:24:37 - INFO:   Final Rank 2: HP:0000322 (Synonym: 'Short philtrum') - Score: 0.8811
+2026-03-01 12:24:37 - INFO:   Final Rank 3: HP:0002002 (Synonym: 'Deep philtrum') - Score: 0.8764
+2026-03-01 12:24:37 - INFO:   Final Rank 4: HP:0005326 (Synonym: 'Small philtrum') - Score: 0.8701
+2026-03-01 12:24:37 - INFO:   Final Rank 5: HP:0000289 (Synonym: 'Wide philtrum') - Score: 0.8588
+2026-03-01 12:24:37 - INFO:   Final Rank 6: HP:0000343 (Synonym: 'Long philtrum') - Score: 0.8510
+2026-03-01 12:24:37 - INFO:   Final Rank 7: HP:0000288 (Synonym: 'Abnormal philtrum') - Score: 0.8349
+2026-03-01 12:24:37 - INFO:   Final Rank 8: HP:0011826 (Synonym: 'Philtrum with midline ridge') - Score: 0.8218
+2026-03-01 12:24:37 - INFO:   Final Rank 9: HP:0011825 (Synonym: 'Tented philtrum') - Score: 0.8063
+2026-03-01 12:24:37 - INFO:   Final Rank 10: HP:0011828 (Synonym: 'Midline sinus of philtrum') - Score: 0.7582
+2026-03-01 12:24:37 - INFO:   Final Rank 11: HP:0011827 (Synonym: 'Asymmetric philtral ridges') - Score: 0.7331
+2026-03-01 12:24:37 - INFO: For phrase 'smooth philtrum', matched context sentence: 'He has high pitched voice, absent upper and lower puncta bilaterally, smooth philtrum and thin upper lip (figure 1)'
+2026-03-01 12:24:37 - INFO: --- Phrase Search Results for 'thin upper lip' ---
+2026-03-01 12:24:37 - INFO:   Rank 0: HP:0000219 ('Thin upper lip') - Score: 1.0000
+2026-03-01 12:24:37 - INFO:   Rank 1: HP:0000219 ('Thin upper lips') - Score: 0.9583
+2026-03-01 12:24:37 - INFO:   Rank 2: HP:0000219 ('Thin upper lip vermilion') - Score: 0.8708
+2026-03-01 12:24:37 - INFO:   Rank 3: HP:0000215 ('Thick upper lip') - Score: 0.8581
+2026-03-01 12:24:37 - INFO:   Rank 4: HP:0000188 ('Decreased height of upper lip') - Score: 0.8538
+2026-03-01 12:24:37 - INFO:   Rank 5: HP:0000233 ('Thin lips') - Score: 0.8442
+2026-03-01 12:24:37 - INFO:   Rank 6: HP:0000219 ('Thin vermilion border of upper lip') - Score: 0.8437
+2026-03-01 12:24:37 - INFO:   Rank 7: HP:0000188 ('Short upper lip') - Score: 0.8422
+2026-03-01 12:24:37 - INFO:   Rank 8: HP:0000188 ('Short upper lip') - Score: 0.8422
+2026-03-01 12:24:37 - INFO:   Rank 9: HP:0010282 ('Thin lower lip') - Score: 0.8305
+2026-03-01 12:24:37 - INFO:   Rank 10: HP:0000219 ('Thin red part of the upper lip') - Score: 0.8131
+2026-03-01 12:24:37 - INFO:   Rank 11: HP:0000219 ('Decreased volume of upper lip') - Score: 0.8098
+2026-03-01 12:24:37 - INFO:   Rank 12: HP:0000188 ('Shortening of upper lip') - Score: 0.8028
+2026-03-01 12:24:37 - INFO:   Rank 13: HP:0000188 ('Vertical deficiency of upper lip') - Score: 0.7969
+2026-03-01 12:24:37 - INFO:   Rank 14: HP:0000179 ('Thick lower lip') - Score: 0.7943
+2026-03-01 12:24:37 - INFO:   Rank 15: HP:0000215 ('Thick upper lip vermilion') - Score: 0.7942
+2026-03-01 12:24:37 - INFO:   Rank 16: HP:0000188 ('Decreased vertical length of upper lip') - Score: 0.7768
+2026-03-01 12:24:37 - INFO:   Rank 17: HP:0000219 ('Decreased height of upper lip vermilion') - Score: 0.7753
+2026-03-01 12:24:37 - INFO:   Rank 18: HP:0000215 ('Prominent upper lip') - Score: 0.7751
+2026-03-01 12:24:37 - INFO:   Rank 19: HP:0000215 ('Full upper lip') - Score: 0.7703
+2026-03-01 12:24:37 - INFO:   Rank 20: HP:0000215 ('Thick vermilion border of upper lip') - Score: 0.7664
+2026-03-01 12:24:37 - INFO:   Rank 21: HP:0011341 ('Increased height of upper lip') - Score: 0.7574
+2026-03-01 12:24:37 - INFO:   Rank 22: HP:0000275 ('Thin face') - Score: 0.7541
+2026-03-01 12:24:37 - INFO:   Rank 23: HP:0011341 ('Long upper lip') - Score: 0.7523
+2026-03-01 12:24:37 - INFO:   Rank 24: HP:0011341 ('Long upper lip') - Score: 0.7523
+2026-03-01 12:24:37 - INFO:   Rank 25: HP:0010282 ('Thin lower lip vermilion') - Score: 0.7517
+2026-03-01 12:24:37 - INFO:   Rank 26: HP:0012801 ('Thin lower face') - Score: 0.7510
+2026-03-01 12:24:37 - INFO:   Rank 27: HP:0012471 ('Thick lips') - Score: 0.7505
+2026-03-01 12:24:37 - INFO:   Rank 28: HP:0000188 ('Decreased upper labial height') - Score: 0.7481
+2026-03-01 12:24:37 - INFO:   Rank 29: HP:0010804 ('Tented upper lip') - Score: 0.7442
+2026-03-01 12:24:37 - INFO:   Rank 30: HP:0000064 ('Underdeveloped inner lips') - Score: 0.7410
+2026-03-01 12:24:37 - INFO:   Rank 31: HP:0000215 ('Plump upper lip') - Score: 0.7363
+2026-03-01 12:24:37 - INFO:   Rank 32: HP:0100268 ('Upper lip pit') - Score: 0.7362
+2026-03-01 12:24:37 - INFO:   Rank 33: HP:0000215 ('Thick red part of the upper lip') - Score: 0.7341
+2026-03-01 12:24:37 - INFO:   Rank 34: HP:0000179 ('Thick lower lip vermilion') - Score: 0.7328
+2026-03-01 12:24:37 - INFO:   Rank 35: HP:0000219 ('Decreased volume of upper lip vermilion') - Score: 0.7319
+2026-03-01 12:24:37 - INFO:   Rank 36: HP:0000204 ('Cleft upper lip') - Score: 0.7303
+2026-03-01 12:24:37 - INFO:   Rank 37: HP:0000204 ('Cleft upper lip') - Score: 0.7303
+2026-03-01 12:24:37 - INFO:   Rank 38: HP:0000275 ('Thin facies') - Score: 0.7268
+2026-03-01 12:24:37 - INFO:   Rank 39: HP:0000204 ('Cleft of upper lip') - Score: 0.7260
+2026-03-01 12:24:37 - INFO:   Rank 40: HP:0000215 ('Prominent upper lip vermilion') - Score: 0.7197
+2026-03-01 12:24:37 - INFO:   Rank 41: HP:0000188 ('Decreased upper labial length') - Score: 0.7126
+2026-03-01 12:24:37 - INFO:   Rank 42: HP:0000179 ('Prominent lower lip') - Score: 0.7102
+2026-03-01 12:24:37 - INFO:   Rank 43: HP:0010803 ('Outward turned upper lip') - Score: 0.7083
+2026-03-01 12:24:37 - INFO:   Rank 44: HP:0000215 ('Increased height of upper lip vermilion') - Score: 0.7074
+2026-03-01 12:24:37 - INFO: --- Final Search Results for 'thin upper lip' (Top 15) ---
+2026-03-01 12:24:37 - INFO:   Final Rank 0: HP:0000219 (Synonym: 'Thin upper lip') - Score: 1.0000
+2026-03-01 12:24:37 - INFO:   Final Rank 1: HP:0000215 (Synonym: 'Thick upper lip') - Score: 0.8581
+2026-03-01 12:24:37 - INFO:   Final Rank 2: HP:0000188 (Synonym: 'Decreased height of upper lip') - Score: 0.8538
+2026-03-01 12:24:37 - INFO:   Final Rank 3: HP:0000233 (Synonym: 'Thin lips') - Score: 0.8442
+2026-03-01 12:24:37 - INFO:   Final Rank 4: HP:0010282 (Synonym: 'Thin lower lip') - Score: 0.8305
+2026-03-01 12:24:37 - INFO:   Final Rank 5: HP:0000179 (Synonym: 'Thick lower lip') - Score: 0.7943
+2026-03-01 12:24:37 - INFO:   Final Rank 6: HP:0011341 (Synonym: 'Increased height of upper lip') - Score: 0.7574
+2026-03-01 12:24:37 - INFO:   Final Rank 7: HP:0000275 (Synonym: 'Thin face') - Score: 0.7541
+2026-03-01 12:24:37 - INFO:   Final Rank 8: HP:0012801 (Synonym: 'Thin lower face') - Score: 0.7510
+2026-03-01 12:24:37 - INFO:   Final Rank 9: HP:0012471 (Synonym: 'Thick lips') - Score: 0.7505
+2026-03-01 12:24:37 - INFO:   Final Rank 10: HP:0010804 (Synonym: 'Tented upper lip') - Score: 0.7442
+2026-03-01 12:24:37 - INFO:   Final Rank 11: HP:0000064 (Synonym: 'Underdeveloped inner lips') - Score: 0.7410
+2026-03-01 12:24:37 - INFO:   Final Rank 12: HP:0100268 (Synonym: 'Upper lip pit') - Score: 0.7362
+2026-03-01 12:24:37 - INFO:   Final Rank 13: HP:0000204 (Synonym: 'Cleft upper lip') - Score: 0.7303
+2026-03-01 12:24:37 - INFO:   Final Rank 14: HP:0010803 (Synonym: 'Outward turned upper lip') - Score: 0.7083
+2026-03-01 12:24:37 - INFO: For phrase 'thin upper lip', matched context sentence: 'He has high pitched voice, absent upper and lower puncta bilaterally, smooth philtrum and thin upper lip (figure 1)'
+2026-03-01 12:24:37 - INFO: --- Phrase Search Results for 'absence of hair over face' ---
+2026-03-01 12:24:37 - INFO:   Rank 0: HP:0002550 ('Absent facial hair') - Score: 0.8821
+2026-03-01 12:24:37 - INFO:   Rank 1: HP:0002550 ('Absent facial hair') - Score: 0.8821
+2026-03-01 12:24:37 - INFO:   Rank 2: HP:0002298 ('Absent hair') - Score: 0.8201
+2026-03-01 12:24:37 - INFO:   Rank 3: HP:0002298 ('Absent hair') - Score: 0.8201
+2026-03-01 12:24:37 - INFO:   Rank 4: HP:0002298 ('hair absent') - Score: 0.8134
+2026-03-01 12:24:37 - INFO:   Rank 5: HP:0002223 ('absent eyebrow hair') - Score: 0.7711
+2026-03-01 12:24:37 - INFO:   Rank 6: HP:0002231 ('Sparse to absent body hair') - Score: 0.7437
+2026-03-01 12:24:37 - INFO:   Rank 7: HP:0002215 ('Little underarm hair') - Score: 0.7434
+2026-03-01 12:24:37 - INFO:   Rank 8: HP:0002211 ('White part of hair above forehead') - Score: 0.7408
+2026-03-01 12:24:37 - INFO:   Rank 9: HP:0002293 ('Absence of scalp hair') - Score: 0.7403
+2026-03-01 12:24:37 - INFO:   Rank 10: HP:0002221 ('Absent axillary hair') - Score: 0.7375
+2026-03-01 12:24:37 - INFO:   Rank 11: HP:0005320 ('Lack of facial fat below the skin') - Score: 0.7282
+2026-03-01 12:24:37 - INFO:   Rank 12: HP:0000294 ('Low frontal hairline') - Score: 0.7268
+2026-03-01 12:24:37 - INFO:   Rank 13: HP:0009937 ('Excessive face hair') - Score: 0.7212
+2026-03-01 12:24:37 - INFO:   Rank 14: HP:0007464 ('Sparse facial hair') - Score: 0.7185
+2026-03-01 12:24:37 - INFO:   Rank 15: HP:0007464 ('Sparse facial hair') - Score: 0.7185
+2026-03-01 12:24:37 - INFO:   Rank 16: HP:0002223 ('absent eyebrow hair shafts') - Score: 0.7164
+2026-03-01 12:24:37 - INFO:   Rank 17: HP:0000292 ('Loss of facial fat') - Score: 0.7135
+2026-03-01 12:24:37 - INFO:   Rank 18: HP:0002231 ('Little body hair') - Score: 0.7130
+2026-03-01 12:24:37 - INFO:   Rank 19: HP:0001596 ('Hair loss') - Score: 0.7128
+2026-03-01 12:24:37 - INFO:   Rank 20: HP:0100840 ('Absence of eyebrow') - Score: 0.7113
+2026-03-01 12:24:37 - INFO:   Rank 21: HP:0100840 ('Lack of eyebrow') - Score: 0.7082
+2026-03-01 12:24:37 - INFO:   Rank 22: HP:0000561 ('Agenesis of eyelashes') - Score: 0.7070
+2026-03-01 12:24:37 - INFO:   Rank 23: HP:0000292 ('Loss of facial adipose tissue') - Score: 0.7027
+2026-03-01 12:24:37 - INFO:   Rank 24: HP:0002555 ('Absent pubic hair') - Score: 0.7011
+2026-03-01 12:24:37 - INFO:   Rank 25: HP:0002555 ('Absent pubic hair') - Score: 0.7011
+2026-03-01 12:24:37 - INFO:   Rank 26: HP:0002223 ('Absent eyebrow') - Score: 0.6981
+2026-03-01 12:24:37 - INFO:   Rank 27: HP:0002223 ('Absent eyebrow') - Score: 0.6981
+2026-03-01 12:24:37 - INFO:   Rank 28: HP:0005599 ('Loss of hair color') - Score: 0.6979
+2026-03-01 12:24:37 - INFO:   Rank 29: HP:0000561 ('Absent eyelashes') - Score: 0.6969
+2026-03-01 12:24:37 - INFO:   Rank 30: HP:0000561 ('Absent eyelashes') - Score: 0.6969
+2026-03-01 12:24:37 - INFO:   Rank 31: HP:0040056 ('Absent upper eyelashes') - Score: 0.6966
+2026-03-01 12:24:37 - INFO:   Rank 32: HP:0040056 ('Absent upper eyelashes') - Score: 0.6966
+2026-03-01 12:24:37 - INFO:   Rank 33: HP:0002236 ('Frontal upsweep of hair') - Score: 0.6958
+2026-03-01 12:24:37 - INFO:   Rank 34: HP:0002236 ('Frontal upsweep of hair') - Score: 0.6958
+2026-03-01 12:24:37 - INFO:   Rank 35: HP:0007485 ('Absent fat below the skin') - Score: 0.6930
+2026-03-01 12:24:37 - INFO:   Rank 36: HP:0040056 ('Agenesis of upper eyelashes') - Score: 0.6926
+2026-03-01 12:24:37 - INFO:   Rank 37: HP:0002223 ('absent eyebrow follicles') - Score: 0.6918
+2026-03-01 12:24:37 - INFO:   Rank 38: HP:0002223 ('absent eyebrow growth') - Score: 0.6912
+2026-03-01 12:24:37 - INFO:   Rank 39: HP:0009890 ('High frontal hairline') - Score: 0.6893
+2026-03-01 12:24:37 - INFO:   Rank 40: HP:0005599 ('Loss of hair colour') - Score: 0.6878
+2026-03-01 12:24:37 - INFO:   Rank 41: HP:0002223 ('Absent eyebrows') - Score: 0.6877
+2026-03-01 12:24:37 - INFO:   Rank 42: HP:0000294 ('Low-set frontal hairline') - Score: 0.6874
+2026-03-01 12:24:37 - INFO:   Rank 43: HP:0002223 ('Agenesis of eyebrows') - Score: 0.6870
+2026-03-01 12:24:37 - INFO:   Rank 44: HP:0100840 ('Agenesis of eyebrow') - Score: 0.6854
+2026-03-01 12:24:37 - INFO: --- Final Search Results for 'absence of hair over face' (Top 15) ---
+2026-03-01 12:24:37 - INFO:   Final Rank 0: HP:0002550 (Synonym: 'Absent facial hair') - Score: 0.8821
+2026-03-01 12:24:37 - INFO:   Final Rank 1: HP:0002298 (Synonym: 'Absent hair') - Score: 0.8201
+2026-03-01 12:24:37 - INFO:   Final Rank 2: HP:0002223 (Synonym: 'absent eyebrow hair') - Score: 0.7711
+2026-03-01 12:24:37 - INFO:   Final Rank 3: HP:0002231 (Synonym: 'Sparse to absent body hair') - Score: 0.7437
+2026-03-01 12:24:37 - INFO:   Final Rank 4: HP:0002215 (Synonym: 'Little underarm hair') - Score: 0.7434
+2026-03-01 12:24:37 - INFO:   Final Rank 5: HP:0002211 (Synonym: 'White part of hair above forehead') - Score: 0.7408
+2026-03-01 12:24:37 - INFO:   Final Rank 6: HP:0002293 (Synonym: 'Absence of scalp hair') - Score: 0.7403
+2026-03-01 12:24:37 - INFO:   Final Rank 7: HP:0002221 (Synonym: 'Absent axillary hair') - Score: 0.7375
+2026-03-01 12:24:37 - INFO:   Final Rank 8: HP:0005320 (Synonym: 'Lack of facial fat below the skin') - Score: 0.7282
+2026-03-01 12:24:37 - INFO:   Final Rank 9: HP:0000294 (Synonym: 'Low frontal hairline') - Score: 0.7268
+2026-03-01 12:24:37 - INFO:   Final Rank 10: HP:0009937 (Synonym: 'Excessive face hair') - Score: 0.7212
+2026-03-01 12:24:37 - INFO:   Final Rank 11: HP:0007464 (Synonym: 'Sparse facial hair') - Score: 0.7185
+2026-03-01 12:24:37 - INFO:   Final Rank 12: HP:0000292 (Synonym: 'Loss of facial fat') - Score: 0.7135
+2026-03-01 12:24:37 - INFO:   Final Rank 13: HP:0001596 (Synonym: 'Hair loss') - Score: 0.7128
+2026-03-01 12:24:37 - INFO:   Final Rank 14: HP:0100840 (Synonym: 'Absence of eyebrow') - Score: 0.7113
+2026-03-01 12:24:37 - INFO: For phrase 'absence of hair over face', matched context sentence: 'He showed absence of hair over face, axillae and legs'
+2026-03-01 12:24:37 - INFO: --- Phrase Search Results for 'absence of hair over axillae' ---
+2026-03-01 12:24:37 - INFO:   Rank 0: HP:0002221 ('Absent axillary hair') - Score: 0.8226
+2026-03-01 12:24:37 - INFO:   Rank 1: HP:0002215 ('sparse to absent axillary hair') - Score: 0.7729
+2026-03-01 12:24:37 - INFO:   Rank 2: HP:0000561 ('Agenesis of eyelashes') - Score: 0.7159
+2026-03-01 12:24:37 - INFO:   Rank 3: HP:0002298 ('hair absent') - Score: 0.7084
+2026-03-01 12:24:37 - INFO:   Rank 4: HP:0002298 ('Absent hair') - Score: 0.7061
+2026-03-01 12:24:37 - INFO:   Rank 5: HP:0002298 ('Absent hair') - Score: 0.7061
+2026-03-01 12:24:37 - INFO:   Rank 6: HP:0002215 ('Sparse axillary hair') - Score: 0.7047
+2026-03-01 12:24:37 - INFO:   Rank 7: HP:0002550 ('Absent facial hair') - Score: 0.6978
+2026-03-01 12:24:37 - INFO:   Rank 8: HP:0002550 ('Absent facial hair') - Score: 0.6978
+2026-03-01 12:24:37 - INFO:   Rank 9: HP:0007485 ('Absent fat below the skin') - Score: 0.6976
+2026-03-01 12:24:37 - INFO:   Rank 10: HP:0040056 ('Agenesis of upper eyelashes') - Score: 0.6973
+2026-03-01 12:24:37 - INFO:   Rank 11: HP:0007646 ('Agenesis of lower eyelashes') - Score: 0.6934
+2026-03-01 12:24:37 - INFO:   Rank 12: HP:0002215 ('Little underarm hair') - Score: 0.6875
+2026-03-01 12:24:37 - INFO:   Rank 13: HP:0000561 ('Aplasia of eyelashes') - Score: 0.6825
+2026-03-01 12:24:37 - INFO:   Rank 14: HP:0007646 ('Absent lower eyelashes') - Score: 0.6819
+2026-03-01 12:24:37 - INFO:   Rank 15: HP:0007646 ('Absent lower eyelashes') - Score: 0.6819
+2026-03-01 12:24:37 - INFO:   Rank 16: HP:0040056 ('Aplasia of upper eyelashes') - Score: 0.6795
+2026-03-01 12:24:37 - INFO:   Rank 17: HP:0000561 ('Absent eyelashes') - Score: 0.6750
+2026-03-01 12:24:37 - INFO:   Rank 18: HP:0000561 ('Absent eyelashes') - Score: 0.6750
+2026-03-01 12:24:37 - INFO:   Rank 19: HP:0040056 ('Absent upper eyelashes') - Score: 0.6748
+2026-03-01 12:24:37 - INFO:   Rank 20: HP:0040056 ('Absent upper eyelashes') - Score: 0.6748
+2026-03-01 12:24:37 - INFO:   Rank 21: HP:0009056 ('Loss of fat tissue below the skin from upper limbs') - Score: 0.6723
+2026-03-01 12:24:37 - INFO:   Rank 22: HP:0007397 ('Axillary apocrine gland hypoplasia') - Score: 0.6717
+2026-03-01 12:24:37 - INFO:   Rank 23: HP:0100783 ('Absent breast') - Score: 0.6690
+2026-03-01 12:24:37 - INFO:   Rank 24: HP:0100134 ('Abnormality of the axillary hair') - Score: 0.6637
+2026-03-01 12:24:37 - INFO:   Rank 25: HP:0007485 ('Lack of fatty tissue below the skin') - Score: 0.6629
+2026-03-01 12:24:37 - INFO:   Rank 26: HP:0007708 ('Absent inner eyelashes') - Score: 0.6592
+2026-03-01 12:24:37 - INFO:   Rank 27: HP:0007708 ('Absent inner eyelashes') - Score: 0.6592
+2026-03-01 12:24:37 - INFO:   Rank 28: HP:0011136 ('aplasia of sweat gland') - Score: 0.6540
+2026-03-01 12:24:37 - INFO:   Rank 29: HP:0007646 ('Aplasia of lower eyelashes') - Score: 0.6539
+2026-03-01 12:24:37 - INFO:   Rank 30: HP:0002211 ('White part of hair above forehead') - Score: 0.6532
+2026-03-01 12:24:37 - INFO:   Rank 31: HP:0100783 ('Congenital absence of breast') - Score: 0.6520
+2026-03-01 12:24:37 - INFO:   Rank 32: HP:0012319 ('Absent pigmentation of the abdomen') - Score: 0.6518
+2026-03-01 12:24:37 - INFO:   Rank 33: HP:0003635 ('Loss of fat tissue below the skin in limbs') - Score: 0.6509
+2026-03-01 12:24:37 - INFO:   Rank 34: HP:0010489 ('Absence of the palmar creases') - Score: 0.6499
+2026-03-01 12:24:37 - INFO:   Rank 35: HP:0011136 ('Aplasia of the sweat glands') - Score: 0.6486
+2026-03-01 12:24:37 - INFO:   Rank 36: HP:0011457 ('loss of eyelashes') - Score: 0.6479
+2026-03-01 12:24:37 - INFO:   Rank 37: HP:0011457 ('Loss of eyelashes') - Score: 0.6479
+2026-03-01 12:24:37 - INFO:   Rank 38: HP:0011457 ('Loss of eyelashes') - Score: 0.6479
+2026-03-01 12:24:37 - INFO:   Rank 39: HP:0010489 ('Absent palm lines') - Score: 0.6470
+2026-03-01 12:24:37 - INFO:   Rank 40: HP:0002561 ('absent nipple') - Score: 0.6467
+2026-03-01 12:24:37 - INFO:   Rank 41: HP:0002561 ('Absent nipple') - Score: 0.6467
+2026-03-01 12:24:37 - INFO:   Rank 42: HP:0002561 ('Absent nipple') - Score: 0.6467
+2026-03-01 12:24:37 - INFO:   Rank 43: HP:0002215 ('Limited armpit hair') - Score: 0.6465
+2026-03-01 12:24:37 - INFO:   Rank 44: HP:0010489 ('Aplasia of the palmar creases') - Score: 0.6462
+2026-03-01 12:24:37 - INFO: --- Final Search Results for 'absence of hair over axillae' (Top 15) ---
+2026-03-01 12:24:37 - INFO:   Final Rank 0: HP:0002221 (Synonym: 'Absent axillary hair') - Score: 0.8226
+2026-03-01 12:24:37 - INFO:   Final Rank 1: HP:0002215 (Synonym: 'sparse to absent axillary hair') - Score: 0.7729
+2026-03-01 12:24:37 - INFO:   Final Rank 2: HP:0000561 (Synonym: 'Agenesis of eyelashes') - Score: 0.7159
+2026-03-01 12:24:37 - INFO:   Final Rank 3: HP:0002298 (Synonym: 'hair absent') - Score: 0.7084
+2026-03-01 12:24:37 - INFO:   Final Rank 4: HP:0002550 (Synonym: 'Absent facial hair') - Score: 0.6978
+2026-03-01 12:24:37 - INFO:   Final Rank 5: HP:0007485 (Synonym: 'Absent fat below the skin') - Score: 0.6976
+2026-03-01 12:24:37 - INFO:   Final Rank 6: HP:0040056 (Synonym: 'Agenesis of upper eyelashes') - Score: 0.6973
+2026-03-01 12:24:37 - INFO:   Final Rank 7: HP:0007646 (Synonym: 'Agenesis of lower eyelashes') - Score: 0.6934
+2026-03-01 12:24:37 - INFO:   Final Rank 8: HP:0009056 (Synonym: 'Loss of fat tissue below the skin from upper limbs') - Score: 0.6723
+2026-03-01 12:24:37 - INFO:   Final Rank 9: HP:0007397 (Synonym: 'Axillary apocrine gland hypoplasia') - Score: 0.6717
+2026-03-01 12:24:37 - INFO:   Final Rank 10: HP:0100783 (Synonym: 'Absent breast') - Score: 0.6690
+2026-03-01 12:24:37 - INFO:   Final Rank 11: HP:0100134 (Synonym: 'Abnormality of the axillary hair') - Score: 0.6637
+2026-03-01 12:24:37 - INFO:   Final Rank 12: HP:0007708 (Synonym: 'Absent inner eyelashes') - Score: 0.6592
+2026-03-01 12:24:37 - INFO:   Final Rank 13: HP:0011136 (Synonym: 'aplasia of sweat gland') - Score: 0.6540
+2026-03-01 12:24:37 - INFO:   Final Rank 14: HP:0002211 (Synonym: 'White part of hair above forehead') - Score: 0.6532
+2026-03-01 12:24:37 - INFO: For phrase 'absence of hair over axillae', matched context sentence: 'He showed absence of hair over face, axillae and legs'
+2026-03-01 12:24:37 - INFO: --- Phrase Search Results for 'absence of hair over legs' ---
+2026-03-01 12:24:37 - INFO:   Rank 0: HP:0002298 ('Absent hair') - Score: 0.7816
+2026-03-01 12:24:37 - INFO:   Rank 1: HP:0002298 ('Absent hair') - Score: 0.7816
+2026-03-01 12:24:37 - INFO:   Rank 2: HP:0002298 ('hair absent') - Score: 0.7814
+2026-03-01 12:24:37 - INFO:   Rank 3: HP:0002550 ('Absent facial hair') - Score: 0.7546
+2026-03-01 12:24:37 - INFO:   Rank 4: HP:0002550 ('Absent facial hair') - Score: 0.7546
+2026-03-01 12:24:37 - INFO:   Rank 5: HP:0002221 ('Absent axillary hair') - Score: 0.7334
+2026-03-01 12:24:37 - INFO:   Rank 6: HP:0007646 ('Absent lower eyelashes') - Score: 0.7124
+2026-03-01 12:24:37 - INFO:   Rank 7: HP:0007646 ('Absent lower eyelashes') - Score: 0.7124
+2026-03-01 12:24:37 - INFO:   Rank 8: HP:0002555 ('Absent pubic hair') - Score: 0.7096
+2026-03-01 12:24:37 - INFO:   Rank 9: HP:0002555 ('Absent pubic hair') - Score: 0.7096
+2026-03-01 12:24:37 - INFO:   Rank 10: HP:0001596 ('Hair loss') - Score: 0.7094
+2026-03-01 12:24:37 - INFO:   Rank 11: HP:0002231 ('Sparse to absent body hair') - Score: 0.7079
+2026-03-01 12:24:37 - INFO:   Rank 12: HP:0002231 ('Little body hair') - Score: 0.7034
+2026-03-01 12:24:37 - INFO:   Rank 13: HP:0002223 ('absent eyebrow hair') - Score: 0.7015
+2026-03-01 12:24:37 - INFO:   Rank 14: HP:0007646 ('Agenesis of lower eyelashes') - Score: 0.7007
+2026-03-01 12:24:37 - INFO:   Rank 15: HP:0002215 ('Little underarm hair') - Score: 0.6972
+2026-03-01 12:24:37 - INFO:   Rank 16: HP:0003635 ('Loss of fat tissue below the skin in limbs') - Score: 0.6925
+2026-03-01 12:24:37 - INFO:   Rank 17: HP:0012320 ('Absent pigmentation of the limbs') - Score: 0.6921
+2026-03-01 12:24:37 - INFO:   Rank 18: HP:0012319 ('Absent pigmentation of the abdomen') - Score: 0.6810
+2026-03-01 12:24:37 - INFO:   Rank 19: HP:0011364 ('hair white') - Score: 0.6797
+2026-03-01 12:24:37 - INFO:   Rank 20: HP:0000561 ('Agenesis of eyelashes') - Score: 0.6773
+2026-03-01 12:24:37 - INFO:   Rank 21: HP:0002223 ('absent eyebrow hair shafts') - Score: 0.6754
+2026-03-01 12:24:37 - INFO:   Rank 22: HP:0005599 ('Loss of hair color') - Score: 0.6730
+2026-03-01 12:24:37 - INFO:   Rank 23: HP:0002215 ('sparse to absent axillary hair') - Score: 0.6727
+2026-03-01 12:24:37 - INFO:   Rank 24: HP:0005599 ('Loss of hair colour') - Score: 0.6718
+2026-03-01 12:24:37 - INFO:   Rank 25: HP:0011364 ('white hair') - Score: 0.6688
+2026-03-01 12:24:37 - INFO:   Rank 26: HP:0011364 ('White hair') - Score: 0.6688
+2026-03-01 12:24:37 - INFO:   Rank 27: HP:0011364 ('White hair') - Score: 0.6688
+2026-03-01 12:24:37 - INFO:   Rank 28: HP:0007646 ('Aplasia of lower eyelashes') - Score: 0.6656
+2026-03-01 12:24:37 - INFO:   Rank 29: HP:0009818 ('Amelia involving the lower limbs') - Score: 0.6655
+2026-03-01 12:24:37 - INFO:   Rank 30: HP:0008070 ('Decreased hair growth on body') - Score: 0.6650
+2026-03-01 12:24:37 - INFO:   Rank 31: HP:0100783 ('Absent breast') - Score: 0.6649
+2026-03-01 12:24:37 - INFO:   Rank 32: HP:0000561 ('Absent eyelashes') - Score: 0.6630
+2026-03-01 12:24:37 - INFO:   Rank 33: HP:0000561 ('Absent eyelashes') - Score: 0.6630
+2026-03-01 12:24:37 - INFO:   Rank 34: HP:0002293 ('Absence of scalp hair') - Score: 0.6574
+2026-03-01 12:24:37 - INFO:   Rank 35: HP:0007485 ('Absent fat below the skin') - Score: 0.6572
+2026-03-01 12:24:37 - INFO:   Rank 36: HP:0011364 ('hairs white') - Score: 0.6560
+2026-03-01 12:24:37 - INFO:   Rank 37: HP:0010550 ('Leg paralysis') - Score: 0.6547
+2026-03-01 12:24:37 - INFO:   Rank 38: HP:0007506 ('Missing skin on limbs since birth') - Score: 0.6542
+2026-03-01 12:24:37 - INFO:   Rank 39: HP:0000561 ('Aplasia of eyelashes') - Score: 0.6529
+2026-03-01 12:24:37 - INFO:   Rank 40: HP:0001596 ('Alopecia') - Score: 0.6478
+2026-03-01 12:24:37 - INFO:   Rank 41: HP:0002231 ('Limited body hair') - Score: 0.6474
+2026-03-01 12:24:37 - INFO:   Rank 42: HP:0002213 ('Thin hair') - Score: 0.6471
+2026-03-01 12:24:37 - INFO:   Rank 43: HP:0002290 ('Patch of white hair') - Score: 0.6465
+2026-03-01 12:24:37 - INFO:   Rank 44: HP:0009817 ('Absent bones of the lower limbs') - Score: 0.6464
+2026-03-01 12:24:37 - INFO: --- Final Search Results for 'absence of hair over legs' (Top 15) ---
+2026-03-01 12:24:37 - INFO:   Final Rank 0: HP:0002298 (Synonym: 'Absent hair') - Score: 0.7816
+2026-03-01 12:24:37 - INFO:   Final Rank 1: HP:0002550 (Synonym: 'Absent facial hair') - Score: 0.7546
+2026-03-01 12:24:37 - INFO:   Final Rank 2: HP:0002221 (Synonym: 'Absent axillary hair') - Score: 0.7334
+2026-03-01 12:24:37 - INFO:   Final Rank 3: HP:0007646 (Synonym: 'Absent lower eyelashes') - Score: 0.7124
+2026-03-01 12:24:37 - INFO:   Final Rank 4: HP:0002555 (Synonym: 'Absent pubic hair') - Score: 0.7096
+2026-03-01 12:24:37 - INFO:   Final Rank 5: HP:0001596 (Synonym: 'Hair loss') - Score: 0.7094
+2026-03-01 12:24:37 - INFO:   Final Rank 6: HP:0002231 (Synonym: 'Sparse to absent body hair') - Score: 0.7079
+2026-03-01 12:24:37 - INFO:   Final Rank 7: HP:0002223 (Synonym: 'absent eyebrow hair') - Score: 0.7015
+2026-03-01 12:24:37 - INFO:   Final Rank 8: HP:0002215 (Synonym: 'Little underarm hair') - Score: 0.6972
+2026-03-01 12:24:37 - INFO:   Final Rank 9: HP:0003635 (Synonym: 'Loss of fat tissue below the skin in limbs') - Score: 0.6925
+2026-03-01 12:24:37 - INFO:   Final Rank 10: HP:0012320 (Synonym: 'Absent pigmentation of the limbs') - Score: 0.6921
+2026-03-01 12:24:37 - INFO:   Final Rank 11: HP:0012319 (Synonym: 'Absent pigmentation of the abdomen') - Score: 0.6810
+2026-03-01 12:24:37 - INFO:   Final Rank 12: HP:0011364 (Synonym: 'hair white') - Score: 0.6797
+2026-03-01 12:24:37 - INFO:   Final Rank 13: HP:0000561 (Synonym: 'Agenesis of eyelashes') - Score: 0.6773
+2026-03-01 12:24:37 - INFO:   Final Rank 14: HP:0005599 (Synonym: 'Loss of hair color') - Score: 0.6730
+2026-03-01 12:24:37 - INFO: For phrase 'absence of hair over legs', matched context sentence: 'He showed absence of hair over face, axillae and legs'
+2026-03-01 12:24:37 - INFO: --- Phrase Search Results for 'sparse pubic hair' ---
+2026-03-01 12:24:37 - INFO:   Rank 0: HP:0002225 ('Sparse pubic hair') - Score: 1.0000
+2026-03-01 12:24:37 - INFO:   Rank 1: HP:0002225 ('Sparse pubic hair') - Score: 1.0000
+2026-03-01 12:24:37 - INFO:   Rank 2: HP:0002225 ('sparse to absent pubic hair') - Score: 0.9398
+2026-03-01 12:24:37 - INFO:   Rank 3: HP:0002555 ('Absent pubic hair') - Score: 0.8601
+2026-03-01 12:24:37 - INFO:   Rank 4: HP:0002555 ('Absent pubic hair') - Score: 0.8601
+2026-03-01 12:24:37 - INFO:   Rank 5: HP:0002215 ('Sparse axillary and pubic hair') - Score: 0.8201
+2026-03-01 12:24:37 - INFO:   Rank 6: HP:0100133 ('Abnormality of the pubic hair') - Score: 0.7895
+2026-03-01 12:24:37 - INFO:   Rank 7: HP:0100133 ('Abnormality of the pubic hair') - Score: 0.7895
+2026-03-01 12:24:37 - INFO:   Rank 8: HP:0002231 ('Sparse body hair') - Score: 0.7814
+2026-03-01 12:24:37 - INFO:   Rank 9: HP:0002231 ('Sparse body hair') - Score: 0.7814
+2026-03-01 12:24:37 - INFO:   Rank 10: HP:0008070 ('Sparse hair') - Score: 0.7801
+2026-03-01 12:24:37 - INFO:   Rank 11: HP:0008070 ('Sparse hair') - Score: 0.7801
+2026-03-01 12:24:37 - INFO:   Rank 12: HP:0003173 ('Hypoplastic pubic bone') - Score: 0.7796
+2026-03-01 12:24:37 - INFO:   Rank 13: HP:0003173 ('Hypoplastic pubis') - Score: 0.7707
+2026-03-01 12:24:37 - INFO:   Rank 14: HP:0003173 ('Hypoplastic pubic bones') - Score: 0.7680
+2026-03-01 12:24:37 - INFO:   Rank 15: HP:0012411 ('Premature pubic hair growth') - Score: 0.7631
+2026-03-01 12:24:37 - INFO:   Rank 16: HP:0030042 ('reduced ossification of pubis') - Score: 0.7583
+2026-03-01 12:24:37 - INFO:   Rank 17: HP:0008817 ('Aplastic pubic bone') - Score: 0.7561
+2026-03-01 12:24:37 - INFO:   Rank 18: HP:0007464 ('Sparse facial hair') - Score: 0.7522
+2026-03-01 12:24:37 - INFO:   Rank 19: HP:0007464 ('Sparse facial hair') - Score: 0.7522
+2026-03-01 12:24:37 - INFO:   Rank 20: HP:0002225 ('Decreased sexual hair') - Score: 0.7489
+2026-03-01 12:24:37 - INFO:   Rank 21: HP:0008817 ('Aplastic pubic bones') - Score: 0.7473
+2026-03-01 12:24:37 - INFO:   Rank 22: HP:0002213 ('fine hair') - Score: 0.7326
+2026-03-01 12:24:37 - INFO:   Rank 23: HP:0002213 ('Fine hair') - Score: 0.7326
+2026-03-01 12:24:37 - INFO:   Rank 24: HP:0002213 ('Fine hair') - Score: 0.7326
+2026-03-01 12:24:37 - INFO:   Rank 25: HP:0009104 ('Hypoplastic/aplastic pubic bones') - Score: 0.7311
+2026-03-01 12:24:37 - INFO:   Rank 26: HP:0009104 ('Absent/small pubic bones') - Score: 0.7286
+2026-03-01 12:24:37 - INFO:   Rank 27: HP:0008070 ('Thin, sparse hair') - Score: 0.7282
+2026-03-01 12:24:37 - INFO:   Rank 28: HP:0002215 ('Sparse scalp, axillary, and pubic hair') - Score: 0.7202
+2026-03-01 12:24:37 - INFO:   Rank 29: HP:0002231 ('Sparse to absent body hair') - Score: 0.7162
+2026-03-01 12:24:37 - INFO:   Rank 30: HP:0002209 ('Sparse scalp hair') - Score: 0.7160
+2026-03-01 12:24:37 - INFO:   Rank 31: HP:0002209 ('Sparse scalp hair') - Score: 0.7160
+2026-03-01 12:24:37 - INFO:   Rank 32: HP:0002231 ('Little body hair') - Score: 0.7125
+2026-03-01 12:24:37 - INFO:   Rank 33: HP:0030042 ('incomplete ossification of pubis') - Score: 0.7095
+2026-03-01 12:24:37 - INFO:   Rank 34: HP:0030042 ('Incomplete ossification of pubis') - Score: 0.7095
+2026-03-01 12:24:37 - INFO:   Rank 35: HP:0008830 ('Hypoplastic pubic rami') - Score: 0.7054
+2026-03-01 12:24:37 - INFO:   Rank 36: HP:0009104 ('Aplasia/Hypoplasia of the pubic bone') - Score: 0.7047
+2026-03-01 12:24:37 - INFO:   Rank 37: HP:0008070 ('Sparse hair since birth') - Score: 0.7016
+2026-03-01 12:24:37 - INFO:   Rank 38: HP:0002213 ('Thin hair') - Score: 0.6997
+2026-03-01 12:24:37 - INFO:   Rank 39: HP:0008830 ('Hypoplastic pubic ramus') - Score: 0.6983
+2026-03-01 12:24:37 - INFO:   Rank 40: HP:0002213 ('Fine hair texture') - Score: 0.6977
+2026-03-01 12:24:37 - INFO:   Rank 41: HP:0002213 ('Thin hair texture') - Score: 0.6969
+2026-03-01 12:24:37 - INFO:   Rank 42: HP:0030042 ('Incomplete maturation of the pubic bone') - Score: 0.6957
+2026-03-01 12:24:37 - INFO:   Rank 43: HP:0004768 ('Sparse anterior scalp hair') - Score: 0.6951
+2026-03-01 12:24:37 - INFO:   Rank 44: HP:0008788 ('Delayed maturation of pubic bone') - Score: 0.6940
+2026-03-01 12:24:37 - INFO: --- Final Search Results for 'sparse pubic hair' (Top 15) ---
+2026-03-01 12:24:37 - INFO:   Final Rank 0: HP:0002225 (Synonym: 'Sparse pubic hair') - Score: 1.0000
+2026-03-01 12:24:37 - INFO:   Final Rank 1: HP:0002555 (Synonym: 'Absent pubic hair') - Score: 0.8601
+2026-03-01 12:24:37 - INFO:   Final Rank 2: HP:0002215 (Synonym: 'Sparse axillary and pubic hair') - Score: 0.8201
+2026-03-01 12:24:37 - INFO:   Final Rank 3: HP:0100133 (Synonym: 'Abnormality of the pubic hair') - Score: 0.7895
+2026-03-01 12:24:37 - INFO:   Final Rank 4: HP:0002231 (Synonym: 'Sparse body hair') - Score: 0.7814
+2026-03-01 12:24:37 - INFO:   Final Rank 5: HP:0008070 (Synonym: 'Sparse hair') - Score: 0.7801
+2026-03-01 12:24:37 - INFO:   Final Rank 6: HP:0003173 (Synonym: 'Hypoplastic pubic bone') - Score: 0.7796
+2026-03-01 12:24:37 - INFO:   Final Rank 7: HP:0012411 (Synonym: 'Premature pubic hair growth') - Score: 0.7631
+2026-03-01 12:24:37 - INFO:   Final Rank 8: HP:0030042 (Synonym: 'reduced ossification of pubis') - Score: 0.7583
+2026-03-01 12:24:37 - INFO:   Final Rank 9: HP:0008817 (Synonym: 'Aplastic pubic bone') - Score: 0.7561
+2026-03-01 12:24:37 - INFO:   Final Rank 10: HP:0007464 (Synonym: 'Sparse facial hair') - Score: 0.7522
+2026-03-01 12:24:37 - INFO:   Final Rank 11: HP:0002213 (Synonym: 'fine hair') - Score: 0.7326
+2026-03-01 12:24:37 - INFO:   Final Rank 12: HP:0009104 (Synonym: 'Hypoplastic/aplastic pubic bones') - Score: 0.7311
+2026-03-01 12:24:37 - INFO:   Final Rank 13: HP:0002209 (Synonym: 'Sparse scalp hair') - Score: 0.7160
+2026-03-01 12:24:37 - INFO:   Final Rank 14: HP:0008830 (Synonym: 'Hypoplastic pubic rami') - Score: 0.7054
+2026-03-01 12:24:37 - INFO: For phrase 'sparse pubic hair', matched context sentence: 'He has sparse pubic hair (Tanner stage 2), bilateral descended prepubertal testes measuring 1ml using the orchidometer and microphallus, with penile length of 2.0 cm (figure 2)'
+2026-03-01 12:24:37 - INFO: --- Phrase Search Results for 'bilateral descended prepubertal testes' ---
+2026-03-01 12:24:37 - INFO:   Rank 0: HP:0008733 ('Dysplastic testes') - Score: 0.6335
+2026-03-01 12:24:37 - INFO:   Rank 1: HP:0012814 ('Two underdeveloped breasts') - Score: 0.6272
+2026-03-01 12:24:37 - INFO:   Rank 2: HP:0000839 ('prepubertal dwarfism') - Score: 0.6179
+2026-03-01 12:24:37 - INFO:   Rank 3: HP:0008689 ('undescended testis, bilateral') - Score: 0.6012
+2026-03-01 12:24:37 - INFO:   Rank 4: HP:0008689 ('undescended testes - bilateral') - Score: 0.6010
+2026-03-01 12:24:37 - INFO:   Rank 5: HP:0012646 ('retractile testes') - Score: 0.6002
+2026-03-01 12:24:37 - INFO:   Rank 6: HP:0008734 ('small testes') - Score: 0.5997
+2026-03-01 12:24:37 - INFO:   Rank 7: HP:0008734 ('Small testes') - Score: 0.5997
+2026-03-01 12:24:37 - INFO:   Rank 8: HP:0008733 ('Dysplastic testis') - Score: 0.5992
+2026-03-01 12:24:37 - INFO:   Rank 9: HP:0008734 ('Hypoplastic testes') - Score: 0.5981
+2026-03-01 12:24:37 - INFO:   Rank 10: HP:0002050 ('Macroorchidism, postpubertal') - Score: 0.5964
+2026-03-01 12:24:37 - INFO:   Rank 11: HP:0010314 ('Premature breast development') - Score: 0.5953
+2026-03-01 12:24:37 - INFO:   Rank 12: HP:0030024 ('Pretragal Duplication') - Score: 0.5942
+2026-03-01 12:24:37 - INFO:   Rank 13: HP:0005608 ('Double gallbladder') - Score: 0.5866
+2026-03-01 12:24:37 - INFO:   Rank 14: HP:0008373 ('Puberty and gonadal disorders') - Score: 0.5858
+2026-03-01 12:24:37 - INFO:   Rank 15: HP:0008373 ('Puberty and gonadal disorders') - Score: 0.5858
+2026-03-01 12:24:37 - INFO:   Rank 16: HP:0003252 ('Anteriorly displaced genitalia') - Score: 0.5853
+2026-03-01 12:24:37 - INFO:   Rank 17: HP:0000823 ('Delayed pubertal development') - Score: 0.5818
+2026-03-01 12:24:37 - INFO:   Rank 18: HP:0000823 ('Pubertal delay') - Score: 0.5790
+2026-03-01 12:24:37 - INFO:   Rank 19: HP:0000823 ('Delayed pubertal growth') - Score: 0.5781
+2026-03-01 12:24:37 - INFO:   Rank 20: HP:0000823 ('delayed puberty') - Score: 0.5771
+2026-03-01 12:24:37 - INFO:   Rank 21: HP:0000823 ('Delayed puberty') - Score: 0.5771
+2026-03-01 12:24:37 - INFO:   Rank 22: HP:0000823 ('Delayed puberty') - Score: 0.5771
+2026-03-01 12:24:37 - INFO:   Rank 23: HP:0008734 ('Small testis') - Score: 0.5770
+2026-03-01 12:24:37 - INFO:   Rank 24: HP:0010861 ('incomplete breech presentation') - Score: 0.5755
+2026-03-01 12:24:37 - INFO:   Rank 25: HP:0010861 ('Incomplete breech presentation') - Score: 0.5755
+2026-03-01 12:24:37 - INFO:   Rank 26: HP:0010470 ('Extra testes') - Score: 0.5734
+2026-03-01 12:24:37 - INFO:   Rank 27: HP:0010468 ('Absent/underdeveloped testes') - Score: 0.5727
+2026-03-01 12:24:37 - INFO:   Rank 28: HP:0008689 ('Bilateral cryptorchidism') - Score: 0.5716
+2026-03-01 12:24:37 - INFO:   Rank 29: HP:0000839 ('prepuberal dwarfism') - Score: 0.5713
+2026-03-01 12:24:37 - INFO:   Rank 30: HP:0010468 ('Absent/small testes') - Score: 0.5700
+2026-03-01 12:24:37 - INFO:   Rank 31: HP:0000823 ('delay puberty') - Score: 0.5696
+2026-03-01 12:24:37 - INFO:   Rank 32: HP:0025453 ('Delayed adrenarche') - Score: 0.5685
+2026-03-01 12:24:37 - INFO:   Rank 33: HP:0008733 ('Testicular dysgenesis') - Score: 0.5674
+2026-03-01 12:24:37 - INFO:   Rank 34: HP:0034241 ('Death before birth') - Score: 0.5672
+2026-03-01 12:24:37 - INFO:   Rank 35: HP:6001167 ('Lying down adrenal sign') - Score: 0.5640
+2026-03-01 12:24:37 - INFO:   Rank 36: HP:0008734 ('Decreased testicular size') - Score: 0.5639
+2026-03-01 12:24:37 - INFO:   Rank 37: HP:0008734 ('Decreased testicular size') - Score: 0.5639
+2026-03-01 12:24:37 - INFO:   Rank 38: HP:0012646 ('testicular retraction') - Score: 0.5637
+2026-03-01 12:24:37 - INFO:   Rank 39: HP:0410260 ('Asymmetrical buttock crease') - Score: 0.5630
+2026-03-01 12:24:37 - INFO:   Rank 40: HP:0012646 ('spontaneously retractile testis') - Score: 0.5615
+2026-03-01 12:24:37 - INFO:   Rank 41: HP:0008647 ('Pubertal developmental failure in females') - Score: 0.5611
+2026-03-01 12:24:37 - INFO:   Rank 42: HP:0010453 ('Asymmetric pelvis') - Score: 0.5601
+2026-03-01 12:24:37 - INFO:   Rank 43: HP:0010859 ('frank breech presentation') - Score: 0.5595
+2026-03-01 12:24:37 - INFO:   Rank 44: HP:0010859 ('Frank breech presentation') - Score: 0.5595
+2026-03-01 12:24:37 - INFO: --- Final Search Results for 'bilateral descended prepubertal testes' (Top 15) ---
+2026-03-01 12:24:37 - INFO:   Final Rank 0: HP:0008733 (Synonym: 'Dysplastic testes') - Score: 0.6335
+2026-03-01 12:24:37 - INFO:   Final Rank 1: HP:0012814 (Synonym: 'Two underdeveloped breasts') - Score: 0.6272
+2026-03-01 12:24:37 - INFO:   Final Rank 2: HP:0000839 (Synonym: 'prepubertal dwarfism') - Score: 0.6179
+2026-03-01 12:24:37 - INFO:   Final Rank 3: HP:0008689 (Synonym: 'undescended testis, bilateral') - Score: 0.6012
+2026-03-01 12:24:37 - INFO:   Final Rank 4: HP:0012646 (Synonym: 'retractile testes') - Score: 0.6002
+2026-03-01 12:24:37 - INFO:   Final Rank 5: HP:0008734 (Synonym: 'small testes') - Score: 0.5997
+2026-03-01 12:24:37 - INFO:   Final Rank 6: HP:0002050 (Synonym: 'Macroorchidism, postpubertal') - Score: 0.5964
+2026-03-01 12:24:37 - INFO:   Final Rank 7: HP:0010314 (Synonym: 'Premature breast development') - Score: 0.5953
+2026-03-01 12:24:37 - INFO:   Final Rank 8: HP:0030024 (Synonym: 'Pretragal Duplication') - Score: 0.5942
+2026-03-01 12:24:37 - INFO:   Final Rank 9: HP:0005608 (Synonym: 'Double gallbladder') - Score: 0.5866
+2026-03-01 12:24:37 - INFO:   Final Rank 10: HP:0008373 (Synonym: 'Puberty and gonadal disorders') - Score: 0.5858
+2026-03-01 12:24:37 - INFO:   Final Rank 11: HP:0003252 (Synonym: 'Anteriorly displaced genitalia') - Score: 0.5853
+2026-03-01 12:24:37 - INFO:   Final Rank 12: HP:0000823 (Synonym: 'Delayed pubertal development') - Score: 0.5818
+2026-03-01 12:24:37 - INFO:   Final Rank 13: HP:0010861 (Synonym: 'incomplete breech presentation') - Score: 0.5755
+2026-03-01 12:24:37 - INFO:   Final Rank 14: HP:0010470 (Synonym: 'Extra testes') - Score: 0.5734
+2026-03-01 12:24:37 - INFO: For phrase 'bilateral descended prepubertal testes', matched context sentence: 'He has sparse pubic hair (Tanner stage 2), bilateral descended prepubertal testes measuring 1ml using the orchidometer and microphallus, with penile length of 2.0 cm (figure 2)'
+2026-03-01 12:24:37 - INFO: --- Phrase Search Results for 'small testes' ---
+2026-03-01 12:24:37 - INFO:   Rank 0: HP:0008734 ('small testes') - Score: 1.0000
+2026-03-01 12:24:37 - INFO:   Rank 1: HP:0008734 ('Small testes') - Score: 1.0000
+2026-03-01 12:24:37 - INFO:   Rank 2: HP:0008734 ('Small testis') - Score: 0.9673
+2026-03-01 12:24:37 - INFO:   Rank 3: HP:0008734 ('small testicle') - Score: 0.8868
+2026-03-01 12:24:37 - INFO:   Rank 4: HP:0008734 ('small testicles') - Score: 0.8851
+2026-03-01 12:24:37 - INFO:   Rank 5: HP:0008734 ('Decreased testicular size') - Score: 0.8727
+2026-03-01 12:24:37 - INFO:   Rank 6: HP:0008734 ('Decreased testicular size') - Score: 0.8727
+2026-03-01 12:24:37 - INFO:   Rank 7: HP:0008734 ('Hypoplastic testes') - Score: 0.8705
+2026-03-01 12:24:37 - INFO:   Rank 8: HP:0010468 ('Absent/small testes') - Score: 0.8636
+2026-03-01 12:24:37 - INFO:   Rank 9: HP:0008734 ('Testicular hypoplasia') - Score: 0.8476
+2026-03-01 12:24:37 - INFO:   Rank 10: HP:0003241 ('Small genitalia') - Score: 0.8273
+2026-03-01 12:24:37 - INFO:   Rank 11: HP:0000778 ('Small thymus') - Score: 0.8228
+2026-03-01 12:24:37 - INFO:   Rank 12: HP:0000050 ('Small male external genitalia') - Score: 0.7951
+2026-03-01 12:24:37 - INFO:   Rank 13: HP:0008551 ('Small ears') - Score: 0.7833
+2026-03-01 12:24:37 - INFO:   Rank 14: HP:0000046 ('Small scrotum') - Score: 0.7795
+2026-03-01 12:24:37 - INFO:   Rank 15: HP:0000691 ('Small teeth') - Score: 0.7739
+2026-03-01 12:24:37 - INFO:   Rank 16: HP:0000046 ('Scrotal hypoplasia') - Score: 0.7720
+2026-03-01 12:24:37 - INFO:   Rank 17: HP:0000054 ('Small penis') - Score: 0.7719
+2026-03-01 12:24:37 - INFO:   Rank 18: HP:0008639 ('Gonadal hypoplasia') - Score: 0.7716
+2026-03-01 12:24:37 - INFO:   Rank 19: HP:0200055 ('Small hands') - Score: 0.7709
+2026-03-01 12:24:37 - INFO:   Rank 20: HP:0000691 ('Small tooth') - Score: 0.7671
+2026-03-01 12:24:37 - INFO:   Rank 21: HP:0200055 ('hands small') - Score: 0.7656
+2026-03-01 12:24:37 - INFO:   Rank 22: HP:0000089 ('Small kidneys') - Score: 0.7625
+2026-03-01 12:24:37 - INFO:   Rank 23: HP:0000029 ('testis atrophy') - Score: 0.7616
+2026-03-01 12:24:37 - INFO:   Rank 24: HP:0004322 ('small stature') - Score: 0.7611
+2026-03-01 12:24:37 - INFO:   Rank 25: HP:0004322 ('Small stature') - Score: 0.7611
+2026-03-01 12:24:37 - INFO:   Rank 26: HP:0010468 ('Absent/underdeveloped testes') - Score: 0.7608
+2026-03-01 12:24:37 - INFO:   Rank 27: HP:0000029 ('atrophy testis') - Score: 0.7594
+2026-03-01 12:24:37 - INFO:   Rank 28: HP:0200055 ('small hand') - Score: 0.7573
+2026-03-01 12:24:37 - INFO:   Rank 29: HP:0200055 ('Small hand') - Score: 0.7573
+2026-03-01 12:24:37 - INFO:   Rank 30: HP:0200055 ('Small hand') - Score: 0.7573
+2026-03-01 12:24:37 - INFO:   Rank 31: HP:0005257 ('Small thorax') - Score: 0.7567
+2026-03-01 12:24:37 - INFO:   Rank 32: HP:0000835 ('Small adrenal glands') - Score: 0.7544
+2026-03-01 12:24:37 - INFO:   Rank 33: HP:0005990 ('Small thyroid gland') - Score: 0.7518
+2026-03-01 12:24:37 - INFO:   Rank 34: HP:0000778 ('Thymus hypoplasia') - Score: 0.7505
+2026-03-01 12:24:37 - INFO:   Rank 35: HP:0000029 ('testicular atrophy') - Score: 0.7482
+2026-03-01 12:24:37 - INFO:   Rank 36: HP:0000029 ('Testicular atrophy') - Score: 0.7482
+2026-03-01 12:24:37 - INFO:   Rank 37: HP:0008733 ('Dysplastic testes') - Score: 0.7471
+2026-03-01 12:24:37 - INFO:   Rank 38: HP:0001961 ('Small heart') - Score: 0.7467
+2026-03-01 12:24:37 - INFO:   Rank 39: HP:0000029 ('atrophy of testis') - Score: 0.7400
+2026-03-01 12:24:37 - INFO:   Rank 40: HP:0000013 ('Small uterus') - Score: 0.7386
+2026-03-01 12:24:37 - INFO:   Rank 41: HP:0010462 ('Absent/small ovary') - Score: 0.7371
+2026-03-01 12:24:37 - INFO:   Rank 42: HP:0010468 ('Aplasia/Hypoplasia of the testes') - Score: 0.7359
+2026-03-01 12:24:37 - INFO:   Rank 43: HP:0000778 ('Thymic hypoplasia') - Score: 0.7328
+2026-03-01 12:24:37 - INFO:   Rank 44: HP:0000274 ('Small face') - Score: 0.7328
+2026-03-01 12:24:37 - INFO: --- Final Search Results for 'small testes' (Top 15) ---
+2026-03-01 12:24:37 - INFO:   Final Rank 0: HP:0008734 (Synonym: 'small testes') - Score: 1.0000
+2026-03-01 12:24:37 - INFO:   Final Rank 1: HP:0010468 (Synonym: 'Absent/small testes') - Score: 0.8636
+2026-03-01 12:24:37 - INFO:   Final Rank 2: HP:0003241 (Synonym: 'Small genitalia') - Score: 0.8273
+2026-03-01 12:24:37 - INFO:   Final Rank 3: HP:0000778 (Synonym: 'Small thymus') - Score: 0.8228
+2026-03-01 12:24:37 - INFO:   Final Rank 4: HP:0000050 (Synonym: 'Small male external genitalia') - Score: 0.7951
+2026-03-01 12:24:37 - INFO:   Final Rank 5: HP:0008551 (Synonym: 'Small ears') - Score: 0.7833
+2026-03-01 12:24:37 - INFO:   Final Rank 6: HP:0000046 (Synonym: 'Small scrotum') - Score: 0.7795
+2026-03-01 12:24:37 - INFO:   Final Rank 7: HP:0000691 (Synonym: 'Small teeth') - Score: 0.7739
+2026-03-01 12:24:37 - INFO:   Final Rank 8: HP:0000054 (Synonym: 'Small penis') - Score: 0.7719
+2026-03-01 12:24:37 - INFO:   Final Rank 9: HP:0008639 (Synonym: 'Gonadal hypoplasia') - Score: 0.7716
+2026-03-01 12:24:37 - INFO:   Final Rank 10: HP:0200055 (Synonym: 'Small hands') - Score: 0.7709
+2026-03-01 12:24:37 - INFO:   Final Rank 11: HP:0000089 (Synonym: 'Small kidneys') - Score: 0.7625
+2026-03-01 12:24:37 - INFO:   Final Rank 12: HP:0000029 (Synonym: 'testis atrophy') - Score: 0.7616
+2026-03-01 12:24:37 - INFO:   Final Rank 13: HP:0004322 (Synonym: 'small stature') - Score: 0.7611
+2026-03-01 12:24:37 - INFO:   Final Rank 14: HP:0005257 (Synonym: 'Small thorax') - Score: 0.7567
+2026-03-01 12:24:37 - INFO: For phrase 'small testes', matched context sentence: 'Both testes are small in size and volume (<4 cc) on scrotal ultrasound'
+2026-03-01 12:24:37 - INFO: --- Phrase Search Results for 'microphallus' ---
+2026-03-01 12:24:37 - INFO:   Rank 0: HP:0030260 ('microphallus') - Score: 1.0000
+2026-03-01 12:24:37 - INFO:   Rank 1: HP:0030260 ('Microphallus') - Score: 1.0000
+2026-03-01 12:24:37 - INFO:   Rank 2: HP:0000568 ('Microphthalmos') - Score: 0.8679
+2026-03-01 12:24:37 - INFO:   Rank 3: HP:0000568 ('microphthalmia') - Score: 0.8675
+2026-03-01 12:24:37 - INFO:   Rank 4: HP:0000568 ('Microphthalmia') - Score: 0.8675
+2026-03-01 12:24:37 - INFO:   Rank 5: HP:0000568 ('congenital microphthalmos') - Score: 0.8406
+2026-03-01 12:24:37 - INFO:   Rank 6: HP:0000054 ('micropenis') - Score: 0.8021
+2026-03-01 12:24:37 - INFO:   Rank 7: HP:0000054 ('Micropenis') - Score: 0.8021
+2026-03-01 12:24:37 - INFO:   Rank 8: HP:0007633 ('Microphthalmia, bilateral') - Score: 0.7613
+2026-03-01 12:24:37 - INFO:   Rank 9: HP:0007633 ('Bilateral microphthalmos') - Score: 0.7577
+2026-03-01 12:24:37 - INFO:   Rank 10: HP:0011480 ('Unilateral microphthalmos') - Score: 0.7444
+2026-03-01 12:24:37 - INFO:   Rank 11: HP:0430009 ('Small eyelid') - Score: 0.7226
+2026-03-01 12:24:37 - INFO:   Rank 12: HP:0000568 ('Nanophthalmos') - Score: 0.7209
+2026-03-01 12:24:37 - INFO:   Rank 13: HP:0000568 ('Abnormally small eyeball') - Score: 0.7191
+2026-03-01 12:24:37 - INFO:   Rank 14: HP:0000568 ('Abnormally small globe of eye') - Score: 0.7118
+2026-03-01 12:24:37 - INFO:   Rank 15: HP:0012376 ('Small lens') - Score: 0.7076
+2026-03-01 12:24:37 - INFO:   Rank 16: HP:0430010 ('Abnormally small eyelid') - Score: 0.7001
+2026-03-01 12:24:37 - INFO:   Rank 17: HP:0000252 ('microcephalus') - Score: 0.6962
+2026-03-01 12:24:37 - INFO:   Rank 18: HP:0012376 ('microphakia') - Score: 0.6945
+2026-03-01 12:24:37 - INFO:   Rank 19: HP:0012376 ('Microphakia') - Score: 0.6945
+2026-03-01 12:24:37 - INFO:   Rank 20: HP:0000160 ('Microstomia') - Score: 0.6898
+2026-03-01 12:24:37 - INFO:   Rank 21: HP:0031724 ('Microtropia') - Score: 0.6854
+2026-03-01 12:24:37 - INFO:   Rank 22: HP:0007697 ('Small lower eyelid') - Score: 0.6853
+2026-03-01 12:24:37 - INFO:   Rank 23: HP:0000252 ('microcephaly') - Score: 0.6804
+2026-03-01 12:24:37 - INFO:   Rank 24: HP:0000252 ('Microcephaly') - Score: 0.6804
+2026-03-01 12:24:37 - INFO:   Rank 25: HP:0430009 ('Hypoplastic eyelid') - Score: 0.6784
+2026-03-01 12:24:37 - INFO:   Rank 26: HP:0008551 ('Small ears') - Score: 0.6766
+2026-03-01 12:24:37 - INFO:   Rank 27: HP:0000586 ('Small shallow orbits') - Score: 0.6749
+2026-03-01 12:24:37 - INFO:   Rank 28: HP:0000528 ('anophthalmia') - Score: 0.6698
+2026-03-01 12:24:37 - INFO:   Rank 29: HP:0000528 ('Anophthalmia') - Score: 0.6698
+2026-03-01 12:24:37 - INFO:   Rank 30: HP:0001090 ('Large eyeballs') - Score: 0.6682
+2026-03-01 12:24:37 - INFO:   Rank 31: HP:0430010 ('Microblepharia') - Score: 0.6679
+2026-03-01 12:24:37 - INFO:   Rank 32: HP:0430010 ('microblepharia') - Score: 0.6678
+2026-03-01 12:24:37 - INFO:   Rank 33: HP:0008551 ('microtia') - Score: 0.6674
+2026-03-01 12:24:37 - INFO:   Rank 34: HP:0008551 ('Microtia') - Score: 0.6674
+2026-03-01 12:24:37 - INFO:   Rank 35: HP:0011451 ('Congenital microcephaly') - Score: 0.6671
+2026-03-01 12:24:37 - INFO:   Rank 36: HP:0001090 ('Megalophthalmos') - Score: 0.6667
+2026-03-01 12:24:37 - INFO:   Rank 37: HP:0430009 ('Short eyelid') - Score: 0.6667
+2026-03-01 12:24:37 - INFO:   Rank 38: HP:0001090 ('large eyeball') - Score: 0.6661
+2026-03-01 12:24:37 - INFO:   Rank 39: HP:0000482 ('Microcornea') - Score: 0.6640
+2026-03-01 12:24:37 - INFO:   Rank 40: HP:0045025 ('Small palpebral fissures') - Score: 0.6628
+2026-03-01 12:24:37 - INFO:   Rank 41: HP:0000385 ('Small earlobes') - Score: 0.6620
+2026-03-01 12:24:37 - INFO:   Rank 42: HP:0000274 ('Microfacies') - Score: 0.6619
+2026-03-01 12:24:37 - INFO:   Rank 43: HP:0430009 ('Hypoplasia of eyelid') - Score: 0.6617
+2026-03-01 12:24:37 - INFO:   Rank 44: HP:0000256 ('Macrocephalus') - Score: 0.6617
+2026-03-01 12:24:37 - INFO: --- Final Search Results for 'microphallus' (Top 15) ---
+2026-03-01 12:24:37 - INFO:   Final Rank 0: HP:0030260 (Synonym: 'microphallus') - Score: 1.0000
+2026-03-01 12:24:37 - INFO:   Final Rank 1: HP:0000568 (Synonym: 'Microphthalmos') - Score: 0.8679
+2026-03-01 12:24:37 - INFO:   Final Rank 2: HP:0000054 (Synonym: 'micropenis') - Score: 0.8021
+2026-03-01 12:24:37 - INFO:   Final Rank 3: HP:0007633 (Synonym: 'Microphthalmia, bilateral') - Score: 0.7613
+2026-03-01 12:24:37 - INFO:   Final Rank 4: HP:0011480 (Synonym: 'Unilateral microphthalmos') - Score: 0.7444
+2026-03-01 12:24:37 - INFO:   Final Rank 5: HP:0430009 (Synonym: 'Small eyelid') - Score: 0.7226
+2026-03-01 12:24:37 - INFO:   Final Rank 6: HP:0012376 (Synonym: 'Small lens') - Score: 0.7076
+2026-03-01 12:24:37 - INFO:   Final Rank 7: HP:0430010 (Synonym: 'Abnormally small eyelid') - Score: 0.7001
+2026-03-01 12:24:37 - INFO:   Final Rank 8: HP:0000252 (Synonym: 'microcephalus') - Score: 0.6962
+2026-03-01 12:24:37 - INFO:   Final Rank 9: HP:0000160 (Synonym: 'Microstomia') - Score: 0.6898
+2026-03-01 12:24:37 - INFO:   Final Rank 10: HP:0031724 (Synonym: 'Microtropia') - Score: 0.6854
+2026-03-01 12:24:37 - INFO:   Final Rank 11: HP:0007697 (Synonym: 'Small lower eyelid') - Score: 0.6853
+2026-03-01 12:24:37 - INFO:   Final Rank 12: HP:0008551 (Synonym: 'Small ears') - Score: 0.6766
+2026-03-01 12:24:37 - INFO:   Final Rank 13: HP:0000586 (Synonym: 'Small shallow orbits') - Score: 0.6749
+2026-03-01 12:24:37 - INFO:   Final Rank 14: HP:0000528 (Synonym: 'anophthalmia') - Score: 0.6698
+2026-03-01 12:24:37 - INFO: For phrase 'microphallus', matched context sentence: 'He has sparse pubic hair (Tanner stage 2), bilateral descended prepubertal testes measuring 1ml using the orchidometer and microphallus, with penile length of 2.0 cm (figure 2)'
+2026-03-01 12:24:37 - INFO: --- Phrase Search Results for 'decreased sense of smell' ---
+2026-03-01 12:24:37 - INFO:   Rank 0: HP:0004409 ('Decreased smell sensation') - Score: 0.9723
+2026-03-01 12:24:37 - INFO:   Rank 1: HP:0004409 ('Sense of smell impaired') - Score: 0.9259
+2026-03-01 12:24:37 - INFO:   Rank 2: HP:0000458 ('Loss of smell') - Score: 0.9140
+2026-03-01 12:24:37 - INFO:   Rank 3: HP:0000458 ('Lost smell') - Score: 0.8864
+2026-03-01 12:24:37 - INFO:   Rank 4: HP:0004408 ('Abnormal sense of smell') - Score: 0.8536
+2026-03-01 12:24:37 - INFO:   Rank 5: HP:0004408 ('Smell defect') - Score: 0.8427
+2026-03-01 12:24:37 - INFO:   Rank 6: HP:0000458 ('anosmia (loss of sense of smell)') - Score: 0.8354
+2026-03-01 12:24:37 - INFO:   Rank 7: HP:0004408 ('Abnormality of the sense of smell') - Score: 0.8148
+2026-03-01 12:24:37 - INFO:   Rank 8: HP:0004408 ('Abnormality of the sense of smell') - Score: 0.8148
+2026-03-01 12:24:37 - INFO:   Rank 9: HP:0033693 ('Phantom smell') - Score: 0.7579
+2026-03-01 12:24:37 - INFO:   Rank 10: HP:0012088 ('abnormal urine smell') - Score: 0.7392
+2026-03-01 12:24:37 - INFO:   Rank 11: HP:0012088 ('Abnormal urine smell') - Score: 0.7392
+2026-03-01 12:24:37 - INFO:   Rank 12: HP:0004409 ('hyposmia') - Score: 0.7387
+2026-03-01 12:24:37 - INFO:   Rank 13: HP:0004409 ('Hyposmia') - Score: 0.7387
+2026-03-01 12:24:37 - INFO:   Rank 14: HP:0000458 ('anosmias') - Score: 0.7321
+2026-03-01 12:24:37 - INFO:   Rank 15: HP:0000458 ('anosmia') - Score: 0.7316
+2026-03-01 12:24:37 - INFO:   Rank 16: HP:0000458 ('Anosmia') - Score: 0.7316
+2026-03-01 12:24:37 - INFO:   Rank 17: HP:0012088 ('abnormal smell urine') - Score: 0.7231
+2026-03-01 12:24:37 - INFO:   Rank 18: HP:0012088 ('urine abnormal smell') - Score: 0.7191
+2026-03-01 12:24:37 - INFO:   Rank 19: HP:5200200 ('Hallucinations of smell') - Score: 0.7190
+2026-03-01 12:24:37 - INFO:   Rank 20: HP:0012088 ('urine smell abnormal') - Score: 0.7094
+2026-03-01 12:24:37 - INFO:   Rank 21: HP:0004408 ('Abnormality of olfaction') - Score: 0.6921
+2026-03-01 12:24:37 - INFO:   Rank 22: HP:5200064 ('Smell seeking') - Score: 0.6885
+2026-03-01 12:24:37 - INFO:   Rank 23: HP:0012247 ('Specific anosmia') - Score: 0.6819
+2026-03-01 12:24:37 - INFO:   Rank 24: HP:0010830 ('Impaired touch sensation') - Score: 0.6809
+2026-03-01 12:24:37 - INFO:   Rank 25: HP:0006937 ('Decreased distal touch sense') - Score: 0.6742
+2026-03-01 12:24:37 - INFO:   Rank 26: HP:5200200 ('Smell hallucination') - Score: 0.6715
+2026-03-01 12:24:37 - INFO:   Rank 27: HP:0002936 ('Decreased sensation in extremities') - Score: 0.6707
+2026-03-01 12:24:37 - INFO:   Rank 28: HP:0006937 ('Decreased touch sensation in extremities') - Score: 0.6701
+2026-03-01 12:24:37 - INFO:   Rank 29: HP:0000224 ('Decreased taste sensation') - Score: 0.6689
+2026-03-01 12:24:37 - INFO:   Rank 30: HP:0010634 ('Total hyposmia') - Score: 0.6615
+2026-03-01 12:24:37 - INFO:   Rank 31: HP:0010830 ('Impaired tactile sensation') - Score: 0.6584
+2026-03-01 12:24:37 - INFO:   Rank 32: HP:0002495 ('Decreased vibration sense') - Score: 0.6577
+2026-03-01 12:24:37 - INFO:   Rank 33: HP:0003474 ('Sensory impairment') - Score: 0.6569
+2026-03-01 12:24:37 - INFO:   Rank 34: HP:0041051 ('Impaired taste sensation') - Score: 0.6562
+2026-03-01 12:24:37 - INFO:   Rank 35: HP:0012088 ('abnormal smelling urine') - Score: 0.6550
+2026-03-01 12:24:37 - INFO:   Rank 36: HP:0010632 ('Total anosmia') - Score: 0.6506
+2026-03-01 12:24:37 - INFO:   Rank 37: HP:5200405 ('Olfactory agnosia') - Score: 0.6497
+2026-03-01 12:24:37 - INFO:   Rank 38: HP:0010830 ('Loss of tactile sensation') - Score: 0.6495
+2026-03-01 12:24:37 - INFO:   Rank 39: HP:0010633 ('Partial anosmia') - Score: 0.6485
+2026-03-01 12:24:37 - INFO:   Rank 40: HP:0010635 ('Partial hyposmia') - Score: 0.6447
+2026-03-01 12:24:37 - INFO:   Rank 41: HP:0010524 ('Disturbed sensory perception') - Score: 0.6418
+2026-03-01 12:24:37 - INFO:   Rank 42: HP:0010524 ('loss of perception of sensory stimuli') - Score: 0.6290
+2026-03-01 12:24:37 - INFO:   Rank 43: HP:0006938 ('Decreased vibration sense in feet') - Score: 0.6285
+2026-03-01 12:24:37 - INFO:   Rank 44: HP:0002495 ('decreased vibratory sense') - Score: 0.6264
+2026-03-01 12:24:37 - INFO: --- Final Search Results for 'decreased sense of smell' (Top 15) ---
+2026-03-01 12:24:37 - INFO:   Final Rank 0: HP:0004409 (Synonym: 'Decreased smell sensation') - Score: 0.9723
+2026-03-01 12:24:37 - INFO:   Final Rank 1: HP:0000458 (Synonym: 'Loss of smell') - Score: 0.9140
+2026-03-01 12:24:37 - INFO:   Final Rank 2: HP:0004408 (Synonym: 'Abnormal sense of smell') - Score: 0.8536
+2026-03-01 12:24:37 - INFO:   Final Rank 3: HP:0033693 (Synonym: 'Phantom smell') - Score: 0.7579
+2026-03-01 12:24:37 - INFO:   Final Rank 4: HP:0012088 (Synonym: 'abnormal urine smell') - Score: 0.7392
+2026-03-01 12:24:37 - INFO:   Final Rank 5: HP:5200200 (Synonym: 'Hallucinations of smell') - Score: 0.7190
+2026-03-01 12:24:37 - INFO:   Final Rank 6: HP:5200064 (Synonym: 'Smell seeking') - Score: 0.6885
+2026-03-01 12:24:37 - INFO:   Final Rank 7: HP:0012247 (Synonym: 'Specific anosmia') - Score: 0.6819
+2026-03-01 12:24:37 - INFO:   Final Rank 8: HP:0010830 (Synonym: 'Impaired touch sensation') - Score: 0.6809
+2026-03-01 12:24:37 - INFO:   Final Rank 9: HP:0006937 (Synonym: 'Decreased distal touch sense') - Score: 0.6742
+2026-03-01 12:24:37 - INFO:   Final Rank 10: HP:0002936 (Synonym: 'Decreased sensation in extremities') - Score: 0.6707
+2026-03-01 12:24:37 - INFO:   Final Rank 11: HP:0000224 (Synonym: 'Decreased taste sensation') - Score: 0.6689
+2026-03-01 12:24:37 - INFO:   Final Rank 12: HP:0010634 (Synonym: 'Total hyposmia') - Score: 0.6615
+2026-03-01 12:24:37 - INFO:   Final Rank 13: HP:0002495 (Synonym: 'Decreased vibration sense') - Score: 0.6577
+2026-03-01 12:24:37 - INFO:   Final Rank 14: HP:0003474 (Synonym: 'Sensory impairment') - Score: 0.6569
+2026-03-01 12:24:37 - INFO: For phrase 'decreased sense of smell', matched context sentence: 'Neurologic examination was essentially normal except for decreased sense of smell'
+2026-03-01 12:24:37 - INFO: --- Phrase Search Results for 'hypoplastic left olfactory bulb' ---
+2026-03-01 12:24:37 - INFO:   Rank 0: HP:0040326 ('Hypoplastic olfactory bulb') - Score: 0.8423
+2026-03-01 12:24:37 - INFO:   Rank 1: HP:0006894 ('Hypoplastic olfactory lobes') - Score: 0.7948
+2026-03-01 12:24:37 - INFO:   Rank 2: HP:0040326 ('Hypoplasia of olfactory bulb') - Score: 0.7654
+2026-03-01 12:24:37 - INFO:   Rank 3: HP:0040326 ('Hypoplasia of the olfactory bulb') - Score: 0.7651
+2026-03-01 12:24:37 - INFO:   Rank 4: HP:0032466 ('Aplastic olfactory bulb') - Score: 0.7351
+2026-03-01 12:24:37 - INFO:   Rank 5: HP:0032466 ('Olfactory bulb aplasia') - Score: 0.7107
+2026-03-01 12:24:37 - INFO:   Rank 6: HP:0007036 ('Hypoplasia of olfactory tract') - Score: 0.6948
+2026-03-01 12:24:37 - INFO:   Rank 7: HP:0032466 ('Aplasia of the olfactory bulb') - Score: 0.6842
+2026-03-01 12:24:37 - INFO:   Rank 8: HP:0007036 ('Underdeveloped olfactory tract') - Score: 0.6754
+2026-03-01 12:24:37 - INFO:   Rank 9: HP:0008724 ('Hypoplastic ovary') - Score: 0.6294
+2026-03-01 12:24:37 - INFO:   Rank 10: HP:0001341 ('Olfactory lobe agenesis') - Score: 0.6243
+2026-03-01 12:24:37 - INFO:   Rank 11: HP:0001341 ('Olfactory lobe absence') - Score: 0.6235
+2026-03-01 12:24:37 - INFO:   Rank 12: HP:0025057 ('Abnormal olfactory lobe morphology') - Score: 0.6211
+2026-03-01 12:24:37 - INFO:   Rank 13: HP:0025517 ('Hypoplastic hippocampus') - Score: 0.6190
+2026-03-01 12:24:37 - INFO:   Rank 14: HP:0020128 ('Aplasia of the olfactory tract') - Score: 0.6053
+2026-03-01 12:24:37 - INFO:   Rank 15: HP:0001321 ('Hypoplastic cerebellum') - Score: 0.6049
+2026-03-01 12:24:37 - INFO:   Rank 16: HP:0001341 ('congenital olfactory lobe absence') - Score: 0.6029
+2026-03-01 12:24:37 - INFO:   Rank 17: HP:0025057 ('Abnormality of olfactory lobe morphology') - Score: 0.6021
+2026-03-01 12:24:37 - INFO:   Rank 18: HP:0040292 ('Left hemiplegia') - Score: 0.5995
+2026-03-01 12:24:37 - INFO:   Rank 19: HP:0007333 ('Hypoplastic frontal lobes') - Score: 0.5946
+2026-03-01 12:24:37 - INFO:   Rank 20: HP:0002365 ('Hypoplastic brainstem') - Score: 0.5945
+2026-03-01 12:24:37 - INFO:   Rank 21: HP:0007732 ('Hypoplastic lacrimal gland') - Score: 0.5888
+2026-03-01 12:24:37 - INFO:   Rank 22: HP:0003196 ('Hypoplastic nose') - Score: 0.5863
+2026-03-01 12:24:37 - INFO:   Rank 23: HP:0040327 ('Abnormal morphology of the olfactory bulb') - Score: 0.5852
+2026-03-01 12:24:37 - INFO:   Rank 24: HP:0000609 ('Hypoplastic optic nerves') - Score: 0.5851
+2026-03-01 12:24:37 - INFO:   Rank 25: HP:0034259 ('Hypoplastic mesencephalon') - Score: 0.5844
+2026-03-01 12:24:37 - INFO:   Rank 26: HP:0005104 ('Hypoplastic nasal septum') - Score: 0.5784
+2026-03-01 12:24:37 - INFO:   Rank 27: HP:0008749 ('Hypoplastic larynx') - Score: 0.5779
+2026-03-01 12:24:37 - INFO:   Rank 28: HP:0002365 ('Hypoplastic brain stem') - Score: 0.5753
+2026-03-01 12:24:37 - INFO:   Rank 29: HP:0000430 ('Hypoplastic nasal wings') - Score: 0.5746
+2026-03-01 12:24:37 - INFO:   Rank 30: HP:0005343 ('Hypoplastic bladder') - Score: 0.5732
+2026-03-01 12:24:37 - INFO:   Rank 31: HP:0004383 ('heart hypoplastic left') - Score: 0.5720
+2026-03-01 12:24:37 - INFO:   Rank 32: HP:0000066 ('Hypoplastic labia') - Score: 0.5698
+2026-03-01 12:24:37 - INFO:   Rank 33: HP:0008559 ('Hypoplastic superior helix') - Score: 0.5688
+2026-03-01 12:24:37 - INFO:   Rank 34: HP:0430009 ('Hypoplastic eyelid') - Score: 0.5668
+2026-03-01 12:24:37 - INFO:   Rank 35: HP:0025517 ('Underdeveloped hippocampus') - Score: 0.5662
+2026-03-01 12:24:37 - INFO:   Rank 36: HP:0003022 ('Hypoplastic ulna') - Score: 0.5615
+2026-03-01 12:24:37 - INFO:   Rank 37: HP:0000430 ('Hypoplastic nasal alae') - Score: 0.5603
+2026-03-01 12:24:37 - INFO:   Rank 38: HP:0002365 ('Brainstem hypoplasia') - Score: 0.5589
+2026-03-01 12:24:37 - INFO:   Rank 39: HP:0000430 ('Hypoplastic nares') - Score: 0.5573
+2026-03-01 12:24:37 - INFO:   Rank 40: HP:0005156 ('Hypoplastic left atrium') - Score: 0.5571
+2026-03-01 12:24:37 - INFO:   Rank 41: HP:0000835 ('Hypoplastic adrenal glands') - Score: 0.5567
+2026-03-01 12:24:37 - INFO:   Rank 42: HP:0002089 ('hypoplasia lung') - Score: 0.5558
+2026-03-01 12:24:37 - INFO:   Rank 43: HP:0007900 ('Hypoplastic lacrimal duct') - Score: 0.5517
+2026-03-01 12:24:37 - INFO:   Rank 44: HP:0000385 ('Hypoplastic lobules') - Score: 0.5511
+2026-03-01 12:24:37 - INFO: --- Final Search Results for 'hypoplastic left olfactory bulb' (Top 15) ---
+2026-03-01 12:24:37 - INFO:   Final Rank 0: HP:0040326 (Synonym: 'Hypoplastic olfactory bulb') - Score: 0.8423
+2026-03-01 12:24:37 - INFO:   Final Rank 1: HP:0006894 (Synonym: 'Hypoplastic olfactory lobes') - Score: 0.7948
+2026-03-01 12:24:37 - INFO:   Final Rank 2: HP:0032466 (Synonym: 'Aplastic olfactory bulb') - Score: 0.7351
+2026-03-01 12:24:37 - INFO:   Final Rank 3: HP:0007036 (Synonym: 'Hypoplasia of olfactory tract') - Score: 0.6948
+2026-03-01 12:24:37 - INFO:   Final Rank 4: HP:0008724 (Synonym: 'Hypoplastic ovary') - Score: 0.6294
+2026-03-01 12:24:37 - INFO:   Final Rank 5: HP:0001341 (Synonym: 'Olfactory lobe agenesis') - Score: 0.6243
+2026-03-01 12:24:37 - INFO:   Final Rank 6: HP:0025057 (Synonym: 'Abnormal olfactory lobe morphology') - Score: 0.6211
+2026-03-01 12:24:37 - INFO:   Final Rank 7: HP:0025517 (Synonym: 'Hypoplastic hippocampus') - Score: 0.6190
+2026-03-01 12:24:37 - INFO:   Final Rank 8: HP:0020128 (Synonym: 'Aplasia of the olfactory tract') - Score: 0.6053
+2026-03-01 12:24:37 - INFO:   Final Rank 9: HP:0001321 (Synonym: 'Hypoplastic cerebellum') - Score: 0.6049
+2026-03-01 12:24:37 - INFO:   Final Rank 10: HP:0040292 (Synonym: 'Left hemiplegia') - Score: 0.5995
+2026-03-01 12:24:37 - INFO:   Final Rank 11: HP:0007333 (Synonym: 'Hypoplastic frontal lobes') - Score: 0.5946
+2026-03-01 12:24:37 - INFO:   Final Rank 12: HP:0002365 (Synonym: 'Hypoplastic brainstem') - Score: 0.5945
+2026-03-01 12:24:37 - INFO:   Final Rank 13: HP:0007732 (Synonym: 'Hypoplastic lacrimal gland') - Score: 0.5888
+2026-03-01 12:24:37 - INFO:   Final Rank 14: HP:0003196 (Synonym: 'Hypoplastic nose') - Score: 0.5863
+2026-03-01 12:24:37 - INFO: For phrase 'hypoplastic left olfactory bulb', matched context sentence: 'Radioisotope Laboratory Philippine General Hospital Imaging magnetic resonance imaging of the brain showed normal pituitary gland, hypoplastic left olfactory bulb and aplastic right olfactory bulb'
+2026-03-01 12:24:37 - INFO: --- Phrase Search Results for 'aplastic right olfactory bulb' ---
+2026-03-01 12:24:37 - INFO:   Rank 0: HP:0032466 ('Aplastic olfactory bulb') - Score: 0.8342
+2026-03-01 12:24:37 - INFO:   Rank 1: HP:0032466 ('Olfactory bulb aplasia') - Score: 0.7865
+2026-03-01 12:24:37 - INFO:   Rank 2: HP:0032466 ('Aplasia of the olfactory bulb') - Score: 0.7857
+2026-03-01 12:24:37 - INFO:   Rank 3: HP:0040326 ('Hypoplastic olfactory bulb') - Score: 0.7463
+2026-03-01 12:24:37 - INFO:   Rank 4: HP:0040326 ('Hypoplasia of olfactory bulb') - Score: 0.7214
+2026-03-01 12:24:37 - INFO:   Rank 5: HP:0040326 ('Hypoplasia of the olfactory bulb') - Score: 0.7143
+2026-03-01 12:24:37 - INFO:   Rank 6: HP:0020128 ('Aplasia of the olfactory tract') - Score: 0.6987
+2026-03-01 12:24:37 - INFO:   Rank 7: HP:0006894 ('Hypoplastic olfactory lobes') - Score: 0.6761
+2026-03-01 12:24:37 - INFO:   Rank 8: HP:0001341 ('Olfactory lobe absence') - Score: 0.6657
+2026-03-01 12:24:37 - INFO:   Rank 9: HP:0007036 ('Hypoplasia of olfactory tract') - Score: 0.6609
+2026-03-01 12:24:37 - INFO:   Rank 10: HP:0001341 ('Olfactory lobe agenesis') - Score: 0.6593
+2026-03-01 12:24:37 - INFO:   Rank 11: HP:0007036 ('Underdeveloped olfactory tract') - Score: 0.6368
+2026-03-01 12:24:37 - INFO:   Rank 12: HP:0001341 ('congenital olfactory lobe absence') - Score: 0.6351
+2026-03-01 12:24:37 - INFO:   Rank 13: HP:0040293 ('Right hemiplegia') - Score: 0.5882
+2026-03-01 12:24:37 - INFO:   Rank 14: HP:5200405 ('Olfactory agnosia') - Score: 0.5876
+2026-03-01 12:24:37 - INFO:   Rank 15: HP:0040327 ('Abnormal morphology of the olfactory bulb') - Score: 0.5860
+2026-03-01 12:24:37 - INFO:   Rank 16: HP:0012521 ('Aplastic optic nerve') - Score: 0.5807
+2026-03-01 12:24:37 - INFO:   Rank 17: HP:0025057 ('Abnormal olfactory lobe morphology') - Score: 0.5766
+2026-03-01 12:24:37 - INFO:   Rank 18: HP:0010463 ('Aplasia of the ovary') - Score: 0.5728
+2026-03-01 12:24:37 - INFO:   Rank 19: HP:0007362 ('Aplasia/Hypoplasia of the brainstem') - Score: 0.5652
+2026-03-01 12:24:37 - INFO:   Rank 20: HP:0010462 ('Aplasia/Hypoplasia of the ovary') - Score: 0.5630
+2026-03-01 12:24:37 - INFO:   Rank 21: HP:0032592 ('Aplasia of the right hemidiaphragm') - Score: 0.5629
+2026-03-01 12:24:37 - INFO:   Rank 22: HP:0000104 ('Renal aplasia') - Score: 0.5629
+2026-03-01 12:24:37 - INFO:   Rank 23: HP:0007364 ('Aplasia/Hypoplasia of the cerebrum') - Score: 0.5609
+2026-03-01 12:24:37 - INFO:   Rank 24: HP:0010463 ('Absent ovary') - Score: 0.5600
+2026-03-01 12:24:37 - INFO:   Rank 25: HP:0012521 ('optic nerve aplasia') - Score: 0.5598
+2026-03-01 12:24:37 - INFO:   Rank 26: HP:0012521 ('Optic nerve aplasia') - Score: 0.5598
+2026-03-01 12:24:37 - INFO:   Rank 27: HP:0010462 ('Absent/small ovary') - Score: 0.5595
+2026-03-01 12:24:37 - INFO:   Rank 28: HP:0025057 ('Abnormality of olfactory lobe morphology') - Score: 0.5584
+2026-03-01 12:24:37 - INFO:   Rank 29: HP:0004977 ('Bilateral radial aplasia') - Score: 0.5584
+2026-03-01 12:24:37 - INFO:   Rank 30: HP:0008678 ('Renal aplasia/hypoplasia') - Score: 0.5578
+2026-03-01 12:24:37 - INFO:   Rank 31: HP:0007362 ('Absent/small brainstem') - Score: 0.5562
+2026-03-01 12:24:37 - INFO:   Rank 32: HP:0008678 ('Renal hypoplasia/aplasia') - Score: 0.5535
+2026-03-01 12:24:37 - INFO:   Rank 33: HP:0012410 ('aplasia cells pure red') - Score: 0.5534
+2026-03-01 12:24:37 - INFO:   Rank 34: HP:0030261 ('Penis aplasia') - Score: 0.5524
+2026-03-01 12:24:37 - INFO:   Rank 35: HP:0009924 ('Aplasia/Hypoplasia involving the nose') - Score: 0.5480
+2026-03-01 12:24:37 - INFO:   Rank 36: HP:0012521 ('unilateral/bilateral optic nerve aplasia') - Score: 0.5466
+2026-03-01 12:24:37 - INFO:   Rank 37: HP:0011908 ('Unilateral radial aplasia') - Score: 0.5460
+2026-03-01 12:24:37 - INFO:   Rank 38: HP:0100596 ('Aplasia/Hypoplasia of the nares') - Score: 0.5459
+2026-03-01 12:24:37 - INFO:   Rank 39: HP:0007364 ('Absent/underdeveloped cerebrum') - Score: 0.5445
+2026-03-01 12:24:37 - INFO:   Rank 40: HP:0006501 ('Absent/small radius') - Score: 0.5445
+2026-03-01 12:24:37 - INFO:   Rank 41: HP:0010463 ('Aplasia of the ovaries') - Score: 0.5443
+2026-03-01 12:24:37 - INFO:   Rank 42: HP:0008061 ('Aplasia/Hypoplasia of the retina') - Score: 0.5435
+2026-03-01 12:24:37 - INFO:   Rank 43: HP:0007364 ('Absent/small cerebrum') - Score: 0.5434
+2026-03-01 12:24:37 - INFO:   Rank 44: HP:0012521 ('aplasia of optic nerve') - Score: 0.5434
+2026-03-01 12:24:37 - INFO: --- Final Search Results for 'aplastic right olfactory bulb' (Top 15) ---
+2026-03-01 12:24:37 - INFO:   Final Rank 0: HP:0032466 (Synonym: 'Aplastic olfactory bulb') - Score: 0.8342
+2026-03-01 12:24:37 - INFO:   Final Rank 1: HP:0040326 (Synonym: 'Hypoplastic olfactory bulb') - Score: 0.7463
+2026-03-01 12:24:37 - INFO:   Final Rank 2: HP:0020128 (Synonym: 'Aplasia of the olfactory tract') - Score: 0.6987
+2026-03-01 12:24:37 - INFO:   Final Rank 3: HP:0006894 (Synonym: 'Hypoplastic olfactory lobes') - Score: 0.6761
+2026-03-01 12:24:37 - INFO:   Final Rank 4: HP:0001341 (Synonym: 'Olfactory lobe absence') - Score: 0.6657
+2026-03-01 12:24:37 - INFO:   Final Rank 5: HP:0007036 (Synonym: 'Hypoplasia of olfactory tract') - Score: 0.6609
+2026-03-01 12:24:37 - INFO:   Final Rank 6: HP:0040293 (Synonym: 'Right hemiplegia') - Score: 0.5882
+2026-03-01 12:24:37 - INFO:   Final Rank 7: HP:5200405 (Synonym: 'Olfactory agnosia') - Score: 0.5876
+2026-03-01 12:24:37 - INFO:   Final Rank 8: HP:0040327 (Synonym: 'Abnormal morphology of the olfactory bulb') - Score: 0.5860
+2026-03-01 12:24:37 - INFO:   Final Rank 9: HP:0012521 (Synonym: 'Aplastic optic nerve') - Score: 0.5807
+2026-03-01 12:24:37 - INFO:   Final Rank 10: HP:0025057 (Synonym: 'Abnormal olfactory lobe morphology') - Score: 0.5766
+2026-03-01 12:24:37 - INFO:   Final Rank 11: HP:0010463 (Synonym: 'Aplasia of the ovary') - Score: 0.5728
+2026-03-01 12:24:37 - INFO:   Final Rank 12: HP:0007362 (Synonym: 'Aplasia/Hypoplasia of the brainstem') - Score: 0.5652
+2026-03-01 12:24:37 - INFO:   Final Rank 13: HP:0010462 (Synonym: 'Aplasia/Hypoplasia of the ovary') - Score: 0.5630
+2026-03-01 12:24:37 - INFO:   Final Rank 14: HP:0032592 (Synonym: 'Aplasia of the right hemidiaphragm') - Score: 0.5629
+2026-03-01 12:24:37 - INFO: For phrase 'aplastic right olfactory bulb', matched context sentence: 'Radioisotope Laboratory Philippine General Hospital Imaging magnetic resonance imaging of the brain showed normal pituitary gland, hypoplastic left olfactory bulb and aplastic right olfactory bulb'
+2026-03-01 12:24:37 - INFO: --- Phrase Search Results for 'eunuchoid stature' ---
+2026-03-01 12:24:37 - INFO:   Rank 0: HP:0003782 ('Eunuchoid habitus') - Score: 0.8702
+2026-03-01 12:24:37 - INFO:   Rank 1: HP:0003508 ('Proportionate small stature') - Score: 0.7342
+2026-03-01 12:24:37 - INFO:   Rank 2: HP:0003508 ('proportionate short stature') - Score: 0.7166
+2026-03-01 12:24:37 - INFO:   Rank 3: HP:0003508 ('Proportionate short stature') - Score: 0.7166
+2026-03-01 12:24:37 - INFO:   Rank 4: HP:0000098 ('stature tall') - Score: 0.7161
+2026-03-01 12:24:37 - INFO:   Rank 5: HP:0004322 ('small stature') - Score: 0.7160
+2026-03-01 12:24:37 - INFO:   Rank 6: HP:0004322 ('Small stature') - Score: 0.7160
+2026-03-01 12:24:37 - INFO:   Rank 7: HP:0004322 ('stature short') - Score: 0.7151
+2026-03-01 12:24:37 - INFO:   Rank 8: HP:0011407 ('Proportionate tall stature') - Score: 0.7149
+2026-03-01 12:24:37 - INFO:   Rank 9: HP:0003510 ('hereditary short stature') - Score: 0.7139
+2026-03-01 12:24:37 - INFO:   Rank 10: HP:0003510 ('Short stature, extreme') - Score: 0.7125
+2026-03-01 12:24:37 - INFO:   Rank 11: HP:0000098 ('tall stature') - Score: 0.7087
+2026-03-01 12:24:37 - INFO:   Rank 12: HP:0000098 ('Tall stature') - Score: 0.7087
+2026-03-01 12:24:37 - INFO:   Rank 13: HP:0000098 ('Tall stature') - Score: 0.7087
+2026-03-01 12:24:37 - INFO:   Rank 14: HP:0004322 ('Short stature') - Score: 0.7073
+2026-03-01 12:24:37 - INFO:   Rank 15: HP:0004322 ('Short stature') - Score: 0.7073
+2026-03-01 12:24:37 - INFO:   Rank 16: HP:0003502 ('Mild short stature') - Score: 0.7032
+2026-03-01 12:24:37 - INFO:   Rank 17: HP:0003508 ('Short stature, proportionate') - Score: 0.6994
+2026-03-01 12:24:37 - INFO:   Rank 18: HP:0003510 ('Severe short stature') - Score: 0.6972
+2026-03-01 12:24:37 - INFO:   Rank 19: HP:0003510 ('Severe short stature') - Score: 0.6972
+2026-03-01 12:24:37 - INFO:   Rank 20: HP:0003502 ('Relative short stature') - Score: 0.6948
+2026-03-01 12:24:37 - INFO:   Rank 21: HP:0000262 ('Tall shaped head') - Score: 0.6887
+2026-03-01 12:24:37 - INFO:   Rank 22: HP:0003510 ('short stature disorder') - Score: 0.6886
+2026-03-01 12:24:37 - INFO:   Rank 23: HP:0003498 ('disproportionate short stature') - Score: 0.6878
+2026-03-01 12:24:37 - INFO:   Rank 24: HP:0003498 ('Disproportionate short stature') - Score: 0.6878
+2026-03-01 12:24:37 - INFO:   Rank 25: HP:0003502 ('short stature, mild') - Score: 0.6840
+2026-03-01 12:24:37 - INFO:   Rank 26: HP:0003510 ('Short stature, severe') - Score: 0.6807
+2026-03-01 12:24:37 - INFO:   Rank 27: HP:0003521 ('Short-trunked dwarfism') - Score: 0.6804
+2026-03-01 12:24:37 - INFO:   Rank 28: HP:0003510 ('Dwarfism') - Score: 0.6773
+2026-03-01 12:24:37 - INFO:   Rank 29: HP:0003498 ('Short stature, disproportionate') - Score: 0.6758
+2026-03-01 12:24:37 - INFO:   Rank 30: HP:0001533 ('Slender build') - Score: 0.6738
+2026-03-01 12:24:37 - INFO:   Rank 31: HP:0001533 ('Slender build') - Score: 0.6738
+2026-03-01 12:24:37 - INFO:   Rank 32: HP:0008848 ('Moderately short stature') - Score: 0.6723
+2026-03-01 12:24:37 - INFO:   Rank 33: HP:0008845 ('Mesomelic short stature') - Score: 0.6701
+2026-03-01 12:24:37 - INFO:   Rank 34: HP:0000262 ('Tall shaped skull') - Score: 0.6699
+2026-03-01 12:24:37 - INFO:   Rank 35: HP:0008873 ('Short limb dwarfism') - Score: 0.6671
+2026-03-01 12:24:37 - INFO:   Rank 36: HP:0000839 ('hyposomatotropic dwarfism') - Score: 0.6667
+2026-03-01 12:24:37 - INFO:   Rank 37: HP:0008929 ('Asymmetric short stature') - Score: 0.6664
+2026-03-01 12:24:37 - INFO:   Rank 38: HP:0001519 ('Disproportionate tall stature') - Score: 0.6661
+2026-03-01 12:24:37 - INFO:   Rank 39: HP:0003510 ('Proportionate dwarfism') - Score: 0.6618
+2026-03-01 12:24:37 - INFO:   Rank 40: HP:0008873 ('Disproportionate short-limb short stature') - Score: 0.6588
+2026-03-01 12:24:37 - INFO:   Rank 41: HP:0000243 ('Triangular head shape') - Score: 0.6587
+2026-03-01 12:24:37 - INFO:   Rank 42: HP:0008873 ('Short-limb dwarfism') - Score: 0.6566
+2026-03-01 12:24:37 - INFO:   Rank 43: HP:0008848 ('Moderate short stature') - Score: 0.6500
+2026-03-01 12:24:37 - INFO:   Rank 44: HP:0100024 ('Conspicuously happy disposition') - Score: 0.6497
+2026-03-01 12:24:37 - INFO: --- Final Search Results for 'eunuchoid stature' (Top 15) ---
+2026-03-01 12:24:37 - INFO:   Final Rank 0: HP:0003782 (Synonym: 'Eunuchoid habitus') - Score: 0.8702
+2026-03-01 12:24:37 - INFO:   Final Rank 1: HP:0003508 (Synonym: 'Proportionate small stature') - Score: 0.7342
+2026-03-01 12:24:37 - INFO:   Final Rank 2: HP:0000098 (Synonym: 'stature tall') - Score: 0.7161
+2026-03-01 12:24:37 - INFO:   Final Rank 3: HP:0004322 (Synonym: 'small stature') - Score: 0.7160
+2026-03-01 12:24:37 - INFO:   Final Rank 4: HP:0011407 (Synonym: 'Proportionate tall stature') - Score: 0.7149
+2026-03-01 12:24:37 - INFO:   Final Rank 5: HP:0003510 (Synonym: 'hereditary short stature') - Score: 0.7139
+2026-03-01 12:24:37 - INFO:   Final Rank 6: HP:0003502 (Synonym: 'Mild short stature') - Score: 0.7032
+2026-03-01 12:24:37 - INFO:   Final Rank 7: HP:0000262 (Synonym: 'Tall shaped head') - Score: 0.6887
+2026-03-01 12:24:37 - INFO:   Final Rank 8: HP:0003498 (Synonym: 'disproportionate short stature') - Score: 0.6878
+2026-03-01 12:24:37 - INFO:   Final Rank 9: HP:0003521 (Synonym: 'Short-trunked dwarfism') - Score: 0.6804
+2026-03-01 12:24:37 - INFO:   Final Rank 10: HP:0001533 (Synonym: 'Slender build') - Score: 0.6738
+2026-03-01 12:24:37 - INFO:   Final Rank 11: HP:0008848 (Synonym: 'Moderately short stature') - Score: 0.6723
+2026-03-01 12:24:37 - INFO:   Final Rank 12: HP:0008845 (Synonym: 'Mesomelic short stature') - Score: 0.6701
+2026-03-01 12:24:37 - INFO:   Final Rank 13: HP:0008873 (Synonym: 'Short limb dwarfism') - Score: 0.6671
+2026-03-01 12:24:37 - INFO:   Final Rank 14: HP:0000839 (Synonym: 'hyposomatotropic dwarfism') - Score: 0.6667
+2026-03-01 12:24:37 - INFO: For phrase 'eunuchoid stature', matched context sentence: 'On physical examination, his weight was 52 kg, height was 170 cm, arm span was 176 cm, crown to pubis was 74 cm, pubis to heel was 96 cm with a ratio of 0.77 compatible with eunuchoid stature'
+2026-03-01 12:24:37 - INFO: --- Phrase Search Results for 'hypogonadotropic hypogonadism' ---
+2026-03-01 12:24:37 - INFO:   Rank 0: HP:0000044 ('Hypogonadotropic hypogonadism') - Score: 1.0000
+2026-03-01 12:24:37 - INFO:   Rank 1: HP:0000044 ('Hypogonadotrophic hypogonadism') - Score: 0.9755
+2026-03-01 12:24:37 - INFO:   Rank 2: HP:0000135 ('hypogonadism') - Score: 0.9077
+2026-03-01 12:24:37 - INFO:   Rank 3: HP:0000135 ('Hypogonadism') - Score: 0.9077
+2026-03-01 12:24:37 - INFO:   Rank 4: HP:0000026 ('male hypogonadism') - Score: 0.9030
+2026-03-01 12:24:37 - INFO:   Rank 5: HP:0000026 ('Male hypogonadism') - Score: 0.9030
+2026-03-01 12:24:37 - INFO:   Rank 6: HP:0000044 ('Isolated hypogonadotropic hypogonadism') - Score: 0.8979
+2026-03-01 12:24:37 - INFO:   Rank 7: HP:0000815 ('Primary hypogonadism') - Score: 0.8913
+2026-03-01 12:24:37 - INFO:   Rank 8: HP:0000026 ('testicular hypogonadism') - Score: 0.8894
+2026-03-01 12:24:37 - INFO:   Rank 9: HP:0000815 ('hypergonadotropic hypogonadism') - Score: 0.8867
+2026-03-01 12:24:37 - INFO:   Rank 10: HP:0000815 ('Hypergonadotropic hypogonadism') - Score: 0.8867
+2026-03-01 12:24:37 - INFO:   Rank 11: HP:0000815 ('Hypergonadotrophic hypogonadism') - Score: 0.8739
+2026-03-01 12:24:37 - INFO:   Rank 12: HP:0000026 ('hypogonadism, male') - Score: 0.8694
+2026-03-01 12:24:37 - INFO:   Rank 13: HP:0000026 ('hypogonadism male') - Score: 0.8663
+2026-03-01 12:24:37 - INFO:   Rank 14: HP:0000134 ('females hypogonadism') - Score: 0.8650
+2026-03-01 12:24:37 - INFO:   Rank 15: HP:0000134 ('female hypogonadism') - Score: 0.8621
+2026-03-01 12:24:37 - INFO:   Rank 16: HP:0000134 ('Female hypogonadism') - Score: 0.8621
+2026-03-01 12:24:37 - INFO:   Rank 17: HP:0000026 ('hypogonadism males') - Score: 0.8552
+2026-03-01 12:24:37 - INFO:   Rank 18: HP:0000134 ('hypogonadism female') - Score: 0.8464
+2026-03-01 12:24:37 - INFO:   Rank 19: HP:0000134 ('Hypogonadism, female') - Score: 0.8303
+2026-03-01 12:24:37 - INFO:   Rank 20: HP:0000134 ('female hypogonadism syndrome') - Score: 0.7985
+2026-03-01 12:24:37 - INFO:   Rank 21: HP:0000044 ('Low gonadotropins (secondary hypogonadism)') - Score: 0.7562
+2026-03-01 12:24:37 - INFO:   Rank 22: HP:0008639 ('Gonadal hypoplasia') - Score: 0.7278
+2026-03-01 12:24:37 - INFO:   Rank 23: HP:0008213 ('Gonadotropin deficiency') - Score: 0.7222
+2026-03-01 12:24:37 - INFO:   Rank 24: HP:0003164 ('Hypothalamic GNRH deficiency') - Score: 0.7105
+2026-03-01 12:24:37 - INFO:   Rank 25: HP:0008213 ('Pituitary gonadotropin deficiency') - Score: 0.7023
+2026-03-01 12:24:37 - INFO:   Rank 26: HP:0008734 ('Testicular hypoplasia') - Score: 0.6963
+2026-03-01 12:24:37 - INFO:   Rank 27: HP:0003164 ('Hypothalamic gonadotropin-releasing hormone deficiency') - Score: 0.6863
+2026-03-01 12:24:37 - INFO:   Rank 28: HP:0008193 ('Primary gonadal insufficiency') - Score: 0.6760
+2026-03-01 12:24:37 - INFO:   Rank 29: HP:0003164 ('Gonadotropin-releasing hormone deficiency') - Score: 0.6751
+2026-03-01 12:24:37 - INFO:   Rank 30: HP:0008639 ('delayed sexual maturation due to gonadal hypoplasia') - Score: 0.6637
+2026-03-01 12:24:37 - INFO:   Rank 31: HP:0002929 ('Leydig cell insensitivity to gonadotropin') - Score: 0.6594
+2026-03-01 12:24:37 - INFO:   Rank 32: HP:0010790 ('Hypoplasia of the Leydig cells') - Score: 0.6580
+2026-03-01 12:24:37 - INFO:   Rank 33: HP:0008213 ('anterior pituitary gonadotropin deficiency') - Score: 0.6483
+2026-03-01 12:24:37 - INFO:   Rank 34: HP:6001316 ('Sertoli cell hypoplasia') - Score: 0.6470
+2026-03-01 12:24:37 - INFO:   Rank 35: HP:0012287 ('Hypothalamic luteinizing hormone-releasing hormone deficiency') - Score: 0.6440
+2026-03-01 12:24:37 - INFO:   Rank 36: HP:0008720 ('primary testicular failure') - Score: 0.6424
+2026-03-01 12:24:37 - INFO:   Rank 37: HP:0008720 ('Primary testicular failure') - Score: 0.6424
+2026-03-01 12:24:37 - INFO:   Rank 38: HP:0000026 ('Decreased function of male gonad') - Score: 0.6346
+2026-03-01 12:24:37 - INFO:   Rank 39: HP:0008226 ('Androgen insufficiency') - Score: 0.6329
+2026-03-01 12:24:37 - INFO:   Rank 40: HP:0008237 ('hypothalamic hypothyroidism') - Score: 0.6299
+2026-03-01 12:24:37 - INFO:   Rank 41: HP:0008237 ('Hypothalamic hypothyroidism') - Score: 0.6299
+2026-03-01 12:24:37 - INFO:   Rank 42: HP:0040306 ('Decreased male libido') - Score: 0.6298
+2026-03-01 12:24:37 - INFO:   Rank 43: HP:0000837 ('Gonadotropin excess') - Score: 0.6289
+2026-03-01 12:24:37 - INFO:   Rank 44: HP:0001985 ('Hypoketotic hypoglycemia') - Score: 0.6280
+2026-03-01 12:24:37 - INFO: --- Final Search Results for 'hypogonadotropic hypogonadism' (Top 15) ---
+2026-03-01 12:24:37 - INFO:   Final Rank 0: HP:0000044 (Synonym: 'Hypogonadotropic hypogonadism') - Score: 1.0000
+2026-03-01 12:24:37 - INFO:   Final Rank 1: HP:0000135 (Synonym: 'hypogonadism') - Score: 0.9077
+2026-03-01 12:24:37 - INFO:   Final Rank 2: HP:0000026 (Synonym: 'male hypogonadism') - Score: 0.9030
+2026-03-01 12:24:37 - INFO:   Final Rank 3: HP:0000815 (Synonym: 'Primary hypogonadism') - Score: 0.8913
+2026-03-01 12:24:37 - INFO:   Final Rank 4: HP:0000134 (Synonym: 'females hypogonadism') - Score: 0.8650
+2026-03-01 12:24:37 - INFO:   Final Rank 5: HP:0008639 (Synonym: 'Gonadal hypoplasia') - Score: 0.7278
+2026-03-01 12:24:37 - INFO:   Final Rank 6: HP:0008213 (Synonym: 'Gonadotropin deficiency') - Score: 0.7222
+2026-03-01 12:24:37 - INFO:   Final Rank 7: HP:0003164 (Synonym: 'Hypothalamic GNRH deficiency') - Score: 0.7105
+2026-03-01 12:24:37 - INFO:   Final Rank 8: HP:0008734 (Synonym: 'Testicular hypoplasia') - Score: 0.6963
+2026-03-01 12:24:37 - INFO:   Final Rank 9: HP:0008193 (Synonym: 'Primary gonadal insufficiency') - Score: 0.6760
+2026-03-01 12:24:37 - INFO:   Final Rank 10: HP:0002929 (Synonym: 'Leydig cell insensitivity to gonadotropin') - Score: 0.6594
+2026-03-01 12:24:37 - INFO:   Final Rank 11: HP:0010790 (Synonym: 'Hypoplasia of the Leydig cells') - Score: 0.6580
+2026-03-01 12:24:37 - INFO:   Final Rank 12: HP:6001316 (Synonym: 'Sertoli cell hypoplasia') - Score: 0.6470
+2026-03-01 12:24:37 - INFO:   Final Rank 13: HP:0012287 (Synonym: 'Hypothalamic luteinizing hormone-releasing hormone deficiency') - Score: 0.6440
+2026-03-01 12:24:37 - INFO:   Final Rank 14: HP:0008720 (Synonym: 'primary testicular failure') - Score: 0.6424
+2026-03-01 12:24:37 - INFO: For phrase 'hypogonadotropic hypogonadism', matched context sentence: 'Hormonal assay results included serum follicle-stimulating hormone (follicle stimulating hormone), luteinising hormone (luteinizing hormone) and testosterone which revealed hypogonadotropic hypogonadism'
+Processing Log for Patient ID: 78
+============================================================
+2026-03-01 13:33:18 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'bilateral congenital absence of upper and lower puncta'
+2026-03-01 13:33:21 - INFO: Mapping Result: Phrase='bilateral congenital absence of upper and lower puncta' -> HPO='HP:0001092' (Reason: ok)
+2026-03-01 13:33:21 - INFO: Generated HPO Term for index 1337: HP:0001092
+Processing Log for Patient ID: 78
+============================================================
+2026-03-01 13:33:21 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'frequent lacrimation'
+2026-03-01 13:33:24 - INFO: Mapping Result: Phrase='frequent lacrimation' -> HPO='HP:0009926' (Reason: ok)
+2026-03-01 13:33:24 - INFO: Generated HPO Term for index 1338: HP:0009926
+Processing Log for Patient ID: 78
+============================================================
+2026-03-01 13:33:24 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'absence of hair over face'
+2026-03-01 13:33:27 - INFO: Mapping Result: Phrase='absence of hair over face' -> HPO='HP:0002550' (Reason: ok)
+2026-03-01 13:33:27 - INFO: Generated HPO Term for index 1343: HP:0002550
+Processing Log for Patient ID: 78
+============================================================
+2026-03-01 13:33:27 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'absence of hair over axillae'
+2026-03-01 13:33:29 - INFO: Mapping Result: Phrase='absence of hair over axillae' -> HPO='HP:0002221' (Reason: ok)
+2026-03-01 13:33:29 - INFO: Generated HPO Term for index 1344: HP:0002221
+Processing Log for Patient ID: 78
+============================================================
+2026-03-01 13:33:29 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'absence of hair over legs'
+2026-03-01 13:33:31 - INFO: Mapping Result: Phrase='absence of hair over legs' -> HPO='HP:0002298' (Reason: ok)
+2026-03-01 13:33:31 - INFO: Generated HPO Term for index 1345: HP:0002298
+Processing Log for Patient ID: 78
+============================================================
+2026-03-01 13:33:31 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'bilateral descended prepubertal testes'
+2026-03-01 13:33:34 - INFO: Mapping Result: Phrase='bilateral descended prepubertal testes' -> HPO='HP:0008734' (Reason: ok)
+2026-03-01 13:33:34 - INFO: Generated HPO Term for index 1347: HP:0008734
+Processing Log for Patient ID: 78
+============================================================
+2026-03-01 13:33:34 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'decreased sense of smell'
+2026-03-01 13:33:37 - INFO: Mapping Result: Phrase='decreased sense of smell' -> HPO='HP:0004409' (Reason: ok)
+2026-03-01 13:33:37 - INFO: Generated HPO Term for index 1350: HP:0004409
+Processing Log for Patient ID: 78
+============================================================
+2026-03-01 13:33:37 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'hypoplastic left olfactory bulb'
+2026-03-01 13:33:40 - INFO: Mapping Result: Phrase='hypoplastic left olfactory bulb' -> HPO='HP:0040326' (Reason: ok)
+2026-03-01 13:33:40 - INFO: Generated HPO Term for index 1351: HP:0040326
+Processing Log for Patient ID: 78
+============================================================
+2026-03-01 13:33:40 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'aplastic right olfactory bulb'
+2026-03-01 13:33:42 - INFO: Mapping Result: Phrase='aplastic right olfactory bulb' -> HPO='HP:0032466' (Reason: ok)
+2026-03-01 13:33:42 - INFO: Generated HPO Term for index 1352: HP:0032466
+Processing Log for Patient ID: 78
+============================================================
+2026-03-01 13:33:42 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'eunuchoid stature'
+2026-03-01 13:33:45 - INFO: Mapping Result: Phrase='eunuchoid stature' -> HPO='HP:0003782' (Reason: ok)
+2026-03-01 13:33:45 - INFO: Generated HPO Term for index 1353: HP:0003782

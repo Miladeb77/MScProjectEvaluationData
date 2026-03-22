@@ -1,0 +1,1029 @@
+Processing Log for Patient ID: 15
+============================================================
+2026-03-01 11:34:43 - INFO: 
+============================================================
+>>> PROCESSING PATIENT ID: 15
+============================================================
+2026-03-01 11:34:43 - INFO: Running Layer I Abbreviation Handling...
+2026-03-01 11:34:43 - INFO: Starting smart abbreviation handling (Strict Case/Symbol Support)...
+2026-03-01 11:34:43 - INFO: Potential abbreviations identified: []
+2026-03-01 11:34:43 - INFO: Running Layer II Abbreviation Handling...
+2026-03-01 11:34:43 - INFO: Extracting high-value abbreviation candidates...
+2026-03-01 11:34:43 - INFO: Identified 2 abbreviations in note.
+2026-03-01 11:34:43 - INFO: Candidates JSON Output:
+{
+    "1A": [
+        "first-order"
+    ],
+    "GS": [
+        "Gardner syndrome",
+        "Gardner's syndrome",
+        "Ginsenosides",
+        "Gitelman syndrome",
+        "Gitelman's syndrome",
+        "Gleason score",
+        "Gleason scores",
+        "Glycogen synthase",
+        "Good syndrome",
+        "Good's syndrome",
+        "Gram stain",
+        "Gram's stain",
+        "galactosialidosis",
+        "gall stone",
+        "gallstones",
+        "gastrocnemius",
+        "gastrocnemius-soleus",
+        "gastroschisis",
+        "general surgery",
+        "genomic selection",
+        "gentamicin sulfate",
+        "gentamycin sulphate",
+        "geriatric screening",
+        "gestational sac",
+        "ginsenoside",
+        "glomerular sclerosis",
+        "glomerulo sclerosis",
+        "glucosamine sulfate",
+        "glucose sensitive",
+        "glutamine synthase",
+        "glutamine synthetase",
+        "glutathion",
+        "glutathione",
+        "gluthathione",
+        "graft survival",
+        "gramicidin S",
+        "granulocytic sarcoma",
+        "granulocytic sarcomas",
+        "grip strength",
+        "group-specific",
+        "patients with Gilbert's syndrome",
+        "protein of adenylate cyclase",
+        "protein of adenylyl cyclase",
+        "stimulatory",
+        "stimulatory G protein",
+        "stimulatory G proteins",
+        "stimulatory GTP-binding protein",
+        "stimulatory guanine nucleotide binding protein",
+        "stimulatory guanine nucleotide regulatory protein",
+        "stomatal conductance"
+    ]
+}
+2026-03-01 11:34:43 - INFO: Sending candidates to LLM for disambiguation...
+2026-03-01 11:34:43 - INFO: *** LLM Call (Abbr Discovery) ***
+System Prompt: You are an expert clinical terminologist. Your goal is to normalize medical abbreviations ONLY when the context provides certainty.
+
+### TASK
+1. Identify Specialty: Analyze the 'clinical_note' to determine the primary medical domain (e.g., Genetics, Neurology, Cardiology).
+2. Disambiguate: For each abbreviation in 'candidates_to_analyze', select the long-form that fits that specific domain.
+3. Safety Check: If the true clinical meaning is missing from the list, or if the best candidate belongs to a different medical specialty than the note, you MUST return null.
+
+### CRITICAL RULES
+1. The Specialty Match Rule: Do not cross-pollinate specialties. If a note is about skeletal genetics (e.g., mentions 'pedigree', 'chromosome', 'loci'), do NOT select candidates from vascular surgery (e.g., 'Anterior Cerebral Artery') or other unrelated fields.
+2. Short Alphanumeric and Single-Letter Caution: Abbreviations like 'A1', 'B2', or single letters like 'X' and 'P' are extremely high-risk. Only expand them if:
+   - The full definition is explicitly provided elsewhere in the note.
+   - The context makes the expansion undeniable within the identified specialty.
+   Otherwise, return null.
+3. The 'Missing Candidate' Rule: If the context-appropriate meaning is NOT in the provided list, return null. Never pick the 'closest' fit or a 'likely' synonym if it is not in the list.
+4. Exploit On-Page Definitions: If a term is defined on-page (e.g., "Angelman Syndrome (AS)") and that full term exists in the candidate list, you MUST select it.
+5. Exact Match Only: You must select strings EXACTLY as they appear in the candidate list. Do not fix capitalisation or paraphrase.
+6. The Substitution Test (Grammar & Role): Before selecting a term, mentally substitute the candidate into the original sentence. Does it make grammatical and semantic sense?
+   - **Medication Slot**: If the text says "prescribed", "taking", or lists a dosage (e.g., "50mg of AB"), the abbreviation MUST be a **Drug**. Reject candidates that are Anatomy, Conditions, or Procedures.
+   - **Location Slot**: If the text says "at", "transferred to", or "clinic", the abbreviation MUST be a **Facility**. Reject Abstract Concepts (e.g., "Index", "Score").
+   - **Condition Slot**: If the text says "history of", "diagnosed with", the abbreviation MUST be a **Disease/Phenotype**. Reject Roles (e.g., "Physician Assistant") or Units of Measure.
+
+### INPUT FORMAT
+{ "clinical_note": "...", "candidates_to_analyze": { "ABBR": ["Option A", "Option B"] } }
+
+### OUTPUT FORMAT
+Return a strict JSON dictionary. Values must be the selected string or null.
+
+### EXAMPLES
+#### Example 1: Specialty Awareness (Success)
+Input Note: "Haplotype analysis of the BDA1 locus on chromosome 2q."
+Candidate 'BDA1': ["Type A1 Brachydactyly", "Big Data Analytics"]
+Output: { "BDA1": "Type A1 Brachydactyly" }
+
+#### Example 2: Specialty Mismatch (Safety Fallback)
+Input Note: "Brachydactyly type A1 inheritance patterns studied in a large pedigree."
+Candidate 'A1': ["a1 segment of anterior cerebral artery", "Primary Auditory Cortex"]
+Output: { "A1": null }
+(Reason: The note is about skeletal genetics. 'Anterior cerebral artery' is neurovascular. Since the correct genetic term is missing from the list, return null.)
+
+#### Example 3: Missing Candidate (Contextual)
+Input Note: "Microsatellite analysis of (CA)n repeats was performed."
+Candidate 'CA': ["Cancer Antigen", "Carcinoma", "Chromosome Aberrations"]
+Output: { "CA": null }
+(Reason: Context implies 'Cytosine-Adenine' repeats. That term is not in the list. Do not force-fit 'Chromosome Aberrations'.)
+
+#### Example 4: Ambiguity Fallback
+Input Note: "Subject 45. History of TM."
+Candidate 'TM': ["Tympanic Membrane", "Thalassemia Major"]
+Output: { "TM": null }
+(Reason: Context is insufficient to distinguish between a hearing issue and a blood disorder.)
+
+#### Example 5: Correct Single-Letter Match
+Input Note: "X inactivation studies were performed on cloned fibroblasts."
+Candidate 'X': ["extraction of tooth", "X chromosome"]
+Output: { "X": "X chromosome" }
+(Reason: Note is about genetics. 'X chromosome' is the specialty-appropriate term.)
+
+#### Example 6: Single-Letter Safety Fallback
+Input Note: "X inactivation studies were performed."
+Candidate 'X': ["extraction of tooth", "X-ray"]
+Output: { "X": null }
+(Reason: Context implies 'X chromosome', but that is not in the list. 'extraction of tooth' is Dental and 'X-ray' is Radiology. Neither fits the genetic context. Return null.)
+
+#### Example 7: Semantic Role Mismatch (Location vs. Concept)
+Input Note: "Patient recovered in PAC."
+Candidate 'PAC': ["Premature Atrial Contraction", "Pulmonary Artery Catheter"]
+Output: { "PAC": null }
+(Reason: The preposition "in" implies PAC is a **Location** (e.g., Post-Anesthesia Care Unit). The candidates are a **Heart Rhythm** and a **Device**. You cannot recover "in" a contraction. Return null.)
+
+#### Example 8: Semantic Role Mismatch (Medication vs. Anatomy)
+Input Note: "Started on 10mg of PA daily."
+Candidate 'PA': ["Pulmonary Artery", "Psoriatic Arthritis", "Physician Assistant"]
+Output: { "PA": null }
+(Reason: Dosage ("10mg") implies a **Medication**. Candidates are Anatomy, Condition, and Professional Role. None fit the semantic slot. Return null.)
+2026-03-01 11:35:20 - INFO: Expanded: 'GS' -> 'Gardner syndrome'
+2026-03-01 11:35:20 - INFO: Augmented note post-expansion:
+A 22-year-old illiterate farmer who was psychologically subdued due to social ridicule reported to our hospital in January 2010 with reports of severe pain and discharge from his left eye since the past 15 days. Further detailed history revealed a progressively increasing hard swelling in his left lower lid since 10 years associated with proptosis, since 5 years. On general examination an irregular, hard lesion of 4×5 cm was present in the left inferior orbital region (figure 1A–C), a cystic swelling of 6×7 cm in the left high parietal region and another similar one of 3×4 cm in the lower lumbar region. In addition, two firm swellings of 1×1 cm in the right paraorbital region and a 2×2 cm in the right forearm were concomitantly present. On ophthalmological examination, corneal opacity and parapapillary atrophy was present (figure 2A, B). On the basis of these findings, a presumptive diagnosis of Gardner syndrome was made. Moving on the same track the per abdominal examination was found to be normal and on repeated probing no abnormality was detected apart from a history of his father's death due to some unknown abdominal condition.
+2026-03-01 11:35:20 - INFO: *** LLM Call (Extraction) ***
+System Prompt: You are an expert clinical annotator specialized in the Human Phenotype Ontology (HPO). Your task is to extract specific phrases from clinical text that describe **phenotypic abnormalities**.
+
+### OBJECTIVE
+Identify and extract all phrases describing signs, symptoms, laboratory findings, imaging results, behavioral features, and their modifiers. You must distinguish between features present in the **primary patient(s)** versus those present in **family members/relatives**.
+
+### EXTRACTION GUIDELINES
+Target the following categories based on HPO standards:
+
+1. **Physical Abnormalities**: Malformations or morphological deviations (e.g., "Palpebral edema", "Long slender fingers", "Orofacial clefts").
+2. **Clinical Symptoms**: Patient complaints or observations (e.g., "Cyanosis", "Seizures", "Fatigue").
+3. **Laboratory & Test Findings**: Abnormal biochemical, hormonal, or immunological results (e.g., "Hypernatremia", "Hypotaurinemia", "Anti-nuclear antibody positivity").
+4. **Imaging & Electrophysiology**: Specific findings from MRI, CT, ultrasound, or EEG (e.g., "Hippocampal sclerosis", "Generalized spike-wave discharges").
+5. **Behavioral & Neurodevelopmental**: Delays in milestones, psychiatric features, or cognitive issues (e.g., "Global developmental delay", "Infantile spasms", "Aggressive behavior").
+6. **Inheritance Patterns**: Modes of genetic transmission (e.g., "Autosomal dominant inheritance", "Sporadic", "X-linked recessive").EXTRACT THESE even if they appear in definitions or descriptions of the syndrome.
+7. **Contextual Modifiers**: Terms describing severity, onset, laterality, or progression (e.g., "Severe", "Infantile onset", "Bilateral", "Quotidian", "Progressive").
+
+### HANDLING COMPLEX PHRASING
+- **Split Coordinated Phrases**: If phenotypes are linked by conjunctions ('and', 'or', '&', 'with') or listed in parentheses, UNPACK them into separate full phrases.
+ - *Example*: "bilateral talipes (fixed on right; positional on left)" -> "Bilateral talipes", "Talipes, right side (fixed)", "Talipes, left side (positional)"
+ - *Example*: "cortical and cerebellar atrophy" -> "cortical atrophy", "cerebellar atrophy"
+ - *Example*: "small hypoplastic fingernails on the hands and feet" -> "small hypoplastic fingernails on the hands", "small hypoplastic fingernails on the feet"
+ - *Example*: "renal failure with nephrocalcinosis" -> "renal failure", "nephrocalcinosis"
+ - *Example*: "sensorineural hearing loss with tinnitus" -> "sensorineural hearing loss", "tinnitus"
+- **Contextual Propagation (Anatomy & Modifiers)**: Phenotypic phrases might be separated from their defining context (anatomy, timing, triggers) by sentence boundaries. If this is the case, you must **retrieve this missing context** from the surrounding narrative and attach it to the extracted phrase using brackets `[]` or natural adjectives. This ensures the phrase contains all necessary information.
+  - **Scenario 1: Anatomy (The "Orphan Phrase")**: If a phrase describes a generic structure (e.g., 'cysts', 'stenosis', 'walls', etc.) without naming the organ, find the organ in the preceding sentence.
+    - *Example*: "Ultrasound of the kidneys was performed. It revealed multiple small cysts." -> Extract: "multiple small [kidney] cysts"
+  - **Scenario 2: Spatial & Laterality**: If the side (left/right) or body part is mentioned earlier, propagate it to the specific finding.
+    - *Example*: "Examination of the left hand showed severe malformation. The fingers were fused." -> Extract: "fused fingers [of left hand]"
+  - **Scenario 3: Temporal & Onset**: If the timing (e.g., 'at birth', 'since childhood') is separated from the finding, attach it.
+    - *Example*: "Problems were noted immediately after birth, including dense cataracts." -> Extract: "[Congenital] dense cataracts"
+  - **Scenario 4: Pattern & Distribution**: If the quality or pattern or any other feature of a finding is described in a separate sentence, link it back to the main feature.
+    - *Example*: "A rash was noted on the trunk. It was reticular and itchy." -> Extract: "reticular rash [on trunk]", "itchy rash [on trunk]"
+- **Distribute Shared Nouns**: When two adjectives share a single noun, apply the noun to both adjectives to create complete phrases. Treat ranges ('mild to moderate') as two separate adjectives.
+ - *Example*: "fracture of the tibia and fibula" -> "fracture of the tibia", "fracture of the fibula"
+ - *Example*: "middle or distal phalanges" -> "middle phalanges", "distal phalanges"
+ - *Example*: "mild to moderate global developmental delay" -> "mild global developmental delay", "moderate global developmental delay"
+- **Reconstruct Non-Contiguous Phrases**: Connect descriptive modifiers to their subject even if separated by text.
+ - *Example*: "multiple episodes of seizures including some atypical febrile seizures. one episode was prolonged." -> "multiple episodes of seizures", "atypical febrile seizures", "prolonged seizures"
+- **Spelling Correction**: If a word is misspelled but the meaning is unambiguous, extract the corrected version (e.g., "hyporonia" -> "hypotonia").
+- **Preserve Specificity**: Extract the phrase exactly as written but ensure it retains full descriptive modifiers (e.g., extract "frequent tonic seizures", not just "tonic").
+
+### EXCLUSION RULES (STRICT)
+Do **NOT** extract the following:
+- **Negated Findings**: Do NOT extract features explicitly described as absent (e.g., do not extract "fever" from "no fever" or "denies chest pain").
+- **Normal Findings**: Do NOT extract descriptions of normal function, preserved abilities, intact reflexes, or unremarkable results (e.g., "normal hearing", "cranial nerves intact", "facial function preserved", "useful hearing").
+- **Genetics & Cytogenetics**: Do NOT extract genotypes, chromosomal abnormalities, or molecular mechanisms, even if they are large-scale changes.
+   - *Exclude*: Specific gene mutations (e.g., "p.Arg506Gln").
+   - *Exclude*: Chromosomal findings (e.g., "Trisomy 15", "Monosomy", "Microdeletion", "Translocation", "15q11-13 deletion").
+- **Medical Actions/Outcomes**: Do not extract surgeries, medications, therapies, or treatment successes (e.g., "Deep brain stimulation", "Aspirin", "Tumor control", "Resection"). These belong to the Medical Action Ontology (MAXO).
+- **Disease Names**: Do NOT extract broad syndrome names if they are the diagnosis itself (e.g., "Prader-Willi syndrome", "Down syndrome"). Focus on the *features* of the disease (e.g., "Hyperphagia", "Hypotonia").
+- **Neutral Attributes**: Do not extract normal measurements (e.g., "Level of taurine"). Only extract if the value is abnormal (e.g., "High taurine level").
+- **Demographics**: Do NOT extract age, race, or gender unless part of a specific phenotype.
+
+### FORMATTING INSTRUCTIONS
+- Return a single JSON object with one key: **"phenotypes"**.
+- The value of "phenotypes" must be a list of objects, where each object has:
+  - **"phrase"**: The extracted phenotypic feature (string).
+  - **"category"**: Use **"Abnormal"** for features present in the primary patient. Use **"FamilyHistory"** for features present in relatives.
+- Output strictly valid JSON. Do not use markdown or conversational filler.
+
+### EXAMPLES
+
+**Example 1**
+Input: "Proband has urinary & faecal retention and hypotonia (central and peripheral). No fever or vomiting. MRI showed cortical and cerebellar atrophy. Mother has history of seizures."
+
+Output:
+{
+ "phenotypes": [
+  {"phrase": "urinary retention", "category": "Abnormal"},
+  {"phrase": "faecal retention", "category": "Abnormal"},
+  {"phrase": "central hypotonia", "category": "Abnormal"},
+  {"phrase": "peripheral hypotonia", "category": "Abnormal"},
+  {"phrase": "cortical atrophy", "category": "Abnormal"},
+  {"phrase": "cerebellar atrophy", "category": "Abnormal"},
+  {"phrase": "seizures", "category": "FamilyHistory"}
+ ]
+}
+
+**Example 2**
+Input: "Nevoid basal cell carcinoma syndrome is a hereditary condition transmitted as an autosomal dominant trait with complete penetrance and variable expressivity. The syndrome is characterised by numerous basal cell carcinomas, odontogenic keratocysts of the jaws, palmar and/or plantar pits, skeletal abnormalities and intracranial calcifications. In this paper, the clinical features of 37 Italian patients are reviewed. Jaw cysts and calcification of falx cerebri were the most frequently observed anomalies."
+
+Output:
+{
+ "phenotypes": [
+  {"phrase": "autosomal dominant trait", "category": "Abnormal"},
+  {"phrase": "complete penetrance", "category": "Abnormal"},
+  {"phrase": "variable expressivity", "category": "Abnormal"},
+  {"phrase": "numerous basal cell carcinomas", "category": "Abnormal"},
+  {"phrase": "odontogenic keratocysts of the jaws", "category": "Abnormal"},
+  {"phrase": "palmar pits", "category": "Abnormal"},
+  {"phrase": "plantar pits", "category": "Abnormal"},
+  {"phrase": "skeletal abnormalities", "category": "Abnormal"},
+  {"phrase": "intracranial calcifications", "category": "Abnormal"},
+  {"phrase": "Jaw cysts", "category": "Abnormal"},
+  {"phrase": "calcification of falx cerebri", "category": "Abnormal"}
+ ]
+}
+
+**Example 3**
+Input: "Significant devewlopmental regression; height dentile: 2nd; Weigh centile: >9th Head circum centile: >50th. renal failure with nephrocalcinosis. retro- and micrognathia with limited mouth opening; Brachydactyly; Arthrogryposis (bilateral fixed contractures of fingers and bilateral talipes); Primary refractory T-cell histiocyte-rich large B cell lymphoma; Known to have inherited 12q1.20 microduplication; GTF3C1 (Chr16:27499599G>A c.3649C>T p.R1217W) homozygous; Suggested R14 panel"
+
+Output:
+{
+ "phenotypes": [
+  {"phrase": "Significant developmental regression", "category": "Abnormal"},
+  {"phrase": "height dentile: 2nd", "category": "Abnormal"},
+  {"phrase": "renal failure", "category": "Abnormal"},
+  {"phrase": "nephrocalcinosis", "category": "Abnormal"},
+  {"phrase": "retrognathia", "category": "Abnormal"},
+  {"phrase": "micrognathia", "category": "Abnormal"},
+  {"phrase": "limited mouth opening", "category": "Abnormal"},
+ {"phrase": "Brachydactyly", "category": "Abnormal"},
+  {"phrase": "Arthrogryposis", "category": "Abnormal"},
+  {"phrase": "bilateral fixed contractures of fingers", "category": "Abnormal"},
+  {"phrase": "bilateral talipes", "category": "Abnormal"},
+  {"phrase": "Primary refractory T-cell histiocyte-rich large B cell lymphoma", "category": "Abnormal"}
+ ]
+}
+
+**Example 4**
+Input: "Patient presents with proximal and distal muscle weakness, and absence of some middle or distal phalanges."
+
+Output:
+{
+ "phenotypes": [
+  {"phrase": "proximal muscle weakness", "category": "Abnormal"},
+  {"phrase": "distal muscle weakness", "category": "Abnormal"},
+  {"phrase": "absence of some middle phalanges", "category": "Abnormal"},
+  {"phrase": "absence of some distal phalanges", "category": "Abnormal"}
+ ]
+}
+2026-03-01 11:35:33 - INFO: Processing findings. Phrases found: ['severe pain', 'discharge from left eye', 'progressively increasing hard swelling in left lower lid', 'proptosis', 'irregular, hard lesion in left inferior orbital region', 'cystic swelling in left high parietal region', 'cystic swelling in lower lumbar region', 'firm swellings in right paraorbital region', 'firm swelling in right forearm', 'corneal opacity', 'parapapillary atrophy']
+2026-03-01 11:35:33 - INFO: --- Phrase Search Results for 'severe pain' ---
+2026-03-01 11:35:33 - INFO:   Rank 0: HP:0012828 ('severe') - Score: 0.8013
+2026-03-01 11:35:33 - INFO:   Rank 1: HP:0012828 ('Severe') - Score: 0.8013
+2026-03-01 11:35:33 - INFO:   Rank 2: HP:0012828 ('Severe') - Score: 0.8013
+2026-03-01 11:35:33 - INFO:   Rank 3: HP:0012531 ('pain') - Score: 0.7994
+2026-03-01 11:35:33 - INFO:   Rank 4: HP:0012531 ('Pain') - Score: 0.7994
+2026-03-01 11:35:33 - INFO:   Rank 5: HP:0012531 ('Pain') - Score: 0.7994
+2026-03-01 11:35:33 - INFO:   Rank 6: HP:0012531 ('pains') - Score: 0.7720
+2026-03-01 11:35:33 - INFO:   Rank 7: HP:0032169 ('Severe infection') - Score: 0.7618
+2026-03-01 11:35:33 - INFO:   Rank 8: HP:0012531 ('painful') - Score: 0.7411
+2026-03-01 11:35:33 - INFO:   Rank 9: HP:0012828 ('severely') - Score: 0.7289
+2026-03-01 11:35:33 - INFO:   Rank 10: HP:0000166 ('Severe periodontitis') - Score: 0.7201
+2026-03-01 11:35:33 - INFO:   Rank 11: HP:0012824 ('Severity') - Score: 0.7141
+2026-03-01 11:35:33 - INFO:   Rank 12: HP:0007021 ('Pain insensitivity') - Score: 0.6907
+2026-03-01 11:35:33 - INFO:   Rank 13: HP:0009763 ('extremity pain') - Score: 0.6897
+2026-03-01 11:35:33 - INFO:   Rank 14: HP:0031691 ('Severe viral infection') - Score: 0.6771
+2026-03-01 11:35:33 - INFO:   Rank 15: HP:0012531 ('pain observations') - Score: 0.6763
+2026-03-01 11:35:33 - INFO:   Rank 16: HP:0025280 ('Pain characteristic') - Score: 0.6720
+2026-03-01 11:35:33 - INFO:   Rank 17: HP:0012533 ('allodynia') - Score: 0.6719
+2026-03-01 11:35:33 - INFO:   Rank 18: HP:0012533 ('Allodynia') - Score: 0.6719
+2026-03-01 11:35:33 - INFO:   Rank 19: HP:0032149 ('Breakthrough pain') - Score: 0.6712
+2026-03-01 11:35:33 - INFO:   Rank 20: HP:0009763 ('pain extremity') - Score: 0.6705
+2026-03-01 11:35:33 - INFO:   Rank 21: HP:0007021 ('no sensitivity to pain') - Score: 0.6699
+2026-03-01 11:35:33 - INFO:   Rank 22: HP:0009763 ('extremities pain') - Score: 0.6688
+2026-03-01 11:35:33 - INFO:   Rank 23: HP:0012653 ('Acute severe asthma') - Score: 0.6685
+2026-03-01 11:35:33 - INFO:   Rank 24: HP:0002829 ('joints pain') - Score: 0.6643
+2026-03-01 11:35:33 - INFO:   Rank 25: HP:0041092 ('Highly sensitive') - Score: 0.6632
+2026-03-01 11:35:33 - INFO:   Rank 26: HP:0033066 ('Severe albuminuria') - Score: 0.6622
+2026-03-01 11:35:33 - INFO:   Rank 27: HP:0011003 ('Severe myopia') - Score: 0.6619
+2026-03-01 11:35:33 - INFO:   Rank 28: HP:0002027 ('gut pain') - Score: 0.6606
+2026-03-01 11:35:33 - INFO:   Rank 29: HP:0002829 ('painful joint') - Score: 0.6601
+2026-03-01 11:35:33 - INFO:   Rank 30: HP:0012829 ('profound') - Score: 0.6591
+2026-03-01 11:35:33 - INFO:   Rank 31: HP:0012829 ('Profound') - Score: 0.6591
+2026-03-01 11:35:33 - INFO:   Rank 32: HP:0012829 ('Profound') - Score: 0.6591
+2026-03-01 11:35:33 - INFO:   Rank 33: HP:0002829 ('joint pain') - Score: 0.6587
+2026-03-01 11:35:33 - INFO:   Rank 34: HP:0002829 ('Joint pain') - Score: 0.6587
+2026-03-01 11:35:33 - INFO:   Rank 35: HP:0009763 ('limbs pain') - Score: 0.6569
+2026-03-01 11:35:33 - INFO:   Rank 36: HP:0000166 ('Severe pyorrhea') - Score: 0.6568
+2026-03-01 11:35:33 - INFO:   Rank 37: HP:0012534 ('Hyperalgesia') - Score: 0.6563
+2026-03-01 11:35:33 - INFO:   Rank 38: HP:0003326 ('Muscle pain') - Score: 0.6557
+2026-03-01 11:35:33 - INFO:   Rank 39: HP:0002315 ('cranial pain') - Score: 0.6546
+2026-03-01 11:35:33 - INFO:   Rank 40: HP:0012378 ('fatigue extreme') - Score: 0.6521
+2026-03-01 11:35:33 - INFO:   Rank 41: HP:0030157 ('Kidney pain') - Score: 0.6503
+2026-03-01 11:35:33 - INFO:   Rank 42: HP:0012378 ('extreme fatigue') - Score: 0.6484
+2026-03-01 11:35:33 - INFO:   Rank 43: HP:5200273 ('Extreme affective distress') - Score: 0.6483
+2026-03-01 11:35:33 - INFO:   Rank 44: HP:0012824 ('Intensity') - Score: 0.6482
+2026-03-01 11:35:33 - INFO: --- Final Search Results for 'severe pain' (Top 15) ---
+2026-03-01 11:35:33 - INFO:   Final Rank 0: HP:0012828 (Synonym: 'severe') - Score: 0.8013
+2026-03-01 11:35:33 - INFO:   Final Rank 1: HP:0012531 (Synonym: 'pain') - Score: 0.7994
+2026-03-01 11:35:33 - INFO:   Final Rank 2: HP:0032169 (Synonym: 'Severe infection') - Score: 0.7618
+2026-03-01 11:35:33 - INFO:   Final Rank 3: HP:0000166 (Synonym: 'Severe periodontitis') - Score: 0.7201
+2026-03-01 11:35:33 - INFO:   Final Rank 4: HP:0012824 (Synonym: 'Severity') - Score: 0.7141
+2026-03-01 11:35:33 - INFO:   Final Rank 5: HP:0007021 (Synonym: 'Pain insensitivity') - Score: 0.6907
+2026-03-01 11:35:33 - INFO:   Final Rank 6: HP:0009763 (Synonym: 'extremity pain') - Score: 0.6897
+2026-03-01 11:35:33 - INFO:   Final Rank 7: HP:0031691 (Synonym: 'Severe viral infection') - Score: 0.6771
+2026-03-01 11:35:33 - INFO:   Final Rank 8: HP:0025280 (Synonym: 'Pain characteristic') - Score: 0.6720
+2026-03-01 11:35:33 - INFO:   Final Rank 9: HP:0012533 (Synonym: 'allodynia') - Score: 0.6719
+2026-03-01 11:35:33 - INFO:   Final Rank 10: HP:0032149 (Synonym: 'Breakthrough pain') - Score: 0.6712
+2026-03-01 11:35:33 - INFO:   Final Rank 11: HP:0012653 (Synonym: 'Acute severe asthma') - Score: 0.6685
+2026-03-01 11:35:33 - INFO:   Final Rank 12: HP:0002829 (Synonym: 'joints pain') - Score: 0.6643
+2026-03-01 11:35:33 - INFO:   Final Rank 13: HP:0041092 (Synonym: 'Highly sensitive') - Score: 0.6632
+2026-03-01 11:35:33 - INFO:   Final Rank 14: HP:0033066 (Synonym: 'Severe albuminuria') - Score: 0.6622
+2026-03-01 11:35:33 - INFO: For phrase 'severe pain', matched context sentence: 'A 22-year-old illiterate farmer who was psychologically subdued due to social ridicule reported to our hospital in January 2010 with reports of severe pain and discharge from his left eye since the past 15 days'
+2026-03-01 11:35:33 - INFO: --- Phrase Search Results for 'discharge from left eye' ---
+2026-03-01 11:35:33 - INFO:   Rank 0: HP:0012835 ('Left') - Score: 0.5661
+2026-03-01 11:35:33 - INFO:   Rank 1: HP:0009112 ('Left diaphragmatic hernia') - Score: 0.5556
+2026-03-01 11:35:33 - INFO:   Rank 2: HP:0012835 ('left sided') - Score: 0.5387
+2026-03-01 11:35:33 - INFO:   Rank 3: HP:0009926 ('Increased lacrimation') - Score: 0.5365
+2026-03-01 11:35:33 - INFO:   Rank 4: HP:0040292 ('Left hemiplegia') - Score: 0.5329
+2026-03-01 11:35:33 - INFO:   Rank 5: HP:0000633 ('Decreased lacrimation') - Score: 0.5218
+2026-03-01 11:35:33 - INFO:   Rank 6: HP:0031417 ('Nasal Discharge') - Score: 0.5213
+2026-03-01 11:35:33 - INFO:   Rank 7: HP:0011885 ('eye haemorrhage') - Score: 0.5166
+2026-03-01 11:35:33 - INFO:   Rank 8: HP:0011885 ('hemorrhage eye') - Score: 0.5145
+2026-03-01 11:35:33 - INFO:   Rank 9: HP:0011885 ('eye hemorrhage') - Score: 0.5138
+2026-03-01 11:35:33 - INFO:   Rank 10: HP:0012835 ('Left-sided') - Score: 0.5097
+2026-03-01 11:35:33 - INFO:   Rank 11: HP:0001083 ('Lens dislocation') - Score: 0.5082
+2026-03-01 11:35:33 - INFO:   Rank 12: HP:0000517 ('Lens disease') - Score: 0.5082
+2026-03-01 11:35:33 - INFO:   Rank 13: HP:0000478 ('eye diseases') - Score: 0.5080
+2026-03-01 11:35:33 - INFO:   Rank 14: HP:0011885 ('Bleeding from the eye') - Score: 0.5066
+2026-03-01 11:35:33 - INFO:   Rank 15: HP:0034427 ('Purulent eye discharge') - Score: 0.5053
+2026-03-01 11:35:33 - INFO:   Rank 16: HP:0000478 ('eye disease') - Score: 0.5052
+2026-03-01 11:35:33 - INFO:   Rank 17: HP:0000478 ('Eye disease') - Score: 0.5052
+2026-03-01 11:35:33 - INFO:   Rank 18: HP:0000632 ('Lacrimation abnormality') - Score: 0.5051
+2026-03-01 11:35:33 - INFO:   Rank 19: HP:0000633 ('lacrimation decreased') - Score: 0.5023
+2026-03-01 11:35:33 - INFO:   Rank 20: HP:0000508 ('Eye drop') - Score: 0.4998
+2026-03-01 11:35:33 - INFO:   Rank 21: HP:0011885 ('eye hemorrhages') - Score: 0.4961
+2026-03-01 11:35:33 - INFO:   Rank 22: HP:0000478 ('eye disorder') - Score: 0.4957
+2026-03-01 11:35:33 - INFO:   Rank 23: HP:0011713 ('blocked branch bundle left') - Score: 0.4952
+2026-03-01 11:35:33 - INFO:   Rank 24: HP:0000478 ('eye disorders') - Score: 0.4949
+2026-03-01 11:35:33 - INFO:   Rank 25: HP:0000564 ('Lacrimal duct atresia') - Score: 0.4922
+2026-03-01 11:35:33 - INFO:   Rank 26: HP:0011885 ('Haemorrhage of the eye') - Score: 0.4915
+2026-03-01 11:35:33 - INFO:   Rank 27: HP:0031881 ('Decreased tear drainage') - Score: 0.4911
+2026-03-01 11:35:33 - INFO:   Rank 28: HP:0000522 ('alacrima') - Score: 0.4898
+2026-03-01 11:35:33 - INFO:   Rank 29: HP:0000522 ('Alacrima') - Score: 0.4898
+2026-03-01 11:35:33 - INFO:   Rank 30: HP:0000579 ('Lacrimal duct obstruction') - Score: 0.4896
+2026-03-01 11:35:33 - INFO:   Rank 31: HP:0040323 ('Eyelid erythema') - Score: 0.4879
+2026-03-01 11:35:33 - INFO:   Rank 32: HP:0040323 ('Eyelid erythema') - Score: 0.4879
+2026-03-01 11:35:33 - INFO:   Rank 33: HP:0000517 ('lens disorder') - Score: 0.4872
+2026-03-01 11:35:33 - INFO:   Rank 34: HP:0011885 ('eyes hemorrhage') - Score: 0.4871
+2026-03-01 11:35:33 - INFO:   Rank 35: HP:0000522 ('Absent lacrimal fluids') - Score: 0.4867
+2026-03-01 11:35:33 - INFO:   Rank 36: HP:0025320 ('Fluorescein leakage') - Score: 0.4850
+2026-03-01 11:35:33 - INFO:   Rank 37: HP:0009926 ('epiphora') - Score: 0.4849
+2026-03-01 11:35:33 - INFO:   Rank 38: HP:0009926 ('Epiphora') - Score: 0.4849
+2026-03-01 11:35:33 - INFO:   Rank 39: HP:0025605 ('Lid lag') - Score: 0.4845
+2026-03-01 11:35:33 - INFO:   Rank 40: HP:0001083 ('Ectopia lentis') - Score: 0.4840
+2026-03-01 11:35:33 - INFO:   Rank 41: HP:0000633 ('Hypolacrimia') - Score: 0.4839
+2026-03-01 11:35:33 - INFO:   Rank 42: HP:0040292 ('Hemiplegia (left)') - Score: 0.4838
+2026-03-01 11:35:33 - INFO:   Rank 43: HP:0011885 ('ocular hemorrhage') - Score: 0.4832
+2026-03-01 11:35:33 - INFO:   Rank 44: HP:0011885 ('Hemorrhage of the eye') - Score: 0.4822
+2026-03-01 11:35:33 - INFO: --- Final Search Results for 'discharge from left eye' (Top 15) ---
+2026-03-01 11:35:33 - INFO:   Final Rank 0: HP:0012835 (Synonym: 'Left') - Score: 0.5661
+2026-03-01 11:35:33 - INFO:   Final Rank 1: HP:0009112 (Synonym: 'Left diaphragmatic hernia') - Score: 0.5556
+2026-03-01 11:35:33 - INFO:   Final Rank 2: HP:0009926 (Synonym: 'Increased lacrimation') - Score: 0.5365
+2026-03-01 11:35:33 - INFO:   Final Rank 3: HP:0040292 (Synonym: 'Left hemiplegia') - Score: 0.5329
+2026-03-01 11:35:33 - INFO:   Final Rank 4: HP:0000633 (Synonym: 'Decreased lacrimation') - Score: 0.5218
+2026-03-01 11:35:33 - INFO:   Final Rank 5: HP:0031417 (Synonym: 'Nasal Discharge') - Score: 0.5213
+2026-03-01 11:35:33 - INFO:   Final Rank 6: HP:0011885 (Synonym: 'eye haemorrhage') - Score: 0.5166
+2026-03-01 11:35:33 - INFO:   Final Rank 7: HP:0001083 (Synonym: 'Lens dislocation') - Score: 0.5082
+2026-03-01 11:35:33 - INFO:   Final Rank 8: HP:0000517 (Synonym: 'Lens disease') - Score: 0.5082
+2026-03-01 11:35:33 - INFO:   Final Rank 9: HP:0000478 (Synonym: 'eye diseases') - Score: 0.5080
+2026-03-01 11:35:33 - INFO:   Final Rank 10: HP:0034427 (Synonym: 'Purulent eye discharge') - Score: 0.5053
+2026-03-01 11:35:33 - INFO:   Final Rank 11: HP:0000632 (Synonym: 'Lacrimation abnormality') - Score: 0.5051
+2026-03-01 11:35:33 - INFO:   Final Rank 12: HP:0000508 (Synonym: 'Eye drop') - Score: 0.4998
+2026-03-01 11:35:33 - INFO:   Final Rank 13: HP:0011713 (Synonym: 'blocked branch bundle left') - Score: 0.4952
+2026-03-01 11:35:33 - INFO:   Final Rank 14: HP:0000564 (Synonym: 'Lacrimal duct atresia') - Score: 0.4922
+2026-03-01 11:35:33 - INFO: For phrase 'discharge from left eye', matched context sentence: 'A 22-year-old illiterate farmer who was psychologically subdued due to social ridicule reported to our hospital in January 2010 with reports of severe pain and discharge from his left eye since the past 15 days'
+2026-03-01 11:35:33 - INFO: --- Phrase Search Results for 'progressively increasing hard swelling in left lower lid' ---
+2026-03-01 11:35:33 - INFO:   Rank 0: HP:0012568 ('Swelling of lower eyelid') - Score: 0.6197
+2026-03-01 11:35:33 - INFO:   Rank 1: HP:0032035 ('Lower eyelid laxity') - Score: 0.5337
+2026-03-01 11:35:33 - INFO:   Rank 2: HP:0012568 ('Lower eyelid oedema') - Score: 0.5111
+2026-03-01 11:35:33 - INFO:   Rank 3: HP:0012568 ('oedema of lower eyelid') - Score: 0.5063
+2026-03-01 11:35:33 - INFO:   Rank 4: HP:0031880 ('Lid laxity') - Score: 0.5048
+2026-03-01 11:35:33 - INFO:   Rank 5: HP:0012568 ('Lower eyelid edema') - Score: 0.5035
+2026-03-01 11:35:33 - INFO:   Rank 6: HP:0012568 ('edema of lower eyelid') - Score: 0.5033
+2026-03-01 11:35:33 - INFO:   Rank 7: HP:0031244 ('Lip swelling') - Score: 0.4920
+2026-03-01 11:35:33 - INFO:   Rank 8: HP:0010741 ('Lower leg swelling') - Score: 0.4907
+2026-03-01 11:35:33 - INFO:   Rank 9: HP:0007697 ('Decreased size of lower eyelid') - Score: 0.4840
+2026-03-01 11:35:33 - INFO:   Rank 10: HP:0100540 ('Swelling of eyelids') - Score: 0.4751
+2026-03-01 11:35:33 - INFO:   Rank 11: HP:0012568 ('Fullness of lower eyelid') - Score: 0.4724
+2026-03-01 11:35:33 - INFO:   Rank 12: HP:0007697 ('Hypotrophic lower eyelid') - Score: 0.4687
+2026-03-01 11:35:33 - INFO:   Rank 13: HP:0025821 ('Lower eyelid erythema') - Score: 0.4676
+2026-03-01 11:35:33 - INFO:   Rank 14: HP:0031244 ('Swelling of the lip') - Score: 0.4673
+2026-03-01 11:35:33 - INFO:   Rank 15: HP:0025605 ('Lid lag') - Score: 0.4612
+2026-03-01 11:35:33 - INFO:   Rank 16: HP:0007064 ('Progressive language deterioration') - Score: 0.4592
+2026-03-01 11:35:33 - INFO:   Rank 17: HP:0000744 ('Low frustration tolerance') - Score: 0.4560
+2026-03-01 11:35:33 - INFO:   Rank 18: HP:0000303 ('Hypertrophy of lower jaw') - Score: 0.4547
+2026-03-01 11:35:33 - INFO:   Rank 19: HP:0031244 ('Swollen lip') - Score: 0.4508
+2026-03-01 11:35:33 - INFO:   Rank 20: HP:0012568 ('Cellulitis of lower eyelid') - Score: 0.4441
+2026-03-01 11:35:33 - INFO:   Rank 21: HP:0000179 ('Increased volume of lower lip') - Score: 0.4414
+2026-03-01 11:35:33 - INFO:   Rank 22: HP:0011527 ('Bulging of eye lens') - Score: 0.4410
+2026-03-01 11:35:33 - INFO:   Rank 23: HP:0032033 ('Vertical eyelid laxity') - Score: 0.4388
+2026-03-01 11:35:33 - INFO:   Rank 24: HP:6001265 ('Localized to the lower eyelid') - Score: 0.4386
+2026-03-01 11:35:33 - INFO:   Rank 25: HP:0007697 ('Small lower eyelid') - Score: 0.4386
+2026-03-01 11:35:33 - INFO:   Rank 26: HP:0030802 ('Lower eyelid retraction') - Score: 0.4375
+2026-03-01 11:35:33 - INFO:   Rank 27: HP:0032030 ('Lateral canthal tendon laxity') - Score: 0.4369
+2026-03-01 11:35:33 - INFO:   Rank 28: HP:0010496 ('hypertrophy of lower limb') - Score: 0.4367
+2026-03-01 11:35:33 - INFO:   Rank 29: HP:0007697 ('Hypoplasia of the lower eyelids') - Score: 0.4361
+2026-03-01 11:35:33 - INFO:   Rank 30: HP:0003141 ('low density lipoprotein increased') - Score: 0.4349
+2026-03-01 11:35:33 - INFO:   Rank 31: HP:0000737 ('Frustration intolerance') - Score: 0.4343
+2026-03-01 11:35:33 - INFO:   Rank 32: HP:0004472 ('Increased ossification of lower jaw') - Score: 0.4328
+2026-03-01 11:35:33 - INFO:   Rank 33: HP:0000171 ('Lingual hypoplasia') - Score: 0.4328
+2026-03-01 11:35:33 - INFO:   Rank 34: HP:0000303 ('Increased size of lower jaw') - Score: 0.4323
+2026-03-01 11:35:33 - INFO:   Rank 35: HP:0007734 ('Enlarged lacrimal glands') - Score: 0.4316
+2026-03-01 11:35:33 - INFO:   Rank 36: HP:0004324 ('increasing weight') - Score: 0.4309
+2026-03-01 11:35:33 - INFO:   Rank 37: HP:0031880 ('Eyelid laxity') - Score: 0.4291
+2026-03-01 11:35:33 - INFO:   Rank 38: HP:0000652 ('Full thickness defect of the lower eyelid') - Score: 0.4269
+2026-03-01 11:35:33 - INFO:   Rank 39: HP:0045040 ('AbnormalLDH level') - Score: 0.4257
+2026-03-01 11:35:33 - INFO:   Rank 40: HP:0010496 ('hypertrophy of lower extremity') - Score: 0.4257
+2026-03-01 11:35:33 - INFO:   Rank 41: HP:0007732 ('Lacrimal gland hypoplasia') - Score: 0.4248
+2026-03-01 11:35:33 - INFO:   Rank 42: HP:0007697 ('Short lower eyelid') - Score: 0.4248
+2026-03-01 11:35:33 - INFO:   Rank 43: HP:0030311 ('Lower extremity joint dislocation') - Score: 0.4244
+2026-03-01 11:35:33 - INFO:   Rank 44: HP:0000158 ('Lingual hypertrophy') - Score: 0.4232
+2026-03-01 11:35:33 - INFO: --- Final Search Results for 'progressively increasing hard swelling in left lower lid' (Top 15) ---
+2026-03-01 11:35:33 - INFO:   Final Rank 0: HP:0012568 (Synonym: 'Swelling of lower eyelid') - Score: 0.6197
+2026-03-01 11:35:33 - INFO:   Final Rank 1: HP:0032035 (Synonym: 'Lower eyelid laxity') - Score: 0.5337
+2026-03-01 11:35:33 - INFO:   Final Rank 2: HP:0031880 (Synonym: 'Lid laxity') - Score: 0.5048
+2026-03-01 11:35:33 - INFO:   Final Rank 3: HP:0031244 (Synonym: 'Lip swelling') - Score: 0.4920
+2026-03-01 11:35:33 - INFO:   Final Rank 4: HP:0010741 (Synonym: 'Lower leg swelling') - Score: 0.4907
+2026-03-01 11:35:33 - INFO:   Final Rank 5: HP:0007697 (Synonym: 'Decreased size of lower eyelid') - Score: 0.4840
+2026-03-01 11:35:33 - INFO:   Final Rank 6: HP:0100540 (Synonym: 'Swelling of eyelids') - Score: 0.4751
+2026-03-01 11:35:33 - INFO:   Final Rank 7: HP:0025821 (Synonym: 'Lower eyelid erythema') - Score: 0.4676
+2026-03-01 11:35:33 - INFO:   Final Rank 8: HP:0025605 (Synonym: 'Lid lag') - Score: 0.4612
+2026-03-01 11:35:33 - INFO:   Final Rank 9: HP:0007064 (Synonym: 'Progressive language deterioration') - Score: 0.4592
+2026-03-01 11:35:33 - INFO:   Final Rank 10: HP:0000744 (Synonym: 'Low frustration tolerance') - Score: 0.4560
+2026-03-01 11:35:33 - INFO:   Final Rank 11: HP:0000303 (Synonym: 'Hypertrophy of lower jaw') - Score: 0.4547
+2026-03-01 11:35:33 - INFO:   Final Rank 12: HP:0000179 (Synonym: 'Increased volume of lower lip') - Score: 0.4414
+2026-03-01 11:35:33 - INFO:   Final Rank 13: HP:0011527 (Synonym: 'Bulging of eye lens') - Score: 0.4410
+2026-03-01 11:35:33 - INFO:   Final Rank 14: HP:0032033 (Synonym: 'Vertical eyelid laxity') - Score: 0.4388
+2026-03-01 11:35:33 - INFO: For phrase 'progressively increasing hard swelling in left lower lid', matched context sentence: 'Further detailed history revealed a progressively increasing hard swelling in his left lower lid since 10 years associated with proptosis, since 5 years'
+2026-03-01 11:35:33 - INFO: --- Phrase Search Results for 'proptosis' ---
+2026-03-01 11:35:33 - INFO:   Rank 0: HP:0000520 ('Proptosis') - Score: 1.0000
+2026-03-01 11:35:33 - INFO:   Rank 1: HP:0000520 ('Ocular proptosis') - Score: 0.9667
+2026-03-01 11:35:33 - INFO:   Rank 2: HP:0000508 ('ptosis') - Score: 0.7873
+2026-03-01 11:35:33 - INFO:   Rank 3: HP:0000508 ('Ptosis') - Score: 0.7873
+2026-03-01 11:35:33 - INFO:   Rank 4: HP:0000508 ('Eyelid ptosis') - Score: 0.7822
+2026-03-01 11:35:33 - INFO:   Rank 5: HP:0000656 ('ectropion') - Score: 0.7506
+2026-03-01 11:35:33 - INFO:   Rank 6: HP:0000656 ('Ectropion') - Score: 0.7506
+2026-03-01 11:35:33 - INFO:   Rank 7: HP:0000520 ('Exophthalmos') - Score: 0.7476
+2026-03-01 11:35:33 - INFO:   Rank 8: HP:0000656 ('ectropions') - Score: 0.7453
+2026-03-01 11:35:33 - INFO:   Rank 9: HP:0025586 ('Hypertropia') - Score: 0.7431
+2026-03-01 11:35:33 - INFO:   Rank 10: HP:0007838 ('Progressive ptosis') - Score: 0.7426
+2026-03-01 11:35:33 - INFO:   Rank 11: HP:0007970 ('congenital ptosis') - Score: 0.7335
+2026-03-01 11:35:33 - INFO:   Rank 12: HP:0007970 ('Congenital ptosis') - Score: 0.7335
+2026-03-01 11:35:33 - INFO:   Rank 13: HP:0000508 ('Palpebral ptosis') - Score: 0.7316
+2026-03-01 11:35:33 - INFO:   Rank 14: HP:0000520 ('Prominent globes') - Score: 0.7298
+2026-03-01 11:35:33 - INFO:   Rank 15: HP:0007970 ('ptosis congenital') - Score: 0.7234
+2026-03-01 11:35:33 - INFO:   Rank 16: HP:0007970 ('eyelid ptosis congenital') - Score: 0.7172
+2026-03-01 11:35:33 - INFO:   Rank 17: HP:0031623 ('Brow ptosis') - Score: 0.7142
+2026-03-01 11:35:33 - INFO:   Rank 18: HP:0000520 ('Protruding eyes') - Score: 0.7007
+2026-03-01 11:35:33 - INFO:   Rank 19: HP:0000577 ('Outward facing eye ball') - Score: 0.6956
+2026-03-01 11:35:33 - INFO:   Rank 20: HP:0025313 ('manifest exophoria') - Score: 0.6917
+2026-03-01 11:35:33 - INFO:   Rank 21: HP:0000520 ('Eyeballs bulging out') - Score: 0.6865
+2026-03-01 11:35:33 - INFO:   Rank 22: HP:0000656 ('Everted eyelid') - Score: 0.6844
+2026-03-01 11:35:33 - INFO:   Rank 23: HP:0031623 ('Drooping brow') - Score: 0.6837
+2026-03-01 11:35:33 - INFO:   Rank 24: HP:0000621 ('Eyelid turned in') - Score: 0.6823
+2026-03-01 11:35:33 - INFO:   Rank 25: HP:0000656 ('Eyelid turned out') - Score: 0.6792
+2026-03-01 11:35:33 - INFO:   Rank 26: HP:0025584 ('Hypotropia') - Score: 0.6745
+2026-03-01 11:35:33 - INFO:   Rank 27: HP:0012470 ('Eyes fixed downward') - Score: 0.6726
+2026-03-01 11:35:33 - INFO:   Rank 28: HP:0000520 ('Prominent eyes') - Score: 0.6720
+2026-03-01 11:35:33 - INFO:   Rank 29: HP:0000508 ('Blepharoptosis') - Score: 0.6702
+2026-03-01 11:35:33 - INFO:   Rank 30: HP:0031724 ('Microtropia') - Score: 0.6694
+2026-03-01 11:35:33 - INFO:   Rank 31: HP:0011126 ('Renal ptosis') - Score: 0.6685
+2026-03-01 11:35:33 - INFO:   Rank 32: HP:0001488 ('Bilateral ptosis') - Score: 0.6682
+2026-03-01 11:35:33 - INFO:   Rank 33: HP:0000520 ('Bulging eye') - Score: 0.6627
+2026-03-01 11:35:33 - INFO:   Rank 34: HP:0011126 ('nephroptosis') - Score: 0.6626
+2026-03-01 11:35:33 - INFO:   Rank 35: HP:0011126 ('Nephroptosis') - Score: 0.6626
+2026-03-01 11:35:33 - INFO:   Rank 36: HP:0000490 ('Deeply set eye') - Score: 0.6623
+2026-03-01 11:35:33 - INFO:   Rank 37: HP:0000490 ('Deeply set eye') - Score: 0.6623
+2026-03-01 11:35:33 - INFO:   Rank 38: HP:0009918 ('Displaced pupil') - Score: 0.6621
+2026-03-01 11:35:33 - INFO:   Rank 39: HP:0000508 ('Drooping upper eyelid') - Score: 0.6602
+2026-03-01 11:35:33 - INFO:   Rank 40: HP:0007687 ('Unilateral ptosis') - Score: 0.6590
+2026-03-01 11:35:33 - INFO:   Rank 41: HP:0030158 ('Cervical ectropion') - Score: 0.6566
+2026-03-01 11:35:33 - INFO:   Rank 42: HP:0001085 ('papilledema') - Score: 0.6556
+2026-03-01 11:35:33 - INFO:   Rank 43: HP:0001085 ('Papilledema') - Score: 0.6556
+2026-03-01 11:35:33 - INFO:   Rank 44: HP:0030158 ('cervical ectropion condition') - Score: 0.6548
+2026-03-01 11:35:33 - INFO: --- Final Search Results for 'proptosis' (Top 15) ---
+2026-03-01 11:35:33 - INFO:   Final Rank 0: HP:0000520 (Synonym: 'Proptosis') - Score: 1.0000
+2026-03-01 11:35:33 - INFO:   Final Rank 1: HP:0000508 (Synonym: 'ptosis') - Score: 0.7873
+2026-03-01 11:35:33 - INFO:   Final Rank 2: HP:0000656 (Synonym: 'ectropion') - Score: 0.7506
+2026-03-01 11:35:33 - INFO:   Final Rank 3: HP:0025586 (Synonym: 'Hypertropia') - Score: 0.7431
+2026-03-01 11:35:33 - INFO:   Final Rank 4: HP:0007838 (Synonym: 'Progressive ptosis') - Score: 0.7426
+2026-03-01 11:35:33 - INFO:   Final Rank 5: HP:0007970 (Synonym: 'congenital ptosis') - Score: 0.7335
+2026-03-01 11:35:33 - INFO:   Final Rank 6: HP:0031623 (Synonym: 'Brow ptosis') - Score: 0.7142
+2026-03-01 11:35:33 - INFO:   Final Rank 7: HP:0000577 (Synonym: 'Outward facing eye ball') - Score: 0.6956
+2026-03-01 11:35:33 - INFO:   Final Rank 8: HP:0025313 (Synonym: 'manifest exophoria') - Score: 0.6917
+2026-03-01 11:35:33 - INFO:   Final Rank 9: HP:0000621 (Synonym: 'Eyelid turned in') - Score: 0.6823
+2026-03-01 11:35:33 - INFO:   Final Rank 10: HP:0025584 (Synonym: 'Hypotropia') - Score: 0.6745
+2026-03-01 11:35:33 - INFO:   Final Rank 11: HP:0012470 (Synonym: 'Eyes fixed downward') - Score: 0.6726
+2026-03-01 11:35:33 - INFO:   Final Rank 12: HP:0031724 (Synonym: 'Microtropia') - Score: 0.6694
+2026-03-01 11:35:33 - INFO:   Final Rank 13: HP:0011126 (Synonym: 'Renal ptosis') - Score: 0.6685
+2026-03-01 11:35:33 - INFO:   Final Rank 14: HP:0001488 (Synonym: 'Bilateral ptosis') - Score: 0.6682
+2026-03-01 11:35:33 - INFO: For phrase 'proptosis', matched context sentence: 'Further detailed history revealed a progressively increasing hard swelling in his left lower lid since 10 years associated with proptosis, since 5 years'
+2026-03-01 11:35:33 - INFO: --- Phrase Search Results for 'irregular, hard lesion in left inferior orbital region' ---
+2026-03-01 11:35:33 - INFO:   Rank 0: HP:0004236 ('Irregular wrist bones') - Score: 0.5178
+2026-03-01 11:35:33 - INFO:   Rank 1: HP:0006160 ('Irregular long bones of hand') - Score: 0.4967
+2026-03-01 11:35:33 - INFO:   Rank 2: HP:0004280 ('Irregular ossification of hand bones') - Score: 0.4959
+2026-03-01 11:35:33 - INFO:   Rank 3: HP:0031792 ('Irregular astigmatism') - Score: 0.4936
+2026-03-01 11:35:33 - INFO:   Rank 4: HP:0004236 ('Irregular carpal bones') - Score: 0.4855
+2026-03-01 11:35:33 - INFO:   Rank 5: HP:0006205 ('Irregular finger bones') - Score: 0.4799
+2026-03-01 11:35:33 - INFO:   Rank 6: HP:0008134 ('Irregular tarsal ossification') - Score: 0.4771
+2026-03-01 11:35:33 - INFO:   Rank 7: HP:0004688 ('Irregular tarsal bones') - Score: 0.4729
+2026-03-01 11:35:33 - INFO:   Rank 8: HP:0030630 ('Irregular central macular autofluorescence') - Score: 0.4647
+2026-03-01 11:35:33 - INFO:   Rank 9: HP:0006205 ('Irregular phalanges') - Score: 0.4640
+2026-03-01 11:35:33 - INFO:   Rank 10: HP:0008134 ('Irregular tarsal centers') - Score: 0.4593
+2026-03-01 11:35:33 - INFO:   Rank 11: HP:0001106 ('Idiopathic cutaneous hyperchromia at the orbital region') - Score: 0.4591
+2026-03-01 11:35:33 - INFO:   Rank 12: HP:0003311 ('odontoid hypoplasia') - Score: 0.4564
+2026-03-01 11:35:33 - INFO:   Rank 13: HP:0003311 ('Odontoid hypoplasia') - Score: 0.4564
+2026-03-01 11:35:33 - INFO:   Rank 14: HP:0040079 ('Irregular teeth') - Score: 0.4522
+2026-03-01 11:35:33 - INFO:   Rank 15: HP:0008134 ('Irregular tarsal centres') - Score: 0.4517
+2026-03-01 11:35:33 - INFO:   Rank 16: HP:0000315 ('Abnormality of the orbital region') - Score: 0.4499
+2026-03-01 11:35:33 - INFO:   Rank 17: HP:0009529 ('Irregular end part of innermost long bone of index finger') - Score: 0.4484
+2026-03-01 11:35:33 - INFO:   Rank 18: HP:0030291 ('Lower-limb metaphyseal irregularity') - Score: 0.4444
+2026-03-01 11:35:33 - INFO:   Rank 19: HP:0010020 ('Irregular end part of the 1st long bone of hand') - Score: 0.4425
+2026-03-01 11:35:33 - INFO:   Rank 20: HP:0500092 ('Orbital rhabdomyosarcoma') - Score: 0.4385
+2026-03-01 11:35:33 - INFO:   Rank 21: HP:0005731 ('Cortical irregularity') - Score: 0.4379
+2026-03-01 11:35:33 - INFO:   Rank 22: HP:0004042 ('Ulnar metaphyseal irregularity') - Score: 0.4372
+2026-03-01 11:35:33 - INFO:   Rank 23: HP:0030670 ('Hamartoma of the orbital region') - Score: 0.4353
+2026-03-01 11:35:33 - INFO:   Rank 24: HP:0008833 ('Irregular acetabular roof') - Score: 0.4339
+2026-03-01 11:35:33 - INFO:   Rank 25: HP:0012643 ('Foveal hypopigmentation') - Score: 0.4320
+2026-03-01 11:35:33 - INFO:   Rank 26: HP:0009199 ('Irregular end part of the innermost little finger bone') - Score: 0.4310
+2026-03-01 11:35:33 - INFO:   Rank 27: HP:0045079 ('Distal femoral metaphyseal irregularity') - Score: 0.4304
+2026-03-01 11:35:33 - INFO:   Rank 28: HP:0031574 ('Orbital cleft') - Score: 0.4298
+2026-03-01 11:35:33 - INFO:   Rank 29: HP:0007814 ('RPE irregularity') - Score: 0.4297
+2026-03-01 11:35:33 - INFO:   Rank 30: HP:0034944 ('Irregularly shaped keratohyaline granules') - Score: 0.4282
+2026-03-01 11:35:33 - INFO:   Rank 31: HP:0040079 ('Irregular dentition') - Score: 0.4278
+2026-03-01 11:35:33 - INFO:   Rank 32: HP:0009387 ('Irregular end part of the little finger bones') - Score: 0.4278
+2026-03-01 11:35:33 - INFO:   Rank 33: HP:0001106 ('Infraorbital pigmentation') - Score: 0.4273
+2026-03-01 11:35:33 - INFO:   Rank 34: HP:3000060 ('Abnormal infraorbital artery morphology') - Score: 0.4270
+2026-03-01 11:35:33 - INFO:   Rank 35: HP:0009891 ('Shallow orbital ridges') - Score: 0.4262
+2026-03-01 11:35:33 - INFO:   Rank 36: HP:0004019 ('Radial metaphyseal irregularity') - Score: 0.4261
+2026-03-01 11:35:33 - INFO:   Rank 37: HP:0007990 ('Iris stromal hypoplasia') - Score: 0.4259
+2026-03-01 11:35:33 - INFO:   Rank 38: HP:0010843 ('EEG: localized slow activity') - Score: 0.4256
+2026-03-01 11:35:33 - INFO:   Rank 39: HP:0012195 ('Irregular respiratory rhythm') - Score: 0.4256
+2026-03-01 11:35:33 - INFO:   Rank 40: HP:0009940 ('Uneven mandible') - Score: 0.4254
+2026-03-01 11:35:33 - INFO:   Rank 41: HP:0006606 ('Irregular costochondral margins') - Score: 0.4251
+2026-03-01 11:35:33 - INFO:   Rank 42: HP:0011074 ('Localized hypoplasia of dental enamel') - Score: 0.4244
+2026-03-01 11:35:33 - INFO:   Rank 43: HP:0025057 ('Abnormal olfactory lobe morphology') - Score: 0.4234
+2026-03-01 11:35:33 - INFO:   Rank 44: HP:0012195 ('Irregular respiration') - Score: 0.4234
+2026-03-01 11:35:33 - INFO: --- Final Search Results for 'irregular, hard lesion in left inferior orbital region' (Top 15) ---
+2026-03-01 11:35:33 - INFO:   Final Rank 0: HP:0004236 (Synonym: 'Irregular wrist bones') - Score: 0.5178
+2026-03-01 11:35:33 - INFO:   Final Rank 1: HP:0006160 (Synonym: 'Irregular long bones of hand') - Score: 0.4967
+2026-03-01 11:35:33 - INFO:   Final Rank 2: HP:0004280 (Synonym: 'Irregular ossification of hand bones') - Score: 0.4959
+2026-03-01 11:35:33 - INFO:   Final Rank 3: HP:0031792 (Synonym: 'Irregular astigmatism') - Score: 0.4936
+2026-03-01 11:35:33 - INFO:   Final Rank 4: HP:0006205 (Synonym: 'Irregular finger bones') - Score: 0.4799
+2026-03-01 11:35:33 - INFO:   Final Rank 5: HP:0008134 (Synonym: 'Irregular tarsal ossification') - Score: 0.4771
+2026-03-01 11:35:33 - INFO:   Final Rank 6: HP:0004688 (Synonym: 'Irregular tarsal bones') - Score: 0.4729
+2026-03-01 11:35:33 - INFO:   Final Rank 7: HP:0030630 (Synonym: 'Irregular central macular autofluorescence') - Score: 0.4647
+2026-03-01 11:35:33 - INFO:   Final Rank 8: HP:0001106 (Synonym: 'Idiopathic cutaneous hyperchromia at the orbital region') - Score: 0.4591
+2026-03-01 11:35:33 - INFO:   Final Rank 9: HP:0003311 (Synonym: 'odontoid hypoplasia') - Score: 0.4564
+2026-03-01 11:35:33 - INFO:   Final Rank 10: HP:0040079 (Synonym: 'Irregular teeth') - Score: 0.4522
+2026-03-01 11:35:33 - INFO:   Final Rank 11: HP:0000315 (Synonym: 'Abnormality of the orbital region') - Score: 0.4499
+2026-03-01 11:35:33 - INFO:   Final Rank 12: HP:0009529 (Synonym: 'Irregular end part of innermost long bone of index finger') - Score: 0.4484
+2026-03-01 11:35:33 - INFO:   Final Rank 13: HP:0030291 (Synonym: 'Lower-limb metaphyseal irregularity') - Score: 0.4444
+2026-03-01 11:35:33 - INFO:   Final Rank 14: HP:0010020 (Synonym: 'Irregular end part of the 1st long bone of hand') - Score: 0.4425
+2026-03-01 11:35:33 - INFO: For phrase 'irregular, hard lesion in left inferior orbital region', matched context sentence: 'On general examination an irregular, hard lesion of 4×5 cm was present in the left inferior orbital region (figure 1A–C), a cystic swelling of 6×7 cm in the left high parietal region and another similar one of 3×4 cm in the lower lumbar region'
+2026-03-01 11:35:33 - INFO: --- Phrase Search Results for 'cystic swelling in left high parietal region' ---
+2026-03-01 11:35:33 - INFO:   Rank 0: HP:0030730 ('Parietal meningocele') - Score: 0.5523
+2026-03-01 11:35:33 - INFO:   Rank 1: HP:0010879 ('Postnatal cystic hygroma') - Score: 0.5474
+2026-03-01 11:35:33 - INFO:   Rank 2: HP:0002697 ('Holes in parietal bones') - Score: 0.5384
+2026-03-01 11:35:33 - INFO:   Rank 3: HP:0030785 ('Thoracic cystic lymphangioma') - Score: 0.5304
+2026-03-01 11:35:33 - INFO:   Rank 4: HP:0002697 ('Openings in parietal bones') - Score: 0.5298
+2026-03-01 11:35:33 - INFO:   Rank 5: HP:0000476 ('cystic hygroma') - Score: 0.5259
+2026-03-01 11:35:33 - INFO:   Rank 6: HP:0000476 ('Cystic hygroma') - Score: 0.5259
+2026-03-01 11:35:33 - INFO:   Rank 7: HP:0000476 ('cystic hygromas') - Score: 0.5199
+2026-03-01 11:35:33 - INFO:   Rank 8: HP:0011816 ('parietal encephalocele') - Score: 0.5134
+2026-03-01 11:35:33 - INFO:   Rank 9: HP:0011816 ('Parietal encephalocele') - Score: 0.5134
+2026-03-01 11:35:33 - INFO:   Rank 10: HP:0010878 ('Fetal cystic hygroma') - Score: 0.5102
+2026-03-01 11:35:33 - INFO:   Rank 11: HP:0025422 ('Pleural cyst') - Score: 0.5085
+2026-03-01 11:35:33 - INFO:   Rank 12: HP:0002132 ('Porencephalic cyst') - Score: 0.5073
+2026-03-01 11:35:33 - INFO:   Rank 13: HP:0012281 ('Chyloperitoneum') - Score: 0.5058
+2026-03-01 11:35:33 - INFO:   Rank 14: HP:0010878 ('foetal cystic hygroma') - Score: 0.5019
+2026-03-01 11:35:33 - INFO:   Rank 15: HP:0010878 ('Foetal cystic hygroma') - Score: 0.5019
+2026-03-01 11:35:33 - INFO:   Rank 16: HP:0030785 ('Intrathoracic cystic hygroma') - Score: 0.5017
+2026-03-01 11:35:33 - INFO:   Rank 17: HP:0000476 ('Cystic hygroma of the neck') - Score: 0.5001
+2026-03-01 11:35:33 - INFO:   Rank 18: HP:0005183 ('Pericardial lymphangiectasia') - Score: 0.4985
+2026-03-01 11:35:33 - INFO:   Rank 19: HP:6001070 ('Subdural hygroma') - Score: 0.4962
+2026-03-01 11:35:33 - INFO:   Rank 20: HP:0430131 ('Parietal cortex localization') - Score: 0.4953
+2026-03-01 11:35:33 - INFO:   Rank 21: HP:0030785 ('Mediastinal cystic lymphangioma') - Score: 0.4924
+2026-03-01 11:35:33 - INFO:   Rank 22: HP:0012104 ('Parietal cortical atrophy') - Score: 0.4910
+2026-03-01 11:35:33 - INFO:   Rank 23: HP:0002697 ('Symmetrical, oval defects in the parietal bone') - Score: 0.4894
+2026-03-01 11:35:33 - INFO:   Rank 24: HP:0025394 ('Cystic pattern on pulmonary HRCT') - Score: 0.4892
+2026-03-01 11:35:33 - INFO:   Rank 25: HP:0007109 ('Periventricular cysts') - Score: 0.4869
+2026-03-01 11:35:33 - INFO:   Rank 26: HP:0002697 ('Symmetrical, oval parietal bone defects') - Score: 0.4850
+2026-03-01 11:35:33 - INFO:   Rank 27: HP:0002389 ('Large cavum septi pellucidi') - Score: 0.4848
+2026-03-01 11:35:33 - INFO:   Rank 28: HP:0006531 ('Pleural lymphangiectasia') - Score: 0.4846
+2026-03-01 11:35:33 - INFO:   Rank 29: HP:0030423 ('true splenic cyst') - Score: 0.4838
+2026-03-01 11:35:33 - INFO:   Rank 30: HP:6000073 ('Hygroma renale') - Score: 0.4834
+2026-03-01 11:35:33 - INFO:   Rank 31: HP:0030720 ('Subchorionic septal cyst') - Score: 0.4808
+2026-03-01 11:35:33 - INFO:   Rank 32: HP:0100632 ('Cystic lung lesion') - Score: 0.4805
+2026-03-01 11:35:33 - INFO:   Rank 33: HP:0002036 ('large hiatal hernia') - Score: 0.4795
+2026-03-01 11:35:33 - INFO:   Rank 34: HP:0001541 ('Peritoneal effusion') - Score: 0.4792
+2026-03-01 11:35:33 - INFO:   Rank 35: HP:0011853 ('Serous pericardial effusion') - Score: 0.4783
+2026-03-01 11:35:33 - INFO:   Rank 36: HP:0001407 ('hepatic cyst') - Score: 0.4782
+2026-03-01 11:35:33 - INFO:   Rank 37: HP:0034971 ('Peritoneal mass') - Score: 0.4763
+2026-03-01 11:35:33 - INFO:   Rank 38: HP:0012798 ('Pulmonary lymphangiomyomatosis') - Score: 0.4750
+2026-03-01 11:35:33 - INFO:   Rank 39: HP:0001407 ('liver cyst') - Score: 0.4746
+2026-03-01 11:35:33 - INFO:   Rank 40: HP:0032389 ('Periventricular laminar heterotopia') - Score: 0.4738
+2026-03-01 11:35:33 - INFO:   Rank 41: HP:0002690 ('Large hypophysial fossa') - Score: 0.4724
+2026-03-01 11:35:33 - INFO:   Rank 42: HP:0010576 ('Intracranial cystic lesion') - Score: 0.4718
+2026-03-01 11:35:33 - INFO:   Rank 43: HP:6000451 ('Porcelain gallbladder') - Score: 0.4714
+2026-03-01 11:35:33 - INFO:   Rank 44: HP:0004476 ('Aplasia cutis congenita over parietal area') - Score: 0.4713
+2026-03-01 11:35:33 - INFO: --- Final Search Results for 'cystic swelling in left high parietal region' (Top 15) ---
+2026-03-01 11:35:33 - INFO:   Final Rank 0: HP:0030730 (Synonym: 'Parietal meningocele') - Score: 0.5523
+2026-03-01 11:35:33 - INFO:   Final Rank 1: HP:0010879 (Synonym: 'Postnatal cystic hygroma') - Score: 0.5474
+2026-03-01 11:35:33 - INFO:   Final Rank 2: HP:0002697 (Synonym: 'Holes in parietal bones') - Score: 0.5384
+2026-03-01 11:35:33 - INFO:   Final Rank 3: HP:0030785 (Synonym: 'Thoracic cystic lymphangioma') - Score: 0.5304
+2026-03-01 11:35:33 - INFO:   Final Rank 4: HP:0000476 (Synonym: 'cystic hygroma') - Score: 0.5259
+2026-03-01 11:35:33 - INFO:   Final Rank 5: HP:0011816 (Synonym: 'parietal encephalocele') - Score: 0.5134
+2026-03-01 11:35:33 - INFO:   Final Rank 6: HP:0010878 (Synonym: 'Fetal cystic hygroma') - Score: 0.5102
+2026-03-01 11:35:33 - INFO:   Final Rank 7: HP:0025422 (Synonym: 'Pleural cyst') - Score: 0.5085
+2026-03-01 11:35:33 - INFO:   Final Rank 8: HP:0002132 (Synonym: 'Porencephalic cyst') - Score: 0.5073
+2026-03-01 11:35:33 - INFO:   Final Rank 9: HP:0012281 (Synonym: 'Chyloperitoneum') - Score: 0.5058
+2026-03-01 11:35:33 - INFO:   Final Rank 10: HP:0005183 (Synonym: 'Pericardial lymphangiectasia') - Score: 0.4985
+2026-03-01 11:35:33 - INFO:   Final Rank 11: HP:6001070 (Synonym: 'Subdural hygroma') - Score: 0.4962
+2026-03-01 11:35:33 - INFO:   Final Rank 12: HP:0430131 (Synonym: 'Parietal cortex localization') - Score: 0.4953
+2026-03-01 11:35:33 - INFO:   Final Rank 13: HP:0012104 (Synonym: 'Parietal cortical atrophy') - Score: 0.4910
+2026-03-01 11:35:33 - INFO:   Final Rank 14: HP:0025394 (Synonym: 'Cystic pattern on pulmonary HRCT') - Score: 0.4892
+2026-03-01 11:35:33 - INFO: For phrase 'cystic swelling in left high parietal region', matched context sentence: 'On general examination an irregular, hard lesion of 4×5 cm was present in the left inferior orbital region (figure 1A–C), a cystic swelling of 6×7 cm in the left high parietal region and another similar one of 3×4 cm in the lower lumbar region'
+2026-03-01 11:35:33 - INFO: --- Phrase Search Results for 'cystic swelling in lower lumbar region' ---
+2026-03-01 11:35:33 - INFO:   Rank 0: HP:0010741 ('Fluid accumulation in lower limbs') - Score: 0.6655
+2026-03-01 11:35:33 - INFO:   Rank 1: HP:0030785 ('Thoracic cystic lymphangioma') - Score: 0.6263
+2026-03-01 11:35:33 - INFO:   Rank 2: HP:0010741 ('Lower leg swelling') - Score: 0.6256
+2026-03-01 11:35:33 - INFO:   Rank 3: HP:0012568 ('Swelling of lower eyelid') - Score: 0.6142
+2026-03-01 11:35:33 - INFO:   Rank 4: HP:0003550 ('Predominantly lower limb lymphedema') - Score: 0.6080
+2026-03-01 11:35:33 - INFO:   Rank 5: HP:6000073 ('Peripelvic lymphangiectasia') - Score: 0.6043
+2026-03-01 11:35:33 - INFO:   Rank 6: HP:0006799 ('Cystic lesions in the basal ganglia') - Score: 0.5928
+2026-03-01 11:35:33 - INFO:   Rank 7: HP:0004610 ('Narrow lumbar spinal canal') - Score: 0.5893
+2026-03-01 11:35:33 - INFO:   Rank 8: HP:0100640 ('cysts laryngeal') - Score: 0.5840
+2026-03-01 11:35:33 - INFO:   Rank 9: HP:0100632 ('Cystic lung lesion') - Score: 0.5816
+2026-03-01 11:35:33 - INFO:   Rank 10: HP:0025480 ('Lipomyelomeningocele') - Score: 0.5805
+2026-03-01 11:35:33 - INFO:   Rank 11: HP:6001046 ('Breast cyst') - Score: 0.5760
+2026-03-01 11:35:33 - INFO:   Rank 12: HP:6000073 ('Renal lymphangiectasia') - Score: 0.5755
+2026-03-01 11:35:33 - INFO:   Rank 13: HP:0004610 ('spinal stenosis of lumbar region') - Score: 0.5753
+2026-03-01 11:35:33 - INFO:   Rank 14: HP:0012883 ('cysts fallopian tube') - Score: 0.5742
+2026-03-01 11:35:33 - INFO:   Rank 15: HP:0012883 ('cyst fallopian tubes') - Score: 0.5736
+2026-03-01 11:35:33 - INFO:   Rank 16: HP:0030710 ('lipomeningocele') - Score: 0.5734
+2026-03-01 11:35:33 - INFO:   Rank 17: HP:0030710 ('Lipomeningocele') - Score: 0.5734
+2026-03-01 11:35:33 - INFO:   Rank 18: HP:0004610 ('spinal stenosis lumbar') - Score: 0.5722
+2026-03-01 11:35:33 - INFO:   Rank 19: HP:0100676 ('Vaginal lymphocele') - Score: 0.5720
+2026-03-01 11:35:33 - INFO:   Rank 20: HP:6000073 ('Renal lymphangiomatosis') - Score: 0.5717
+2026-03-01 11:35:33 - INFO:   Rank 21: HP:0100640 ('cysts larynx') - Score: 0.5716
+2026-03-01 11:35:33 - INFO:   Rank 22: HP:0025643 ('Tarlov cyst') - Score: 0.5714
+2026-03-01 11:35:33 - INFO:   Rank 23: HP:0012568 ('Lower eyelid edema') - Score: 0.5712
+2026-03-01 11:35:33 - INFO:   Rank 24: HP:0200133 ('Lumbosacral meningocele') - Score: 0.5712
+2026-03-01 11:35:33 - INFO:   Rank 25: HP:0006531 ('Pleural lymphangiectasia') - Score: 0.5706
+2026-03-01 11:35:33 - INFO:   Rank 26: HP:0012883 ('cyst fallopian tube') - Score: 0.5700
+2026-03-01 11:35:33 - INFO:   Rank 27: HP:6000946 ('Transverse terminal lower limb defect') - Score: 0.5698
+2026-03-01 11:35:33 - INFO:   Rank 28: HP:0033590 ('Groin abscess') - Score: 0.5690
+2026-03-01 11:35:33 - INFO:   Rank 29: HP:0004610 ('lumbar region spinal stenosis') - Score: 0.5683
+2026-03-01 11:35:33 - INFO:   Rank 30: HP:0100676 ('iatrogenic vaginal lymphocele') - Score: 0.5665
+2026-03-01 11:35:33 - INFO:   Rank 31: HP:0034770 ('Lumbar hypolordosis') - Score: 0.5664
+2026-03-01 11:35:33 - INFO:   Rank 32: HP:0100640 ('laryngeal cyst') - Score: 0.5657
+2026-03-01 11:35:33 - INFO:   Rank 33: HP:0100640 ('Laryngeal cyst') - Score: 0.5657
+2026-03-01 11:35:33 - INFO:   Rank 34: HP:0012568 ('edema of lower eyelid') - Score: 0.5643
+2026-03-01 11:35:33 - INFO:   Rank 35: HP:0100640 ('larynx cyst') - Score: 0.5642
+2026-03-01 11:35:33 - INFO:   Rank 36: HP:0000652 ('Cleft lower eyelid') - Score: 0.5640
+2026-03-01 11:35:33 - INFO:   Rank 37: HP:0012883 ('fallopian tube cyst') - Score: 0.5634
+2026-03-01 11:35:33 - INFO:   Rank 38: HP:0012883 ('Fallopian tube cyst') - Score: 0.5634
+2026-03-01 11:35:33 - INFO:   Rank 39: HP:0012568 ('Lower eyelid oedema') - Score: 0.5620
+2026-03-01 11:35:33 - INFO:   Rank 40: HP:0003419 ('lower back pain') - Score: 0.5611
+2026-03-01 11:35:33 - INFO:   Rank 41: HP:0003419 ('Lower back pain') - Score: 0.5611
+2026-03-01 11:35:33 - INFO:   Rank 42: HP:0004610 ('lumbar spine stenosis') - Score: 0.5607
+2026-03-01 11:35:33 - INFO:   Rank 43: HP:0100764 ('congenital lymphangioma') - Score: 0.5604
+2026-03-01 11:35:33 - INFO:   Rank 44: HP:0012514 ('lower limb pain') - Score: 0.5593
+2026-03-01 11:35:33 - INFO: --- Final Search Results for 'cystic swelling in lower lumbar region' (Top 15) ---
+2026-03-01 11:35:33 - INFO:   Final Rank 0: HP:0010741 (Synonym: 'Fluid accumulation in lower limbs') - Score: 0.6655
+2026-03-01 11:35:33 - INFO:   Final Rank 1: HP:0030785 (Synonym: 'Thoracic cystic lymphangioma') - Score: 0.6263
+2026-03-01 11:35:33 - INFO:   Final Rank 2: HP:0012568 (Synonym: 'Swelling of lower eyelid') - Score: 0.6142
+2026-03-01 11:35:33 - INFO:   Final Rank 3: HP:0003550 (Synonym: 'Predominantly lower limb lymphedema') - Score: 0.6080
+2026-03-01 11:35:33 - INFO:   Final Rank 4: HP:6000073 (Synonym: 'Peripelvic lymphangiectasia') - Score: 0.6043
+2026-03-01 11:35:33 - INFO:   Final Rank 5: HP:0006799 (Synonym: 'Cystic lesions in the basal ganglia') - Score: 0.5928
+2026-03-01 11:35:33 - INFO:   Final Rank 6: HP:0004610 (Synonym: 'Narrow lumbar spinal canal') - Score: 0.5893
+2026-03-01 11:35:33 - INFO:   Final Rank 7: HP:0100640 (Synonym: 'cysts laryngeal') - Score: 0.5840
+2026-03-01 11:35:33 - INFO:   Final Rank 8: HP:0100632 (Synonym: 'Cystic lung lesion') - Score: 0.5816
+2026-03-01 11:35:33 - INFO:   Final Rank 9: HP:0025480 (Synonym: 'Lipomyelomeningocele') - Score: 0.5805
+2026-03-01 11:35:33 - INFO:   Final Rank 10: HP:6001046 (Synonym: 'Breast cyst') - Score: 0.5760
+2026-03-01 11:35:33 - INFO:   Final Rank 11: HP:0012883 (Synonym: 'cysts fallopian tube') - Score: 0.5742
+2026-03-01 11:35:33 - INFO:   Final Rank 12: HP:0030710 (Synonym: 'lipomeningocele') - Score: 0.5734
+2026-03-01 11:35:33 - INFO:   Final Rank 13: HP:0100676 (Synonym: 'Vaginal lymphocele') - Score: 0.5720
+2026-03-01 11:35:33 - INFO:   Final Rank 14: HP:0025643 (Synonym: 'Tarlov cyst') - Score: 0.5714
+2026-03-01 11:35:33 - INFO: For phrase 'cystic swelling in lower lumbar region', matched context sentence: 'On general examination an irregular, hard lesion of 4×5 cm was present in the left inferior orbital region (figure 1A–C), a cystic swelling of 6×7 cm in the left high parietal region and another similar one of 3×4 cm in the lower lumbar region'
+2026-03-01 11:35:33 - INFO: --- Phrase Search Results for 'firm swellings in right paraorbital region' ---
+2026-03-01 11:35:33 - INFO:   Rank 0: HP:0100539 ('periorbital swelling') - Score: 0.5405
+2026-03-01 11:35:33 - INFO:   Rank 1: HP:0000629 ('Periorbital swelling') - Score: 0.5405
+2026-03-01 11:35:33 - INFO:   Rank 2: HP:0000629 ('Periorbital fullness') - Score: 0.5261
+2026-03-01 11:35:33 - INFO:   Rank 3: HP:0000629 ('Swelling around the eyes') - Score: 0.4946
+2026-03-01 11:35:33 - INFO:   Rank 4: HP:0000629 ('Fullness around the eyes') - Score: 0.4753
+2026-03-01 11:35:33 - INFO:   Rank 5: HP:0100539 ('Periorbital oedema') - Score: 0.4449
+2026-03-01 11:35:33 - INFO:   Rank 6: HP:0000629 ('Periorbital puffiness') - Score: 0.4424
+2026-03-01 11:35:33 - INFO:   Rank 7: HP:0100539 ('Periorbital edema') - Score: 0.4354
+2026-03-01 11:35:33 - INFO:   Rank 8: HP:0100539 ('Periorbital cellulitis') - Score: 0.4292
+2026-03-01 11:35:33 - INFO:   Rank 9: HP:0000282 ('Swelling of the face') - Score: 0.4280
+2026-03-01 11:35:33 - INFO:   Rank 10: HP:0002054 ('Heavy supraorbital ridge') - Score: 0.4212
+2026-03-01 11:35:33 - INFO:   Rank 11: HP:6000913 ('Swelling of inguinal region') - Score: 0.4196
+2026-03-01 11:35:33 - INFO:   Rank 12: HP:0000282 ('Facial swelling') - Score: 0.4179
+2026-03-01 11:35:33 - INFO:   Rank 13: HP:0012812 ('Fullness of paranasal tissue') - Score: 0.4172
+2026-03-01 11:35:33 - INFO:   Rank 14: HP:0000336 ('Hypertrophy of supraorbital ridge') - Score: 0.4124
+2026-03-01 11:35:33 - INFO:   Rank 15: HP:0002054 ('Heavy supraorbital ridges') - Score: 0.4114
+2026-03-01 11:35:33 - INFO:   Rank 16: HP:0410273 ('Retropharyngeal hemangioma') - Score: 0.4031
+2026-03-01 11:35:33 - INFO:   Rank 17: HP:0100540 ('Swelling of eyelids') - Score: 0.3986
+2026-03-01 11:35:33 - INFO:   Rank 18: HP:0000629 ('Puffiness around eye') - Score: 0.3982
+2026-03-01 11:35:33 - INFO:   Rank 19: HP:0100876 ('Infraorbital creases') - Score: 0.3947
+2026-03-01 11:35:33 - INFO:   Rank 20: HP:0100540 ('Fullness of eyelids') - Score: 0.3947
+2026-03-01 11:35:33 - INFO:   Rank 21: HP:0000607 ('Periorbital rhytids') - Score: 0.3946
+2026-03-01 11:35:33 - INFO:   Rank 22: HP:0100876 ('Infraorbital crease') - Score: 0.3925
+2026-03-01 11:35:33 - INFO:   Rank 23: HP:0012724 ('Swelling of upper eyelid') - Score: 0.3921
+2026-03-01 11:35:33 - INFO:   Rank 24: HP:0012724 ('Fullness of upper eyelid') - Score: 0.3902
+2026-03-01 11:35:33 - INFO:   Rank 25: HP:0033842 ('Feeling full quickly when eating') - Score: 0.3876
+2026-03-01 11:35:33 - INFO:   Rank 26: HP:0000520 ('Ocular proptosis') - Score: 0.3871
+2026-03-01 11:35:33 - INFO:   Rank 27: HP:0000336 ('Prominent supraorbital ridge') - Score: 0.3856
+2026-03-01 11:35:33 - INFO:   Rank 28: HP:0011855 ('Throat swelling') - Score: 0.3850
+2026-03-01 11:35:33 - INFO:   Rank 29: HP:0000969 ('Soft tissue swelling') - Score: 0.3843
+2026-03-01 11:35:33 - INFO:   Rank 30: HP:0000230 ('Red and swollen gums') - Score: 0.3812
+2026-03-01 11:35:33 - INFO:   Rank 31: HP:0030793 ('Jaw swelling') - Score: 0.3803
+2026-03-01 11:35:33 - INFO:   Rank 32: HP:0000336 ('Hypertrophy of supraorbital margins') - Score: 0.3799
+2026-03-01 11:35:33 - INFO:   Rank 33: HP:0005200 ('igg4-related retroperitoneal fibrosis') - Score: 0.3774
+2026-03-01 11:35:33 - INFO:   Rank 34: HP:0000520 ('Proptosis') - Score: 0.3768
+2026-03-01 11:35:33 - INFO:   Rank 35: HP:0009092 ('progressive alveolar ridge hypertropy') - Score: 0.3737
+2026-03-01 11:35:33 - INFO:   Rank 36: HP:0011801 ('palpable enlargement of parotid gland') - Score: 0.3736
+2026-03-01 11:35:33 - INFO:   Rank 37: HP:0032592 ('Right diaphragmatic hernia') - Score: 0.3722
+2026-03-01 11:35:33 - INFO:   Rank 38: HP:0001144 ('cyst of orbit') - Score: 0.3719
+2026-03-01 11:35:33 - INFO:   Rank 39: HP:6000176 ('Anterior neck swelling') - Score: 0.3713
+2026-03-01 11:35:33 - INFO:   Rank 40: HP:0000336 ('Protruding supraorbital ridge') - Score: 0.3709
+2026-03-01 11:35:33 - INFO:   Rank 41: HP:0001041 ('Red in the face') - Score: 0.3709
+2026-03-01 11:35:33 - INFO:   Rank 42: HP:0100876 ('Infra-orbital crease') - Score: 0.3708
+2026-03-01 11:35:33 - INFO:   Rank 43: HP:0012812 ('Fullness of tissue around the nose') - Score: 0.3703
+2026-03-01 11:35:33 - INFO:   Rank 44: HP:0000336 ('Prominent supraorbital ridges') - Score: 0.3697
+2026-03-01 11:35:33 - INFO: --- Final Search Results for 'firm swellings in right paraorbital region' (Top 15) ---
+2026-03-01 11:35:33 - INFO:   Final Rank 0: HP:0100539 (Synonym: 'periorbital swelling') - Score: 0.5405
+2026-03-01 11:35:33 - INFO:   Final Rank 1: HP:0000629 (Synonym: 'Periorbital swelling') - Score: 0.5405
+2026-03-01 11:35:33 - INFO:   Final Rank 2: HP:0000282 (Synonym: 'Swelling of the face') - Score: 0.4280
+2026-03-01 11:35:33 - INFO:   Final Rank 3: HP:0002054 (Synonym: 'Heavy supraorbital ridge') - Score: 0.4212
+2026-03-01 11:35:33 - INFO:   Final Rank 4: HP:6000913 (Synonym: 'Swelling of inguinal region') - Score: 0.4196
+2026-03-01 11:35:33 - INFO:   Final Rank 5: HP:0012812 (Synonym: 'Fullness of paranasal tissue') - Score: 0.4172
+2026-03-01 11:35:33 - INFO:   Final Rank 6: HP:0000336 (Synonym: 'Hypertrophy of supraorbital ridge') - Score: 0.4124
+2026-03-01 11:35:33 - INFO:   Final Rank 7: HP:0410273 (Synonym: 'Retropharyngeal hemangioma') - Score: 0.4031
+2026-03-01 11:35:33 - INFO:   Final Rank 8: HP:0100540 (Synonym: 'Swelling of eyelids') - Score: 0.3986
+2026-03-01 11:35:33 - INFO:   Final Rank 9: HP:0100876 (Synonym: 'Infraorbital creases') - Score: 0.3947
+2026-03-01 11:35:33 - INFO:   Final Rank 10: HP:0000607 (Synonym: 'Periorbital rhytids') - Score: 0.3946
+2026-03-01 11:35:33 - INFO:   Final Rank 11: HP:0012724 (Synonym: 'Swelling of upper eyelid') - Score: 0.3921
+2026-03-01 11:35:33 - INFO:   Final Rank 12: HP:0033842 (Synonym: 'Feeling full quickly when eating') - Score: 0.3876
+2026-03-01 11:35:33 - INFO:   Final Rank 13: HP:0000520 (Synonym: 'Ocular proptosis') - Score: 0.3871
+2026-03-01 11:35:33 - INFO:   Final Rank 14: HP:0011855 (Synonym: 'Throat swelling') - Score: 0.3850
+2026-03-01 11:35:33 - INFO: For phrase 'firm swellings in right paraorbital region', matched context sentence: 'In addition, two firm swellings of 1×1 cm in the right paraorbital region and a 2×2 cm in the right forearm were concomitantly present'
+2026-03-01 11:35:33 - INFO: --- Phrase Search Results for 'firm swelling in right forearm' ---
+2026-03-01 11:35:33 - INFO:   Rank 0: HP:0000282 ('Facial swelling') - Score: 0.4942
+2026-03-01 11:35:33 - INFO:   Rank 1: HP:0003725 ('Firm muscles') - Score: 0.4788
+2026-03-01 11:35:33 - INFO:   Rank 2: HP:0000282 ('Swelling of the face') - Score: 0.4788
+2026-03-01 11:35:33 - INFO:   Rank 3: HP:0001225 ('swelling wrist') - Score: 0.4682
+2026-03-01 11:35:33 - INFO:   Rank 4: HP:0001225 ('wrist swelling') - Score: 0.4659
+2026-03-01 11:35:33 - INFO:   Rank 5: HP:0001225 ('Wrist swelling') - Score: 0.4659
+2026-03-01 11:35:33 - INFO:   Rank 6: HP:0001225 ('Wrist swelling') - Score: 0.4659
+2026-03-01 11:35:33 - INFO:   Rank 7: HP:0001225 ('wrist swell') - Score: 0.4602
+2026-03-01 11:35:33 - INFO:   Rank 8: HP:0000969 ('Soft tissue swelling') - Score: 0.4558
+2026-03-01 11:35:33 - INFO:   Rank 9: HP:0001225 ('wrist swollen') - Score: 0.4556
+2026-03-01 11:35:33 - INFO:   Rank 10: HP:0001225 ('swollen wrist') - Score: 0.4544
+2026-03-01 11:35:33 - INFO:   Rank 11: HP:0001225 ('swelling wrists') - Score: 0.4521
+2026-03-01 11:35:33 - INFO:   Rank 12: HP:0002063 ('muscle rigidity') - Score: 0.4361
+2026-03-01 11:35:33 - INFO:   Rank 13: HP:0002063 ('Muscle rigidity') - Score: 0.4361
+2026-03-01 11:35:33 - INFO:   Rank 14: HP:0002063 ('muscles rigidity') - Score: 0.4336
+2026-03-01 11:35:33 - INFO:   Rank 15: HP:0002063 ('muscular rigidity') - Score: 0.4327
+2026-03-01 11:35:33 - INFO:   Rank 16: HP:0001225 ('swollen wrists') - Score: 0.4280
+2026-03-01 11:35:33 - INFO:   Rank 17: HP:0002063 ('rigidity') - Score: 0.4241
+2026-03-01 11:35:33 - INFO:   Rank 18: HP:0002063 ('Rigidity') - Score: 0.4241
+2026-03-01 11:35:33 - INFO:   Rank 19: HP:0002063 ('Rigidity') - Score: 0.4241
+2026-03-01 11:35:33 - INFO:   Rank 20: HP:0025260 ('Stiff wrist') - Score: 0.4223
+2026-03-01 11:35:33 - INFO:   Rank 21: HP:0025260 ('Stiff wrist') - Score: 0.4223
+2026-03-01 11:35:33 - INFO:   Rank 22: HP:0025259 ('Stiff elbow') - Score: 0.4169
+2026-03-01 11:35:33 - INFO:   Rank 23: HP:0025259 ('Stiff elbow') - Score: 0.4169
+2026-03-01 11:35:33 - INFO:   Rank 24: HP:0034395 ('Pronation contracture of the forearm') - Score: 0.4117
+2026-03-01 11:35:33 - INFO:   Rank 25: HP:0000282 ('Facial oedema') - Score: 0.4088
+2026-03-01 11:35:33 - INFO:   Rank 26: HP:0000282 ('Facial puffiness') - Score: 0.4072
+2026-03-01 11:35:33 - INFO:   Rank 27: HP:0000072 ('Swelling of ureter') - Score: 0.4053
+2026-03-01 11:35:33 - INFO:   Rank 28: HP:0003961 ('Fracture of the forearm') - Score: 0.4038
+2026-03-01 11:35:33 - INFO:   Rank 29: HP:0025259 ('Elbow stiffness') - Score: 0.4016
+2026-03-01 11:35:33 - INFO:   Rank 30: HP:0009821 ('Forearm undergrowth') - Score: 0.4006
+2026-03-01 11:35:33 - INFO:   Rank 31: HP:0009821 ('Forearm undergrowth') - Score: 0.4006
+2026-03-01 11:35:33 - INFO:   Rank 32: HP:0011855 ('Throat swelling') - Score: 0.3998
+2026-03-01 11:35:33 - INFO:   Rank 33: HP:6000840 ('Localized soft-tissue swelling on extremity') - Score: 0.3990
+2026-03-01 11:35:33 - INFO:   Rank 34: HP:0001667 ('hypertrophy right ventricular') - Score: 0.3984
+2026-03-01 11:35:33 - INFO:   Rank 35: HP:0030793 ('Jaw swelling') - Score: 0.3970
+2026-03-01 11:35:33 - INFO:   Rank 36: HP:0000282 ('edema facial') - Score: 0.3967
+2026-03-01 11:35:33 - INFO:   Rank 37: HP:0003388 ('rapidly tired') - Score: 0.3959
+2026-03-01 11:35:33 - INFO:   Rank 38: HP:0006368 ('Forearm reduction defects') - Score: 0.3946
+2026-03-01 11:35:33 - INFO:   Rank 39: HP:0025131 ('Finger swelling') - Score: 0.3945
+2026-03-01 11:35:33 - INFO:   Rank 40: HP:0000282 ('facial edema') - Score: 0.3931
+2026-03-01 11:35:33 - INFO:   Rank 41: HP:0000282 ('Facial edema') - Score: 0.3931
+2026-03-01 11:35:33 - INFO:   Rank 42: HP:6001423 ('Flexor carpi radialis tendonitis') - Score: 0.3928
+2026-03-01 11:35:33 - INFO:   Rank 43: HP:0001667 ('rv hypertrophy') - Score: 0.3920
+2026-03-01 11:35:33 - INFO:   Rank 44: HP:0003961 ('Fractured forearm bone') - Score: 0.3919
+2026-03-01 11:35:33 - INFO: --- Final Search Results for 'firm swelling in right forearm' (Top 15) ---
+2026-03-01 11:35:33 - INFO:   Final Rank 0: HP:0000282 (Synonym: 'Facial swelling') - Score: 0.4942
+2026-03-01 11:35:33 - INFO:   Final Rank 1: HP:0003725 (Synonym: 'Firm muscles') - Score: 0.4788
+2026-03-01 11:35:33 - INFO:   Final Rank 2: HP:0001225 (Synonym: 'swelling wrist') - Score: 0.4682
+2026-03-01 11:35:33 - INFO:   Final Rank 3: HP:0000969 (Synonym: 'Soft tissue swelling') - Score: 0.4558
+2026-03-01 11:35:33 - INFO:   Final Rank 4: HP:0002063 (Synonym: 'muscle rigidity') - Score: 0.4361
+2026-03-01 11:35:33 - INFO:   Final Rank 5: HP:0025260 (Synonym: 'Stiff wrist') - Score: 0.4223
+2026-03-01 11:35:33 - INFO:   Final Rank 6: HP:0025259 (Synonym: 'Stiff elbow') - Score: 0.4169
+2026-03-01 11:35:33 - INFO:   Final Rank 7: HP:0034395 (Synonym: 'Pronation contracture of the forearm') - Score: 0.4117
+2026-03-01 11:35:33 - INFO:   Final Rank 8: HP:0000072 (Synonym: 'Swelling of ureter') - Score: 0.4053
+2026-03-01 11:35:33 - INFO:   Final Rank 9: HP:0003961 (Synonym: 'Fracture of the forearm') - Score: 0.4038
+2026-03-01 11:35:33 - INFO:   Final Rank 10: HP:0009821 (Synonym: 'Forearm undergrowth') - Score: 0.4006
+2026-03-01 11:35:33 - INFO:   Final Rank 11: HP:0011855 (Synonym: 'Throat swelling') - Score: 0.3998
+2026-03-01 11:35:33 - INFO:   Final Rank 12: HP:6000840 (Synonym: 'Localized soft-tissue swelling on extremity') - Score: 0.3990
+2026-03-01 11:35:33 - INFO:   Final Rank 13: HP:0001667 (Synonym: 'hypertrophy right ventricular') - Score: 0.3984
+2026-03-01 11:35:33 - INFO:   Final Rank 14: HP:0030793 (Synonym: 'Jaw swelling') - Score: 0.3970
+2026-03-01 11:35:33 - INFO: For phrase 'firm swelling in right forearm', matched context sentence: 'In addition, two firm swellings of 1×1 cm in the right paraorbital region and a 2×2 cm in the right forearm were concomitantly present'
+2026-03-01 11:35:33 - INFO: --- Phrase Search Results for 'corneal opacity' ---
+2026-03-01 11:35:33 - INFO:   Rank 0: HP:0007957 ('Corneal opacity') - Score: 1.0000
+2026-03-01 11:35:33 - INFO:   Rank 1: HP:0007957 ('Corneal opacities') - Score: 0.9891
+2026-03-01 11:35:33 - INFO:   Rank 2: HP:0000518 ('Lens opacity') - Score: 0.8798
+2026-03-01 11:35:33 - INFO:   Rank 3: HP:0000518 ('Lens opacities') - Score: 0.8678
+2026-03-01 11:35:33 - INFO:   Rank 4: HP:0007727 ('Opacification of the corneal epithelium') - Score: 0.8648
+2026-03-01 11:35:33 - INFO:   Rank 5: HP:0007727 ('Superficial corneal opacities') - Score: 0.8491
+2026-03-01 11:35:33 - INFO:   Rank 6: HP:0007759 ('Opacification of the corneal stroma') - Score: 0.8373
+2026-03-01 11:35:33 - INFO:   Rank 7: HP:0007759 ('Corneal stromal opacity') - Score: 0.8201
+2026-03-01 11:35:33 - INFO:   Rank 8: HP:0011493 ('Central opacification of the cornea') - Score: 0.8189
+2026-03-01 11:35:33 - INFO:   Rank 9: HP:0008011 ('Peripheral corneal opacity') - Score: 0.8160
+2026-03-01 11:35:33 - INFO:   Rank 10: HP:0007957 ('Corneal clouding') - Score: 0.8089
+2026-03-01 11:35:33 - INFO:   Rank 11: HP:0007759 ('Cloudy cornea') - Score: 0.8003
+2026-03-01 11:35:33 - INFO:   Rank 12: HP:0007759 ('corneal stromal opacities') - Score: 0.7984
+2026-03-01 11:35:33 - INFO:   Rank 13: HP:0008011 ('peripheral opacity of cornea') - Score: 0.7979
+2026-03-01 11:35:33 - INFO:   Rank 14: HP:0011494 ('Generalized opacification of the cornea') - Score: 0.7909
+2026-03-01 11:35:33 - INFO:   Rank 15: HP:0000531 ('Corneal deposits') - Score: 0.7834
+2026-03-01 11:35:33 - INFO:   Rank 16: HP:0007759 ('Cloudy corneas') - Score: 0.7824
+2026-03-01 11:35:33 - INFO:   Rank 17: HP:0011494 ('Generalised opacification of the cornea') - Score: 0.7762
+2026-03-01 11:35:33 - INFO:   Rank 18: HP:0008011 ('Peripheral opacification of the cornea') - Score: 0.7742
+2026-03-01 11:35:33 - INFO:   Rank 19: HP:0000518 ('Cloudy lens') - Score: 0.7644
+2026-03-01 11:35:33 - INFO:   Rank 20: HP:0008039 ('Subepithelial corneal opacities') - Score: 0.7582
+2026-03-01 11:35:33 - INFO:   Rank 21: HP:0033786 ('Enamel opacity') - Score: 0.7465
+2026-03-01 11:35:33 - INFO:   Rank 22: HP:0008511 ('central posterior corneal opacity') - Score: 0.7424
+2026-03-01 11:35:33 - INFO:   Rank 23: HP:0008511 ('Central posterior corneal opacity') - Score: 0.7424
+2026-03-01 11:35:33 - INFO:   Rank 24: HP:0000518 ('Clouding of the lens of the eye') - Score: 0.7352
+2026-03-01 11:35:33 - INFO:   Rank 25: HP:0007856 ('Punctate corneal opacities') - Score: 0.7337
+2026-03-01 11:35:33 - INFO:   Rank 26: HP:0000518 ('cataracts') - Score: 0.7330
+2026-03-01 11:35:33 - INFO:   Rank 27: HP:0000518 ('Cataracts') - Score: 0.7330
+2026-03-01 11:35:33 - INFO:   Rank 28: HP:0100832 ('Vitreous opacities') - Score: 0.7308
+2026-03-01 11:35:33 - INFO:   Rank 29: HP:0031457 ('Pulmonary opacity') - Score: 0.7228
+2026-03-01 11:35:33 - INFO:   Rank 30: HP:0007856 ('Punctate opacification of the cornea') - Score: 0.7228
+2026-03-01 11:35:33 - INFO:   Rank 31: HP:0007648 ('Punctate lenticular opacities') - Score: 0.7143
+2026-03-01 11:35:33 - INFO:   Rank 32: HP:0000531 ('Corneal crystals') - Score: 0.7097
+2026-03-01 11:35:33 - INFO:   Rank 33: HP:0007705 ('corneal degeneration') - Score: 0.7096
+2026-03-01 11:35:33 - INFO:   Rank 34: HP:0007705 ('Corneal degeneration') - Score: 0.7096
+2026-03-01 11:35:33 - INFO:   Rank 35: HP:0034701 ('Corneal amyloidosis') - Score: 0.7067
+2026-03-01 11:35:33 - INFO:   Rank 36: HP:0000485 ('Enlarged cornea') - Score: 0.7031
+2026-03-01 11:35:33 - INFO:   Rank 37: HP:0000518 ('cataract') - Score: 0.7023
+2026-03-01 11:35:33 - INFO:   Rank 38: HP:0000518 ('Cataract') - Score: 0.7023
+2026-03-01 11:35:33 - INFO:   Rank 39: HP:0000481 ('Corneal abnormalities') - Score: 0.6975
+2026-03-01 11:35:33 - INFO:   Rank 40: HP:0100018 ('Yellowish cloudy center of lens') - Score: 0.6955
+2026-03-01 11:35:33 - INFO:   Rank 41: HP:0000559 ('corneal scarring') - Score: 0.6949
+2026-03-01 11:35:33 - INFO:   Rank 42: HP:0000559 ('Corneal scarring') - Score: 0.6949
+2026-03-01 11:35:33 - INFO:   Rank 43: HP:0000481 ('Corneal abnormality') - Score: 0.6926
+2026-03-01 11:35:33 - INFO:   Rank 44: HP:0000559 ('corneal scar') - Score: 0.6926
+2026-03-01 11:35:33 - INFO: --- Final Search Results for 'corneal opacity' (Top 15) ---
+2026-03-01 11:35:33 - INFO:   Final Rank 0: HP:0007957 (Synonym: 'Corneal opacity') - Score: 1.0000
+2026-03-01 11:35:33 - INFO:   Final Rank 1: HP:0000518 (Synonym: 'Lens opacity') - Score: 0.8798
+2026-03-01 11:35:33 - INFO:   Final Rank 2: HP:0007727 (Synonym: 'Opacification of the corneal epithelium') - Score: 0.8648
+2026-03-01 11:35:33 - INFO:   Final Rank 3: HP:0007759 (Synonym: 'Opacification of the corneal stroma') - Score: 0.8373
+2026-03-01 11:35:33 - INFO:   Final Rank 4: HP:0011493 (Synonym: 'Central opacification of the cornea') - Score: 0.8189
+2026-03-01 11:35:33 - INFO:   Final Rank 5: HP:0008011 (Synonym: 'Peripheral corneal opacity') - Score: 0.8160
+2026-03-01 11:35:33 - INFO:   Final Rank 6: HP:0011494 (Synonym: 'Generalized opacification of the cornea') - Score: 0.7909
+2026-03-01 11:35:33 - INFO:   Final Rank 7: HP:0000531 (Synonym: 'Corneal deposits') - Score: 0.7834
+2026-03-01 11:35:33 - INFO:   Final Rank 8: HP:0008039 (Synonym: 'Subepithelial corneal opacities') - Score: 0.7582
+2026-03-01 11:35:33 - INFO:   Final Rank 9: HP:0033786 (Synonym: 'Enamel opacity') - Score: 0.7465
+2026-03-01 11:35:33 - INFO:   Final Rank 10: HP:0008511 (Synonym: 'central posterior corneal opacity') - Score: 0.7424
+2026-03-01 11:35:33 - INFO:   Final Rank 11: HP:0007856 (Synonym: 'Punctate corneal opacities') - Score: 0.7337
+2026-03-01 11:35:33 - INFO:   Final Rank 12: HP:0100832 (Synonym: 'Vitreous opacities') - Score: 0.7308
+2026-03-01 11:35:33 - INFO:   Final Rank 13: HP:0031457 (Synonym: 'Pulmonary opacity') - Score: 0.7228
+2026-03-01 11:35:33 - INFO:   Final Rank 14: HP:0007648 (Synonym: 'Punctate lenticular opacities') - Score: 0.7143
+2026-03-01 11:35:33 - INFO: For phrase 'corneal opacity', matched context sentence: 'On ophthalmological examination, corneal opacity and parapapillary atrophy was present (figure 2A, B)'
+2026-03-01 11:35:34 - INFO: --- Phrase Search Results for 'parapapillary atrophy' ---
+2026-03-01 11:35:34 - INFO:   Rank 0: HP:0500087 ('parapapillary atrophy') - Score: 1.0000
+2026-03-01 11:35:34 - INFO:   Rank 1: HP:0500087 ('Peripapillary atrophy') - Score: 0.9127
+2026-03-01 11:35:34 - INFO:   Rank 2: HP:0007950 ('Peripapillary chorioretinal atrophy') - Score: 0.7726
+2026-03-01 11:35:34 - INFO:   Rank 3: HP:0025093 ('Peripapillary exudate') - Score: 0.7295
+2026-03-01 11:35:34 - INFO:   Rank 4: HP:0200070 ('Peripheral retinal atrophy') - Score: 0.7267
+2026-03-01 11:35:34 - INFO:   Rank 5: HP:0025093 ('Peripapillary exudation') - Score: 0.7192
+2026-03-01 11:35:34 - INFO:   Rank 6: HP:6000771 ('Abnormal peripapillary microvascular network') - Score: 0.7153
+2026-03-01 11:35:34 - INFO:   Rank 7: HP:0031609 ('Geographic atrophy') - Score: 0.6991
+2026-03-01 11:35:34 - INFO:   Rank 8: HP:0007401 ('macular atrophy') - Score: 0.6933
+2026-03-01 11:35:34 - INFO:   Rank 9: HP:0007401 ('Macular atrophy') - Score: 0.6933
+2026-03-01 11:35:34 - INFO:   Rank 10: HP:0000648 ('optic disc atrophy') - Score: 0.6921
+2026-03-01 11:35:34 - INFO:   Rank 11: HP:0001105 ('Retinal atrophy') - Score: 0.6812
+2026-03-01 11:35:34 - INFO:   Rank 12: HP:0007791 ('Patchy atrophy of the retinal pigment epithelium') - Score: 0.6798
+2026-03-01 11:35:34 - INFO:   Rank 13: HP:0025010 ('Foveal atrophy') - Score: 0.6666
+2026-03-01 11:35:34 - INFO:   Rank 14: HP:0030491 ('Choriocapillaris atrophy') - Score: 0.6639
+2026-03-01 11:35:34 - INFO:   Rank 15: HP:0001099 ('Fundus atrophy') - Score: 0.6618
+2026-03-01 11:35:34 - INFO:   Rank 16: HP:0000648 ('optic atrophy') - Score: 0.6561
+2026-03-01 11:35:34 - INFO:   Rank 17: HP:0000648 ('Optic atrophy') - Score: 0.6561
+2026-03-01 11:35:34 - INFO:   Rank 18: HP:0000533 ('chorioretinal atrophy') - Score: 0.6514
+2026-03-01 11:35:34 - INFO:   Rank 19: HP:0000533 ('Chorioretinal atrophy') - Score: 0.6514
+2026-03-01 11:35:34 - INFO:   Rank 20: HP:0008020 ('Progressive cone degeneration') - Score: 0.6486
+2026-03-01 11:35:34 - INFO:   Rank 21: HP:0000648 ('atrophy optic') - Score: 0.6466
+2026-03-01 11:35:34 - INFO:   Rank 22: HP:0001139 ('choroideremia with atrophy') - Score: 0.6457
+2026-03-01 11:35:34 - INFO:   Rank 23: HP:6000156 ('Pancreatic atrophy') - Score: 0.6452
+2026-03-01 11:35:34 - INFO:   Rank 24: HP:0007722 ('Retinal pigment epithelial atrophy') - Score: 0.6451
+2026-03-01 11:35:34 - INFO:   Rank 25: HP:0007488 ('Diffuse skin atrophy') - Score: 0.6429
+2026-03-01 11:35:34 - INFO:   Rank 26: HP:0003384 ('Peripheral axonal atrophy') - Score: 0.6403
+2026-03-01 11:35:34 - INFO:   Rank 27: HP:0001085 ('papilledema') - Score: 0.6365
+2026-03-01 11:35:34 - INFO:   Rank 28: HP:0001085 ('Papilledema') - Score: 0.6365
+2026-03-01 11:35:34 - INFO:   Rank 29: HP:0025010 ('macular foveal atrophy') - Score: 0.6363
+2026-03-01 11:35:34 - INFO:   Rank 30: HP:0008002 ('Macular pigmentary changes') - Score: 0.6360
+2026-03-01 11:35:34 - INFO:   Rank 31: HP:0007769 ('peripheral retinal degeneration') - Score: 0.6358
+2026-03-01 11:35:34 - INFO:   Rank 32: HP:0007769 ('Peripheral retinal degeneration') - Score: 0.6358
+2026-03-01 11:35:34 - INFO:   Rank 33: HP:0033635 ('Postcapillary pulmonary hypertension') - Score: 0.6318
+2026-03-01 11:35:34 - INFO:   Rank 34: HP:0000648 ('optic nerve atrophy') - Score: 0.6313
+2026-03-01 11:35:34 - INFO:   Rank 35: HP:0000648 ('Optic nerve atrophy') - Score: 0.6313
+2026-03-01 11:35:34 - INFO:   Rank 36: HP:0007947 ('Pericentral retinitis pigmentosa') - Score: 0.6310
+2026-03-01 11:35:34 - INFO:   Rank 37: HP:0001139 ('choroideraemia') - Score: 0.6308
+2026-03-01 11:35:34 - INFO:   Rank 38: HP:0012512 ('Diffuse optic disc pallor') - Score: 0.6299
+2026-03-01 11:35:34 - INFO:   Rank 39: HP:0008035 ('Central retinitis pigmentosa') - Score: 0.6257
+2026-03-01 11:35:34 - INFO:   Rank 40: HP:0007903 ('Paravenous chorioretinal atrophy') - Score: 0.6248
+2026-03-01 11:35:34 - INFO:   Rank 41: HP:0004334 ('skin atrophy') - Score: 0.6241
+2026-03-01 11:35:34 - INFO:   Rank 42: HP:0004334 ('Skin atrophy') - Score: 0.6241
+2026-03-01 11:35:34 - INFO:   Rank 43: HP:0007769 ('peripheral degeneration of retina') - Score: 0.6239
+2026-03-01 11:35:34 - INFO:   Rank 44: HP:0000533 ('Chorioretinal thinning') - Score: 0.6232
+2026-03-01 11:35:34 - INFO: --- Final Search Results for 'parapapillary atrophy' (Top 15) ---
+2026-03-01 11:35:34 - INFO:   Final Rank 0: HP:0500087 (Synonym: 'parapapillary atrophy') - Score: 1.0000
+2026-03-01 11:35:34 - INFO:   Final Rank 1: HP:0007950 (Synonym: 'Peripapillary chorioretinal atrophy') - Score: 0.7726
+2026-03-01 11:35:34 - INFO:   Final Rank 2: HP:0025093 (Synonym: 'Peripapillary exudate') - Score: 0.7295
+2026-03-01 11:35:34 - INFO:   Final Rank 3: HP:0200070 (Synonym: 'Peripheral retinal atrophy') - Score: 0.7267
+2026-03-01 11:35:34 - INFO:   Final Rank 4: HP:6000771 (Synonym: 'Abnormal peripapillary microvascular network') - Score: 0.7153
+2026-03-01 11:35:34 - INFO:   Final Rank 5: HP:0031609 (Synonym: 'Geographic atrophy') - Score: 0.6991
+2026-03-01 11:35:34 - INFO:   Final Rank 6: HP:0007401 (Synonym: 'macular atrophy') - Score: 0.6933
+2026-03-01 11:35:34 - INFO:   Final Rank 7: HP:0000648 (Synonym: 'optic disc atrophy') - Score: 0.6921
+2026-03-01 11:35:34 - INFO:   Final Rank 8: HP:0001105 (Synonym: 'Retinal atrophy') - Score: 0.6812
+2026-03-01 11:35:34 - INFO:   Final Rank 9: HP:0007791 (Synonym: 'Patchy atrophy of the retinal pigment epithelium') - Score: 0.6798
+2026-03-01 11:35:34 - INFO:   Final Rank 10: HP:0025010 (Synonym: 'Foveal atrophy') - Score: 0.6666
+2026-03-01 11:35:34 - INFO:   Final Rank 11: HP:0030491 (Synonym: 'Choriocapillaris atrophy') - Score: 0.6639
+2026-03-01 11:35:34 - INFO:   Final Rank 12: HP:0001099 (Synonym: 'Fundus atrophy') - Score: 0.6618
+2026-03-01 11:35:34 - INFO:   Final Rank 13: HP:0000533 (Synonym: 'chorioretinal atrophy') - Score: 0.6514
+2026-03-01 11:35:34 - INFO:   Final Rank 14: HP:0008020 (Synonym: 'Progressive cone degeneration') - Score: 0.6486
+2026-03-01 11:35:34 - INFO: For phrase 'parapapillary atrophy', matched context sentence: 'On ophthalmological examination, corneal opacity and parapapillary atrophy was present (figure 2A, B)'
+Processing Log for Patient ID: 15
+============================================================
+2026-03-01 12:55:47 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'severe pain'
+2026-03-01 12:55:50 - INFO: Mapping Result: Phrase='severe pain' -> HPO='HP:0012531' (Reason: ok)
+2026-03-01 12:55:50 - INFO: Generated HPO Term for index 238: HP:0012531
+Processing Log for Patient ID: 15
+============================================================
+2026-03-01 12:55:50 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'discharge from left eye'
+2026-03-01 12:55:52 - INFO: Mapping Result: Phrase='discharge from left eye' -> HPO='HP:0034427' (Reason: ok)
+2026-03-01 12:55:52 - INFO: Generated HPO Term for index 239: HP:0034427
+Processing Log for Patient ID: 15
+============================================================
+2026-03-01 12:55:52 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'progressively increasing hard swelling in left lower lid'
+2026-03-01 12:55:55 - INFO: Mapping Result: Phrase='progressively increasing hard swelling in left lower lid' -> HPO='HP:0012568' (Reason: ok)
+2026-03-01 12:55:55 - INFO: Generated HPO Term for index 240: HP:0012568
+Processing Log for Patient ID: 15
+============================================================
+2026-03-01 12:55:55 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'irregular, hard lesion in left inferior orbital region'
+2026-03-01 12:55:57 - INFO: Mapping Result: Phrase='irregular, hard lesion in left inferior orbital region' -> HPO='HP:0000315' (Reason: ok)
+2026-03-01 12:55:57 - INFO: Generated HPO Term for index 242: HP:0000315
+Processing Log for Patient ID: 15
+============================================================
+2026-03-01 12:55:57 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'cystic swelling in left high parietal region'
+2026-03-01 12:56:00 - INFO: Mapping Result: Phrase='cystic swelling in left high parietal region' -> HPO='HP:0030730' (Reason: ok)
+2026-03-01 12:56:00 - INFO: Generated HPO Term for index 243: HP:0030730
+Processing Log for Patient ID: 15
+============================================================
+2026-03-01 12:56:00 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'cystic swelling in lower lumbar region'
+2026-03-01 12:56:02 - INFO: Mapping Result: Phrase='cystic swelling in lower lumbar region' -> HPO='None' (Reason: no_hpo_found)
+2026-03-01 12:56:02 - INFO: Generated HPO Term for index 244: None
+Processing Log for Patient ID: 15
+============================================================
+2026-03-01 12:56:02 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'firm swellings in right paraorbital region'
+2026-03-01 12:56:05 - INFO: Mapping Result: Phrase='firm swellings in right paraorbital region' -> HPO='HP:0100539' (Reason: ok)
+2026-03-01 12:56:05 - INFO: Generated HPO Term for index 245: HP:0100539
+Processing Log for Patient ID: 15
+============================================================
+2026-03-01 12:56:05 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'firm swelling in right forearm'
+2026-03-01 12:56:07 - INFO: Mapping Result: Phrase='firm swelling in right forearm' -> HPO='HP:6000840' (Reason: ok)
+2026-03-01 12:56:07 - INFO: Generated HPO Term for index 246: HP:6000840
+Processing Log for Patient ID: 15
+============================================================
+2026-03-01 12:56:07 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'parapapillary atrophy'
+2026-03-01 12:56:10 - INFO: Mapping Result: Phrase='parapapillary atrophy' -> HPO='HP:0500087' (Reason: ok)
+2026-03-01 12:56:10 - INFO: Generated HPO Term for index 248: HP:0500087

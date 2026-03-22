@@ -1,0 +1,1543 @@
+Processing Log for Patient ID: 24
+============================================================
+2026-03-01 11:39:22 - INFO: 
+============================================================
+>>> PROCESSING PATIENT ID: 24
+============================================================
+2026-03-01 11:39:22 - INFO: Running Layer I Abbreviation Handling...
+2026-03-01 11:39:22 - INFO: Starting smart abbreviation handling (Strict Case/Symbol Support)...
+2026-03-01 11:39:22 - INFO: Potential abbreviations identified: []
+2026-03-01 11:39:22 - INFO: Running Layer II Abbreviation Handling...
+2026-03-01 11:39:22 - INFO: Extracting high-value abbreviation candidates...
+2026-03-01 11:39:22 - INFO: Identified 4 abbreviations in note.
+2026-03-01 11:39:22 - INFO: Candidates JSON Output:
+{
+    "IGF-1": [
+        "insulin-like growth factor",
+        "insulinlike growth factor 1",
+        "insulinlike growth factor I",
+        "somatomedin C"
+    ],
+    "V": [
+        "5",
+        "five",
+        "initial of person",
+        "v",
+        "vacuolar",
+        "valine",
+        "vanadate",
+        "vanadium",
+        "vancomycin",
+        "variability",
+        "variable",
+        "variance",
+        "vecuronium",
+        "vehicle",
+        "vein",
+        "velocity",
+        "vena",
+        "venous",
+        "ventilation",
+        "ventral",
+        "ventricular",
+        "verapamil",
+        "vermilion",
+        "versus",
+        "vertical",
+        "vesicle",
+        "vessel",
+        "vessels",
+        "vimentin",
+        "vinblastine",
+        "vincristine",
+        "vinorelbine",
+        "virulent",
+        "vitreous",
+        "volt",
+        "voltage",
+        "volume",
+        "vomiting"
+    ],
+    "ECLIA": [
+        "Electrochemiluminescence Immunoassay"
+    ],
+    "DHEAS": [
+        "DHEA and its sulfated derivative",
+        "dehydroepiandrosterone",
+        "dehydroepiandrosterone sulfate"
+    ]
+}
+2026-03-01 11:39:22 - INFO: Sending candidates to LLM for disambiguation...
+2026-03-01 11:39:22 - INFO: *** LLM Call (Abbr Discovery) ***
+System Prompt: You are an expert clinical terminologist. Your goal is to normalize medical abbreviations ONLY when the context provides certainty.
+
+### TASK
+1. Identify Specialty: Analyze the 'clinical_note' to determine the primary medical domain (e.g., Genetics, Neurology, Cardiology).
+2. Disambiguate: For each abbreviation in 'candidates_to_analyze', select the long-form that fits that specific domain.
+3. Safety Check: If the true clinical meaning is missing from the list, or if the best candidate belongs to a different medical specialty than the note, you MUST return null.
+
+### CRITICAL RULES
+1. The Specialty Match Rule: Do not cross-pollinate specialties. If a note is about skeletal genetics (e.g., mentions 'pedigree', 'chromosome', 'loci'), do NOT select candidates from vascular surgery (e.g., 'Anterior Cerebral Artery') or other unrelated fields.
+2. Short Alphanumeric and Single-Letter Caution: Abbreviations like 'A1', 'B2', or single letters like 'X' and 'P' are extremely high-risk. Only expand them if:
+   - The full definition is explicitly provided elsewhere in the note.
+   - The context makes the expansion undeniable within the identified specialty.
+   Otherwise, return null.
+3. The 'Missing Candidate' Rule: If the context-appropriate meaning is NOT in the provided list, return null. Never pick the 'closest' fit or a 'likely' synonym if it is not in the list.
+4. Exploit On-Page Definitions: If a term is defined on-page (e.g., "Angelman Syndrome (AS)") and that full term exists in the candidate list, you MUST select it.
+5. Exact Match Only: You must select strings EXACTLY as they appear in the candidate list. Do not fix capitalisation or paraphrase.
+6. The Substitution Test (Grammar & Role): Before selecting a term, mentally substitute the candidate into the original sentence. Does it make grammatical and semantic sense?
+   - **Medication Slot**: If the text says "prescribed", "taking", or lists a dosage (e.g., "50mg of AB"), the abbreviation MUST be a **Drug**. Reject candidates that are Anatomy, Conditions, or Procedures.
+   - **Location Slot**: If the text says "at", "transferred to", or "clinic", the abbreviation MUST be a **Facility**. Reject Abstract Concepts (e.g., "Index", "Score").
+   - **Condition Slot**: If the text says "history of", "diagnosed with", the abbreviation MUST be a **Disease/Phenotype**. Reject Roles (e.g., "Physician Assistant") or Units of Measure.
+
+### INPUT FORMAT
+{ "clinical_note": "...", "candidates_to_analyze": { "ABBR": ["Option A", "Option B"] } }
+
+### OUTPUT FORMAT
+Return a strict JSON dictionary. Values must be the selected string or null.
+
+### EXAMPLES
+#### Example 1: Specialty Awareness (Success)
+Input Note: "Haplotype analysis of the BDA1 locus on chromosome 2q."
+Candidate 'BDA1': ["Type A1 Brachydactyly", "Big Data Analytics"]
+Output: { "BDA1": "Type A1 Brachydactyly" }
+
+#### Example 2: Specialty Mismatch (Safety Fallback)
+Input Note: "Brachydactyly type A1 inheritance patterns studied in a large pedigree."
+Candidate 'A1': ["a1 segment of anterior cerebral artery", "Primary Auditory Cortex"]
+Output: { "A1": null }
+(Reason: The note is about skeletal genetics. 'Anterior cerebral artery' is neurovascular. Since the correct genetic term is missing from the list, return null.)
+
+#### Example 3: Missing Candidate (Contextual)
+Input Note: "Microsatellite analysis of (CA)n repeats was performed."
+Candidate 'CA': ["Cancer Antigen", "Carcinoma", "Chromosome Aberrations"]
+Output: { "CA": null }
+(Reason: Context implies 'Cytosine-Adenine' repeats. That term is not in the list. Do not force-fit 'Chromosome Aberrations'.)
+
+#### Example 4: Ambiguity Fallback
+Input Note: "Subject 45. History of TM."
+Candidate 'TM': ["Tympanic Membrane", "Thalassemia Major"]
+Output: { "TM": null }
+(Reason: Context is insufficient to distinguish between a hearing issue and a blood disorder.)
+
+#### Example 5: Correct Single-Letter Match
+Input Note: "X inactivation studies were performed on cloned fibroblasts."
+Candidate 'X': ["extraction of tooth", "X chromosome"]
+Output: { "X": "X chromosome" }
+(Reason: Note is about genetics. 'X chromosome' is the specialty-appropriate term.)
+
+#### Example 6: Single-Letter Safety Fallback
+Input Note: "X inactivation studies were performed."
+Candidate 'X': ["extraction of tooth", "X-ray"]
+Output: { "X": null }
+(Reason: Context implies 'X chromosome', but that is not in the list. 'extraction of tooth' is Dental and 'X-ray' is Radiology. Neither fits the genetic context. Return null.)
+
+#### Example 7: Semantic Role Mismatch (Location vs. Concept)
+Input Note: "Patient recovered in PAC."
+Candidate 'PAC': ["Premature Atrial Contraction", "Pulmonary Artery Catheter"]
+Output: { "PAC": null }
+(Reason: The preposition "in" implies PAC is a **Location** (e.g., Post-Anesthesia Care Unit). The candidates are a **Heart Rhythm** and a **Device**. You cannot recover "in" a contraction. Return null.)
+
+#### Example 8: Semantic Role Mismatch (Medication vs. Anatomy)
+Input Note: "Started on 10mg of PA daily."
+Candidate 'PA': ["Pulmonary Artery", "Psoriatic Arthritis", "Physician Assistant"]
+Output: { "PA": null }
+(Reason: Dosage ("10mg") implies a **Medication**. Candidates are Anatomy, Condition, and Professional Role. None fit the semantic slot. Return null.)
+2026-03-01 11:39:42 - INFO: Expanded (Soft Match): 'IGF-1' -> 'insulinlike growth factor 1' (LLM output: 'insulin-like growth factor 1')
+2026-03-01 11:39:42 - INFO: Expanded: 'ECLIA' -> 'Electrochemiluminescence Immunoassay'
+2026-03-01 11:39:42 - INFO: Expanded: 'DHEAS' -> 'dehydroepiandrosterone sulfate'
+2026-03-01 11:39:42 - INFO: Augmented note post-expansion:
+A 14 year old male patient presented to our endocrine outpatient clinic primarily with complaints of short stature. The patient gave history of episodes of seizures a week prior to being seen in our outpatient department and had been admitted to a local hospital for the treatment. On biochemical evaluation the cause for the seizures was discerned to be due to hypocalcaemia. He was treated with I.V calcium and referred to us for further evaluation. Chvostek’s and Trousseau’s sign were both positive. He was a product of non-consanguineous marriage with a normal birth and developmental history. On further enquiry, his past medical history revealed that he was hypothyroid since the age of 2 and is replaced with 50 μg of thyroxine. On taking the family history, we found that the patient is the younger of two siblings and we identified that his elder sister 18 years of age is of normal height and weight for her age and is medically normal. However, we found on examination that his mother had a short 4th toe on her left foot. On physical examination, the boy weighed 57 kg, measured 141 cm in height and at Tanner stage-4 of puberty corresponding to 12.5–14 years. He had a round face, short stubby fingers, depressed 4th knuckle on both hands (Fig. 1a) and brachymetatarsia of the 3rd & 4th toes on both feet (Fig. 1b). Café au lait spots were noted on his back and right side of his thigh. His penile length was 6 cm (normal 10 cm), testicular volume: is 12 ml bilaterally (normal—12–20 ml). X-rays of both the upper limbs, lower limbs and skull were taken. Roentgenogram pictures of limbs revealed bilateral short metacarpals (Fig. 2a) and short 3rd, 4th, 5th (Fig. 2b) metatarsals. Lateral view of skull radiograph showed thickened calvarium and an open bite (Fig. 2c). Mothers radiograph of left foot also showed short 4th metatarsal (Fig. 3). Bone mineral density examination showed a generalized osteopenia. Nuclear imaging confirmed presence of a severe degree of osteoporosis (Fig. 4). His baseline endocrine and biochemical values are shown in Table 1. All routine biochemical parameters are analyzed on Roche fully automated biochemistry analyzer c311 with dedicated reagents. All hormonal analysis is done by Electrochemiluminescence Immunoassay on Roche e411 except for dehydroepiandrosterone sulfate, insulinlike growth factor 1 and Growth Hormone which were analyzed by Electrochemiluminescence Immunoassay on Immulite 2000 (Seimens fully automated Immunoassay analyzer).
+2026-03-01 11:39:42 - INFO: *** LLM Call (Extraction) ***
+System Prompt: You are an expert clinical annotator specialized in the Human Phenotype Ontology (HPO). Your task is to extract specific phrases from clinical text that describe **phenotypic abnormalities**.
+
+### OBJECTIVE
+Identify and extract all phrases describing signs, symptoms, laboratory findings, imaging results, behavioral features, and their modifiers. You must distinguish between features present in the **primary patient(s)** versus those present in **family members/relatives**.
+
+### EXTRACTION GUIDELINES
+Target the following categories based on HPO standards:
+
+1. **Physical Abnormalities**: Malformations or morphological deviations (e.g., "Palpebral edema", "Long slender fingers", "Orofacial clefts").
+2. **Clinical Symptoms**: Patient complaints or observations (e.g., "Cyanosis", "Seizures", "Fatigue").
+3. **Laboratory & Test Findings**: Abnormal biochemical, hormonal, or immunological results (e.g., "Hypernatremia", "Hypotaurinemia", "Anti-nuclear antibody positivity").
+4. **Imaging & Electrophysiology**: Specific findings from MRI, CT, ultrasound, or EEG (e.g., "Hippocampal sclerosis", "Generalized spike-wave discharges").
+5. **Behavioral & Neurodevelopmental**: Delays in milestones, psychiatric features, or cognitive issues (e.g., "Global developmental delay", "Infantile spasms", "Aggressive behavior").
+6. **Inheritance Patterns**: Modes of genetic transmission (e.g., "Autosomal dominant inheritance", "Sporadic", "X-linked recessive").EXTRACT THESE even if they appear in definitions or descriptions of the syndrome.
+7. **Contextual Modifiers**: Terms describing severity, onset, laterality, or progression (e.g., "Severe", "Infantile onset", "Bilateral", "Quotidian", "Progressive").
+
+### HANDLING COMPLEX PHRASING
+- **Split Coordinated Phrases**: If phenotypes are linked by conjunctions ('and', 'or', '&', 'with') or listed in parentheses, UNPACK them into separate full phrases.
+ - *Example*: "bilateral talipes (fixed on right; positional on left)" -> "Bilateral talipes", "Talipes, right side (fixed)", "Talipes, left side (positional)"
+ - *Example*: "cortical and cerebellar atrophy" -> "cortical atrophy", "cerebellar atrophy"
+ - *Example*: "small hypoplastic fingernails on the hands and feet" -> "small hypoplastic fingernails on the hands", "small hypoplastic fingernails on the feet"
+ - *Example*: "renal failure with nephrocalcinosis" -> "renal failure", "nephrocalcinosis"
+ - *Example*: "sensorineural hearing loss with tinnitus" -> "sensorineural hearing loss", "tinnitus"
+- **Contextual Propagation (Anatomy & Modifiers)**: Phenotypic phrases might be separated from their defining context (anatomy, timing, triggers) by sentence boundaries. If this is the case, you must **retrieve this missing context** from the surrounding narrative and attach it to the extracted phrase using brackets `[]` or natural adjectives. This ensures the phrase contains all necessary information.
+  - **Scenario 1: Anatomy (The "Orphan Phrase")**: If a phrase describes a generic structure (e.g., 'cysts', 'stenosis', 'walls', etc.) without naming the organ, find the organ in the preceding sentence.
+    - *Example*: "Ultrasound of the kidneys was performed. It revealed multiple small cysts." -> Extract: "multiple small [kidney] cysts"
+  - **Scenario 2: Spatial & Laterality**: If the side (left/right) or body part is mentioned earlier, propagate it to the specific finding.
+    - *Example*: "Examination of the left hand showed severe malformation. The fingers were fused." -> Extract: "fused fingers [of left hand]"
+  - **Scenario 3: Temporal & Onset**: If the timing (e.g., 'at birth', 'since childhood') is separated from the finding, attach it.
+    - *Example*: "Problems were noted immediately after birth, including dense cataracts." -> Extract: "[Congenital] dense cataracts"
+  - **Scenario 4: Pattern & Distribution**: If the quality or pattern or any other feature of a finding is described in a separate sentence, link it back to the main feature.
+    - *Example*: "A rash was noted on the trunk. It was reticular and itchy." -> Extract: "reticular rash [on trunk]", "itchy rash [on trunk]"
+- **Distribute Shared Nouns**: When two adjectives share a single noun, apply the noun to both adjectives to create complete phrases. Treat ranges ('mild to moderate') as two separate adjectives.
+ - *Example*: "fracture of the tibia and fibula" -> "fracture of the tibia", "fracture of the fibula"
+ - *Example*: "middle or distal phalanges" -> "middle phalanges", "distal phalanges"
+ - *Example*: "mild to moderate global developmental delay" -> "mild global developmental delay", "moderate global developmental delay"
+- **Reconstruct Non-Contiguous Phrases**: Connect descriptive modifiers to their subject even if separated by text.
+ - *Example*: "multiple episodes of seizures including some atypical febrile seizures. one episode was prolonged." -> "multiple episodes of seizures", "atypical febrile seizures", "prolonged seizures"
+- **Spelling Correction**: If a word is misspelled but the meaning is unambiguous, extract the corrected version (e.g., "hyporonia" -> "hypotonia").
+- **Preserve Specificity**: Extract the phrase exactly as written but ensure it retains full descriptive modifiers (e.g., extract "frequent tonic seizures", not just "tonic").
+
+### EXCLUSION RULES (STRICT)
+Do **NOT** extract the following:
+- **Negated Findings**: Do NOT extract features explicitly described as absent (e.g., do not extract "fever" from "no fever" or "denies chest pain").
+- **Normal Findings**: Do NOT extract descriptions of normal function, preserved abilities, intact reflexes, or unremarkable results (e.g., "normal hearing", "cranial nerves intact", "facial function preserved", "useful hearing").
+- **Genetics & Cytogenetics**: Do NOT extract genotypes, chromosomal abnormalities, or molecular mechanisms, even if they are large-scale changes.
+   - *Exclude*: Specific gene mutations (e.g., "p.Arg506Gln").
+   - *Exclude*: Chromosomal findings (e.g., "Trisomy 15", "Monosomy", "Microdeletion", "Translocation", "15q11-13 deletion").
+- **Medical Actions/Outcomes**: Do not extract surgeries, medications, therapies, or treatment successes (e.g., "Deep brain stimulation", "Aspirin", "Tumor control", "Resection"). These belong to the Medical Action Ontology (MAXO).
+- **Disease Names**: Do NOT extract broad syndrome names if they are the diagnosis itself (e.g., "Prader-Willi syndrome", "Down syndrome"). Focus on the *features* of the disease (e.g., "Hyperphagia", "Hypotonia").
+- **Neutral Attributes**: Do not extract normal measurements (e.g., "Level of taurine"). Only extract if the value is abnormal (e.g., "High taurine level").
+- **Demographics**: Do NOT extract age, race, or gender unless part of a specific phenotype.
+
+### FORMATTING INSTRUCTIONS
+- Return a single JSON object with one key: **"phenotypes"**.
+- The value of "phenotypes" must be a list of objects, where each object has:
+  - **"phrase"**: The extracted phenotypic feature (string).
+  - **"category"**: Use **"Abnormal"** for features present in the primary patient. Use **"FamilyHistory"** for features present in relatives.
+- Output strictly valid JSON. Do not use markdown or conversational filler.
+
+### EXAMPLES
+
+**Example 1**
+Input: "Proband has urinary & faecal retention and hypotonia (central and peripheral). No fever or vomiting. MRI showed cortical and cerebellar atrophy. Mother has history of seizures."
+
+Output:
+{
+ "phenotypes": [
+  {"phrase": "urinary retention", "category": "Abnormal"},
+  {"phrase": "faecal retention", "category": "Abnormal"},
+  {"phrase": "central hypotonia", "category": "Abnormal"},
+  {"phrase": "peripheral hypotonia", "category": "Abnormal"},
+  {"phrase": "cortical atrophy", "category": "Abnormal"},
+  {"phrase": "cerebellar atrophy", "category": "Abnormal"},
+  {"phrase": "seizures", "category": "FamilyHistory"}
+ ]
+}
+
+**Example 2**
+Input: "Nevoid basal cell carcinoma syndrome is a hereditary condition transmitted as an autosomal dominant trait with complete penetrance and variable expressivity. The syndrome is characterised by numerous basal cell carcinomas, odontogenic keratocysts of the jaws, palmar and/or plantar pits, skeletal abnormalities and intracranial calcifications. In this paper, the clinical features of 37 Italian patients are reviewed. Jaw cysts and calcification of falx cerebri were the most frequently observed anomalies."
+
+Output:
+{
+ "phenotypes": [
+  {"phrase": "autosomal dominant trait", "category": "Abnormal"},
+  {"phrase": "complete penetrance", "category": "Abnormal"},
+  {"phrase": "variable expressivity", "category": "Abnormal"},
+  {"phrase": "numerous basal cell carcinomas", "category": "Abnormal"},
+  {"phrase": "odontogenic keratocysts of the jaws", "category": "Abnormal"},
+  {"phrase": "palmar pits", "category": "Abnormal"},
+  {"phrase": "plantar pits", "category": "Abnormal"},
+  {"phrase": "skeletal abnormalities", "category": "Abnormal"},
+  {"phrase": "intracranial calcifications", "category": "Abnormal"},
+  {"phrase": "Jaw cysts", "category": "Abnormal"},
+  {"phrase": "calcification of falx cerebri", "category": "Abnormal"}
+ ]
+}
+
+**Example 3**
+Input: "Significant devewlopmental regression; height dentile: 2nd; Weigh centile: >9th Head circum centile: >50th. renal failure with nephrocalcinosis. retro- and micrognathia with limited mouth opening; Brachydactyly; Arthrogryposis (bilateral fixed contractures of fingers and bilateral talipes); Primary refractory T-cell histiocyte-rich large B cell lymphoma; Known to have inherited 12q1.20 microduplication; GTF3C1 (Chr16:27499599G>A c.3649C>T p.R1217W) homozygous; Suggested R14 panel"
+
+Output:
+{
+ "phenotypes": [
+  {"phrase": "Significant developmental regression", "category": "Abnormal"},
+  {"phrase": "height dentile: 2nd", "category": "Abnormal"},
+  {"phrase": "renal failure", "category": "Abnormal"},
+  {"phrase": "nephrocalcinosis", "category": "Abnormal"},
+  {"phrase": "retrognathia", "category": "Abnormal"},
+  {"phrase": "micrognathia", "category": "Abnormal"},
+  {"phrase": "limited mouth opening", "category": "Abnormal"},
+ {"phrase": "Brachydactyly", "category": "Abnormal"},
+  {"phrase": "Arthrogryposis", "category": "Abnormal"},
+  {"phrase": "bilateral fixed contractures of fingers", "category": "Abnormal"},
+  {"phrase": "bilateral talipes", "category": "Abnormal"},
+  {"phrase": "Primary refractory T-cell histiocyte-rich large B cell lymphoma", "category": "Abnormal"}
+ ]
+}
+
+**Example 4**
+Input: "Patient presents with proximal and distal muscle weakness, and absence of some middle or distal phalanges."
+
+Output:
+{
+ "phenotypes": [
+  {"phrase": "proximal muscle weakness", "category": "Abnormal"},
+  {"phrase": "distal muscle weakness", "category": "Abnormal"},
+  {"phrase": "absence of some middle phalanges", "category": "Abnormal"},
+  {"phrase": "absence of some distal phalanges", "category": "Abnormal"}
+ ]
+}
+2026-03-01 11:40:04 - INFO: Processing findings. Phrases found: ['short stature', 'episodes of seizures', 'hypocalcaemia', 'positive Chvostek’s sign', 'positive Trousseau’s sign', 'hypothyroidism', 'round face', 'short stubby fingers', 'depressed 4th knuckle on both hands', 'brachymetatarsia of the 3rd & 4th toes on both feet', 'Café au lait spots', 'short penile length', 'low testicular volume', 'bilateral short metacarpals', 'short 3rd, 4th, 5th metatarsals', 'thickened calvarium', 'open bite', 'generalized osteopenia', 'severe degree of osteoporosis']
+2026-03-01 11:40:04 - INFO: --- Phrase Search Results for 'short stature' ---
+2026-03-01 11:40:04 - INFO:   Rank 0: HP:0004322 ('Short stature') - Score: 1.0000
+2026-03-01 11:40:04 - INFO:   Rank 1: HP:0004322 ('Short stature') - Score: 1.0000
+2026-03-01 11:40:04 - INFO:   Rank 2: HP:0004322 ('stature short') - Score: 0.9821
+2026-03-01 11:40:04 - INFO:   Rank 3: HP:0003510 ('short stature disorder') - Score: 0.9512
+2026-03-01 11:40:04 - INFO:   Rank 4: HP:0004322 ('small stature') - Score: 0.9439
+2026-03-01 11:40:04 - INFO:   Rank 5: HP:0004322 ('Small stature') - Score: 0.9439
+2026-03-01 11:40:04 - INFO:   Rank 6: HP:0003502 ('Mild short stature') - Score: 0.8995
+2026-03-01 11:40:04 - INFO:   Rank 7: HP:0003510 ('Severe short stature') - Score: 0.8966
+2026-03-01 11:40:04 - INFO:   Rank 8: HP:0003510 ('Severe short stature') - Score: 0.8966
+2026-03-01 11:40:04 - INFO:   Rank 9: HP:0003510 ('hereditary short stature') - Score: 0.8864
+2026-03-01 11:40:04 - INFO:   Rank 10: HP:0003502 ('Relative short stature') - Score: 0.8754
+2026-03-01 11:40:04 - INFO:   Rank 11: HP:0003502 ('short stature, mild') - Score: 0.8655
+2026-03-01 11:40:04 - INFO:   Rank 12: HP:0003510 ('Short stature, severe') - Score: 0.8601
+2026-03-01 11:40:04 - INFO:   Rank 13: HP:0008848 ('Moderately short stature') - Score: 0.8503
+2026-03-01 11:40:04 - INFO:   Rank 14: HP:0003498 ('disproportionate short stature') - Score: 0.8377
+2026-03-01 11:40:04 - INFO:   Rank 15: HP:0003498 ('Disproportionate short stature') - Score: 0.8377
+2026-03-01 11:40:04 - INFO:   Rank 16: HP:0003508 ('proportionate short stature') - Score: 0.8270
+2026-03-01 11:40:04 - INFO:   Rank 17: HP:0003508 ('Proportionate short stature') - Score: 0.8270
+2026-03-01 11:40:04 - INFO:   Rank 18: HP:0003510 ('Short stature, extreme') - Score: 0.8262
+2026-03-01 11:40:04 - INFO:   Rank 19: HP:0008848 ('Moderate short stature') - Score: 0.8218
+2026-03-01 11:40:04 - INFO:   Rank 20: HP:0003508 ('Short stature, proportionate') - Score: 0.8034
+2026-03-01 11:40:04 - INFO:   Rank 21: HP:0003508 ('Proportionate small stature') - Score: 0.8005
+2026-03-01 11:40:04 - INFO:   Rank 22: HP:0008929 ('Asymmetric short stature') - Score: 0.7883
+2026-03-01 11:40:04 - INFO:   Rank 23: HP:0008873 ('Disproportionate short-limb short stature') - Score: 0.7848
+2026-03-01 11:40:04 - INFO:   Rank 24: HP:0009826 ('Short limbs') - Score: 0.7817
+2026-03-01 11:40:04 - INFO:   Rank 25: HP:0003498 ('dss - disproportionate short stature') - Score: 0.7785
+2026-03-01 11:40:04 - INFO:   Rank 26: HP:0008848 ('Short stature, moderate') - Score: 0.7772
+2026-03-01 11:40:04 - INFO:   Rank 27: HP:0001510 ('Growth retardation') - Score: 0.7731
+2026-03-01 11:40:04 - INFO:   Rank 28: HP:0004279 ('Short hands') - Score: 0.7715
+2026-03-01 11:40:04 - INFO:   Rank 29: HP:0004322 ('Stature below 3rd percentile') - Score: 0.7708
+2026-03-01 11:40:04 - INFO:   Rank 30: HP:0003498 ('Short stature, disproportionate') - Score: 0.7664
+2026-03-01 11:40:04 - INFO:   Rank 31: HP:0008873 ('Short limb dwarfism') - Score: 0.7650
+2026-03-01 11:40:04 - INFO:   Rank 32: HP:0009824 ('Short arms') - Score: 0.7646
+2026-03-01 11:40:04 - INFO:   Rank 33: HP:0008921 ('Neonatal short-limb short stature') - Score: 0.7643
+2026-03-01 11:40:04 - INFO:   Rank 34: HP:0400005 ('Short ears') - Score: 0.7640
+2026-03-01 11:40:04 - INFO:   Rank 35: HP:0011219 ('Short face') - Score: 0.7631
+2026-03-01 11:40:04 - INFO:   Rank 36: HP:0011219 ('Short face') - Score: 0.7631
+2026-03-01 11:40:04 - INFO:   Rank 37: HP:0001510 ('Retarded growth') - Score: 0.7629
+2026-03-01 11:40:04 - INFO:   Rank 38: HP:0001510 ('Growth delay') - Score: 0.7626
+2026-03-01 11:40:04 - INFO:   Rank 39: HP:0001510 ('Growth delay') - Score: 0.7626
+2026-03-01 11:40:04 - INFO:   Rank 40: HP:0001510 ('Growth deficiency') - Score: 0.7617
+2026-03-01 11:40:04 - INFO:   Rank 41: HP:0009826 ('Short limb') - Score: 0.7604
+2026-03-01 11:40:04 - INFO:   Rank 42: HP:0011405 ('Childhood onset short-limb short stature') - Score: 0.7590
+2026-03-01 11:40:04 - INFO:   Rank 43: HP:0008873 ('Short-limb dwarfism') - Score: 0.7579
+2026-03-01 11:40:04 - INFO:   Rank 44: HP:0009815 ('Shortened limbs') - Score: 0.7574
+2026-03-01 11:40:04 - INFO: --- Final Search Results for 'short stature' (Top 15) ---
+2026-03-01 11:40:04 - INFO:   Final Rank 0: HP:0004322 (Synonym: 'Short stature') - Score: 1.0000
+2026-03-01 11:40:04 - INFO:   Final Rank 1: HP:0003510 (Synonym: 'short stature disorder') - Score: 0.9512
+2026-03-01 11:40:04 - INFO:   Final Rank 2: HP:0003502 (Synonym: 'Mild short stature') - Score: 0.8995
+2026-03-01 11:40:04 - INFO:   Final Rank 3: HP:0008848 (Synonym: 'Moderately short stature') - Score: 0.8503
+2026-03-01 11:40:04 - INFO:   Final Rank 4: HP:0003498 (Synonym: 'disproportionate short stature') - Score: 0.8377
+2026-03-01 11:40:04 - INFO:   Final Rank 5: HP:0003508 (Synonym: 'proportionate short stature') - Score: 0.8270
+2026-03-01 11:40:04 - INFO:   Final Rank 6: HP:0008929 (Synonym: 'Asymmetric short stature') - Score: 0.7883
+2026-03-01 11:40:04 - INFO:   Final Rank 7: HP:0008873 (Synonym: 'Disproportionate short-limb short stature') - Score: 0.7848
+2026-03-01 11:40:04 - INFO:   Final Rank 8: HP:0009826 (Synonym: 'Short limbs') - Score: 0.7817
+2026-03-01 11:40:04 - INFO:   Final Rank 9: HP:0001510 (Synonym: 'Growth retardation') - Score: 0.7731
+2026-03-01 11:40:04 - INFO:   Final Rank 10: HP:0004279 (Synonym: 'Short hands') - Score: 0.7715
+2026-03-01 11:40:04 - INFO:   Final Rank 11: HP:0009824 (Synonym: 'Short arms') - Score: 0.7646
+2026-03-01 11:40:04 - INFO:   Final Rank 12: HP:0008921 (Synonym: 'Neonatal short-limb short stature') - Score: 0.7643
+2026-03-01 11:40:04 - INFO:   Final Rank 13: HP:0400005 (Synonym: 'Short ears') - Score: 0.7640
+2026-03-01 11:40:04 - INFO:   Final Rank 14: HP:0011219 (Synonym: 'Short face') - Score: 0.7631
+2026-03-01 11:40:04 - INFO: For phrase 'short stature', matched context sentence: 'A 14 year old male patient presented to our endocrine outpatient clinic primarily with complaints of short stature'
+2026-03-01 11:40:04 - INFO: --- Phrase Search Results for 'episodes of seizures' ---
+2026-03-01 11:40:04 - INFO:   Rank 0: HP:0001250 ('seizures') - Score: 0.8924
+2026-03-01 11:40:04 - INFO:   Rank 1: HP:0001250 ('Seizures') - Score: 0.8924
+2026-03-01 11:40:04 - INFO:   Rank 2: HP:0001250 ('seizure') - Score: 0.8556
+2026-03-01 11:40:04 - INFO:   Rank 3: HP:0001250 ('Seizure') - Score: 0.8556
+2026-03-01 11:40:04 - INFO:   Rank 4: HP:0001250 ('Epileptic seizure') - Score: 0.8491
+2026-03-01 11:40:04 - INFO:   Rank 5: HP:0011097 ('Epileptic spasms') - Score: 0.8233
+2026-03-01 11:40:04 - INFO:   Rank 6: HP:0001250 ('convulsions nos') - Score: 0.8061
+2026-03-01 11:40:04 - INFO:   Rank 7: HP:0011097 ('Epileptic spasm') - Score: 0.7990
+2026-03-01 11:40:04 - INFO:   Rank 8: HP:0001250 ('convulsions') - Score: 0.7979
+2026-03-01 11:40:04 - INFO:   Rank 9: HP:0033349 ('Recurrent seizures') - Score: 0.7847
+2026-03-01 11:40:04 - INFO:   Rank 10: HP:0011145 ('Symptomatic seizures') - Score: 0.7837
+2026-03-01 11:40:04 - INFO:   Rank 11: HP:0001250 ('convulsion') - Score: 0.7773
+2026-03-01 11:40:04 - INFO:   Rank 12: HP:0033349 ('Seizure cluster') - Score: 0.7696
+2026-03-01 11:40:04 - INFO:   Rank 13: HP:0031951 ('Sleep seizures') - Score: 0.7695
+2026-03-01 11:40:04 - INFO:   Rank 14: HP:0025613 ('Emotional seizure') - Score: 0.7670
+2026-03-01 11:40:04 - INFO:   Rank 15: HP:0033349 ('Serial seizures') - Score: 0.7617
+2026-03-01 11:40:04 - INFO:   Rank 16: HP:0002373 ('Febrile seizures') - Score: 0.7583
+2026-03-01 11:40:04 - INFO:   Rank 17: HP:0001250 ('fit - convulsion') - Score: 0.7522
+2026-03-01 11:40:04 - INFO:   Rank 18: HP:0033052 ('Non-epileptic seizure') - Score: 0.7503
+2026-03-01 11:40:04 - INFO:   Rank 19: HP:0007359 ('Partial seizures') - Score: 0.7491
+2026-03-01 11:40:04 - INFO:   Rank 20: HP:0002121 ('Absence seizures') - Score: 0.7476
+2026-03-01 11:40:04 - INFO:   Rank 21: HP:0032660 ('Convulsive status epilepticus') - Score: 0.7411
+2026-03-01 11:40:04 - INFO:   Rank 22: HP:0002401 ('Strokelike episodes') - Score: 0.7358
+2026-03-01 11:40:04 - INFO:   Rank 23: HP:0033052 ('Functional seizure') - Score: 0.7353
+2026-03-01 11:40:04 - INFO:   Rank 24: HP:0002069 ('Bilateral convulsive seizures') - Score: 0.7352
+2026-03-01 11:40:04 - INFO:   Rank 25: HP:0007359 ('Partial seizure') - Score: 0.7347
+2026-03-01 11:40:04 - INFO:   Rank 26: HP:0001250 ('seizure d') - Score: 0.7343
+2026-03-01 11:40:04 - INFO:   Rank 27: HP:0002401 ('Stroke-like episodes') - Score: 0.7334
+2026-03-01 11:40:04 - INFO:   Rank 28: HP:0007359 ('Focal seizures') - Score: 0.7299
+2026-03-01 11:40:04 - INFO:   Rank 29: HP:0020215 ('Thinking-induced seizure') - Score: 0.7299
+2026-03-01 11:40:04 - INFO:   Rank 30: HP:0020207 ('Reflex seizure') - Score: 0.7258
+2026-03-01 11:40:04 - INFO:   Rank 31: HP:0020219 ('Motor seizure') - Score: 0.7183
+2026-03-01 11:40:04 - INFO:   Rank 32: HP:0002121 ('Absence seizure') - Score: 0.7170
+2026-03-01 11:40:04 - INFO:   Rank 33: HP:0002401 ('Stroke-like episode') - Score: 0.7166
+2026-03-01 11:40:04 - INFO:   Rank 34: HP:0020208 ('Eating-induced seizure') - Score: 0.7166
+2026-03-01 11:40:04 - INFO:   Rank 35: HP:0033349 ('Acute repetitive seizures') - Score: 0.7163
+2026-03-01 11:40:04 - INFO:   Rank 36: HP:0002384 ('Complex partial seizure') - Score: 0.7148
+2026-03-01 11:40:04 - INFO:   Rank 37: HP:0010819 ('Drop seizures') - Score: 0.7128
+2026-03-01 11:40:04 - INFO:   Rank 38: HP:0025613 ('Affective seizure') - Score: 0.7128
+2026-03-01 11:40:04 - INFO:   Rank 39: HP:0011147 ('Typical absence seizures') - Score: 0.7123
+2026-03-01 11:40:04 - INFO:   Rank 40: HP:0002384 ('Complex focal seizures') - Score: 0.7119
+2026-03-01 11:40:04 - INFO:   Rank 41: HP:0025613 ('Partial emotional seizure') - Score: 0.7111
+2026-03-01 11:40:04 - INFO:   Rank 42: HP:0011172 ('Complex febrile seizures') - Score: 0.7109
+2026-03-01 11:40:04 - INFO:   Rank 43: HP:0033348 ('Epileptic aura') - Score: 0.7105
+2026-03-01 11:40:04 - INFO:   Rank 44: HP:0002330 ('Sleep attacks') - Score: 0.7100
+2026-03-01 11:40:04 - INFO: --- Final Search Results for 'episodes of seizures' (Top 15) ---
+2026-03-01 11:40:04 - INFO:   Final Rank 0: HP:0001250 (Synonym: 'seizures') - Score: 0.8924
+2026-03-01 11:40:04 - INFO:   Final Rank 1: HP:0011097 (Synonym: 'Epileptic spasms') - Score: 0.8233
+2026-03-01 11:40:04 - INFO:   Final Rank 2: HP:0033349 (Synonym: 'Recurrent seizures') - Score: 0.7847
+2026-03-01 11:40:04 - INFO:   Final Rank 3: HP:0011145 (Synonym: 'Symptomatic seizures') - Score: 0.7837
+2026-03-01 11:40:04 - INFO:   Final Rank 4: HP:0031951 (Synonym: 'Sleep seizures') - Score: 0.7695
+2026-03-01 11:40:04 - INFO:   Final Rank 5: HP:0025613 (Synonym: 'Emotional seizure') - Score: 0.7670
+2026-03-01 11:40:04 - INFO:   Final Rank 6: HP:0002373 (Synonym: 'Febrile seizures') - Score: 0.7583
+2026-03-01 11:40:04 - INFO:   Final Rank 7: HP:0033052 (Synonym: 'Non-epileptic seizure') - Score: 0.7503
+2026-03-01 11:40:04 - INFO:   Final Rank 8: HP:0007359 (Synonym: 'Partial seizures') - Score: 0.7491
+2026-03-01 11:40:04 - INFO:   Final Rank 9: HP:0002121 (Synonym: 'Absence seizures') - Score: 0.7476
+2026-03-01 11:40:04 - INFO:   Final Rank 10: HP:0032660 (Synonym: 'Convulsive status epilepticus') - Score: 0.7411
+2026-03-01 11:40:04 - INFO:   Final Rank 11: HP:0002401 (Synonym: 'Strokelike episodes') - Score: 0.7358
+2026-03-01 11:40:04 - INFO:   Final Rank 12: HP:0002069 (Synonym: 'Bilateral convulsive seizures') - Score: 0.7352
+2026-03-01 11:40:04 - INFO:   Final Rank 13: HP:0020215 (Synonym: 'Thinking-induced seizure') - Score: 0.7299
+2026-03-01 11:40:04 - INFO:   Final Rank 14: HP:0020207 (Synonym: 'Reflex seizure') - Score: 0.7258
+2026-03-01 11:40:04 - INFO: For phrase 'episodes of seizures', matched context sentence: 'The patient gave history of episodes of seizures a week prior to being seen in our outpatient department and had been admitted to a local hospital for the treatment'
+2026-03-01 11:40:04 - INFO: --- Phrase Search Results for 'hypocalcaemia' ---
+2026-03-01 11:40:04 - INFO:   Rank 0: HP:0002901 ('hypocalcaemia') - Score: 1.0000
+2026-03-01 11:40:04 - INFO:   Rank 1: HP:0002901 ('Hypocalcaemia') - Score: 1.0000
+2026-03-01 11:40:04 - INFO:   Rank 2: HP:0002901 ('hypocalcemia') - Score: 0.9814
+2026-03-01 11:40:04 - INFO:   Rank 3: HP:0002901 ('Hypocalcemia') - Score: 0.9814
+2026-03-01 11:40:04 - INFO:   Rank 4: HP:0002901 ('hypocalcaemia syndrome') - Score: 0.9023
+2026-03-01 11:40:04 - INFO:   Rank 5: HP:0002901 ('hypocalcemia syndrome') - Score: 0.8871
+2026-03-01 11:40:04 - INFO:   Rank 6: HP:0003127 ('hypocalciuria') - Score: 0.8589
+2026-03-01 11:40:04 - INFO:   Rank 7: HP:0003127 ('Hypocalciuria') - Score: 0.8589
+2026-03-01 11:40:04 - INFO:   Rank 8: HP:0002199 ('Hypocalcemic seizures') - Score: 0.8004
+2026-03-01 11:40:04 - INFO:   Rank 9: HP:0000829 ('hypoparathyroid') - Score: 0.7959
+2026-03-01 11:40:04 - INFO:   Rank 10: HP:0002199 ('hypocalcaemic seizure') - Score: 0.7909
+2026-03-01 11:40:04 - INFO:   Rank 11: HP:0000829 ('hypoparathyroidism') - Score: 0.7796
+2026-03-01 11:40:04 - INFO:   Rank 12: HP:0000829 ('Hypoparathyroidism') - Score: 0.7796
+2026-03-01 11:40:04 - INFO:   Rank 13: HP:0003072 ('hypercalcemia') - Score: 0.7656
+2026-03-01 11:40:04 - INFO:   Rank 14: HP:0003072 ('Hypercalcemia') - Score: 0.7656
+2026-03-01 11:40:04 - INFO:   Rank 15: HP:0003072 ('hypercalcaemia') - Score: 0.7629
+2026-03-01 11:40:04 - INFO:   Rank 16: HP:0003072 ('Hypercalcaemia') - Score: 0.7629
+2026-03-01 11:40:04 - INFO:   Rank 17: HP:0003072 ('ionized hypercalcemia') - Score: 0.7591
+2026-03-01 11:40:04 - INFO:   Rank 18: HP:0003472 ('hypocalcaemic tetany') - Score: 0.7501
+2026-03-01 11:40:04 - INFO:   Rank 19: HP:0003472 ('hypocalcemic tetany') - Score: 0.7462
+2026-03-01 11:40:04 - INFO:   Rank 20: HP:0003472 ('Hypocalcemic tetany') - Score: 0.7462
+2026-03-01 11:40:04 - INFO:   Rank 21: HP:0002901 ('Low blood calcium levels') - Score: 0.7448
+2026-03-01 11:40:04 - INFO:   Rank 22: HP:0002199 ('Seizures due to hypocalcemia') - Score: 0.7287
+2026-03-01 11:40:04 - INFO:   Rank 23: HP:0008198 ('congenital hypoparathyroidism') - Score: 0.7268
+2026-03-01 11:40:04 - INFO:   Rank 24: HP:0008198 ('Congenital hypoparathyroidism') - Score: 0.7268
+2026-03-01 11:40:04 - INFO:   Rank 25: HP:0001621 ('Hypophonia') - Score: 0.7263
+2026-03-01 11:40:04 - INFO:   Rank 26: HP:0031725 ('Hypophoria') - Score: 0.7144
+2026-03-01 11:40:04 - INFO:   Rank 27: HP:0003072 ('hypercalcaemia syndrome') - Score: 0.7094
+2026-03-01 11:40:04 - INFO:   Rank 28: HP:0000843 ('hyperparathyroidism') - Score: 0.7069
+2026-03-01 11:40:04 - INFO:   Rank 29: HP:0000843 ('Hyperparathyroidism') - Score: 0.7069
+2026-03-01 11:40:04 - INFO:   Rank 30: HP:0003127 ('Low urine calcium levels') - Score: 0.7026
+2026-03-01 11:40:04 - INFO:   Rank 31: HP:0003072 ('hypercalcemia syndrome') - Score: 0.6934
+2026-03-01 11:40:04 - INFO:   Rank 32: HP:0002199 ('Low calcium seizures') - Score: 0.6920
+2026-03-01 11:40:04 - INFO:   Rank 33: HP:0011771 ('autoimmune hypoparathyroidism') - Score: 0.6909
+2026-03-01 11:40:04 - INFO:   Rank 34: HP:0011771 ('Autoimmune hypoparathyroidism') - Score: 0.6909
+2026-03-01 11:40:04 - INFO:   Rank 35: HP:0031817 ('Decreased circulating PTH level') - Score: 0.6774
+2026-03-01 11:40:04 - INFO:   Rank 36: HP:0000860 ('Parathyroid hypoplasia') - Score: 0.6768
+2026-03-01 11:40:04 - INFO:   Rank 37: HP:0000821 ('hypothyroidism') - Score: 0.6735
+2026-03-01 11:40:04 - INFO:   Rank 38: HP:0000821 ('Hypothyroidism') - Score: 0.6735
+2026-03-01 11:40:04 - INFO:   Rank 39: HP:0000970 ('Anhydrosis') - Score: 0.6700
+2026-03-01 11:40:04 - INFO:   Rank 40: HP:0002150 ('Hypercalciuria') - Score: 0.6695
+2026-03-01 11:40:04 - INFO:   Rank 41: HP:0002150 ('hypercalciuria') - Score: 0.6695
+2026-03-01 11:40:04 - INFO:   Rank 42: HP:0012637 ('Renal Ca2+ wasting') - Score: 0.6672
+2026-03-01 11:40:04 - INFO:   Rank 43: HP:0000829 ('Low parathyroid hormone') - Score: 0.6662
+2026-03-01 11:40:04 - INFO:   Rank 44: HP:0012052 ('Low serum calcitriol') - Score: 0.6621
+2026-03-01 11:40:04 - INFO: --- Final Search Results for 'hypocalcaemia' (Top 15) ---
+2026-03-01 11:40:04 - INFO:   Final Rank 0: HP:0002901 (Synonym: 'hypocalcaemia') - Score: 1.0000
+2026-03-01 11:40:04 - INFO:   Final Rank 1: HP:0003127 (Synonym: 'hypocalciuria') - Score: 0.8589
+2026-03-01 11:40:04 - INFO:   Final Rank 2: HP:0002199 (Synonym: 'Hypocalcemic seizures') - Score: 0.8004
+2026-03-01 11:40:04 - INFO:   Final Rank 3: HP:0000829 (Synonym: 'hypoparathyroid') - Score: 0.7959
+2026-03-01 11:40:04 - INFO:   Final Rank 4: HP:0003072 (Synonym: 'hypercalcemia') - Score: 0.7656
+2026-03-01 11:40:04 - INFO:   Final Rank 5: HP:0003472 (Synonym: 'hypocalcaemic tetany') - Score: 0.7501
+2026-03-01 11:40:04 - INFO:   Final Rank 6: HP:0008198 (Synonym: 'congenital hypoparathyroidism') - Score: 0.7268
+2026-03-01 11:40:04 - INFO:   Final Rank 7: HP:0001621 (Synonym: 'Hypophonia') - Score: 0.7263
+2026-03-01 11:40:04 - INFO:   Final Rank 8: HP:0031725 (Synonym: 'Hypophoria') - Score: 0.7144
+2026-03-01 11:40:04 - INFO:   Final Rank 9: HP:0000843 (Synonym: 'hyperparathyroidism') - Score: 0.7069
+2026-03-01 11:40:04 - INFO:   Final Rank 10: HP:0011771 (Synonym: 'autoimmune hypoparathyroidism') - Score: 0.6909
+2026-03-01 11:40:04 - INFO:   Final Rank 11: HP:0031817 (Synonym: 'Decreased circulating PTH level') - Score: 0.6774
+2026-03-01 11:40:04 - INFO:   Final Rank 12: HP:0000860 (Synonym: 'Parathyroid hypoplasia') - Score: 0.6768
+2026-03-01 11:40:04 - INFO:   Final Rank 13: HP:0000821 (Synonym: 'hypothyroidism') - Score: 0.6735
+2026-03-01 11:40:04 - INFO:   Final Rank 14: HP:0000970 (Synonym: 'Anhydrosis') - Score: 0.6700
+2026-03-01 11:40:05 - INFO: For phrase 'hypocalcaemia', matched context sentence: 'On biochemical evaluation the cause for the seizures was discerned to be due to hypocalcaemia'
+2026-03-01 11:40:05 - INFO: --- Phrase Search Results for 'positive Chvostek’s sign' ---
+2026-03-01 11:40:05 - INFO:   Rank 0: HP:0031990 ('Chvostek sign') - Score: 0.9458
+2026-03-01 11:40:05 - INFO:   Rank 1: HP:0025081 ('positive darier's sign') - Score: 0.7218
+2026-03-01 11:40:05 - INFO:   Rank 2: HP:6001396 ('Positive Finkelstein sign') - Score: 0.7136
+2026-03-01 11:40:05 - INFO:   Rank 3: HP:0030664 ('beevor's sign') - Score: 0.7012
+2026-03-01 11:40:05 - INFO:   Rank 4: HP:0030664 ('Beevor's sign') - Score: 0.7012
+2026-03-01 11:40:05 - INFO:   Rank 5: HP:0010875 ('chaddock's sign') - Score: 0.7007
+2026-03-01 11:40:05 - INFO:   Rank 6: HP:0025081 ('elicited darier's sign') - Score: 0.6924
+2026-03-01 11:40:05 - INFO:   Rank 7: HP:0025081 ('Darier's sign') - Score: 0.6908
+2026-03-01 11:40:05 - INFO:   Rank 8: HP:0003391 ('Positive Gower sign') - Score: 0.6840
+2026-03-01 11:40:05 - INFO:   Rank 9: HP:0003391 ('gowers sign positive') - Score: 0.6835
+2026-03-01 11:40:05 - INFO:   Rank 10: HP:0030664 ('beevor sign') - Score: 0.6760
+2026-03-01 11:40:05 - INFO:   Rank 11: HP:0003391 ('Positive Gowers sign') - Score: 0.6690
+2026-03-01 11:40:05 - INFO:   Rank 12: HP:0500045 ('Collier's sign') - Score: 0.6637
+2026-03-01 11:40:05 - INFO:   Rank 13: HP:0034771 ('Battle's sign') - Score: 0.6595
+2026-03-01 11:40:05 - INFO:   Rank 14: HP:6000006 ('Holster sign') - Score: 0.6582
+2026-03-01 11:40:05 - INFO:   Rank 15: HP:0032504 ('Lhermitte's sign') - Score: 0.6565
+2026-03-01 11:40:05 - INFO:   Rank 16: HP:0003391 ('gowers sign present') - Score: 0.6549
+2026-03-01 11:40:05 - INFO:   Rank 17: HP:0034226 ('Champagne cork sign') - Score: 0.6539
+2026-03-01 11:40:05 - INFO:   Rank 18: HP:0003391 ('Gower sign') - Score: 0.6498
+2026-03-01 11:40:05 - INFO:   Rank 19: HP:0003391 ('Gowers sign') - Score: 0.6491
+2026-03-01 11:40:05 - INFO:   Rank 20: HP:6000107 ('Chandelier sign') - Score: 0.6490
+2026-03-01 11:40:05 - INFO:   Rank 21: HP:6000919 ('Trousseau sign') - Score: 0.6412
+2026-03-01 11:40:05 - INFO:   Rank 22: HP:6000724 ('Auspitz sign') - Score: 0.6409
+2026-03-01 11:40:05 - INFO:   Rank 23: HP:0034044 ('Trident sign') - Score: 0.6404
+2026-03-01 11:40:05 - INFO:   Rank 24: HP:0025605 ('von Graefe sign') - Score: 0.6399
+2026-03-01 11:40:05 - INFO:   Rank 25: HP:0033672 ('Positive carpal Tinel sign') - Score: 0.6374
+2026-03-01 11:40:05 - INFO:   Rank 26: HP:0034753 ('Sweeney's sign') - Score: 0.6349
+2026-03-01 11:40:05 - INFO:   Rank 27: HP:0030181 ('Gordon sign') - Score: 0.6346
+2026-03-01 11:40:05 - INFO:   Rank 28: HP:0032267 ('Empty delta sign') - Score: 0.6343
+2026-03-01 11:40:05 - INFO:   Rank 29: HP:0009781 ('Lester's sign') - Score: 0.6286
+2026-03-01 11:40:05 - INFO:   Rank 30: HP:6001366 ('Popeye sign') - Score: 0.6276
+2026-03-01 11:40:05 - INFO:   Rank 31: HP:0100792 ('Nikolsky's sign') - Score: 0.6273
+2026-03-01 11:40:05 - INFO:   Rank 32: HP:0041056 ('Hot cross bun sign') - Score: 0.6249
+2026-03-01 11:40:05 - INFO:   Rank 33: HP:0031993 ('Hoffmann's sign') - Score: 0.6245
+2026-03-01 11:40:05 - INFO:   Rank 34: HP:0034771 ('Battle sign') - Score: 0.6243
+2026-03-01 11:40:05 - INFO:   Rank 35: HP:6000046 ('Kussmaul pulse') - Score: 0.6235
+2026-03-01 11:40:05 - INFO:   Rank 36: HP:0002403 ('romberg's sign positive') - Score: 0.6230
+2026-03-01 11:40:05 - INFO:   Rank 37: HP:0031809 ('Archibald's sign') - Score: 0.6190
+2026-03-01 11:40:05 - INFO:   Rank 38: HP:6000170 ('Prehn's sign') - Score: 0.6182
+2026-03-01 11:40:05 - INFO:   Rank 39: HP:6001149 ('Positive O'Driscoll hook test') - Score: 0.6181
+2026-03-01 11:40:05 - INFO:   Rank 40: HP:0010875 ('chaddock's reflex') - Score: 0.6159
+2026-03-01 11:40:05 - INFO:   Rank 41: HP:0025535 ('Shawl sign') - Score: 0.6158
+2026-03-01 11:40:05 - INFO:   Rank 42: HP:0032504 ('Lhermitte's phenomenon') - Score: 0.6110
+2026-03-01 11:40:05 - INFO:   Rank 43: HP:0010875 ('chaddock reflex') - Score: 0.6108
+2026-03-01 11:40:05 - INFO:   Rank 44: HP:0010875 ('Chaddock reflex') - Score: 0.6108
+2026-03-01 11:40:05 - INFO: --- Final Search Results for 'positive Chvostek’s sign' (Top 15) ---
+2026-03-01 11:40:05 - INFO:   Final Rank 0: HP:0031990 (Synonym: 'Chvostek sign') - Score: 0.9458
+2026-03-01 11:40:05 - INFO:   Final Rank 1: HP:0025081 (Synonym: 'positive darier's sign') - Score: 0.7218
+2026-03-01 11:40:05 - INFO:   Final Rank 2: HP:6001396 (Synonym: 'Positive Finkelstein sign') - Score: 0.7136
+2026-03-01 11:40:05 - INFO:   Final Rank 3: HP:0030664 (Synonym: 'beevor's sign') - Score: 0.7012
+2026-03-01 11:40:05 - INFO:   Final Rank 4: HP:0010875 (Synonym: 'chaddock's sign') - Score: 0.7007
+2026-03-01 11:40:05 - INFO:   Final Rank 5: HP:0003391 (Synonym: 'Positive Gower sign') - Score: 0.6840
+2026-03-01 11:40:05 - INFO:   Final Rank 6: HP:0500045 (Synonym: 'Collier's sign') - Score: 0.6637
+2026-03-01 11:40:05 - INFO:   Final Rank 7: HP:0034771 (Synonym: 'Battle's sign') - Score: 0.6595
+2026-03-01 11:40:05 - INFO:   Final Rank 8: HP:6000006 (Synonym: 'Holster sign') - Score: 0.6582
+2026-03-01 11:40:05 - INFO:   Final Rank 9: HP:0032504 (Synonym: 'Lhermitte's sign') - Score: 0.6565
+2026-03-01 11:40:05 - INFO:   Final Rank 10: HP:0034226 (Synonym: 'Champagne cork sign') - Score: 0.6539
+2026-03-01 11:40:05 - INFO:   Final Rank 11: HP:6000107 (Synonym: 'Chandelier sign') - Score: 0.6490
+2026-03-01 11:40:05 - INFO:   Final Rank 12: HP:6000919 (Synonym: 'Trousseau sign') - Score: 0.6412
+2026-03-01 11:40:05 - INFO:   Final Rank 13: HP:6000724 (Synonym: 'Auspitz sign') - Score: 0.6409
+2026-03-01 11:40:05 - INFO:   Final Rank 14: HP:0034044 (Synonym: 'Trident sign') - Score: 0.6404
+2026-03-01 11:40:05 - INFO: For phrase 'positive Chvostek’s sign', matched context sentence: 'Chvostek’s and Trousseau’s sign were both positive'
+2026-03-01 11:40:05 - INFO: --- Phrase Search Results for 'positive Trousseau’s sign' ---
+2026-03-01 11:40:05 - INFO:   Rank 0: HP:6000919 ('Trousseau sign') - Score: 0.9378
+2026-03-01 11:40:05 - INFO:   Rank 1: HP:0025081 ('positive darier's sign') - Score: 0.7051
+2026-03-01 11:40:05 - INFO:   Rank 2: HP:0025081 ('elicited darier's sign') - Score: 0.6995
+2026-03-01 11:40:05 - INFO:   Rank 3: HP:6000170 ('Prehn's sign') - Score: 0.6916
+2026-03-01 11:40:05 - INFO:   Rank 4: HP:0025081 ('Darier's sign') - Score: 0.6838
+2026-03-01 11:40:05 - INFO:   Rank 5: HP:0010875 ('chaddock's sign') - Score: 0.6799
+2026-03-01 11:40:05 - INFO:   Rank 6: HP:0025605 ('von Graefe sign') - Score: 0.6741
+2026-03-01 11:40:05 - INFO:   Rank 7: HP:0003487 ('babinski's sign') - Score: 0.6686
+2026-03-01 11:40:05 - INFO:   Rank 8: HP:0002403 ('romberg's sign positive') - Score: 0.6623
+2026-03-01 11:40:05 - INFO:   Rank 9: HP:0003487 ('positive babinski sign') - Score: 0.6582
+2026-03-01 11:40:05 - INFO:   Rank 10: HP:0003487 ('Positive Babinski sign') - Score: 0.6582
+2026-03-01 11:40:05 - INFO:   Rank 11: HP:0041056 ('Hot cross bun sign') - Score: 0.6579
+2026-03-01 11:40:05 - INFO:   Rank 12: HP:0003487 ('babinski's signs') - Score: 0.6533
+2026-03-01 11:40:05 - INFO:   Rank 13: HP:0031993 ('Hoffmann's sign') - Score: 0.6524
+2026-03-01 11:40:05 - INFO:   Rank 14: HP:6001150 ('Positive Speed's test') - Score: 0.6481
+2026-03-01 11:40:05 - INFO:   Rank 15: HP:0003487 ('positive babinski') - Score: 0.6479
+2026-03-01 11:40:05 - INFO:   Rank 16: HP:0002403 ('Positive Romberg sign') - Score: 0.6431
+2026-03-01 11:40:05 - INFO:   Rank 17: HP:6001396 ('Positive Finkelstein sign') - Score: 0.6407
+2026-03-01 11:40:05 - INFO:   Rank 18: HP:0034753 ('Sweeney's sign') - Score: 0.6399
+2026-03-01 11:40:05 - INFO:   Rank 19: HP:0002403 ('romberg sign positive') - Score: 0.6394
+2026-03-01 11:40:05 - INFO:   Rank 20: HP:0030664 ('beevor's sign') - Score: 0.6390
+2026-03-01 11:40:05 - INFO:   Rank 21: HP:0030664 ('Beevor's sign') - Score: 0.6390
+2026-03-01 11:40:05 - INFO:   Rank 22: HP:0034771 ('Battle's sign') - Score: 0.6389
+2026-03-01 11:40:05 - INFO:   Rank 23: HP:0003487 ('babinski sign') - Score: 0.6379
+2026-03-01 11:40:05 - INFO:   Rank 24: HP:0003487 ('Babinski sign') - Score: 0.6379
+2026-03-01 11:40:05 - INFO:   Rank 25: HP:0003487 ('babinski positive') - Score: 0.6357
+2026-03-01 11:40:05 - INFO:   Rank 26: HP:0500045 ('Collier's sign') - Score: 0.6326
+2026-03-01 11:40:05 - INFO:   Rank 27: HP:6000046 ('Kussmaul pulse') - Score: 0.6320
+2026-03-01 11:40:05 - INFO:   Rank 28: HP:0033672 ('Positive carpal Tinel sign') - Score: 0.6307
+2026-03-01 11:40:05 - INFO:   Rank 29: HP:0032504 ('Lhermitte's sign') - Score: 0.6289
+2026-03-01 11:40:05 - INFO:   Rank 30: HP:0030904 ('Myerson's sign') - Score: 0.6250
+2026-03-01 11:40:05 - INFO:   Rank 31: HP:0010875 ('pathological chaddock reflex') - Score: 0.6241
+2026-03-01 11:40:05 - INFO:   Rank 32: HP:0031990 ('Chvostek sign') - Score: 0.6238
+2026-03-01 11:40:05 - INFO:   Rank 33: HP:0010875 ('chaddock's reflex') - Score: 0.6224
+2026-03-01 11:40:05 - INFO:   Rank 34: HP:0003487 ('babinski signs') - Score: 0.6185
+2026-03-01 11:40:05 - INFO:   Rank 35: HP:0007256 ('Abnormal pyramidal sign') - Score: 0.6184
+2026-03-01 11:40:05 - INFO:   Rank 36: HP:0003391 ('Positive Gower sign') - Score: 0.6175
+2026-03-01 11:40:05 - INFO:   Rank 37: HP:6001350 ('Positive heel squeeze test') - Score: 0.6173
+2026-03-01 11:40:05 - INFO:   Rank 38: HP:0033672 ('Positive carpal Hoffmann Tinel sign') - Score: 0.6172
+2026-03-01 11:40:05 - INFO:   Rank 39: HP:0003487 ('babinski's reflex') - Score: 0.6163
+2026-03-01 11:40:05 - INFO:   Rank 40: HP:0430033 ('Gottron sign') - Score: 0.6152
+2026-03-01 11:40:05 - INFO:   Rank 41: HP:6001432 ('Positive calf squeeze test') - Score: 0.6132
+2026-03-01 11:40:05 - INFO:   Rank 42: HP:6000341 ('Snowflake sign') - Score: 0.6127
+2026-03-01 11:40:05 - INFO:   Rank 43: HP:0009781 ('Lester's sign') - Score: 0.6086
+2026-03-01 11:40:05 - INFO:   Rank 44: HP:0032269 ('Lemon sign') - Score: 0.6085
+2026-03-01 11:40:05 - INFO: --- Final Search Results for 'positive Trousseau’s sign' (Top 15) ---
+2026-03-01 11:40:05 - INFO:   Final Rank 0: HP:6000919 (Synonym: 'Trousseau sign') - Score: 0.9378
+2026-03-01 11:40:05 - INFO:   Final Rank 1: HP:0025081 (Synonym: 'positive darier's sign') - Score: 0.7051
+2026-03-01 11:40:05 - INFO:   Final Rank 2: HP:6000170 (Synonym: 'Prehn's sign') - Score: 0.6916
+2026-03-01 11:40:05 - INFO:   Final Rank 3: HP:0010875 (Synonym: 'chaddock's sign') - Score: 0.6799
+2026-03-01 11:40:05 - INFO:   Final Rank 4: HP:0025605 (Synonym: 'von Graefe sign') - Score: 0.6741
+2026-03-01 11:40:05 - INFO:   Final Rank 5: HP:0003487 (Synonym: 'babinski's sign') - Score: 0.6686
+2026-03-01 11:40:05 - INFO:   Final Rank 6: HP:0002403 (Synonym: 'romberg's sign positive') - Score: 0.6623
+2026-03-01 11:40:05 - INFO:   Final Rank 7: HP:0041056 (Synonym: 'Hot cross bun sign') - Score: 0.6579
+2026-03-01 11:40:05 - INFO:   Final Rank 8: HP:0031993 (Synonym: 'Hoffmann's sign') - Score: 0.6524
+2026-03-01 11:40:05 - INFO:   Final Rank 9: HP:6001150 (Synonym: 'Positive Speed's test') - Score: 0.6481
+2026-03-01 11:40:05 - INFO:   Final Rank 10: HP:6001396 (Synonym: 'Positive Finkelstein sign') - Score: 0.6407
+2026-03-01 11:40:05 - INFO:   Final Rank 11: HP:0034753 (Synonym: 'Sweeney's sign') - Score: 0.6399
+2026-03-01 11:40:05 - INFO:   Final Rank 12: HP:0030664 (Synonym: 'beevor's sign') - Score: 0.6390
+2026-03-01 11:40:05 - INFO:   Final Rank 13: HP:0034771 (Synonym: 'Battle's sign') - Score: 0.6389
+2026-03-01 11:40:05 - INFO:   Final Rank 14: HP:0500045 (Synonym: 'Collier's sign') - Score: 0.6326
+2026-03-01 11:40:05 - INFO: For phrase 'positive Trousseau’s sign', matched context sentence: 'Chvostek’s and Trousseau’s sign were both positive'
+2026-03-01 11:40:05 - INFO: --- Phrase Search Results for 'hypothyroidism' ---
+2026-03-01 11:40:05 - INFO:   Rank 0: HP:0000821 ('hypothyroidism') - Score: 1.0000
+2026-03-01 11:40:05 - INFO:   Rank 1: HP:0000821 ('Hypothyroidism') - Score: 1.0000
+2026-03-01 11:40:05 - INFO:   Rank 2: HP:0000821 ('hypothyroidisms') - Score: 0.9458
+2026-03-01 11:40:05 - INFO:   Rank 3: HP:0008245 ('pituitary hypothyroidism') - Score: 0.9052
+2026-03-01 11:40:05 - INFO:   Rank 4: HP:0008245 ('Pituitary hypothyroidism') - Score: 0.9052
+2026-03-01 11:40:05 - INFO:   Rank 5: HP:0000821 ('hypothyroid') - Score: 0.8974
+2026-03-01 11:40:05 - INFO:   Rank 6: HP:0008245 ('Secondary hypothyroidism') - Score: 0.8837
+2026-03-01 11:40:05 - INFO:   Rank 7: HP:0008245 ('hypothyroidism pituitary') - Score: 0.8833
+2026-03-01 11:40:05 - INFO:   Rank 8: HP:0008237 ('hypothalamic hypothyroidism') - Score: 0.8770
+2026-03-01 11:40:05 - INFO:   Rank 9: HP:0008237 ('Hypothalamic hypothyroidism') - Score: 0.8770
+2026-03-01 11:40:05 - INFO:   Rank 10: HP:0008237 ('Tertiary hypothyroidism') - Score: 0.8734
+2026-03-01 11:40:05 - INFO:   Rank 11: HP:0011787 ('central hypothyroidism') - Score: 0.8679
+2026-03-01 11:40:05 - INFO:   Rank 12: HP:0011787 ('Central hypothyroidism') - Score: 0.8679
+2026-03-01 11:40:05 - INFO:   Rank 13: HP:0000832 ('Primary hypothyroidism') - Score: 0.8627
+2026-03-01 11:40:05 - INFO:   Rank 14: HP:0008245 ('TSH deficient hypothyroidism') - Score: 0.8499
+2026-03-01 11:40:05 - INFO:   Rank 15: HP:0000851 ('congenital hypothyroidism') - Score: 0.8400
+2026-03-01 11:40:05 - INFO:   Rank 16: HP:0000851 ('Congenital hypothyroidism') - Score: 0.8400
+2026-03-01 11:40:05 - INFO:   Rank 17: HP:0000832 ('primary hypothyroidism disorder') - Score: 0.8377
+2026-03-01 11:40:05 - INFO:   Rank 18: HP:0011787 ('hypothyroidism central') - Score: 0.8360
+2026-03-01 11:40:05 - INFO:   Rank 19: HP:0008223 ('Mild hypothyroidism') - Score: 0.8352
+2026-03-01 11:40:05 - INFO:   Rank 20: HP:0008191 ('Athyroidal hypothyroidism') - Score: 0.8344
+2026-03-01 11:40:05 - INFO:   Rank 21: HP:0011787 ('central hypothyroid') - Score: 0.8322
+2026-03-01 11:40:05 - INFO:   Rank 22: HP:0008223 ('Subclinical hypothyroidism') - Score: 0.8262
+2026-03-01 11:40:05 - INFO:   Rank 23: HP:0000832 ('primary hypothyroidism condition') - Score: 0.8245
+2026-03-01 11:40:05 - INFO:   Rank 24: HP:0011787 ('hypothyroid central') - Score: 0.8170
+2026-03-01 11:40:05 - INFO:   Rank 25: HP:0000851 ('Hypothyroidism, congenital') - Score: 0.8170
+2026-03-01 11:40:05 - INFO:   Rank 26: HP:0000851 ('hypothyroidism congenital') - Score: 0.8109
+2026-03-01 11:40:05 - INFO:   Rank 27: HP:0008223 ('Compensated hypothyroidism') - Score: 0.8104
+2026-03-01 11:40:05 - INFO:   Rank 28: HP:0005990 ('thyroid hypoplasia') - Score: 0.8052
+2026-03-01 11:40:05 - INFO:   Rank 29: HP:0005990 ('Thyroid hypoplasia') - Score: 0.8052
+2026-03-01 11:40:05 - INFO:   Rank 30: HP:0000832 ('acquired primary hypothyroidism') - Score: 0.7817
+2026-03-01 11:40:05 - INFO:   Rank 31: HP:0000851 ('infantile hypothyroidism') - Score: 0.7744
+2026-03-01 11:40:05 - INFO:   Rank 32: HP:0000836 ('hyperthyroidism') - Score: 0.7715
+2026-03-01 11:40:05 - INFO:   Rank 33: HP:0000836 ('Hyperthyroidism') - Score: 0.7715
+2026-03-01 11:40:05 - INFO:   Rank 34: HP:0005990 ('hypoplasia of thyroid') - Score: 0.7649
+2026-03-01 11:40:05 - INFO:   Rank 35: HP:0500136 ('Hypothreoninemia') - Score: 0.7640
+2026-03-01 11:40:05 - INFO:   Rank 36: HP:0000821 ('Underactive thyroid') - Score: 0.7591
+2026-03-01 11:40:05 - INFO:   Rank 37: HP:0000836 ('hyperthyroid') - Score: 0.7536
+2026-03-01 11:40:05 - INFO:   Rank 38: HP:0005990 ('congenital thyroid hypoplasia') - Score: 0.7452
+2026-03-01 11:40:05 - INFO:   Rank 39: HP:0100646 ('thyroiditis') - Score: 0.7395
+2026-03-01 11:40:05 - INFO:   Rank 40: HP:0100646 ('Thyroiditis') - Score: 0.7395
+2026-03-01 11:40:05 - INFO:   Rank 41: HP:0002045 ('hypothermia') - Score: 0.7268
+2026-03-01 11:40:05 - INFO:   Rank 42: HP:0002045 ('Hypothermia') - Score: 0.7268
+2026-03-01 11:40:05 - INFO:   Rank 43: HP:0002045 ('Hypothermia') - Score: 0.7268
+2026-03-01 11:40:05 - INFO:   Rank 44: HP:0008245 ('Thyrotropin deficiency') - Score: 0.7244
+2026-03-01 11:40:05 - INFO: --- Final Search Results for 'hypothyroidism' (Top 13) ---
+2026-03-01 11:40:05 - INFO:   Final Rank 0: HP:0000821 (Synonym: 'hypothyroidism') - Score: 1.0000
+2026-03-01 11:40:05 - INFO:   Final Rank 1: HP:0008245 (Synonym: 'pituitary hypothyroidism') - Score: 0.9052
+2026-03-01 11:40:05 - INFO:   Final Rank 2: HP:0008237 (Synonym: 'hypothalamic hypothyroidism') - Score: 0.8770
+2026-03-01 11:40:05 - INFO:   Final Rank 3: HP:0011787 (Synonym: 'central hypothyroidism') - Score: 0.8679
+2026-03-01 11:40:05 - INFO:   Final Rank 4: HP:0000832 (Synonym: 'Primary hypothyroidism') - Score: 0.8627
+2026-03-01 11:40:05 - INFO:   Final Rank 5: HP:0000851 (Synonym: 'congenital hypothyroidism') - Score: 0.8400
+2026-03-01 11:40:05 - INFO:   Final Rank 6: HP:0008223 (Synonym: 'Mild hypothyroidism') - Score: 0.8352
+2026-03-01 11:40:05 - INFO:   Final Rank 7: HP:0008191 (Synonym: 'Athyroidal hypothyroidism') - Score: 0.8344
+2026-03-01 11:40:05 - INFO:   Final Rank 8: HP:0005990 (Synonym: 'thyroid hypoplasia') - Score: 0.8052
+2026-03-01 11:40:05 - INFO:   Final Rank 9: HP:0000836 (Synonym: 'hyperthyroidism') - Score: 0.7715
+2026-03-01 11:40:05 - INFO:   Final Rank 10: HP:0500136 (Synonym: 'Hypothreoninemia') - Score: 0.7640
+2026-03-01 11:40:05 - INFO:   Final Rank 11: HP:0100646 (Synonym: 'thyroiditis') - Score: 0.7395
+2026-03-01 11:40:05 - INFO:   Final Rank 12: HP:0002045 (Synonym: 'hypothermia') - Score: 0.7268
+2026-03-01 11:40:05 - INFO: For phrase 'hypothyroidism', matched context sentence: 'A 14 year old male patient presented to our endocrine outpatient clinic primarily with complaints of short stature. The patient gave history of episodes of seizures a week prior to being seen in our outpatient department and had been admitted to a local hospital for the treatment. On biochemical evaluation the cause for the seizures was discerned to be due to hypocalcaemia. He was treated with I.V calcium and referred to us for further evaluation. Chvostek’s and Trousseau’s sign were both positive. He was a product of non-consanguineous marriage with a normal birth and developmental history. On further enquiry, his past medical history revealed that he was hypothyroid since the age of 2 and is replaced with 50 μg of thyroxine. On taking the family history, we found that the patient is the younger of two siblings and we identified that his elder sister 18 years of age is of normal height and weight for her age and is medically normal. However, we found on examination that his mother had a short 4th toe on her left foot. On physical examination, the boy weighed 57 kg, measured 141 cm in height and at Tanner stage-4 of puberty corresponding to 12.5–14 years. He had a round face, short stubby fingers, depressed 4th knuckle on both hands (Fig. 1a) and brachymetatarsia of the 3rd & 4th toes on both feet (Fig. 1b). Café au lait spots were noted on his back and right side of his thigh. His penile length was 6 cm (normal 10 cm), testicular volume: is 12 ml bilaterally (normal—12–20 ml). X-rays of both the upper limbs, lower limbs and skull were taken. Roentgenogram pictures of limbs revealed bilateral short metacarpals (Fig. 2a) and short 3rd, 4th, 5th (Fig. 2b) metatarsals. Lateral view of skull radiograph showed thickened calvarium and an open bite (Fig. 2c). Mothers radiograph of left foot also showed short 4th metatarsal (Fig. 3). Bone mineral density examination showed a generalized osteopenia. Nuclear imaging confirmed presence of a severe degree of osteoporosis (Fig. 4). His baseline endocrine and biochemical values are shown in Table 1. All routine biochemical parameters are analyzed on Roche fully automated biochemistry analyzer c311 with dedicated reagents. All hormonal analysis is done by Electrochemiluminescence Immunoassay on Roche e411 except for dehydroepiandrosterone sulfate, insulinlike growth factor 1 and Growth Hormone which were analyzed by Electrochemiluminescence Immunoassay on Immulite 2000 (Seimens fully automated Immunoassay analyzer).'
+2026-03-01 11:40:05 - INFO: --- Phrase Search Results for 'round face' ---
+2026-03-01 11:40:05 - INFO:   Rank 0: HP:0000311 ('round face') - Score: 1.0000
+2026-03-01 11:40:05 - INFO:   Rank 1: HP:0000311 ('Round face') - Score: 1.0000
+2026-03-01 11:40:05 - INFO:   Rank 2: HP:0000311 ('Round face') - Score: 1.0000
+2026-03-01 11:40:05 - INFO:   Rank 3: HP:0000311 ('Round facial appearance') - Score: 0.9286
+2026-03-01 11:40:05 - INFO:   Rank 4: HP:0000311 ('Round facial shape') - Score: 0.9177
+2026-03-01 11:40:05 - INFO:   Rank 5: HP:0000311 ('Round facies') - Score: 0.9023
+2026-03-01 11:40:05 - INFO:   Rank 6: HP:0000311 ('Round, full face') - Score: 0.8947
+2026-03-01 11:40:05 - INFO:   Rank 7: HP:0000311 ('Circular face') - Score: 0.8679
+2026-03-01 11:40:05 - INFO:   Rank 8: HP:0000311 ('face rounded') - Score: 0.8657
+2026-03-01 11:40:05 - INFO:   Rank 9: HP:0000300 ('Oval face') - Score: 0.8633
+2026-03-01 11:40:05 - INFO:   Rank 10: HP:0000300 ('Oval face') - Score: 0.8633
+2026-03-01 11:40:05 - INFO:   Rank 11: HP:0012368 ('Flat face') - Score: 0.8260
+2026-03-01 11:40:05 - INFO:   Rank 12: HP:0012368 ('Flat face') - Score: 0.8260
+2026-03-01 11:40:05 - INFO:   Rank 13: HP:0000300 ('Oval facial shape') - Score: 0.8183
+2026-03-01 11:40:05 - INFO:   Rank 14: HP:0000325 ('Triangular face') - Score: 0.8061
+2026-03-01 11:40:05 - INFO:   Rank 15: HP:0000325 ('Triangular face') - Score: 0.8061
+2026-03-01 11:40:05 - INFO:   Rank 16: HP:0000300 ('Oval facies') - Score: 0.7976
+2026-03-01 11:40:05 - INFO:   Rank 17: HP:0000321 ('Square face') - Score: 0.7883
+2026-03-01 11:40:05 - INFO:   Rank 18: HP:0000321 ('Square face') - Score: 0.7883
+2026-03-01 11:40:05 - INFO:   Rank 19: HP:0012368 ('Flat facial shape') - Score: 0.7816
+2026-03-01 11:40:05 - INFO:   Rank 20: HP:0000321 ('Square facial shape') - Score: 0.7759
+2026-03-01 11:40:05 - INFO:   Rank 21: HP:0000325 ('Triangular facial shape') - Score: 0.7663
+2026-03-01 11:40:05 - INFO:   Rank 22: HP:0000275 ('Narrow face') - Score: 0.7504
+2026-03-01 11:40:05 - INFO:   Rank 23: HP:0000275 ('Narrow face') - Score: 0.7504
+2026-03-01 11:40:05 - INFO:   Rank 24: HP:0000324 ('Crooked face') - Score: 0.7430
+2026-03-01 11:40:05 - INFO:   Rank 25: HP:0000274 ('Small face') - Score: 0.7405
+2026-03-01 11:40:05 - INFO:   Rank 26: HP:0000274 ('Small face') - Score: 0.7405
+2026-03-01 11:40:05 - INFO:   Rank 27: HP:0000321 ('Square facies') - Score: 0.7398
+2026-03-01 11:40:05 - INFO:   Rank 28: HP:0012368 ('Flat facies') - Score: 0.7396
+2026-03-01 11:40:05 - INFO:   Rank 29: HP:0000325 ('Inverted triangular face') - Score: 0.7396
+2026-03-01 11:40:05 - INFO:   Rank 30: HP:0001041 ('Ruddy face') - Score: 0.7381
+2026-03-01 11:40:05 - INFO:   Rank 31: HP:0000325 ('Triangular facies') - Score: 0.7376
+2026-03-01 11:40:05 - INFO:   Rank 32: HP:0001041 ('Red face') - Score: 0.7372
+2026-03-01 11:40:05 - INFO:   Rank 33: HP:0000280 ('Rounded and heavy facial features') - Score: 0.7335
+2026-03-01 11:40:05 - INFO:   Rank 34: HP:0000324 ('Uneven face') - Score: 0.7329
+2026-03-01 11:40:05 - INFO:   Rank 35: HP:0011219 ('Short face') - Score: 0.7278
+2026-03-01 11:40:05 - INFO:   Rank 36: HP:0011219 ('Short face') - Score: 0.7278
+2026-03-01 11:40:05 - INFO:   Rank 37: HP:5200015 ('Flat facial expression') - Score: 0.7275
+2026-03-01 11:40:05 - INFO:   Rank 38: HP:0100729 ('Big face') - Score: 0.7255
+2026-03-01 11:40:05 - INFO:   Rank 39: HP:0002808 ('Round back') - Score: 0.7255
+2026-03-01 11:40:05 - INFO:   Rank 40: HP:0000295 ('Doll-like facies') - Score: 0.7234
+2026-03-01 11:40:05 - INFO:   Rank 41: HP:0000280 ('Coarse face') - Score: 0.7226
+2026-03-01 11:40:05 - INFO:   Rank 42: HP:0000324 ('Unbalanced face') - Score: 0.7111
+2026-03-01 11:40:05 - INFO:   Rank 43: HP:0000295 ('Doll-like facial appearance') - Score: 0.7105
+2026-03-01 11:40:05 - INFO:   Rank 44: HP:0000283 ('Broad face') - Score: 0.7061
+2026-03-01 11:40:05 - INFO: --- Final Search Results for 'round face' (Top 15) ---
+2026-03-01 11:40:05 - INFO:   Final Rank 0: HP:0000311 (Synonym: 'round face') - Score: 1.0000
+2026-03-01 11:40:05 - INFO:   Final Rank 1: HP:0000300 (Synonym: 'Oval face') - Score: 0.8633
+2026-03-01 11:40:05 - INFO:   Final Rank 2: HP:0012368 (Synonym: 'Flat face') - Score: 0.8260
+2026-03-01 11:40:05 - INFO:   Final Rank 3: HP:0000325 (Synonym: 'Triangular face') - Score: 0.8061
+2026-03-01 11:40:05 - INFO:   Final Rank 4: HP:0000321 (Synonym: 'Square face') - Score: 0.7883
+2026-03-01 11:40:05 - INFO:   Final Rank 5: HP:0000275 (Synonym: 'Narrow face') - Score: 0.7504
+2026-03-01 11:40:05 - INFO:   Final Rank 6: HP:0000324 (Synonym: 'Crooked face') - Score: 0.7430
+2026-03-01 11:40:05 - INFO:   Final Rank 7: HP:0000274 (Synonym: 'Small face') - Score: 0.7405
+2026-03-01 11:40:05 - INFO:   Final Rank 8: HP:0001041 (Synonym: 'Ruddy face') - Score: 0.7381
+2026-03-01 11:40:05 - INFO:   Final Rank 9: HP:0000280 (Synonym: 'Rounded and heavy facial features') - Score: 0.7335
+2026-03-01 11:40:05 - INFO:   Final Rank 10: HP:0011219 (Synonym: 'Short face') - Score: 0.7278
+2026-03-01 11:40:05 - INFO:   Final Rank 11: HP:5200015 (Synonym: 'Flat facial expression') - Score: 0.7275
+2026-03-01 11:40:05 - INFO:   Final Rank 12: HP:0100729 (Synonym: 'Big face') - Score: 0.7255
+2026-03-01 11:40:05 - INFO:   Final Rank 13: HP:0002808 (Synonym: 'Round back') - Score: 0.7255
+2026-03-01 11:40:05 - INFO:   Final Rank 14: HP:0000295 (Synonym: 'Doll-like facies') - Score: 0.7234
+2026-03-01 11:40:05 - INFO: For phrase 'round face', matched context sentence: 'He had a round face, short stubby fingers, depressed 4th knuckle on both hands (Fig. 1a) and brachymetatarsia of the 3rd & 4th toes on both feet (Fig. 1b)'
+2026-03-01 11:40:05 - INFO: --- Phrase Search Results for 'short stubby fingers' ---
+2026-03-01 11:40:05 - INFO:   Rank 0: HP:0009381 ('Stubby fingers') - Score: 0.9080
+2026-03-01 11:40:05 - INFO:   Rank 1: HP:0009381 ('Stubby finger') - Score: 0.8730
+2026-03-01 11:40:05 - INFO:   Rank 2: HP:0009381 ('fingers short') - Score: 0.8134
+2026-03-01 11:40:05 - INFO:   Rank 3: HP:0009381 ('short finger') - Score: 0.8063
+2026-03-01 11:40:05 - INFO:   Rank 4: HP:0009381 ('Short finger') - Score: 0.8063
+2026-03-01 11:40:05 - INFO:   Rank 5: HP:0009381 ('Short finger') - Score: 0.8063
+2026-03-01 11:40:05 - INFO:   Rank 6: HP:0009381 ('fingers shortness') - Score: 0.7862
+2026-03-01 11:40:05 - INFO:   Rank 7: HP:0001831 ('Stubby toes') - Score: 0.7858
+2026-03-01 11:40:05 - INFO:   Rank 8: HP:0009803 ('Short finger bones') - Score: 0.7703
+2026-03-01 11:40:05 - INFO:   Rank 9: HP:0011927 ('Short digit') - Score: 0.7689
+2026-03-01 11:40:05 - INFO:   Rank 10: HP:0011927 ('Short digit') - Score: 0.7689
+2026-03-01 11:40:05 - INFO:   Rank 11: HP:0009237 ('Short little finger') - Score: 0.7606
+2026-03-01 11:40:05 - INFO:   Rank 12: HP:0001156 ('Short fingers or toes') - Score: 0.7548
+2026-03-01 11:40:05 - INFO:   Rank 13: HP:0004279 ('Short hands') - Score: 0.7492
+2026-03-01 11:40:05 - INFO:   Rank 14: HP:0011927 ('Very short digits') - Score: 0.7458
+2026-03-01 11:40:05 - INFO:   Rank 15: HP:0001238 ('thin fingers') - Score: 0.7411
+2026-03-01 11:40:05 - INFO:   Rank 16: HP:0030033 ('fingers small') - Score: 0.7386
+2026-03-01 11:40:05 - INFO:   Rank 17: HP:0030033 ('small finger') - Score: 0.7371
+2026-03-01 11:40:05 - INFO:   Rank 18: HP:0030033 ('Small finger') - Score: 0.7371
+2026-03-01 11:40:05 - INFO:   Rank 19: HP:0030033 ('Small finger') - Score: 0.7371
+2026-03-01 11:40:05 - INFO:   Rank 20: HP:0006045 ('Short pointed digital bones') - Score: 0.7344
+2026-03-01 11:40:05 - INFO:   Rank 21: HP:0001238 ('Narrow fingers') - Score: 0.7309
+2026-03-01 11:40:05 - INFO:   Rank 22: HP:0001166 ('Long slender fingers') - Score: 0.7221
+2026-03-01 11:40:05 - INFO:   Rank 23: HP:0009381 ('Hypoplastic fingers') - Score: 0.7165
+2026-03-01 11:40:05 - INFO:   Rank 24: HP:0006045 ('Short pointed phalanges') - Score: 0.7133
+2026-03-01 11:40:05 - INFO:   Rank 25: HP:0009778 ('Short thumbs') - Score: 0.7127
+2026-03-01 11:40:05 - INFO:   Rank 26: HP:0001166 ('Long, slender fingers') - Score: 0.7098
+2026-03-01 11:40:05 - INFO:   Rank 27: HP:0001831 ('Short toes') - Score: 0.7082
+2026-03-01 11:40:05 - INFO:   Rank 28: HP:0009778 ('Short thumb') - Score: 0.7073
+2026-03-01 11:40:05 - INFO:   Rank 29: HP:0009778 ('Short thumb') - Score: 0.7073
+2026-03-01 11:40:05 - INFO:   Rank 30: HP:0009237 ('Short pinky finger') - Score: 0.7069
+2026-03-01 11:40:05 - INFO:   Rank 31: HP:0009536 ('Short index fingers') - Score: 0.7068
+2026-03-01 11:40:05 - INFO:   Rank 32: HP:0030033 ('disproportionately small finger') - Score: 0.7054
+2026-03-01 11:40:05 - INFO:   Rank 33: HP:0001799 ('Short nails') - Score: 0.7030
+2026-03-01 11:40:05 - INFO:   Rank 34: HP:0001238 ('Slender fingers') - Score: 0.7028
+2026-03-01 11:40:05 - INFO:   Rank 35: HP:0030033 ('markedly small finger') - Score: 0.7027
+2026-03-01 11:40:05 - INFO:   Rank 36: HP:0001773 ('Short foot') - Score: 0.7019
+2026-03-01 11:40:05 - INFO:   Rank 37: HP:0001773 ('Short foot') - Score: 0.7019
+2026-03-01 11:40:05 - INFO:   Rank 38: HP:0009381 ('Hypoplastic/small fingers') - Score: 0.7018
+2026-03-01 11:40:05 - INFO:   Rank 39: HP:0001773 ('Short feet') - Score: 0.7015
+2026-03-01 11:40:05 - INFO:   Rank 40: HP:0009536 ('Short 2nd finger') - Score: 0.7012
+2026-03-01 11:40:05 - INFO:   Rank 41: HP:0001831 ('Short toe') - Score: 0.6980
+2026-03-01 11:40:05 - INFO:   Rank 42: HP:0001831 ('Short toe') - Score: 0.6980
+2026-03-01 11:40:05 - INFO:   Rank 43: HP:0009803 ('Short phalanges') - Score: 0.6955
+2026-03-01 11:40:05 - INFO:   Rank 44: HP:0003038 ('Short fibulae') - Score: 0.6943
+2026-03-01 11:40:05 - INFO: --- Final Search Results for 'short stubby fingers' (Top 15) ---
+2026-03-01 11:40:05 - INFO:   Final Rank 0: HP:0009381 (Synonym: 'Stubby fingers') - Score: 0.9080
+2026-03-01 11:40:05 - INFO:   Final Rank 1: HP:0001831 (Synonym: 'Stubby toes') - Score: 0.7858
+2026-03-01 11:40:05 - INFO:   Final Rank 2: HP:0009803 (Synonym: 'Short finger bones') - Score: 0.7703
+2026-03-01 11:40:05 - INFO:   Final Rank 3: HP:0011927 (Synonym: 'Short digit') - Score: 0.7689
+2026-03-01 11:40:05 - INFO:   Final Rank 4: HP:0009237 (Synonym: 'Short little finger') - Score: 0.7606
+2026-03-01 11:40:05 - INFO:   Final Rank 5: HP:0001156 (Synonym: 'Short fingers or toes') - Score: 0.7548
+2026-03-01 11:40:05 - INFO:   Final Rank 6: HP:0004279 (Synonym: 'Short hands') - Score: 0.7492
+2026-03-01 11:40:05 - INFO:   Final Rank 7: HP:0001238 (Synonym: 'thin fingers') - Score: 0.7411
+2026-03-01 11:40:05 - INFO:   Final Rank 8: HP:0030033 (Synonym: 'fingers small') - Score: 0.7386
+2026-03-01 11:40:05 - INFO:   Final Rank 9: HP:0006045 (Synonym: 'Short pointed digital bones') - Score: 0.7344
+2026-03-01 11:40:05 - INFO:   Final Rank 10: HP:0001166 (Synonym: 'Long slender fingers') - Score: 0.7221
+2026-03-01 11:40:05 - INFO:   Final Rank 11: HP:0009778 (Synonym: 'Short thumbs') - Score: 0.7127
+2026-03-01 11:40:05 - INFO:   Final Rank 12: HP:0009536 (Synonym: 'Short index fingers') - Score: 0.7068
+2026-03-01 11:40:05 - INFO:   Final Rank 13: HP:0001799 (Synonym: 'Short nails') - Score: 0.7030
+2026-03-01 11:40:05 - INFO:   Final Rank 14: HP:0001773 (Synonym: 'Short foot') - Score: 0.7019
+2026-03-01 11:40:05 - INFO: For phrase 'short stubby fingers', matched context sentence: 'He had a round face, short stubby fingers, depressed 4th knuckle on both hands (Fig. 1a) and brachymetatarsia of the 3rd & 4th toes on both feet (Fig. 1b)'
+2026-03-01 11:40:05 - INFO: --- Phrase Search Results for 'depressed 4th knuckle on both hands' ---
+2026-03-01 11:40:05 - INFO:   Rank 0: HP:0010042 ('Aplasia/Hypoplasia of the 4th metacarpal') - Score: 0.5931
+2026-03-01 11:40:05 - INFO:   Rank 1: HP:0010044 ('Hypoplastic fourth metacarpal') - Score: 0.5664
+2026-03-01 11:40:05 - INFO:   Rank 2: HP:0010042 ('Absent/small 4th long bone of hand') - Score: 0.5654
+2026-03-01 11:40:05 - INFO:   Rank 3: HP:0010044 ('Short 4th metacarpal') - Score: 0.5615
+2026-03-01 11:40:05 - INFO:   Rank 4: HP:0009305 ('Distal/middle symphalangism of 4th finger') - Score: 0.5592
+2026-03-01 11:40:05 - INFO:   Rank 5: HP:0010042 ('Absent/underdeveloped 4th long bone of hand') - Score: 0.5519
+2026-03-01 11:40:05 - INFO:   Rank 6: HP:0009280 ('Hypoplastic/small 4th finger') - Score: 0.5517
+2026-03-01 11:40:05 - INFO:   Rank 7: HP:0010044 ('Short 4th metacarpals') - Score: 0.5496
+2026-03-01 11:40:05 - INFO:   Rank 8: HP:0009305 ('Symphalangism of the distal and middle phalanges of the 4th finger') - Score: 0.5447
+2026-03-01 11:40:05 - INFO:   Rank 9: HP:0010044 ('Shortened 4th long bone of hand') - Score: 0.5418
+2026-03-01 11:40:05 - INFO:   Rank 10: HP:0010043 ('Aplasia of the 4th metacarpal') - Score: 0.5403
+2026-03-01 11:40:05 - INFO:   Rank 11: HP:0009280 ('Short 4th finger') - Score: 0.5389
+2026-03-01 11:40:05 - INFO:   Rank 12: HP:0100376 ('Absent/small innermost 4th toe bone') - Score: 0.5360
+2026-03-01 11:40:05 - INFO:   Rank 13: HP:0009272 ('Aplasia/Hypoplasia of the 4th finger') - Score: 0.5356
+2026-03-01 11:40:05 - INFO:   Rank 14: HP:0009477 ('Proximal/middle symphalangism of 4th finger') - Score: 0.5344
+2026-03-01 11:40:05 - INFO:   Rank 15: HP:0009290 ('Hypoplastic/small distal phalanx of the 4th finger') - Score: 0.5301
+2026-03-01 11:40:05 - INFO:   Rank 16: HP:0009401 ('Small epiphyses of the 4th finger') - Score: 0.5262
+2026-03-01 11:40:05 - INFO:   Rank 17: HP:0010337 ('Absent/small 4th toe') - Score: 0.5257
+2026-03-01 11:40:05 - INFO:   Rank 18: HP:0100477 ('Symphalangism affecting the distal phalanx of the 4th toe') - Score: 0.5244
+2026-03-01 11:40:05 - INFO:   Rank 19: HP:0010705 ('Webbed 4th-5th finger') - Score: 0.5242
+2026-03-01 11:40:05 - INFO:   Rank 20: HP:0100376 ('Absent/underdeveloped innermost 4th toe bone') - Score: 0.5241
+2026-03-01 11:40:05 - INFO:   Rank 21: HP:0009258 ('Small epiphysis of the distal phalanx of the 4th finger') - Score: 0.5241
+2026-03-01 11:40:05 - INFO:   Rank 22: HP:0010337 ('Absent/underdeveloped 4th toe') - Score: 0.5232
+2026-03-01 11:40:05 - INFO:   Rank 23: HP:0010044 ('Short fourth metacarpals') - Score: 0.5224
+2026-03-01 11:40:05 - INFO:   Rank 24: HP:0100481 ('Proximal/middle symphalangism of 4th toe') - Score: 0.5221
+2026-03-01 11:40:05 - INFO:   Rank 25: HP:0009301 ('Hypoplastic/small proximal phalanx of the 4th finger') - Score: 0.5201
+2026-03-01 11:40:05 - INFO:   Rank 26: HP:0031809 ('Knuckle dimple') - Score: 0.5184
+2026-03-01 11:40:05 - INFO:   Rank 27: HP:0009289 ('Aplasia/Hypoplasia of the distal phalanx of the 4th finger') - Score: 0.5167
+2026-03-01 11:40:05 - INFO:   Rank 28: HP:0009295 ('Hypoplastic/small middle phalanx of the 4th finger') - Score: 0.5159
+2026-03-01 11:40:05 - INFO:   Rank 29: HP:0005867 ('Fused 4th-5th metacarpals') - Score: 0.5140
+2026-03-01 11:40:05 - INFO:   Rank 30: HP:0009981 ('Bifid terminal phalanx of the 4th finger') - Score: 0.5117
+2026-03-01 11:40:05 - INFO:   Rank 31: HP:0100373 ('Absent/small middle bone of the 4th toe') - Score: 0.5103
+2026-03-01 11:40:05 - INFO:   Rank 32: HP:0032541 ('Knuckle pad') - Score: 0.5082
+2026-03-01 11:40:05 - INFO:   Rank 33: HP:0100370 ('Absent/small outermost bone of 4th toe') - Score: 0.5080
+2026-03-01 11:40:05 - INFO:   Rank 34: HP:0004197 ('Symphalangism of the 4th finger') - Score: 0.5080
+2026-03-01 11:40:05 - INFO:   Rank 35: HP:0100474 ('Fused innermost bones of 4th toe') - Score: 0.5077
+2026-03-01 11:40:05 - INFO:   Rank 36: HP:0010371 ('Absent/underdeveloped bones of 4th toe') - Score: 0.5073
+2026-03-01 11:40:05 - INFO:   Rank 37: HP:0010225 ('Pseudoepiphysis of the 4th metacarpal') - Score: 0.5071
+2026-03-01 11:40:05 - INFO:   Rank 38: HP:0100390 ('Hypoplastic/small distal phalanx of the 4th toe') - Score: 0.5064
+2026-03-01 11:40:05 - INFO:   Rank 39: HP:0009290 ('Short distal phalanx of the 4th finger') - Score: 0.5061
+2026-03-01 11:40:05 - INFO:   Rank 40: HP:0009299 ('Aplasia/Hypoplasia of the middle phalanx of the 4th finger') - Score: 0.5056
+2026-03-01 11:40:05 - INFO:   Rank 41: HP:0009397 ('Fragmentation of the epiphyses of the 4th finger') - Score: 0.5053
+2026-03-01 11:40:05 - INFO:   Rank 42: HP:0100367 ('Hypoplastic/small phalanges of the 4th toe') - Score: 0.5050
+2026-03-01 11:40:05 - INFO:   Rank 43: HP:0009260 ('Triangular epiphysis of the distal phalanx of the 4th finger') - Score: 0.5050
+2026-03-01 11:40:05 - INFO:   Rank 44: HP:0010224 ('Abnormal 4th metacarpal epiphysis morphology') - Score: 0.5047
+2026-03-01 11:40:05 - INFO: --- Final Search Results for 'depressed 4th knuckle on both hands' (Top 15) ---
+2026-03-01 11:40:05 - INFO:   Final Rank 0: HP:0010042 (Synonym: 'Aplasia/Hypoplasia of the 4th metacarpal') - Score: 0.5931
+2026-03-01 11:40:05 - INFO:   Final Rank 1: HP:0010044 (Synonym: 'Hypoplastic fourth metacarpal') - Score: 0.5664
+2026-03-01 11:40:05 - INFO:   Final Rank 2: HP:0009305 (Synonym: 'Distal/middle symphalangism of 4th finger') - Score: 0.5592
+2026-03-01 11:40:05 - INFO:   Final Rank 3: HP:0009280 (Synonym: 'Hypoplastic/small 4th finger') - Score: 0.5517
+2026-03-01 11:40:05 - INFO:   Final Rank 4: HP:0010043 (Synonym: 'Aplasia of the 4th metacarpal') - Score: 0.5403
+2026-03-01 11:40:05 - INFO:   Final Rank 5: HP:0100376 (Synonym: 'Absent/small innermost 4th toe bone') - Score: 0.5360
+2026-03-01 11:40:05 - INFO:   Final Rank 6: HP:0009272 (Synonym: 'Aplasia/Hypoplasia of the 4th finger') - Score: 0.5356
+2026-03-01 11:40:05 - INFO:   Final Rank 7: HP:0009477 (Synonym: 'Proximal/middle symphalangism of 4th finger') - Score: 0.5344
+2026-03-01 11:40:05 - INFO:   Final Rank 8: HP:0009290 (Synonym: 'Hypoplastic/small distal phalanx of the 4th finger') - Score: 0.5301
+2026-03-01 11:40:05 - INFO:   Final Rank 9: HP:0009401 (Synonym: 'Small epiphyses of the 4th finger') - Score: 0.5262
+2026-03-01 11:40:05 - INFO:   Final Rank 10: HP:0010337 (Synonym: 'Absent/small 4th toe') - Score: 0.5257
+2026-03-01 11:40:05 - INFO:   Final Rank 11: HP:0100477 (Synonym: 'Symphalangism affecting the distal phalanx of the 4th toe') - Score: 0.5244
+2026-03-01 11:40:05 - INFO:   Final Rank 12: HP:0010705 (Synonym: 'Webbed 4th-5th finger') - Score: 0.5242
+2026-03-01 11:40:05 - INFO:   Final Rank 13: HP:0009258 (Synonym: 'Small epiphysis of the distal phalanx of the 4th finger') - Score: 0.5241
+2026-03-01 11:40:05 - INFO:   Final Rank 14: HP:0100481 (Synonym: 'Proximal/middle symphalangism of 4th toe') - Score: 0.5221
+2026-03-01 11:40:05 - INFO: For phrase 'depressed 4th knuckle on both hands', matched context sentence: 'He had a round face, short stubby fingers, depressed 4th knuckle on both hands (Fig. 1a) and brachymetatarsia of the 3rd & 4th toes on both feet (Fig. 1b)'
+2026-03-01 11:40:05 - INFO: --- Phrase Search Results for 'brachymetatarsia of the 3rd & 4th toes on both feet' ---
+2026-03-01 11:40:05 - INFO:   Rank 0: HP:0005643 ('Brachydactyly of third toes') - Score: 0.6224
+2026-03-01 11:40:05 - INFO:   Rank 1: HP:0004689 ('Bilateral fourth metatarsal shortening') - Score: 0.6015
+2026-03-01 11:40:05 - INFO:   Rank 2: HP:0009779 ('Webbed 3rd-4th toes') - Score: 0.5969
+2026-03-01 11:40:05 - INFO:   Rank 3: HP:0004691 ('Webbed 2nd and 3rd toes') - Score: 0.5639
+2026-03-01 11:40:05 - INFO:   Rank 4: HP:0005707 ('triphalangeal deformity of bilateral thumbs') - Score: 0.5627
+2026-03-01 11:40:05 - INFO:   Rank 5: HP:0009295 ('Brachymesophalangy IV (finger)') - Score: 0.5573
+2026-03-01 11:40:05 - INFO:   Rank 6: HP:0009779 ('syndactyly of 3rd - 4th toes') - Score: 0.5534
+2026-03-01 11:40:05 - INFO:   Rank 7: HP:0005768 ('Webbed 2nd, 3rd and 4th toes') - Score: 0.5528
+2026-03-01 11:40:05 - INFO:   Rank 8: HP:0009439 ('Brachymesophalangy III (finger)') - Score: 0.5498
+2026-03-01 11:40:05 - INFO:   Rank 9: HP:0031043 ('type a4 brachydactyly manifesting in digits 2 and 5') - Score: 0.5474
+2026-03-01 11:40:05 - INFO:   Rank 10: HP:4000062 ('Fused third and fourth metacarpals') - Score: 0.5467
+2026-03-01 11:40:05 - INFO:   Rank 11: HP:0010331 ('Absent/small 3rd toe') - Score: 0.5388
+2026-03-01 11:40:05 - INFO:   Rank 12: HP:0005831 ('Type B brachydactyly') - Score: 0.5384
+2026-03-01 11:40:05 - INFO:   Rank 13: HP:0001831 ('Brachydactyly of the foot') - Score: 0.5383
+2026-03-01 11:40:05 - INFO:   Rank 14: HP:0010367 ('Duplication of 3rd toe bone') - Score: 0.5381
+2026-03-01 11:40:05 - INFO:   Rank 15: HP:0100476 ('Symphalangism affecting the distal phalanx of the 3rd toe') - Score: 0.5381
+2026-03-01 11:40:05 - INFO:   Rank 16: HP:0010710 ('Webbed third, fourth and fifth toes') - Score: 0.5357
+2026-03-01 11:40:05 - INFO:   Rank 17: HP:0010379 ('Partial/complete duplication of the phalanges of the 4th toe') - Score: 0.5319
+2026-03-01 11:40:05 - INFO:   Rank 18: HP:0005768 ('Webbed second, third and fourth toes') - Score: 0.5313
+2026-03-01 11:40:05 - INFO:   Rank 19: HP:0100366 ('Hypoplastic/small phalanges of the 3rd toe') - Score: 0.5309
+2026-03-01 11:40:05 - INFO:   Rank 20: HP:0006239 ('Brachymesophalangy of feet') - Score: 0.5308
+2026-03-01 11:40:05 - INFO:   Rank 21: HP:0005872 ('Progressive brachydactyly of middle and distal phalanges') - Score: 0.5306
+2026-03-01 11:40:05 - INFO:   Rank 22: HP:0010365 ('Symphalangism affecting the phalanges of the 3rd toe') - Score: 0.5295
+2026-03-01 11:40:05 - INFO:   Rank 23: HP:0010367 ('Partial/complete duplication of the phalanges of the 3rd toe') - Score: 0.5283
+2026-03-01 11:40:05 - INFO:   Rank 24: HP:0009882 ('Brachytelophalangy') - Score: 0.5251
+2026-03-01 11:40:05 - INFO:   Rank 25: HP:0100367 ('Hypoplastic/small phalanges of the 4th toe') - Score: 0.5246
+2026-03-01 11:40:05 - INFO:   Rank 26: HP:0004686 ('Hypoplasia of the 3rd metatarsal bone') - Score: 0.5238
+2026-03-01 11:40:05 - INFO:   Rank 27: HP:0005627 ('brachydactyly, type d') - Score: 0.5238
+2026-03-01 11:40:05 - INFO:   Rank 28: HP:0005831 ('type b brachydactyly without radiographic abnormalities') - Score: 0.5221
+2026-03-01 11:40:05 - INFO:   Rank 29: HP:0100480 ('Symphalangism of the middle and proximal phalanges of the 3rd toe') - Score: 0.5216
+2026-03-01 11:40:05 - INFO:   Rank 30: HP:0010716 ('Webbed 3rd-5th toes') - Score: 0.5214
+2026-03-01 11:40:05 - INFO:   Rank 31: HP:0010359 ('Absent/small bones of 3rd toe') - Score: 0.5212
+2026-03-01 11:40:05 - INFO:   Rank 32: HP:0005643 ('Short 3rd toe') - Score: 0.5210
+2026-03-01 11:40:05 - INFO:   Rank 33: HP:0005643 ('Short 3rd toe') - Score: 0.5210
+2026-03-01 11:40:05 - INFO:   Rank 34: HP:0009577 ('Brachymesophalangy II (finger)') - Score: 0.5209
+2026-03-01 11:40:05 - INFO:   Rank 35: HP:0010042 ('Aplasia/Hypoplasia of the 4th metacarpal') - Score: 0.5207
+2026-03-01 11:40:05 - INFO:   Rank 36: HP:0100369 ('Absent/small outermost 3rd toe bone') - Score: 0.5205
+2026-03-01 11:40:05 - INFO:   Rank 37: HP:0100393 ('Hypoplastic/small middle phalanx of the 4th toe') - Score: 0.5204
+2026-03-01 11:40:05 - INFO:   Rank 38: HP:0010379 ('Duplication of 4th toe bone') - Score: 0.5202
+2026-03-01 11:40:05 - INFO:   Rank 39: HP:0100481 ('Symphalangism of the middle and proximal phalanges of the 4th toe') - Score: 0.5199
+2026-03-01 11:40:05 - INFO:   Rank 40: HP:0005707 ('Bilateral triphalangeal thumbs') - Score: 0.5196
+2026-03-01 11:40:05 - INFO:   Rank 41: HP:0010331 ('Aplasia/Hypoplasia of the 3rd toe') - Score: 0.5195
+2026-03-01 11:40:05 - INFO:   Rank 42: HP:0004220 ('Type A3 brachydactyly') - Score: 0.5193
+2026-03-01 11:40:05 - INFO:   Rank 43: HP:0005627 ('brachydactyly type d') - Score: 0.5192
+2026-03-01 11:40:05 - INFO:   Rank 44: HP:0005627 ('Brachydactyly type D') - Score: 0.5192
+2026-03-01 11:40:05 - INFO: --- Final Search Results for 'brachymetatarsia of the 3rd & 4th toes on both feet' (Top 15) ---
+2026-03-01 11:40:05 - INFO:   Final Rank 0: HP:0005643 (Synonym: 'Brachydactyly of third toes') - Score: 0.6224
+2026-03-01 11:40:05 - INFO:   Final Rank 1: HP:0004689 (Synonym: 'Bilateral fourth metatarsal shortening') - Score: 0.6015
+2026-03-01 11:40:05 - INFO:   Final Rank 2: HP:0009779 (Synonym: 'Webbed 3rd-4th toes') - Score: 0.5969
+2026-03-01 11:40:05 - INFO:   Final Rank 3: HP:0004691 (Synonym: 'Webbed 2nd and 3rd toes') - Score: 0.5639
+2026-03-01 11:40:05 - INFO:   Final Rank 4: HP:0005707 (Synonym: 'triphalangeal deformity of bilateral thumbs') - Score: 0.5627
+2026-03-01 11:40:05 - INFO:   Final Rank 5: HP:0009295 (Synonym: 'Brachymesophalangy IV (finger)') - Score: 0.5573
+2026-03-01 11:40:05 - INFO:   Final Rank 6: HP:0005768 (Synonym: 'Webbed 2nd, 3rd and 4th toes') - Score: 0.5528
+2026-03-01 11:40:05 - INFO:   Final Rank 7: HP:0009439 (Synonym: 'Brachymesophalangy III (finger)') - Score: 0.5498
+2026-03-01 11:40:05 - INFO:   Final Rank 8: HP:0031043 (Synonym: 'type a4 brachydactyly manifesting in digits 2 and 5') - Score: 0.5474
+2026-03-01 11:40:05 - INFO:   Final Rank 9: HP:4000062 (Synonym: 'Fused third and fourth metacarpals') - Score: 0.5467
+2026-03-01 11:40:05 - INFO:   Final Rank 10: HP:0010331 (Synonym: 'Absent/small 3rd toe') - Score: 0.5388
+2026-03-01 11:40:05 - INFO:   Final Rank 11: HP:0005831 (Synonym: 'Type B brachydactyly') - Score: 0.5384
+2026-03-01 11:40:05 - INFO:   Final Rank 12: HP:0001831 (Synonym: 'Brachydactyly of the foot') - Score: 0.5383
+2026-03-01 11:40:05 - INFO:   Final Rank 13: HP:0010367 (Synonym: 'Duplication of 3rd toe bone') - Score: 0.5381
+2026-03-01 11:40:05 - INFO:   Final Rank 14: HP:0100476 (Synonym: 'Symphalangism affecting the distal phalanx of the 3rd toe') - Score: 0.5381
+2026-03-01 11:40:05 - INFO: For phrase 'brachymetatarsia of the 3rd & 4th toes on both feet', matched context sentence: 'He had a round face, short stubby fingers, depressed 4th knuckle on both hands (Fig. 1a) and brachymetatarsia of the 3rd & 4th toes on both feet (Fig. 1b)'
+2026-03-01 11:40:05 - INFO: --- Phrase Search Results for 'Café au lait spots' ---
+2026-03-01 11:40:05 - INFO:   Rank 0: HP:0000957 ('Cafe au lait spots') - Score: 1.0000
+2026-03-01 11:40:05 - INFO:   Rank 1: HP:0000957 ('Cafe-au-lait spots') - Score: 0.9816
+2026-03-01 11:40:05 - INFO:   Rank 2: HP:0000957 ('café au lait spot') - Score: 0.9816
+2026-03-01 11:40:05 - INFO:   Rank 3: HP:0000957 ('cafe au lait spot') - Score: 0.9816
+2026-03-01 11:40:05 - INFO:   Rank 4: HP:0000957 ('cafe-au-lait spot') - Score: 0.9649
+2026-03-01 11:40:05 - INFO:   Rank 5: HP:0000957 ('Cafe-au-lait spot') - Score: 0.9649
+2026-03-01 11:40:05 - INFO:   Rank 6: HP:0007429 ('Few cafe-au-lait spots') - Score: 0.9286
+2026-03-01 11:40:05 - INFO:   Rank 7: HP:0000957 ('Cafe-au-lait macules') - Score: 0.9097
+2026-03-01 11:40:05 - INFO:   Rank 8: HP:0007565 ('multiple café-au-lait spots') - Score: 0.8967
+2026-03-01 11:40:05 - INFO:   Rank 9: HP:0007565 ('Multiple cafe-au-lait spots') - Score: 0.8967
+2026-03-01 11:40:05 - INFO:   Rank 10: HP:0000957 ('Cafe-au-lait macule') - Score: 0.8924
+2026-03-01 11:40:05 - INFO:   Rank 11: HP:0007565 ('multiple isolated café-au-lait spots') - Score: 0.8865
+2026-03-01 11:40:05 - INFO:   Rank 12: HP:0007565 ('cafe-au-lait spots, multiple') - Score: 0.8826
+2026-03-01 11:40:05 - INFO:   Rank 13: HP:0007565 ('multiple café-au-lait syndrome') - Score: 0.8506
+2026-03-01 11:40:05 - INFO:   Rank 14: HP:0007565 ('multiple isolated café-au-lait syndrome') - Score: 0.8384
+2026-03-01 11:40:05 - INFO:   Rank 15: HP:0005605 ('Large cafe-au-lait macules with irregular margins') - Score: 0.7982
+2026-03-01 11:40:05 - INFO:   Rank 16: HP:0001003 ('Liver spots') - Score: 0.5931
+2026-03-01 11:40:05 - INFO:   Rank 17: HP:6000710 ('Dalen Fuchs nodules') - Score: 0.5772
+2026-03-01 11:40:05 - INFO:   Rank 18: HP:0011369 ('blue mongolian spots') - Score: 0.5642
+2026-03-01 11:40:05 - INFO:   Rank 19: HP:0025528 ('Annular cutaneous lesion') - Score: 0.5603
+2026-03-01 11:40:05 - INFO:   Rank 20: HP:0000576 ('centrocaecal scotoma') - Score: 0.5589
+2026-03-01 11:40:05 - INFO:   Rank 21: HP:0010609 ('cutaneous tags') - Score: 0.5567
+2026-03-01 11:40:05 - INFO:   Rank 22: HP:0025474 ('Violaceous plaque') - Score: 0.5553
+2026-03-01 11:40:05 - INFO:   Rank 23: HP:0030497 ('Macular cotton wool spot') - Score: 0.5551
+2026-03-01 11:40:05 - INFO:   Rank 24: HP:0200035 ('cutaneous plaque') - Score: 0.5546
+2026-03-01 11:40:05 - INFO:   Rank 25: HP:0000575 ('scotomas') - Score: 0.5512
+2026-03-01 11:40:05 - INFO:   Rank 26: HP:0030529 ('Annular scotoma') - Score: 0.5499
+2026-03-01 11:40:05 - INFO:   Rank 27: HP:0030679 ('Ash-leaf spot') - Score: 0.5492
+2026-03-01 11:40:05 - INFO:   Rank 28: HP:0007462 ('bitot's spots') - Score: 0.5491
+2026-03-01 11:40:05 - INFO:   Rank 29: HP:0007462 ('Bitot's spots') - Score: 0.5491
+2026-03-01 11:40:05 - INFO:   Rank 30: HP:0001028 ('Strawberry mark') - Score: 0.5485
+2026-03-01 11:40:05 - INFO:   Rank 31: HP:0001034 ('Hyperpigmented spots') - Score: 0.5481
+2026-03-01 11:40:05 - INFO:   Rank 32: HP:0010798 ('Lip lentigo') - Score: 0.5478
+2026-03-01 11:40:05 - INFO:   Rank 33: HP:0000199 ('Lingual nodules') - Score: 0.5473
+2026-03-01 11:40:05 - INFO:   Rank 34: HP:0000575 ('scotoma') - Score: 0.5465
+2026-03-01 11:40:05 - INFO:   Rank 35: HP:0000575 ('Scotoma') - Score: 0.5465
+2026-03-01 11:40:05 - INFO:   Rank 36: HP:0007648 ('Punctate lenticular opacities') - Score: 0.5458
+2026-03-01 11:40:05 - INFO:   Rank 37: HP:0011369 ('mongolian spots') - Score: 0.5451
+2026-03-01 11:40:05 - INFO:   Rank 38: HP:0002745 ('Oral idiopathic white patch') - Score: 0.5447
+2026-03-01 11:40:05 - INFO:   Rank 39: HP:0010609 ('skin tags') - Score: 0.5439
+2026-03-01 11:40:05 - INFO:   Rank 40: HP:0010609 ('Skin tags') - Score: 0.5439
+2026-03-01 11:40:05 - INFO:   Rank 41: HP:0001088 ('Brushfield spots') - Score: 0.5433
+2026-03-01 11:40:05 - INFO:   Rank 42: HP:0031606 ('Retinal cotton wool spot') - Score: 0.5429
+2026-03-01 11:40:05 - INFO:   Rank 43: HP:0007449 ('Confetti-like hypopigmented macules') - Score: 0.5426
+2026-03-01 11:40:05 - INFO:   Rank 44: HP:0007383 ('Congenital localised skin absence') - Score: 0.5418
+2026-03-01 11:40:05 - INFO: --- Final Search Results for 'Café au lait spots' (Top 15) ---
+2026-03-01 11:40:05 - INFO:   Final Rank 0: HP:0000957 (Synonym: 'Cafe au lait spots') - Score: 1.0000
+2026-03-01 11:40:05 - INFO:   Final Rank 1: HP:0007429 (Synonym: 'Few cafe-au-lait spots') - Score: 0.9286
+2026-03-01 11:40:05 - INFO:   Final Rank 2: HP:0007565 (Synonym: 'multiple café-au-lait spots') - Score: 0.8967
+2026-03-01 11:40:05 - INFO:   Final Rank 3: HP:0005605 (Synonym: 'Large cafe-au-lait macules with irregular margins') - Score: 0.7982
+2026-03-01 11:40:05 - INFO:   Final Rank 4: HP:0001003 (Synonym: 'Liver spots') - Score: 0.5931
+2026-03-01 11:40:05 - INFO:   Final Rank 5: HP:6000710 (Synonym: 'Dalen Fuchs nodules') - Score: 0.5772
+2026-03-01 11:40:05 - INFO:   Final Rank 6: HP:0011369 (Synonym: 'blue mongolian spots') - Score: 0.5642
+2026-03-01 11:40:05 - INFO:   Final Rank 7: HP:0025528 (Synonym: 'Annular cutaneous lesion') - Score: 0.5603
+2026-03-01 11:40:05 - INFO:   Final Rank 8: HP:0000576 (Synonym: 'centrocaecal scotoma') - Score: 0.5589
+2026-03-01 11:40:05 - INFO:   Final Rank 9: HP:0010609 (Synonym: 'cutaneous tags') - Score: 0.5567
+2026-03-01 11:40:05 - INFO:   Final Rank 10: HP:0025474 (Synonym: 'Violaceous plaque') - Score: 0.5553
+2026-03-01 11:40:05 - INFO:   Final Rank 11: HP:0030497 (Synonym: 'Macular cotton wool spot') - Score: 0.5551
+2026-03-01 11:40:05 - INFO:   Final Rank 12: HP:0200035 (Synonym: 'cutaneous plaque') - Score: 0.5546
+2026-03-01 11:40:05 - INFO:   Final Rank 13: HP:0000575 (Synonym: 'scotomas') - Score: 0.5512
+2026-03-01 11:40:05 - INFO:   Final Rank 14: HP:0030529 (Synonym: 'Annular scotoma') - Score: 0.5499
+2026-03-01 11:40:05 - INFO: For phrase 'Café au lait spots', matched context sentence: 'Café au lait spots were noted on his back and right side of his thigh'
+2026-03-01 11:40:05 - INFO: --- Phrase Search Results for 'short penile length' ---
+2026-03-01 11:40:05 - INFO:   Rank 0: HP:0000054 ('Short penis') - Score: 0.8691
+2026-03-01 11:40:05 - INFO:   Rank 1: HP:0000040 ('Long penis') - Score: 0.8156
+2026-03-01 11:40:05 - INFO:   Rank 2: HP:0000040 ('Long penis') - Score: 0.8156
+2026-03-01 11:40:05 - INFO:   Rank 3: HP:0000054 ('Small penis') - Score: 0.7853
+2026-03-01 11:40:05 - INFO:   Rank 4: HP:0030262 ('Narrow penis') - Score: 0.7793
+2026-03-01 11:40:05 - INFO:   Rank 5: HP:0030262 ('Narrow penis') - Score: 0.7793
+2026-03-01 11:40:05 - INFO:   Rank 6: HP:0000040 ('exceedingly long penis') - Score: 0.7427
+2026-03-01 11:40:05 - INFO:   Rank 7: HP:0008736 ('hypoplasia of penis') - Score: 0.7399
+2026-03-01 11:40:05 - INFO:   Rank 8: HP:0008736 ('Hypoplasia of penis') - Score: 0.7399
+2026-03-01 11:40:05 - INFO:   Rank 9: HP:0006385 ('Short legs') - Score: 0.7326
+2026-03-01 11:40:05 - INFO:   Rank 10: HP:0006385 ('legs short') - Score: 0.7292
+2026-03-01 11:40:05 - INFO:   Rank 11: HP:0006385 ('leg short') - Score: 0.7281
+2026-03-01 11:40:05 - INFO:   Rank 12: HP:0006385 ('short leg') - Score: 0.7259
+2026-03-01 11:40:05 - INFO:   Rank 13: HP:0009826 ('limb shortening') - Score: 0.7215
+2026-03-01 11:40:05 - INFO:   Rank 14: HP:0003196 ('Shortened nose') - Score: 0.7163
+2026-03-01 11:40:05 - INFO:   Rank 15: HP:0008736 ('congenital hypoplasia of penis') - Score: 0.7136
+2026-03-01 11:40:05 - INFO:   Rank 16: HP:0001799 ('short nail') - Score: 0.7102
+2026-03-01 11:40:05 - INFO:   Rank 17: HP:0001799 ('Short nail') - Score: 0.7102
+2026-03-01 11:40:05 - INFO:   Rank 18: HP:0001799 ('Short nail') - Score: 0.7102
+2026-03-01 11:40:05 - INFO:   Rank 19: HP:0002984 ('Short radius') - Score: 0.7063
+2026-03-01 11:40:05 - INFO:   Rank 20: HP:0009826 ('Short limb') - Score: 0.7023
+2026-03-01 11:40:05 - INFO:   Rank 21: HP:0200083 ('Severe limb shortening') - Score: 0.7014
+2026-03-01 11:40:05 - INFO:   Rank 22: HP:0200083 ('Severe limb shortening') - Score: 0.7014
+2026-03-01 11:40:05 - INFO:   Rank 23: HP:0002984 ('Short radii') - Score: 0.6992
+2026-03-01 11:40:05 - INFO:   Rank 24: HP:0000331 ('Short chin') - Score: 0.6981
+2026-03-01 11:40:05 - INFO:   Rank 25: HP:0000331 ('Short chin') - Score: 0.6981
+2026-03-01 11:40:05 - INFO:   Rank 26: HP:0006434 ('Proximal radial shortening') - Score: 0.6974
+2026-03-01 11:40:05 - INFO:   Rank 27: HP:0003026 ('Short long bone') - Score: 0.6971
+2026-03-01 11:40:05 - INFO:   Rank 28: HP:0003026 ('Short long bone') - Score: 0.6971
+2026-03-01 11:40:05 - INFO:   Rank 29: HP:0009815 ('Shortened limbs') - Score: 0.6955
+2026-03-01 11:40:05 - INFO:   Rank 30: HP:0003026 ('Long bone shortening') - Score: 0.6945
+2026-03-01 11:40:05 - INFO:   Rank 31: HP:0000941 ('Short shaft of long bone') - Score: 0.6942
+2026-03-01 11:40:05 - INFO:   Rank 32: HP:0003196 ('Short nose') - Score: 0.6938
+2026-03-01 11:40:05 - INFO:   Rank 33: HP:0003196 ('Short nose') - Score: 0.6938
+2026-03-01 11:40:05 - INFO:   Rank 34: HP:0001799 ('Short nails') - Score: 0.6933
+2026-03-01 11:40:05 - INFO:   Rank 35: HP:0003196 ('Decreased length of nose') - Score: 0.6925
+2026-03-01 11:40:05 - INFO:   Rank 36: HP:0100599 ('Bifid penis') - Score: 0.6885
+2026-03-01 11:40:05 - INFO:   Rank 37: HP:0030265 ('Wide penis') - Score: 0.6876
+2026-03-01 11:40:05 - INFO:   Rank 38: HP:0030265 ('Wide penis') - Score: 0.6876
+2026-03-01 11:40:05 - INFO:   Rank 39: HP:0004322 ('stature short') - Score: 0.6848
+2026-03-01 11:40:05 - INFO:   Rank 40: HP:0009803 ('Shortened phalanges') - Score: 0.6830
+2026-03-01 11:40:05 - INFO:   Rank 41: HP:0011219 ('Decreased length of face') - Score: 0.6826
+2026-03-01 11:40:05 - INFO:   Rank 42: HP:0004279 ('Short hands') - Score: 0.6823
+2026-03-01 11:40:05 - INFO:   Rank 43: HP:0004322 ('Short stature') - Score: 0.6814
+2026-03-01 11:40:05 - INFO:   Rank 44: HP:0004322 ('Short stature') - Score: 0.6814
+2026-03-01 11:40:05 - INFO: --- Final Search Results for 'short penile length' (Top 15) ---
+2026-03-01 11:40:05 - INFO:   Final Rank 0: HP:0000054 (Synonym: 'Short penis') - Score: 0.8691
+2026-03-01 11:40:05 - INFO:   Final Rank 1: HP:0000040 (Synonym: 'Long penis') - Score: 0.8156
+2026-03-01 11:40:05 - INFO:   Final Rank 2: HP:0030262 (Synonym: 'Narrow penis') - Score: 0.7793
+2026-03-01 11:40:05 - INFO:   Final Rank 3: HP:0008736 (Synonym: 'hypoplasia of penis') - Score: 0.7399
+2026-03-01 11:40:05 - INFO:   Final Rank 4: HP:0006385 (Synonym: 'Short legs') - Score: 0.7326
+2026-03-01 11:40:05 - INFO:   Final Rank 5: HP:0009826 (Synonym: 'limb shortening') - Score: 0.7215
+2026-03-01 11:40:05 - INFO:   Final Rank 6: HP:0003196 (Synonym: 'Shortened nose') - Score: 0.7163
+2026-03-01 11:40:05 - INFO:   Final Rank 7: HP:0001799 (Synonym: 'short nail') - Score: 0.7102
+2026-03-01 11:40:05 - INFO:   Final Rank 8: HP:0002984 (Synonym: 'Short radius') - Score: 0.7063
+2026-03-01 11:40:05 - INFO:   Final Rank 9: HP:0200083 (Synonym: 'Severe limb shortening') - Score: 0.7014
+2026-03-01 11:40:05 - INFO:   Final Rank 10: HP:0000331 (Synonym: 'Short chin') - Score: 0.6981
+2026-03-01 11:40:05 - INFO:   Final Rank 11: HP:0006434 (Synonym: 'Proximal radial shortening') - Score: 0.6974
+2026-03-01 11:40:05 - INFO:   Final Rank 12: HP:0003026 (Synonym: 'Short long bone') - Score: 0.6971
+2026-03-01 11:40:05 - INFO:   Final Rank 13: HP:0009815 (Synonym: 'Shortened limbs') - Score: 0.6955
+2026-03-01 11:40:05 - INFO:   Final Rank 14: HP:0000941 (Synonym: 'Short shaft of long bone') - Score: 0.6942
+2026-03-01 11:40:05 - INFO: For phrase 'short penile length', matched context sentence: 'His penile length was 6 cm (normal 10 cm), testicular volume: is 12 ml bilaterally (normal—12–20 ml)'
+2026-03-01 11:40:05 - INFO: --- Phrase Search Results for 'low testicular volume' ---
+2026-03-01 11:40:05 - INFO:   Rank 0: HP:0008734 ('Decreased testicular size') - Score: 0.8136
+2026-03-01 11:40:05 - INFO:   Rank 1: HP:0008734 ('Decreased testicular size') - Score: 0.8136
+2026-03-01 11:40:05 - INFO:   Rank 2: HP:0008734 ('Testicular hypoplasia') - Score: 0.7868
+2026-03-01 11:40:05 - INFO:   Rank 3: HP:0008734 ('small testes') - Score: 0.7867
+2026-03-01 11:40:05 - INFO:   Rank 4: HP:0008734 ('Small testes') - Score: 0.7867
+2026-03-01 11:40:05 - INFO:   Rank 5: HP:0008734 ('Small testis') - Score: 0.7808
+2026-03-01 11:40:05 - INFO:   Rank 6: HP:6000135 ('Low semen volume') - Score: 0.7681
+2026-03-01 11:40:05 - INFO:   Rank 7: HP:0012695 ('Decreased thalamic volume') - Score: 0.7572
+2026-03-01 11:40:05 - INFO:   Rank 8: HP:0008734 ('small testicles') - Score: 0.7414
+2026-03-01 11:40:05 - INFO:   Rank 9: HP:0008734 ('small testicle') - Score: 0.7386
+2026-03-01 11:40:05 - INFO:   Rank 10: HP:0008639 ('Gonadal hypoplasia') - Score: 0.7200
+2026-03-01 11:40:05 - INFO:   Rank 11: HP:0008734 ('Hypoplastic testes') - Score: 0.7105
+2026-03-01 11:40:05 - INFO:   Rank 12: HP:0000029 ('testicular atrophy') - Score: 0.7060
+2026-03-01 11:40:05 - INFO:   Rank 13: HP:0000029 ('Testicular atrophy') - Score: 0.7060
+2026-03-01 11:40:05 - INFO:   Rank 14: HP:0010468 ('Absent/small testes') - Score: 0.7054
+2026-03-01 11:40:05 - INFO:   Rank 15: HP:0025444 ('Reduced amygdala volume') - Score: 0.7003
+2026-03-01 11:40:05 - INFO:   Rank 16: HP:0012685 ('Decreased pineal volume') - Score: 0.6966
+2026-03-01 11:40:05 - INFO:   Rank 17: HP:0000778 ('Small thymus') - Score: 0.6964
+2026-03-01 11:40:05 - INFO:   Rank 18: HP:0000778 ('Thymic hypoplasia') - Score: 0.6951
+2026-03-01 11:40:05 - INFO:   Rank 19: HP:0000029 ('testis atrophy') - Score: 0.6928
+2026-03-01 11:40:05 - INFO:   Rank 20: HP:0000778 ('Thymus hypoplasia') - Score: 0.6873
+2026-03-01 11:40:05 - INFO:   Rank 21: HP:0000029 ('atrophy testis') - Score: 0.6755
+2026-03-01 11:40:05 - INFO:   Rank 22: HP:0025066 ('Reduced erythrocyte volume') - Score: 0.6719
+2026-03-01 11:40:05 - INFO:   Rank 23: HP:0033169 ('Reduced TLC') - Score: 0.6709
+2026-03-01 11:40:05 - INFO:   Rank 24: HP:0000026 ('testicular hypogonadism') - Score: 0.6692
+2026-03-01 11:40:05 - INFO:   Rank 25: HP:6000338 ('Seminal vesicle hypoplasia') - Score: 0.6692
+2026-03-01 11:40:05 - INFO:   Rank 26: HP:0012870 ('Vanishing testis') - Score: 0.6688
+2026-03-01 11:40:05 - INFO:   Rank 27: HP:0012870 ('Vanishing testis') - Score: 0.6688
+2026-03-01 11:40:05 - INFO:   Rank 28: HP:0003241 ('Small genitalia') - Score: 0.6639
+2026-03-01 11:40:05 - INFO:   Rank 29: HP:0005990 ('Small thyroid gland') - Score: 0.6637
+2026-03-01 11:40:05 - INFO:   Rank 30: HP:0012215 ('testicular microlithiasis') - Score: 0.6636
+2026-03-01 11:40:05 - INFO:   Rank 31: HP:0012215 ('Testicular microlithiasis') - Score: 0.6636
+2026-03-01 11:40:05 - INFO:   Rank 32: HP:0000053 ('Large testis') - Score: 0.6610
+2026-03-01 11:40:05 - INFO:   Rank 33: HP:0003357 ('Decreased thymic hormone') - Score: 0.6594
+2026-03-01 11:40:05 - INFO:   Rank 34: HP:0033633 ('Decreased alveolar volume') - Score: 0.6587
+2026-03-01 11:40:05 - INFO:   Rank 35: HP:0002472 ('Decreased volume of cerebral cortex') - Score: 0.6577
+2026-03-01 11:40:05 - INFO:   Rank 36: HP:0010469 ('Absent testis') - Score: 0.6576
+2026-03-01 11:40:05 - INFO:   Rank 37: HP:0003357 ('Thymic hormone decreased') - Score: 0.6569
+2026-03-01 11:40:05 - INFO:   Rank 38: HP:0001249 ('Low intelligence') - Score: 0.6561
+2026-03-01 11:40:05 - INFO:   Rank 39: HP:0011106 ('Depleted blood volume') - Score: 0.6550
+2026-03-01 11:40:05 - INFO:   Rank 40: HP:0002792 ('Reduced vital capacity') - Score: 0.6545
+2026-03-01 11:40:05 - INFO:   Rank 41: HP:0031851 ('Low hematocrit') - Score: 0.6537
+2026-03-01 11:40:05 - INFO:   Rank 42: HP:0012694 ('Enlarged thalamic volume') - Score: 0.6521
+2026-03-01 11:40:05 - INFO:   Rank 43: HP:0002792 ('Decreased vital capacity') - Score: 0.6506
+2026-03-01 11:40:05 - INFO:   Rank 44: HP:0000046 ('Scrotal hypoplasia') - Score: 0.6502
+2026-03-01 11:40:05 - INFO: --- Final Search Results for 'low testicular volume' (Top 15) ---
+2026-03-01 11:40:05 - INFO:   Final Rank 0: HP:0008734 (Synonym: 'Decreased testicular size') - Score: 0.8136
+2026-03-01 11:40:05 - INFO:   Final Rank 1: HP:6000135 (Synonym: 'Low semen volume') - Score: 0.7681
+2026-03-01 11:40:05 - INFO:   Final Rank 2: HP:0012695 (Synonym: 'Decreased thalamic volume') - Score: 0.7572
+2026-03-01 11:40:05 - INFO:   Final Rank 3: HP:0008639 (Synonym: 'Gonadal hypoplasia') - Score: 0.7200
+2026-03-01 11:40:05 - INFO:   Final Rank 4: HP:0000029 (Synonym: 'testicular atrophy') - Score: 0.7060
+2026-03-01 11:40:05 - INFO:   Final Rank 5: HP:0010468 (Synonym: 'Absent/small testes') - Score: 0.7054
+2026-03-01 11:40:05 - INFO:   Final Rank 6: HP:0025444 (Synonym: 'Reduced amygdala volume') - Score: 0.7003
+2026-03-01 11:40:05 - INFO:   Final Rank 7: HP:0012685 (Synonym: 'Decreased pineal volume') - Score: 0.6966
+2026-03-01 11:40:05 - INFO:   Final Rank 8: HP:0000778 (Synonym: 'Small thymus') - Score: 0.6964
+2026-03-01 11:40:05 - INFO:   Final Rank 9: HP:0025066 (Synonym: 'Reduced erythrocyte volume') - Score: 0.6719
+2026-03-01 11:40:05 - INFO:   Final Rank 10: HP:0033169 (Synonym: 'Reduced TLC') - Score: 0.6709
+2026-03-01 11:40:05 - INFO:   Final Rank 11: HP:0000026 (Synonym: 'testicular hypogonadism') - Score: 0.6692
+2026-03-01 11:40:05 - INFO:   Final Rank 12: HP:6000338 (Synonym: 'Seminal vesicle hypoplasia') - Score: 0.6692
+2026-03-01 11:40:05 - INFO:   Final Rank 13: HP:0012870 (Synonym: 'Vanishing testis') - Score: 0.6688
+2026-03-01 11:40:05 - INFO:   Final Rank 14: HP:0003241 (Synonym: 'Small genitalia') - Score: 0.6639
+2026-03-01 11:40:05 - INFO: For phrase 'low testicular volume', matched context sentence: 'His penile length was 6 cm (normal 10 cm), testicular volume: is 12 ml bilaterally (normal—12–20 ml)'
+2026-03-01 11:40:05 - INFO: --- Phrase Search Results for 'bilateral short metacarpals' ---
+2026-03-01 11:40:05 - INFO:   Rank 0: HP:0010049 ('Short metacarpals') - Score: 0.8757
+2026-03-01 11:40:05 - INFO:   Rank 1: HP:0010049 ('Short metacarpal') - Score: 0.8524
+2026-03-01 11:40:05 - INFO:   Rank 2: HP:0010049 ('Short metacarpal bones') - Score: 0.8415
+2026-03-01 11:40:05 - INFO:   Rank 3: HP:0010049 ('Shortened metacarpals') - Score: 0.8302
+2026-03-01 11:40:05 - INFO:   Rank 4: HP:0010049 ('Shortening of metacarpals') - Score: 0.7988
+2026-03-01 11:40:05 - INFO:   Rank 5: HP:0010034 ('Short first metacarpals') - Score: 0.7875
+2026-03-01 11:40:05 - INFO:   Rank 6: HP:0005914 ('Hypoplastic metacarpals') - Score: 0.7868
+2026-03-01 11:40:05 - INFO:   Rank 7: HP:0010038 ('Short 2nd metacarpal') - Score: 0.7787
+2026-03-01 11:40:05 - INFO:   Rank 8: HP:0005914 ('Hypoplastic/absent metacarpals') - Score: 0.7702
+2026-03-01 11:40:05 - INFO:   Rank 9: HP:0005720 ('Shortening of all metacarpals') - Score: 0.7693
+2026-03-01 11:40:05 - INFO:   Rank 10: HP:0010049 ('Hypoplastic metacarpal') - Score: 0.7650
+2026-03-01 11:40:05 - INFO:   Rank 11: HP:0010034 ('Short first metacarpal') - Score: 0.7609
+2026-03-01 11:40:05 - INFO:   Rank 12: HP:0010034 ('Short 1st metacarpal') - Score: 0.7547
+2026-03-01 11:40:05 - INFO:   Rank 13: HP:0001964 ('Absent/hypoplastic metacarpals') - Score: 0.7537
+2026-03-01 11:40:05 - INFO:   Rank 14: HP:0010049 ('Metacarpal hypoplasia') - Score: 0.7523
+2026-03-01 11:40:05 - INFO:   Rank 15: HP:0010047 ('Short fifth metacarpals') - Score: 0.7483
+2026-03-01 11:40:05 - INFO:   Rank 16: HP:0005914 ('Hypoplastic/absent metacarpal bones') - Score: 0.7476
+2026-03-01 11:40:05 - INFO:   Rank 17: HP:0005914 ('Absent or hypoplastic metacarpals') - Score: 0.7468
+2026-03-01 11:40:05 - INFO:   Rank 18: HP:0005914 ('Aplastic/hypoplastic metacarpals') - Score: 0.7406
+2026-03-01 11:40:05 - INFO:   Rank 19: HP:0010493 ('abnormally long metacarpals') - Score: 0.7324
+2026-03-01 11:40:05 - INFO:   Rank 20: HP:0010047 ('Short fifth metacarpal') - Score: 0.7293
+2026-03-01 11:40:05 - INFO:   Rank 21: HP:0010493 ('Long metacarpals') - Score: 0.7280
+2026-03-01 11:40:05 - INFO:   Rank 22: HP:0010047 ('Short 5th metacarpal') - Score: 0.7231
+2026-03-01 11:40:05 - INFO:   Rank 23: HP:0010038 ('Hypoplastic 2nd metacarpal') - Score: 0.7217
+2026-03-01 11:40:05 - INFO:   Rank 24: HP:0010044 ('Short 4th metacarpals') - Score: 0.7184
+2026-03-01 11:40:05 - INFO:   Rank 25: HP:0006161 ('Short metacarpals with rounded proximal ends') - Score: 0.7182
+2026-03-01 11:40:05 - INFO:   Rank 26: HP:0010048 ('Absent metacarpals') - Score: 0.7172
+2026-03-01 11:40:05 - INFO:   Rank 27: HP:0010044 ('Short fourth metacarpals') - Score: 0.7159
+2026-03-01 11:40:05 - INFO:   Rank 28: HP:0006236 ('Slender metacarpals') - Score: 0.7108
+2026-03-01 11:40:05 - INFO:   Rank 29: HP:0006108 ('Tapered metacarpals') - Score: 0.7097
+2026-03-01 11:40:05 - INFO:   Rank 30: HP:0010038 ('Rudimentary 2nd metacarpal') - Score: 0.7026
+2026-03-01 11:40:05 - INFO:   Rank 31: HP:0005914 ('Metacarpal aplasia/hypoplasia') - Score: 0.6954
+2026-03-01 11:40:05 - INFO:   Rank 32: HP:0010041 ('Short third metacarpals') - Score: 0.6946
+2026-03-01 11:40:05 - INFO:   Rank 33: HP:0001230 ('Broad metacarpals') - Score: 0.6923
+2026-03-01 11:40:05 - INFO:   Rank 34: HP:0010044 ('Short 4th metacarpal') - Score: 0.6885
+2026-03-01 11:40:05 - INFO:   Rank 35: HP:0001498 ('Small carpals') - Score: 0.6867
+2026-03-01 11:40:05 - INFO:   Rank 36: HP:0010034 ('Hypoplastic 1st metacarpal') - Score: 0.6859
+2026-03-01 11:40:05 - INFO:   Rank 37: HP:0005914 ('Aplasia/Hypoplasia involving the metacarpal bones') - Score: 0.6858
+2026-03-01 11:40:05 - INFO:   Rank 38: HP:0006160 ('Irregular metacarpals') - Score: 0.6852
+2026-03-01 11:40:05 - INFO:   Rank 39: HP:0010041 ('Short 3rd metacarpal') - Score: 0.6815
+2026-03-01 11:40:05 - INFO:   Rank 40: HP:0001230 ('Wide metacarpals') - Score: 0.6806
+2026-03-01 11:40:05 - INFO:   Rank 41: HP:0010743 ('Short metatarsals') - Score: 0.6789
+2026-03-01 11:40:05 - INFO:   Rank 42: HP:0010048 ('Absent metacarpal') - Score: 0.6760
+2026-03-01 11:40:05 - INFO:   Rank 43: HP:0010048 ('Aplasia of metacarpal bones') - Score: 0.6757
+2026-03-01 11:40:05 - INFO:   Rank 44: HP:0010041 ('Small 3rd metacarpals') - Score: 0.6724
+2026-03-01 11:40:05 - INFO: --- Final Search Results for 'bilateral short metacarpals' (Top 15) ---
+2026-03-01 11:40:05 - INFO:   Final Rank 0: HP:0010049 (Synonym: 'Short metacarpals') - Score: 0.8757
+2026-03-01 11:40:05 - INFO:   Final Rank 1: HP:0010034 (Synonym: 'Short first metacarpals') - Score: 0.7875
+2026-03-01 11:40:05 - INFO:   Final Rank 2: HP:0005914 (Synonym: 'Hypoplastic metacarpals') - Score: 0.7868
+2026-03-01 11:40:05 - INFO:   Final Rank 3: HP:0010038 (Synonym: 'Short 2nd metacarpal') - Score: 0.7787
+2026-03-01 11:40:05 - INFO:   Final Rank 4: HP:0005720 (Synonym: 'Shortening of all metacarpals') - Score: 0.7693
+2026-03-01 11:40:05 - INFO:   Final Rank 5: HP:0001964 (Synonym: 'Absent/hypoplastic metacarpals') - Score: 0.7537
+2026-03-01 11:40:05 - INFO:   Final Rank 6: HP:0010047 (Synonym: 'Short fifth metacarpals') - Score: 0.7483
+2026-03-01 11:40:05 - INFO:   Final Rank 7: HP:0010493 (Synonym: 'abnormally long metacarpals') - Score: 0.7324
+2026-03-01 11:40:05 - INFO:   Final Rank 8: HP:0010044 (Synonym: 'Short 4th metacarpals') - Score: 0.7184
+2026-03-01 11:40:05 - INFO:   Final Rank 9: HP:0006161 (Synonym: 'Short metacarpals with rounded proximal ends') - Score: 0.7182
+2026-03-01 11:40:05 - INFO:   Final Rank 10: HP:0010048 (Synonym: 'Absent metacarpals') - Score: 0.7172
+2026-03-01 11:40:05 - INFO:   Final Rank 11: HP:0006236 (Synonym: 'Slender metacarpals') - Score: 0.7108
+2026-03-01 11:40:05 - INFO:   Final Rank 12: HP:0006108 (Synonym: 'Tapered metacarpals') - Score: 0.7097
+2026-03-01 11:40:05 - INFO:   Final Rank 13: HP:0010041 (Synonym: 'Short third metacarpals') - Score: 0.6946
+2026-03-01 11:40:05 - INFO:   Final Rank 14: HP:0001230 (Synonym: 'Broad metacarpals') - Score: 0.6923
+2026-03-01 11:40:05 - INFO: For phrase 'bilateral short metacarpals', matched context sentence: 'Roentgenogram pictures of limbs revealed bilateral short metacarpals (Fig. 2a) and short 3rd, 4th, 5th (Fig. 2b) metatarsals'
+2026-03-01 11:40:05 - INFO: --- Phrase Search Results for 'short 3rd, 4th, 5th metatarsals' ---
+2026-03-01 11:40:05 - INFO:   Rank 0: HP:0004686 ('Short third metatarsal') - Score: 0.8435
+2026-03-01 11:40:05 - INFO:   Rank 1: HP:0004689 ('Short fourth metatarsals') - Score: 0.7815
+2026-03-01 11:40:05 - INFO:   Rank 2: HP:0004689 ('Short fourth metatarsal') - Score: 0.7619
+2026-03-01 11:40:05 - INFO:   Rank 3: HP:0004689 ('Short fourth metatarsus') - Score: 0.7591
+2026-03-01 11:40:05 - INFO:   Rank 4: HP:0004686 ('Hypoplasia of the 3rd metatarsal bone') - Score: 0.7559
+2026-03-01 11:40:05 - INFO:   Rank 5: HP:0004704 ('Short fifth metatarsal') - Score: 0.7526
+2026-03-01 11:40:05 - INFO:   Rank 6: HP:0100366 ('Short 3rd toe bone') - Score: 0.7439
+2026-03-01 11:40:05 - INFO:   Rank 7: HP:0005643 ('Short 3rd toe') - Score: 0.7432
+2026-03-01 11:40:05 - INFO:   Rank 8: HP:0005643 ('Short 3rd toe') - Score: 0.7432
+2026-03-01 11:40:05 - INFO:   Rank 9: HP:0010743 ('Shortened metatarsals') - Score: 0.7391
+2026-03-01 11:40:05 - INFO:   Rank 10: HP:0010743 ('Short metatarsals') - Score: 0.7367
+2026-03-01 11:40:05 - INFO:   Rank 11: HP:0010041 ('Short 3rd metacarpal') - Score: 0.7362
+2026-03-01 11:40:05 - INFO:   Rank 12: HP:0010743 ('Short metatarsal bones') - Score: 0.7346
+2026-03-01 11:40:05 - INFO:   Rank 13: HP:0010743 ('Short metatarsal') - Score: 0.7253
+2026-03-01 11:40:05 - INFO:   Rank 14: HP:0010743 ('Short metatarsal bone') - Score: 0.7250
+2026-03-01 11:40:05 - INFO:   Rank 15: HP:0005643 ('Short third toe') - Score: 0.7221
+2026-03-01 11:40:05 - INFO:   Rank 16: HP:0010041 ('Short third metacarpals') - Score: 0.7204
+2026-03-01 11:40:05 - INFO:   Rank 17: HP:0010044 ('Short 4th metacarpals') - Score: 0.7077
+2026-03-01 11:40:05 - INFO:   Rank 18: HP:0010047 ('Short 5th metacarpal') - Score: 0.6951
+2026-03-01 11:40:05 - INFO:   Rank 19: HP:0010044 ('Short 4th metacarpal') - Score: 0.6937
+2026-03-01 11:40:05 - INFO:   Rank 20: HP:0010743 ('Hypoplasia of the metatarsal bones') - Score: 0.6927
+2026-03-01 11:40:05 - INFO:   Rank 21: HP:0004689 ('Bilateral fourth metatarsal shortening') - Score: 0.6913
+2026-03-01 11:40:05 - INFO:   Rank 22: HP:0010041 ('Small 3rd metacarpals') - Score: 0.6892
+2026-03-01 11:40:05 - INFO:   Rank 23: HP:0010044 ('Short fourth metacarpals') - Score: 0.6851
+2026-03-01 11:40:05 - INFO:   Rank 24: HP:0010105 ('Short first metatarsal') - Score: 0.6829
+2026-03-01 11:40:05 - INFO:   Rank 25: HP:0009461 ('Short 3rd finger') - Score: 0.6822
+2026-03-01 11:40:05 - INFO:   Rank 26: HP:0009461 ('Short 3rd finger') - Score: 0.6822
+2026-03-01 11:40:05 - INFO:   Rank 27: HP:0010041 ('Shortened 3rd long bone of hand') - Score: 0.6801
+2026-03-01 11:40:05 - INFO:   Rank 28: HP:0011917 ('Short 5th toe') - Score: 0.6796
+2026-03-01 11:40:05 - INFO:   Rank 29: HP:0100367 ('Short 4th toe bone') - Score: 0.6789
+2026-03-01 11:40:05 - INFO:   Rank 30: HP:0010743 ('Hypoplastic metatarsals') - Score: 0.6752
+2026-03-01 11:40:05 - INFO:   Rank 31: HP:0010047 ('Short fifth metacarpals') - Score: 0.6748
+2026-03-01 11:40:05 - INFO:   Rank 32: HP:0010044 ('Shortened 4th long bone of hand') - Score: 0.6702
+2026-03-01 11:40:05 - INFO:   Rank 33: HP:0100366 ('Short phalanx of the 3rd toe') - Score: 0.6696
+2026-03-01 11:40:05 - INFO:   Rank 34: HP:0100392 ('Short middle phalanx of the 3rd toe') - Score: 0.6685
+2026-03-01 11:40:05 - INFO:   Rank 35: HP:0008093 ('Short 4th toe') - Score: 0.6674
+2026-03-01 11:40:05 - INFO:   Rank 36: HP:0008093 ('Short 4th toe') - Score: 0.6674
+2026-03-01 11:40:05 - INFO:   Rank 37: HP:0010047 ('Short fifth metacarpal') - Score: 0.6674
+2026-03-01 11:40:05 - INFO:   Rank 38: HP:0100389 ('Short outermost bone of the 3rd toe') - Score: 0.6661
+2026-03-01 11:40:05 - INFO:   Rank 39: HP:0100393 ('Short middle bone of 4th toe') - Score: 0.6552
+2026-03-01 11:40:05 - INFO:   Rank 40: HP:0010331 ('Absent/small 3rd toe') - Score: 0.6546
+2026-03-01 11:40:05 - INFO:   Rank 41: HP:0001964 ('Absent/hypoplastic metatarsals') - Score: 0.6538
+2026-03-01 11:40:05 - INFO:   Rank 42: HP:0004704 ('Hypoplasia of the fifth metatarsal bone') - Score: 0.6536
+2026-03-01 11:40:05 - INFO:   Rank 43: HP:0011917 ('Short fifth toe') - Score: 0.6512
+2026-03-01 11:40:05 - INFO:   Rank 44: HP:0008093 ('Short fourth toe') - Score: 0.6487
+2026-03-01 11:40:05 - INFO: --- Final Search Results for 'short 3rd, 4th, 5th metatarsals' (Top 15) ---
+2026-03-01 11:40:05 - INFO:   Final Rank 0: HP:0004686 (Synonym: 'Short third metatarsal') - Score: 0.8435
+2026-03-01 11:40:05 - INFO:   Final Rank 1: HP:0004689 (Synonym: 'Short fourth metatarsals') - Score: 0.7815
+2026-03-01 11:40:05 - INFO:   Final Rank 2: HP:0004704 (Synonym: 'Short fifth metatarsal') - Score: 0.7526
+2026-03-01 11:40:05 - INFO:   Final Rank 3: HP:0100366 (Synonym: 'Short 3rd toe bone') - Score: 0.7439
+2026-03-01 11:40:05 - INFO:   Final Rank 4: HP:0005643 (Synonym: 'Short 3rd toe') - Score: 0.7432
+2026-03-01 11:40:05 - INFO:   Final Rank 5: HP:0010743 (Synonym: 'Shortened metatarsals') - Score: 0.7391
+2026-03-01 11:40:05 - INFO:   Final Rank 6: HP:0010041 (Synonym: 'Short 3rd metacarpal') - Score: 0.7362
+2026-03-01 11:40:05 - INFO:   Final Rank 7: HP:0010044 (Synonym: 'Short 4th metacarpals') - Score: 0.7077
+2026-03-01 11:40:05 - INFO:   Final Rank 8: HP:0010047 (Synonym: 'Short 5th metacarpal') - Score: 0.6951
+2026-03-01 11:40:05 - INFO:   Final Rank 9: HP:0010105 (Synonym: 'Short first metatarsal') - Score: 0.6829
+2026-03-01 11:40:05 - INFO:   Final Rank 10: HP:0009461 (Synonym: 'Short 3rd finger') - Score: 0.6822
+2026-03-01 11:40:05 - INFO:   Final Rank 11: HP:0011917 (Synonym: 'Short 5th toe') - Score: 0.6796
+2026-03-01 11:40:05 - INFO:   Final Rank 12: HP:0100367 (Synonym: 'Short 4th toe bone') - Score: 0.6789
+2026-03-01 11:40:05 - INFO:   Final Rank 13: HP:0100392 (Synonym: 'Short middle phalanx of the 3rd toe') - Score: 0.6685
+2026-03-01 11:40:05 - INFO:   Final Rank 14: HP:0008093 (Synonym: 'Short 4th toe') - Score: 0.6674
+2026-03-01 11:40:05 - INFO: For phrase 'short 3rd, 4th, 5th metatarsals', matched context sentence: 'Roentgenogram pictures of limbs revealed bilateral short metacarpals (Fig. 2a) and short 3rd, 4th, 5th (Fig. 2b) metatarsals'
+2026-03-01 11:40:05 - INFO: --- Phrase Search Results for 'thickened calvarium' ---
+2026-03-01 11:40:05 - INFO:   Rank 0: HP:0002684 ('Thickened calvarium') - Score: 1.0000
+2026-03-01 11:40:05 - INFO:   Rank 1: HP:0002684 ('Calvarium thickened') - Score: 0.9855
+2026-03-01 11:40:05 - INFO:   Rank 2: HP:0002684 ('Thickened calvaria') - Score: 0.9745
+2026-03-01 11:40:05 - INFO:   Rank 3: HP:0002684 ('Thick calvarium') - Score: 0.9309
+2026-03-01 11:40:05 - INFO:   Rank 4: HP:0002684 ('Thickening of the calvaria') - Score: 0.9295
+2026-03-01 11:40:05 - INFO:   Rank 5: HP:0002684 ('Increased thickness of calvarium') - Score: 0.9230
+2026-03-01 11:40:05 - INFO:   Rank 6: HP:0002684 ('Calvarial thickening') - Score: 0.9182
+2026-03-01 11:40:05 - INFO:   Rank 7: HP:0002684 ('Increased thickness of calvaria') - Score: 0.9027
+2026-03-01 11:40:05 - INFO:   Rank 8: HP:0002684 ('Thick calvaria') - Score: 0.8947
+2026-03-01 11:40:05 - INFO:   Rank 9: HP:0002684 ('Increased calvarial thickness') - Score: 0.8879
+2026-03-01 11:40:05 - INFO:   Rank 10: HP:0002684 ('Thickened cranium') - Score: 0.8733
+2026-03-01 11:40:05 - INFO:   Rank 11: HP:0004490 ('Thick calvarial bones') - Score: 0.8397
+2026-03-01 11:40:05 - INFO:   Rank 12: HP:0002684 ('Thickened skull cap') - Score: 0.8392
+2026-03-01 11:40:05 - INFO:   Rank 13: HP:0000256 ('Large calvaria') - Score: 0.8215
+2026-03-01 11:40:05 - INFO:   Rank 14: HP:0000250 ('Dense calvaria') - Score: 0.8122
+2026-03-01 11:40:05 - INFO:   Rank 15: HP:0000256 ('Big calvaria') - Score: 0.8112
+2026-03-01 11:40:05 - INFO:   Rank 16: HP:0002684 ('Increased thickness of cranium') - Score: 0.8042
+2026-03-01 11:40:05 - INFO:   Rank 17: HP:0004490 ('Overgrowth of calvarial bones') - Score: 0.7980
+2026-03-01 11:40:05 - INFO:   Rank 18: HP:0002684 ('Increased thickness of skull cap') - Score: 0.7967
+2026-03-01 11:40:05 - INFO:   Rank 19: HP:0004490 ('Hypertrophy of calvarial bones') - Score: 0.7956
+2026-03-01 11:40:05 - INFO:   Rank 20: HP:0004437 ('Thick skull bones') - Score: 0.7947
+2026-03-01 11:40:05 - INFO:   Rank 21: HP:0004490 ('Enlargement of calvarial bones') - Score: 0.7936
+2026-03-01 11:40:05 - INFO:   Rank 22: HP:0002684 ('Thickened cranial vault') - Score: 0.7839
+2026-03-01 11:40:05 - INFO:   Rank 23: HP:0004490 ('Increased ossification of calvarial bones') - Score: 0.7825
+2026-03-01 11:40:05 - INFO:   Rank 24: HP:0004330 ('Increased calcification of skull') - Score: 0.7822
+2026-03-01 11:40:05 - INFO:   Rank 25: HP:0010539 ('Thin calvarium') - Score: 0.7814
+2026-03-01 11:40:05 - INFO:   Rank 26: HP:0100039 ('Thickened cortex of bones') - Score: 0.7811
+2026-03-01 11:40:05 - INFO:   Rank 27: HP:0004490 ('Excessive growth of calvarial bones') - Score: 0.7745
+2026-03-01 11:40:05 - INFO:   Rank 28: HP:0004490 ('Hyperostosis of calvarial bones') - Score: 0.7723
+2026-03-01 11:40:05 - INFO:   Rank 29: HP:0004330 ('Increased skull ossification') - Score: 0.7672
+2026-03-01 11:40:05 - INFO:   Rank 30: HP:0005474 ('Soft calvaria') - Score: 0.7659
+2026-03-01 11:40:05 - INFO:   Rank 31: HP:0004490 ('Calvarial hyperostosis') - Score: 0.7603
+2026-03-01 11:40:05 - INFO:   Rank 32: HP:0004493 ('Thick craniofacial bones') - Score: 0.7598
+2026-03-01 11:40:05 - INFO:   Rank 33: HP:0005890 ('Thick inner surface of the skull bones') - Score: 0.7550
+2026-03-01 11:40:05 - INFO:   Rank 34: HP:0004330 ('Increased Mineralization of skull') - Score: 0.7526
+2026-03-01 11:40:05 - INFO:   Rank 35: HP:0002684 ('Increased thickness of cranial vault') - Score: 0.7457
+2026-03-01 11:40:05 - INFO:   Rank 36: HP:0004330 ('Sclerosis of skull') - Score: 0.7437
+2026-03-01 11:40:05 - INFO:   Rank 37: HP:0004437 ('Enlargement of skull bones') - Score: 0.7398
+2026-03-01 11:40:05 - INFO:   Rank 38: HP:0004330 ('Hyperostosis of skull') - Score: 0.7360
+2026-03-01 11:40:05 - INFO:   Rank 39: HP:0004437 ('Overgrowth of skull bones') - Score: 0.7355
+2026-03-01 11:40:05 - INFO:   Rank 40: HP:0004490 ('Overgrowth of skullcap') - Score: 0.7291
+2026-03-01 11:40:05 - INFO:   Rank 41: HP:0002737 ('Increased thickness of skull base') - Score: 0.7270
+2026-03-01 11:40:05 - INFO:   Rank 42: HP:0000256 ('Increased size of skull') - Score: 0.7261
+2026-03-01 11:40:05 - INFO:   Rank 43: HP:0010541 ('Thickening of the scalp') - Score: 0.7227
+2026-03-01 11:40:05 - INFO:   Rank 44: HP:0006891 ('Thick cerebral cortex') - Score: 0.7217
+2026-03-01 11:40:05 - INFO: --- Final Search Results for 'thickened calvarium' (Top 14) ---
+2026-03-01 11:40:05 - INFO:   Final Rank 0: HP:0002684 (Synonym: 'Thickened calvarium') - Score: 1.0000
+2026-03-01 11:40:05 - INFO:   Final Rank 1: HP:0004490 (Synonym: 'Thick calvarial bones') - Score: 0.8397
+2026-03-01 11:40:05 - INFO:   Final Rank 2: HP:0000256 (Synonym: 'Large calvaria') - Score: 0.8215
+2026-03-01 11:40:05 - INFO:   Final Rank 3: HP:0000250 (Synonym: 'Dense calvaria') - Score: 0.8122
+2026-03-01 11:40:05 - INFO:   Final Rank 4: HP:0004437 (Synonym: 'Thick skull bones') - Score: 0.7947
+2026-03-01 11:40:05 - INFO:   Final Rank 5: HP:0004330 (Synonym: 'Increased calcification of skull') - Score: 0.7822
+2026-03-01 11:40:05 - INFO:   Final Rank 6: HP:0010539 (Synonym: 'Thin calvarium') - Score: 0.7814
+2026-03-01 11:40:05 - INFO:   Final Rank 7: HP:0100039 (Synonym: 'Thickened cortex of bones') - Score: 0.7811
+2026-03-01 11:40:05 - INFO:   Final Rank 8: HP:0005474 (Synonym: 'Soft calvaria') - Score: 0.7659
+2026-03-01 11:40:05 - INFO:   Final Rank 9: HP:0004493 (Synonym: 'Thick craniofacial bones') - Score: 0.7598
+2026-03-01 11:40:05 - INFO:   Final Rank 10: HP:0005890 (Synonym: 'Thick inner surface of the skull bones') - Score: 0.7550
+2026-03-01 11:40:05 - INFO:   Final Rank 11: HP:0002737 (Synonym: 'Increased thickness of skull base') - Score: 0.7270
+2026-03-01 11:40:05 - INFO:   Final Rank 12: HP:0010541 (Synonym: 'Thickening of the scalp') - Score: 0.7227
+2026-03-01 11:40:05 - INFO:   Final Rank 13: HP:0006891 (Synonym: 'Thick cerebral cortex') - Score: 0.7217
+2026-03-01 11:40:05 - INFO: For phrase 'thickened calvarium', matched context sentence: 'Lateral view of skull radiograph showed thickened calvarium and an open bite (Fig. 2c)'
+2026-03-01 11:40:05 - INFO: --- Phrase Search Results for 'open bite' ---
+2026-03-01 11:40:05 - INFO:   Rank 0: HP:0010807 ('open bite') - Score: 1.0000
+2026-03-01 11:40:05 - INFO:   Rank 1: HP:0010807 ('Open bite') - Score: 1.0000
+2026-03-01 11:40:05 - INFO:   Rank 2: HP:0010807 ('Open bite') - Score: 1.0000
+2026-03-01 11:40:05 - INFO:   Rank 3: HP:0010807 ('bites open') - Score: 0.9195
+2026-03-01 11:40:05 - INFO:   Rank 4: HP:0009102 ('Anterior open bite') - Score: 0.9055
+2026-03-01 11:40:05 - INFO:   Rank 5: HP:0010807 ('bite opening') - Score: 0.8777
+2026-03-01 11:40:05 - INFO:   Rank 6: HP:0200094 ('Frontal open bite') - Score: 0.8623
+2026-03-01 11:40:05 - INFO:   Rank 7: HP:0000194 ('open mouth') - Score: 0.8300
+2026-03-01 11:40:05 - INFO:   Rank 8: HP:0000194 ('Open mouth') - Score: 0.8300
+2026-03-01 11:40:05 - INFO:   Rank 9: HP:0000194 ('Open mouth') - Score: 0.8300
+2026-03-01 11:40:05 - INFO:   Rank 10: HP:0000194 ('mouth open') - Score: 0.8123
+2026-03-01 11:40:05 - INFO:   Rank 11: HP:0000194 ('Open mouth appearance') - Score: 0.8112
+2026-03-01 11:40:05 - INFO:   Rank 12: HP:0010807 ('Open bite between upper and lower teeth') - Score: 0.7968
+2026-03-01 11:40:05 - INFO:   Rank 13: HP:0009102 ('Anterior openbite') - Score: 0.7968
+2026-03-01 11:40:05 - INFO:   Rank 14: HP:0000689 ('Bad bite') - Score: 0.7912
+2026-03-01 11:40:05 - INFO:   Rank 15: HP:0011094 ('Deep bite') - Score: 0.7910
+2026-03-01 11:40:05 - INFO:   Rank 16: HP:0033792 ('Cross bite') - Score: 0.7877
+2026-03-01 11:40:05 - INFO:   Rank 17: HP:0009102 ('Anterior open-bite malocclusion') - Score: 0.7789
+2026-03-01 11:40:05 - INFO:   Rank 18: HP:0010807 ('openbite') - Score: 0.7703
+2026-03-01 11:40:05 - INFO:   Rank 19: HP:0000194 ('mouth opening') - Score: 0.7526
+2026-03-01 11:40:05 - INFO:   Rank 20: HP:0009102 ('Anterior open bite between upper and lower teeth') - Score: 0.7407
+2026-03-01 11:40:05 - INFO:   Rank 21: HP:0011094 ('Overbite') - Score: 0.7124
+2026-03-01 11:40:05 - INFO:   Rank 22: HP:0011094 ('Supraocclusion') - Score: 0.7007
+2026-03-01 11:40:05 - INFO:   Rank 23: HP:0000689 ('Malocclusion') - Score: 0.6941
+2026-03-01 11:40:05 - INFO:   Rank 24: HP:0011095 ('overjet') - Score: 0.6880
+2026-03-01 11:40:05 - INFO:   Rank 25: HP:0011095 ('Overjet') - Score: 0.6880
+2026-03-01 11:40:05 - INFO:   Rank 26: HP:4000050 ('Open fracture') - Score: 0.6818
+2026-03-01 11:40:05 - INFO:   Rank 27: HP:0011094 ('severe overbite') - Score: 0.6780
+2026-03-01 11:40:05 - INFO:   Rank 28: HP:0011095 ('oj - overjet') - Score: 0.6697
+2026-03-01 11:40:05 - INFO:   Rank 29: HP:0000211 ('Limited jaw opening') - Score: 0.6654
+2026-03-01 11:40:05 - INFO:   Rank 30: HP:0011094 ('Increased overbite') - Score: 0.6631
+2026-03-01 11:40:05 - INFO:   Rank 31: HP:0012170 ('nail bite') - Score: 0.6604
+2026-03-01 11:40:05 - INFO:   Rank 32: HP:0011094 ('Deep overbite') - Score: 0.6604
+2026-03-01 11:40:05 - INFO:   Rank 33: HP:0000689 ('Occlusion anomaly') - Score: 0.6567
+2026-03-01 11:40:05 - INFO:   Rank 34: HP:0000211 ('Limited mouth opening') - Score: 0.6551
+2026-03-01 11:40:05 - INFO:   Rank 35: HP:0012169 ('bites self') - Score: 0.6539
+2026-03-01 11:40:05 - INFO:   Rank 36: HP:0000154 ('Large mouth') - Score: 0.6536
+2026-03-01 11:40:05 - INFO:   Rank 37: HP:0007616 ('Stork bite') - Score: 0.6533
+2026-03-01 11:40:05 - INFO:   Rank 38: HP:0000278 ('retrognathia') - Score: 0.6511
+2026-03-01 11:40:05 - INFO:   Rank 39: HP:0000278 ('Retrognathia') - Score: 0.6511
+2026-03-01 11:40:05 - INFO:   Rank 40: HP:0025386 ('Bitemporal hollowing') - Score: 0.6496
+2026-03-01 11:40:05 - INFO:   Rank 41: HP:0020122 ('Bite cells') - Score: 0.6463
+2026-03-01 11:40:05 - INFO:   Rank 42: HP:0000316 ('Excessive orbital separation') - Score: 0.6442
+2026-03-01 11:40:05 - INFO:   Rank 43: HP:0000341 ('Bitemporal narrowing') - Score: 0.6421
+2026-03-01 11:40:05 - INFO:   Rank 44: HP:0012802 ('Wide jaw') - Score: 0.6412
+2026-03-01 11:40:05 - INFO: --- Final Search Results for 'open bite' (Top 15) ---
+2026-03-01 11:40:05 - INFO:   Final Rank 0: HP:0010807 (Synonym: 'open bite') - Score: 1.0000
+2026-03-01 11:40:05 - INFO:   Final Rank 1: HP:0009102 (Synonym: 'Anterior open bite') - Score: 0.9055
+2026-03-01 11:40:05 - INFO:   Final Rank 2: HP:0200094 (Synonym: 'Frontal open bite') - Score: 0.8623
+2026-03-01 11:40:05 - INFO:   Final Rank 3: HP:0000194 (Synonym: 'open mouth') - Score: 0.8300
+2026-03-01 11:40:05 - INFO:   Final Rank 4: HP:0000689 (Synonym: 'Bad bite') - Score: 0.7912
+2026-03-01 11:40:05 - INFO:   Final Rank 5: HP:0011094 (Synonym: 'Deep bite') - Score: 0.7910
+2026-03-01 11:40:05 - INFO:   Final Rank 6: HP:0033792 (Synonym: 'Cross bite') - Score: 0.7877
+2026-03-01 11:40:05 - INFO:   Final Rank 7: HP:0011095 (Synonym: 'overjet') - Score: 0.6880
+2026-03-01 11:40:05 - INFO:   Final Rank 8: HP:4000050 (Synonym: 'Open fracture') - Score: 0.6818
+2026-03-01 11:40:05 - INFO:   Final Rank 9: HP:0000211 (Synonym: 'Limited jaw opening') - Score: 0.6654
+2026-03-01 11:40:05 - INFO:   Final Rank 10: HP:0012170 (Synonym: 'nail bite') - Score: 0.6604
+2026-03-01 11:40:05 - INFO:   Final Rank 11: HP:0012169 (Synonym: 'bites self') - Score: 0.6539
+2026-03-01 11:40:05 - INFO:   Final Rank 12: HP:0000154 (Synonym: 'Large mouth') - Score: 0.6536
+2026-03-01 11:40:05 - INFO:   Final Rank 13: HP:0007616 (Synonym: 'Stork bite') - Score: 0.6533
+2026-03-01 11:40:05 - INFO:   Final Rank 14: HP:0000278 (Synonym: 'retrognathia') - Score: 0.6511
+2026-03-01 11:40:05 - INFO: For phrase 'open bite', matched context sentence: 'Lateral view of skull radiograph showed thickened calvarium and an open bite (Fig. 2c)'
+2026-03-01 11:40:05 - INFO: --- Phrase Search Results for 'generalized osteopenia' ---
+2026-03-01 11:40:05 - INFO:   Rank 0: HP:0000938 ('Generalized osteopenia') - Score: 1.0000
+2026-03-01 11:40:05 - INFO:   Rank 1: HP:0000938 ('Generalised osteopenia') - Score: 0.9893
+2026-03-01 11:40:05 - INFO:   Rank 2: HP:0040160 ('Generalized osteoporosis') - Score: 0.9060
+2026-03-01 11:40:05 - INFO:   Rank 3: HP:0040160 ('Generalised osteoporosis') - Score: 0.8957
+2026-03-01 11:40:05 - INFO:   Rank 4: HP:0000938 ('Osteopenia') - Score: 0.8636
+2026-03-01 11:40:05 - INFO:   Rank 5: HP:0005897 ('Severe generalized osteoporosis') - Score: 0.8059
+2026-03-01 11:40:05 - INFO:   Rank 6: HP:0005897 ('Severe generalised osteoporosis') - Score: 0.7978
+2026-03-01 11:40:05 - INFO:   Rank 7: HP:0005897 ('Severe, generalized osteoporosis') - Score: 0.7899
+2026-03-01 11:40:05 - INFO:   Rank 8: HP:0005897 ('Severe, generalised osteoporosis') - Score: 0.7812
+2026-03-01 11:40:05 - INFO:   Rank 9: HP:0005789 ('Generalized osteosclerosis') - Score: 0.7768
+2026-03-01 11:40:05 - INFO:   Rank 10: HP:0000939 ('Osteoporosis') - Score: 0.7660
+2026-03-01 11:40:05 - INFO:   Rank 11: HP:0011002 ('osteopetroses') - Score: 0.7639
+2026-03-01 11:40:05 - INFO:   Rank 12: HP:0005789 ('Generalised osteosclerosis') - Score: 0.7611
+2026-03-01 11:40:05 - INFO:   Rank 13: HP:0005653 ('Moderate generalized osteoporosis') - Score: 0.7600
+2026-03-01 11:40:05 - INFO:   Rank 14: HP:0011002 ('osteopetrosis') - Score: 0.7597
+2026-03-01 11:40:05 - INFO:   Rank 15: HP:0011002 ('Osteopetrosis') - Score: 0.7597
+2026-03-01 11:40:05 - INFO:   Rank 16: HP:0005653 ('Moderate generalised osteoporosis') - Score: 0.7512
+2026-03-01 11:40:05 - INFO:   Rank 17: HP:0000938 ('Osteopaenia') - Score: 0.7404
+2026-03-01 11:40:05 - INFO:   Rank 18: HP:0006462 ('Generalized bone demineralization') - Score: 0.7314
+2026-03-01 11:40:05 - INFO:   Rank 19: HP:0040160 ('Generalized osteoporosis with pathologic fractures') - Score: 0.7282
+2026-03-01 11:40:05 - INFO:   Rank 20: HP:0040160 ('Generalised osteoporosis with pathologic fractures') - Score: 0.7260
+2026-03-01 11:40:05 - INFO:   Rank 21: HP:0006462 ('Generalised bone demineralization') - Score: 0.7221
+2026-03-01 11:40:05 - INFO:   Rank 22: HP:0011002 ('congenital osteopetrosis') - Score: 0.7213
+2026-03-01 11:40:05 - INFO:   Rank 23: HP:0009055 ('Generalized muscle wasting') - Score: 0.7027
+2026-03-01 11:40:05 - INFO:   Rank 24: HP:0001548 ('Generalized overgrowth') - Score: 0.7003
+2026-03-01 11:40:05 - INFO:   Rank 25: HP:0003324 ('Generalized weakness') - Score: 0.6918
+2026-03-01 11:40:05 - INFO:   Rank 26: HP:0003700 ('Generalized muscle atrophy') - Score: 0.6880
+2026-03-01 11:40:05 - INFO:   Rank 27: HP:0001548 ('Generalised overgrowth') - Score: 0.6877
+2026-03-01 11:40:05 - INFO:   Rank 28: HP:0009055 ('Generalised muscle wasting') - Score: 0.6869
+2026-03-01 11:40:05 - INFO:   Rank 29: HP:0011058 ('Generalized periodontitis') - Score: 0.6866
+2026-03-01 11:40:05 - INFO:   Rank 30: HP:0003324 ('Generalised weakness') - Score: 0.6859
+2026-03-01 11:40:05 - INFO:   Rank 31: HP:0005625 ('Osteoporosis of vertebrae') - Score: 0.6836
+2026-03-01 11:40:05 - INFO:   Rank 32: HP:0002283 ('Generalized brain atrophy') - Score: 0.6800
+2026-03-01 11:40:05 - INFO:   Rank 33: HP:0012837 ('generalized') - Score: 0.6791
+2026-03-01 11:40:05 - INFO:   Rank 34: HP:0012837 ('Generalized') - Score: 0.6791
+2026-03-01 11:40:05 - INFO:   Rank 35: HP:0011058 ('Generalised periodontitis') - Score: 0.6713
+2026-03-01 11:40:05 - INFO:   Rank 36: HP:0003324 ('Generalized muscle weakness') - Score: 0.6693
+2026-03-01 11:40:05 - INFO:   Rank 37: HP:0001548 ('General overgrowth') - Score: 0.6667
+2026-03-01 11:40:05 - INFO:   Rank 38: HP:0003700 ('Generalised muscle atrophy') - Score: 0.6660
+2026-03-01 11:40:05 - INFO:   Rank 39: HP:0012837 ('generalised') - Score: 0.6599
+2026-03-01 11:40:05 - INFO:   Rank 40: HP:0012837 ('Generalised') - Score: 0.6599
+2026-03-01 11:40:05 - INFO:   Rank 41: HP:0011058 ('Generalized gum disease') - Score: 0.6570
+2026-03-01 11:40:05 - INFO:   Rank 42: HP:0003324 ('Generalised muscle weakness') - Score: 0.6568
+2026-03-01 11:40:05 - INFO:   Rank 43: HP:0002283 ('Generalised brain atrophy') - Score: 0.6546
+2026-03-01 11:40:05 - INFO:   Rank 44: HP:0004940 ('Generalized arterial calcification') - Score: 0.6504
+2026-03-01 11:40:05 - INFO: --- Final Search Results for 'generalized osteopenia' (Top 15) ---
+2026-03-01 11:40:05 - INFO:   Final Rank 0: HP:0000938 (Synonym: 'Generalized osteopenia') - Score: 1.0000
+2026-03-01 11:40:05 - INFO:   Final Rank 1: HP:0040160 (Synonym: 'Generalized osteoporosis') - Score: 0.9060
+2026-03-01 11:40:05 - INFO:   Final Rank 2: HP:0005897 (Synonym: 'Severe generalized osteoporosis') - Score: 0.8059
+2026-03-01 11:40:05 - INFO:   Final Rank 3: HP:0005789 (Synonym: 'Generalized osteosclerosis') - Score: 0.7768
+2026-03-01 11:40:05 - INFO:   Final Rank 4: HP:0000939 (Synonym: 'Osteoporosis') - Score: 0.7660
+2026-03-01 11:40:05 - INFO:   Final Rank 5: HP:0011002 (Synonym: 'osteopetroses') - Score: 0.7639
+2026-03-01 11:40:05 - INFO:   Final Rank 6: HP:0005653 (Synonym: 'Moderate generalized osteoporosis') - Score: 0.7600
+2026-03-01 11:40:05 - INFO:   Final Rank 7: HP:0006462 (Synonym: 'Generalized bone demineralization') - Score: 0.7314
+2026-03-01 11:40:05 - INFO:   Final Rank 8: HP:0009055 (Synonym: 'Generalized muscle wasting') - Score: 0.7027
+2026-03-01 11:40:05 - INFO:   Final Rank 9: HP:0001548 (Synonym: 'Generalized overgrowth') - Score: 0.7003
+2026-03-01 11:40:05 - INFO:   Final Rank 10: HP:0003324 (Synonym: 'Generalized weakness') - Score: 0.6918
+2026-03-01 11:40:05 - INFO:   Final Rank 11: HP:0003700 (Synonym: 'Generalized muscle atrophy') - Score: 0.6880
+2026-03-01 11:40:05 - INFO:   Final Rank 12: HP:0011058 (Synonym: 'Generalized periodontitis') - Score: 0.6866
+2026-03-01 11:40:05 - INFO:   Final Rank 13: HP:0005625 (Synonym: 'Osteoporosis of vertebrae') - Score: 0.6836
+2026-03-01 11:40:05 - INFO:   Final Rank 14: HP:0002283 (Synonym: 'Generalized brain atrophy') - Score: 0.6800
+2026-03-01 11:40:05 - INFO: For phrase 'generalized osteopenia', matched context sentence: 'Bone mineral density examination showed a generalized osteopenia'
+2026-03-01 11:40:05 - INFO: --- Phrase Search Results for 'severe degree of osteoporosis' ---
+2026-03-01 11:40:05 - INFO:   Rank 0: HP:0005897 ('Severe generalized osteoporosis') - Score: 0.8692
+2026-03-01 11:40:05 - INFO:   Rank 1: HP:0005897 ('Severe, generalized osteoporosis') - Score: 0.8679
+2026-03-01 11:40:05 - INFO:   Rank 2: HP:0005897 ('Severe, generalised osteoporosis') - Score: 0.8613
+2026-03-01 11:40:05 - INFO:   Rank 3: HP:0005897 ('Severe generalised osteoporosis') - Score: 0.8573
+2026-03-01 11:40:05 - INFO:   Rank 4: HP:0000939 ('Osteoporosis') - Score: 0.7534
+2026-03-01 11:40:05 - INFO:   Rank 5: HP:0040160 ('Generalized osteoporosis') - Score: 0.7270
+2026-03-01 11:40:05 - INFO:   Rank 6: HP:0040160 ('Generalised osteoporosis') - Score: 0.7215
+2026-03-01 11:40:05 - INFO:   Rank 7: HP:0005653 ('Moderate generalized osteoporosis') - Score: 0.7022
+2026-03-01 11:40:05 - INFO:   Rank 8: HP:0001141 ('Severe visual loss') - Score: 0.7008
+2026-03-01 11:40:05 - INFO:   Rank 9: HP:0005653 ('Moderate generalised osteoporosis') - Score: 0.6952
+2026-03-01 11:40:05 - INFO:   Rank 10: HP:0001141 ('Severe vision loss') - Score: 0.6876
+2026-03-01 11:40:05 - INFO:   Rank 11: HP:0005625 ('Osteoporosis of vertebrae') - Score: 0.6785
+2026-03-01 11:40:05 - INFO:   Rank 12: HP:0001141 ('Severe visual impairment') - Score: 0.6776
+2026-03-01 11:40:05 - INFO:   Rank 13: HP:0000166 ('Severe periodontitis') - Score: 0.6758
+2026-03-01 11:40:05 - INFO:   Rank 14: HP:0000938 ('Osteopenia') - Score: 0.6655
+2026-03-01 11:40:05 - INFO:   Rank 15: HP:0000938 ('Generalized osteopenia') - Score: 0.6635
+2026-03-01 11:40:05 - INFO:   Rank 16: HP:0000938 ('Generalised osteopenia') - Score: 0.6585
+2026-03-01 11:40:05 - INFO:   Rank 17: HP:0011002 ('osteopetroses') - Score: 0.6502
+2026-03-01 11:40:05 - INFO:   Rank 18: HP:0003799 ('Markedly retarded bone age') - Score: 0.6485
+2026-03-01 11:40:05 - INFO:   Rank 19: HP:0040161 ('Localised osteoporosis') - Score: 0.6468
+2026-03-01 11:40:05 - INFO:   Rank 20: HP:0011002 ('osteopetrosis') - Score: 0.6455
+2026-03-01 11:40:05 - INFO:   Rank 21: HP:0011002 ('Osteopetrosis') - Score: 0.6455
+2026-03-01 11:40:05 - INFO:   Rank 22: HP:0012828 ('severe') - Score: 0.6425
+2026-03-01 11:40:05 - INFO:   Rank 23: HP:0012828 ('Severe') - Score: 0.6425
+2026-03-01 11:40:05 - INFO:   Rank 24: HP:0012828 ('Severe') - Score: 0.6425
+2026-03-01 11:40:05 - INFO:   Rank 25: HP:0040161 ('Localized osteoporosis') - Score: 0.6414
+2026-03-01 11:40:05 - INFO:   Rank 26: HP:0000938 ('Osteopaenia') - Score: 0.6397
+2026-03-01 11:40:05 - INFO:   Rank 27: HP:0000166 ('Severe periodontal disease') - Score: 0.6327
+2026-03-01 11:40:05 - INFO:   Rank 28: HP:0001141 ('Severely impaired vision') - Score: 0.6324
+2026-03-01 11:40:05 - INFO:   Rank 29: HP:0032169 ('Severe infection') - Score: 0.6271
+2026-03-01 11:40:05 - INFO:   Rank 30: HP:0040160 ('Generalized osteoporosis with pathologic fractures') - Score: 0.6231
+2026-03-01 11:40:05 - INFO:   Rank 31: HP:0012828 ('severely') - Score: 0.6208
+2026-03-01 11:40:05 - INFO:   Rank 32: HP:0001141 ('Severe reduction in visual acuity') - Score: 0.6173
+2026-03-01 11:40:05 - INFO:   Rank 33: HP:0040160 ('Generalised osteoporosis with pathologic fractures') - Score: 0.6146
+2026-03-01 11:40:05 - INFO:   Rank 34: HP:0002797 ('Osteolysis') - Score: 0.6131
+2026-03-01 11:40:05 - INFO:   Rank 35: HP:0011003 ('Severe myopia') - Score: 0.6116
+2026-03-01 11:40:05 - INFO:   Rank 36: HP:0030328 ('Decreased osteoclast count') - Score: 0.6106
+2026-03-01 11:40:05 - INFO:   Rank 37: HP:0030526 ('Severe peripheral visual field loss') - Score: 0.6096
+2026-03-01 11:40:05 - INFO:   Rank 38: HP:0011001 ('Increased bone density') - Score: 0.6077
+2026-03-01 11:40:05 - INFO:   Rank 39: HP:0011002 ('congenital osteopetrosis') - Score: 0.6057
+2026-03-01 11:40:05 - INFO:   Rank 40: HP:0200083 ('Severe limb shortening') - Score: 0.5951
+2026-03-01 11:40:05 - INFO:   Rank 41: HP:0200083 ('Severe limb shortening') - Score: 0.5951
+2026-03-01 11:40:05 - INFO:   Rank 42: HP:0410027 ('Bone loss around teeth') - Score: 0.5941
+2026-03-01 11:40:05 - INFO:   Rank 43: HP:0001141 ('Severely reduced visual acuity') - Score: 0.5897
+2026-03-01 11:40:05 - INFO:   Rank 44: HP:0005789 ('Generalized osteosclerosis') - Score: 0.5893
+2026-03-01 11:40:05 - INFO: --- Final Search Results for 'severe degree of osteoporosis' (Top 15) ---
+2026-03-01 11:40:05 - INFO:   Final Rank 0: HP:0005897 (Synonym: 'Severe generalized osteoporosis') - Score: 0.8692
+2026-03-01 11:40:05 - INFO:   Final Rank 1: HP:0000939 (Synonym: 'Osteoporosis') - Score: 0.7534
+2026-03-01 11:40:05 - INFO:   Final Rank 2: HP:0040160 (Synonym: 'Generalized osteoporosis') - Score: 0.7270
+2026-03-01 11:40:05 - INFO:   Final Rank 3: HP:0005653 (Synonym: 'Moderate generalized osteoporosis') - Score: 0.7022
+2026-03-01 11:40:05 - INFO:   Final Rank 4: HP:0001141 (Synonym: 'Severe visual loss') - Score: 0.7008
+2026-03-01 11:40:05 - INFO:   Final Rank 5: HP:0005625 (Synonym: 'Osteoporosis of vertebrae') - Score: 0.6785
+2026-03-01 11:40:05 - INFO:   Final Rank 6: HP:0000166 (Synonym: 'Severe periodontitis') - Score: 0.6758
+2026-03-01 11:40:05 - INFO:   Final Rank 7: HP:0000938 (Synonym: 'Osteopenia') - Score: 0.6655
+2026-03-01 11:40:05 - INFO:   Final Rank 8: HP:0011002 (Synonym: 'osteopetroses') - Score: 0.6502
+2026-03-01 11:40:05 - INFO:   Final Rank 9: HP:0003799 (Synonym: 'Markedly retarded bone age') - Score: 0.6485
+2026-03-01 11:40:05 - INFO:   Final Rank 10: HP:0040161 (Synonym: 'Localised osteoporosis') - Score: 0.6468
+2026-03-01 11:40:05 - INFO:   Final Rank 11: HP:0012828 (Synonym: 'severe') - Score: 0.6425
+2026-03-01 11:40:05 - INFO:   Final Rank 12: HP:0032169 (Synonym: 'Severe infection') - Score: 0.6271
+2026-03-01 11:40:05 - INFO:   Final Rank 13: HP:0002797 (Synonym: 'Osteolysis') - Score: 0.6131
+2026-03-01 11:40:05 - INFO:   Final Rank 14: HP:0011003 (Synonym: 'Severe myopia') - Score: 0.6116
+2026-03-01 11:40:05 - INFO: For phrase 'severe degree of osteoporosis', matched context sentence: 'Nuclear imaging confirmed presence of a severe degree of osteoporosis (Fig. 4)'
+Processing Log for Patient ID: 24
+============================================================
+2026-03-01 12:59:17 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'episodes of seizures'
+2026-03-01 12:59:21 - INFO: Mapping Result: Phrase='episodes of seizures' -> HPO='HP:0001250' (Reason: ok)
+2026-03-01 12:59:21 - INFO: Generated HPO Term for index 343: HP:0001250
+Processing Log for Patient ID: 24
+============================================================
+2026-03-01 12:59:21 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'positive Chvostek’s sign'
+2026-03-01 12:59:24 - INFO: Mapping Result: Phrase='positive Chvostek’s sign' -> HPO='HP:0031990' (Reason: ok)
+2026-03-01 12:59:24 - INFO: Generated HPO Term for index 345: HP:0031990
+Processing Log for Patient ID: 24
+============================================================
+2026-03-01 12:59:24 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'positive Trousseau’s sign'
+2026-03-01 12:59:27 - INFO: Mapping Result: Phrase='positive Trousseau’s sign' -> HPO='HP:6000919' (Reason: ok)
+2026-03-01 12:59:27 - INFO: Generated HPO Term for index 346: HP:6000919
+Processing Log for Patient ID: 24
+============================================================
+2026-03-01 12:59:27 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'short stubby fingers'
+2026-03-01 12:59:30 - INFO: Mapping Result: Phrase='short stubby fingers' -> HPO='HP:0009381' (Reason: ok)
+2026-03-01 12:59:30 - INFO: Generated HPO Term for index 349: HP:0009381
+Processing Log for Patient ID: 24
+============================================================
+2026-03-01 12:59:30 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'depressed 4th knuckle on both hands'
+2026-03-01 12:59:33 - INFO: Mapping Result: Phrase='depressed 4th knuckle on both hands' -> HPO='None' (Reason: no_hpo_found)
+2026-03-01 12:59:33 - INFO: Generated HPO Term for index 350: None
+Processing Log for Patient ID: 24
+============================================================
+2026-03-01 12:59:33 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'brachymetatarsia of the 3rd & 4th toes on both feet'
+2026-03-01 12:59:36 - INFO: Mapping Result: Phrase='brachymetatarsia of the 3rd & 4th toes on both feet' -> HPO='HP:0001831' (Reason: ok)
+2026-03-01 12:59:36 - INFO: Generated HPO Term for index 351: HP:0001831
+Processing Log for Patient ID: 24
+============================================================
+2026-03-01 12:59:36 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'short penile length'
+2026-03-01 12:59:38 - INFO: Mapping Result: Phrase='short penile length' -> HPO='HP:0000054' (Reason: ok)
+2026-03-01 12:59:38 - INFO: Generated HPO Term for index 353: HP:0000054
+Processing Log for Patient ID: 24
+============================================================
+2026-03-01 12:59:38 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'low testicular volume'
+2026-03-01 12:59:41 - INFO: Mapping Result: Phrase='low testicular volume' -> HPO='HP:0008734' (Reason: ok)
+2026-03-01 12:59:41 - INFO: Generated HPO Term for index 354: HP:0008734
+Processing Log for Patient ID: 24
+============================================================
+2026-03-01 12:59:41 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'bilateral short metacarpals'
+2026-03-01 12:59:44 - INFO: Mapping Result: Phrase='bilateral short metacarpals' -> HPO='HP:0005720' (Reason: ok)
+2026-03-01 12:59:44 - INFO: Generated HPO Term for index 355: HP:0005720
+Processing Log for Patient ID: 24
+============================================================
+2026-03-01 12:59:44 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'short 3rd, 4th, 5th metatarsals'
+2026-03-01 12:59:47 - INFO: Mapping Result: Phrase='short 3rd, 4th, 5th metatarsals' -> HPO='HP:0010743' (Reason: ok)
+2026-03-01 12:59:47 - INFO: Generated HPO Term for index 356: HP:0010743
+Processing Log for Patient ID: 24
+============================================================
+2026-03-01 12:59:47 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'severe degree of osteoporosis'
+2026-03-01 12:59:49 - INFO: Mapping Result: Phrase='severe degree of osteoporosis' -> HPO='HP:0005897' (Reason: ok)
+2026-03-01 12:59:49 - INFO: Generated HPO Term for index 360: HP:0005897

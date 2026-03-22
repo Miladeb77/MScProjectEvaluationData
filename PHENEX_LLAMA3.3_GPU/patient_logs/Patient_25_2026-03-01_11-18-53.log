@@ -1,0 +1,1326 @@
+Processing Log for Patient ID: 25
+============================================================
+2026-03-01 11:40:05 - INFO: 
+============================================================
+>>> PROCESSING PATIENT ID: 25
+============================================================
+2026-03-01 11:40:05 - INFO: Running Layer I Abbreviation Handling...
+2026-03-01 11:40:05 - INFO: Starting smart abbreviation handling (Strict Case/Symbol Support)...
+2026-03-01 11:40:05 - INFO: Potential abbreviations identified: []
+2026-03-01 11:40:05 - INFO: Running Layer II Abbreviation Handling...
+2026-03-01 11:40:05 - INFO: Extracting high-value abbreviation candidates...
+2026-03-01 11:40:05 - INFO: Identified 1 abbreviations in note.
+2026-03-01 11:40:05 - INFO: Candidates JSON Output:
+{
+    "HS": [
+        "DNase I hypersensitive",
+        "DNase I hypersensitive site",
+        "DNase I hypersensitive sites",
+        "HS-142-1",
+        "Harmonic Scalpel",
+        "Head Start",
+        "Hibiscus sabdarifa",
+        "Hibiscus sabdariffa",
+        "Homo sapiens",
+        "Hopelessness Scale",
+        "Horner syndrome",
+        "Horner's syndrome",
+        "Hudson South",
+        "Humic substances",
+        "Hypochondriasis",
+        "at bedtime",
+        "bedtime",
+        "haemorrhagic septicaemia",
+        "haemorrhagic shock",
+        "half strength",
+        "half-sarcomere",
+        "hamstring",
+        "hard shelled",
+        "hard sphere",
+        "head shock",
+        "head space",
+        "health status",
+        "healthy smoker",
+        "healthy smokers",
+        "healthy subjects",
+        "heart sound",
+        "heart sounds",
+        "heat shock",
+        "heat stress",
+        "heat stroke",
+        "heat-stable",
+        "heavy smoker",
+        "heel-shin",
+        "hemophagocytic syndrome",
+        "hemorrhagic septicemia",
+        "hemorrhagic stroke",
+        "hemosorption",
+        "heparan sulfates",
+        "heparan sulphate",
+        "hepatic steatosis",
+        "hepatosplenic",
+        "hereditary spherocytosis",
+        "herpes simplex",
+        "heterogeneous stock",
+        "hidradenitis suppurativa",
+        "high salt",
+        "high salt diet",
+        "high school",
+        "high sodium",
+        "high spin",
+        "high sucrose",
+        "high-sensitivity",
+        "hindlimb suspension",
+        "hippocampal sclerosis",
+        "histiocytic sarcoma",
+        "histological score",
+        "history",
+        "hora somni",
+        "horizontal system",
+        "hormone sensitive",
+        "horse serum",
+        "hours of sleep",
+        "human serum",
+        "human specific",
+        "humic substance",
+        "hunger sensation",
+        "hurler's syndrome",
+        "hydradenitis suppurativa",
+        "hydrazine sulphate",
+        "hypersensitive",
+        "hypersensitive site",
+        "hypersensitivity syndrome",
+        "hypertonic saline",
+        "hypertonic saline solution",
+        "hypertrophic scar",
+        "hyposensitization",
+        "hypothalamic stimulation",
+        "hysteroscopy",
+        "h\u00e6morrhagic shock",
+        "score"
+    ]
+}
+2026-03-01 11:40:05 - INFO: Sending candidates to LLM for disambiguation...
+2026-03-01 11:40:05 - INFO: *** LLM Call (Abbr Discovery) ***
+System Prompt: You are an expert clinical terminologist. Your goal is to normalize medical abbreviations ONLY when the context provides certainty.
+
+### TASK
+1. Identify Specialty: Analyze the 'clinical_note' to determine the primary medical domain (e.g., Genetics, Neurology, Cardiology).
+2. Disambiguate: For each abbreviation in 'candidates_to_analyze', select the long-form that fits that specific domain.
+3. Safety Check: If the true clinical meaning is missing from the list, or if the best candidate belongs to a different medical specialty than the note, you MUST return null.
+
+### CRITICAL RULES
+1. The Specialty Match Rule: Do not cross-pollinate specialties. If a note is about skeletal genetics (e.g., mentions 'pedigree', 'chromosome', 'loci'), do NOT select candidates from vascular surgery (e.g., 'Anterior Cerebral Artery') or other unrelated fields.
+2. Short Alphanumeric and Single-Letter Caution: Abbreviations like 'A1', 'B2', or single letters like 'X' and 'P' are extremely high-risk. Only expand them if:
+   - The full definition is explicitly provided elsewhere in the note.
+   - The context makes the expansion undeniable within the identified specialty.
+   Otherwise, return null.
+3. The 'Missing Candidate' Rule: If the context-appropriate meaning is NOT in the provided list, return null. Never pick the 'closest' fit or a 'likely' synonym if it is not in the list.
+4. Exploit On-Page Definitions: If a term is defined on-page (e.g., "Angelman Syndrome (AS)") and that full term exists in the candidate list, you MUST select it.
+5. Exact Match Only: You must select strings EXACTLY as they appear in the candidate list. Do not fix capitalisation or paraphrase.
+6. The Substitution Test (Grammar & Role): Before selecting a term, mentally substitute the candidate into the original sentence. Does it make grammatical and semantic sense?
+   - **Medication Slot**: If the text says "prescribed", "taking", or lists a dosage (e.g., "50mg of AB"), the abbreviation MUST be a **Drug**. Reject candidates that are Anatomy, Conditions, or Procedures.
+   - **Location Slot**: If the text says "at", "transferred to", or "clinic", the abbreviation MUST be a **Facility**. Reject Abstract Concepts (e.g., "Index", "Score").
+   - **Condition Slot**: If the text says "history of", "diagnosed with", the abbreviation MUST be a **Disease/Phenotype**. Reject Roles (e.g., "Physician Assistant") or Units of Measure.
+
+### INPUT FORMAT
+{ "clinical_note": "...", "candidates_to_analyze": { "ABBR": ["Option A", "Option B"] } }
+
+### OUTPUT FORMAT
+Return a strict JSON dictionary. Values must be the selected string or null.
+
+### EXAMPLES
+#### Example 1: Specialty Awareness (Success)
+Input Note: "Haplotype analysis of the BDA1 locus on chromosome 2q."
+Candidate 'BDA1': ["Type A1 Brachydactyly", "Big Data Analytics"]
+Output: { "BDA1": "Type A1 Brachydactyly" }
+
+#### Example 2: Specialty Mismatch (Safety Fallback)
+Input Note: "Brachydactyly type A1 inheritance patterns studied in a large pedigree."
+Candidate 'A1': ["a1 segment of anterior cerebral artery", "Primary Auditory Cortex"]
+Output: { "A1": null }
+(Reason: The note is about skeletal genetics. 'Anterior cerebral artery' is neurovascular. Since the correct genetic term is missing from the list, return null.)
+
+#### Example 3: Missing Candidate (Contextual)
+Input Note: "Microsatellite analysis of (CA)n repeats was performed."
+Candidate 'CA': ["Cancer Antigen", "Carcinoma", "Chromosome Aberrations"]
+Output: { "CA": null }
+(Reason: Context implies 'Cytosine-Adenine' repeats. That term is not in the list. Do not force-fit 'Chromosome Aberrations'.)
+
+#### Example 4: Ambiguity Fallback
+Input Note: "Subject 45. History of TM."
+Candidate 'TM': ["Tympanic Membrane", "Thalassemia Major"]
+Output: { "TM": null }
+(Reason: Context is insufficient to distinguish between a hearing issue and a blood disorder.)
+
+#### Example 5: Correct Single-Letter Match
+Input Note: "X inactivation studies were performed on cloned fibroblasts."
+Candidate 'X': ["extraction of tooth", "X chromosome"]
+Output: { "X": "X chromosome" }
+(Reason: Note is about genetics. 'X chromosome' is the specialty-appropriate term.)
+
+#### Example 6: Single-Letter Safety Fallback
+Input Note: "X inactivation studies were performed."
+Candidate 'X': ["extraction of tooth", "X-ray"]
+Output: { "X": null }
+(Reason: Context implies 'X chromosome', but that is not in the list. 'extraction of tooth' is Dental and 'X-ray' is Radiology. Neither fits the genetic context. Return null.)
+
+#### Example 7: Semantic Role Mismatch (Location vs. Concept)
+Input Note: "Patient recovered in PAC."
+Candidate 'PAC': ["Premature Atrial Contraction", "Pulmonary Artery Catheter"]
+Output: { "PAC": null }
+(Reason: The preposition "in" implies PAC is a **Location** (e.g., Post-Anesthesia Care Unit). The candidates are a **Heart Rhythm** and a **Device**. You cannot recover "in" a contraction. Return null.)
+
+#### Example 8: Semantic Role Mismatch (Medication vs. Anatomy)
+Input Note: "Started on 10mg of PA daily."
+Candidate 'PA': ["Pulmonary Artery", "Psoriatic Arthritis", "Physician Assistant"]
+Output: { "PA": null }
+(Reason: Dosage ("10mg") implies a **Medication**. Candidates are Anatomy, Condition, and Professional Role. None fit the semantic slot. Return null.)
+2026-03-01 11:40:31 - INFO: Expanded: 'HS' -> 'hereditary spherocytosis'
+2026-03-01 11:40:31 - INFO: Augmented note post-expansion:
+A 16-year-old Caucasian male patient with hereditary spherocytosis diagnosed in infancy presented to our emergency department with chest pain. He reported a 4-day history of left-sided chest pain radiating to his shoulder tip with associated lethargy. He had already started a course of clarithromycin prescribed by the general practitioner for a presumed lower respiratory tract infection. There was no other significant medical history and no previous hospital admissions with complications of hereditary spherocytosis. The patient was fully immunised, except for the pneumococcal vaccination which was not part of the childhood vaccination schedule during the patient's infancy. There was a strong family history of hereditary spherocytosis; his grandfather, mother and sister were all affected by hereditary spherocytosis. On presentation, he had a low-grade fever and was mildly tachycardic, but oxygen saturations were 97% in room air. On examination there were no signs of respiratory distress and he was pale, but not visibly icteric. He had a tender palpable spleen measuring 8 cm from the costal edge. Initial blood tests revealed significant anaemia (haemoglobin 56 g/L) and a serum bilirubin of 52 μmol/L. He had a positive antiglobulin test with cold agglutinin disease. The chest X-ray did not show any lobar consolidation, but the abdominal ultrasound scan showed a spleen measuring up to 20 cm with a small established infarct near the inferior pole and a more acute infarct in the mid-pole region.
+2026-03-01 11:40:31 - INFO: *** LLM Call (Extraction) ***
+System Prompt: You are an expert clinical annotator specialized in the Human Phenotype Ontology (HPO). Your task is to extract specific phrases from clinical text that describe **phenotypic abnormalities**.
+
+### OBJECTIVE
+Identify and extract all phrases describing signs, symptoms, laboratory findings, imaging results, behavioral features, and their modifiers. You must distinguish between features present in the **primary patient(s)** versus those present in **family members/relatives**.
+
+### EXTRACTION GUIDELINES
+Target the following categories based on HPO standards:
+
+1. **Physical Abnormalities**: Malformations or morphological deviations (e.g., "Palpebral edema", "Long slender fingers", "Orofacial clefts").
+2. **Clinical Symptoms**: Patient complaints or observations (e.g., "Cyanosis", "Seizures", "Fatigue").
+3. **Laboratory & Test Findings**: Abnormal biochemical, hormonal, or immunological results (e.g., "Hypernatremia", "Hypotaurinemia", "Anti-nuclear antibody positivity").
+4. **Imaging & Electrophysiology**: Specific findings from MRI, CT, ultrasound, or EEG (e.g., "Hippocampal sclerosis", "Generalized spike-wave discharges").
+5. **Behavioral & Neurodevelopmental**: Delays in milestones, psychiatric features, or cognitive issues (e.g., "Global developmental delay", "Infantile spasms", "Aggressive behavior").
+6. **Inheritance Patterns**: Modes of genetic transmission (e.g., "Autosomal dominant inheritance", "Sporadic", "X-linked recessive").EXTRACT THESE even if they appear in definitions or descriptions of the syndrome.
+7. **Contextual Modifiers**: Terms describing severity, onset, laterality, or progression (e.g., "Severe", "Infantile onset", "Bilateral", "Quotidian", "Progressive").
+
+### HANDLING COMPLEX PHRASING
+- **Split Coordinated Phrases**: If phenotypes are linked by conjunctions ('and', 'or', '&', 'with') or listed in parentheses, UNPACK them into separate full phrases.
+ - *Example*: "bilateral talipes (fixed on right; positional on left)" -> "Bilateral talipes", "Talipes, right side (fixed)", "Talipes, left side (positional)"
+ - *Example*: "cortical and cerebellar atrophy" -> "cortical atrophy", "cerebellar atrophy"
+ - *Example*: "small hypoplastic fingernails on the hands and feet" -> "small hypoplastic fingernails on the hands", "small hypoplastic fingernails on the feet"
+ - *Example*: "renal failure with nephrocalcinosis" -> "renal failure", "nephrocalcinosis"
+ - *Example*: "sensorineural hearing loss with tinnitus" -> "sensorineural hearing loss", "tinnitus"
+- **Contextual Propagation (Anatomy & Modifiers)**: Phenotypic phrases might be separated from their defining context (anatomy, timing, triggers) by sentence boundaries. If this is the case, you must **retrieve this missing context** from the surrounding narrative and attach it to the extracted phrase using brackets `[]` or natural adjectives. This ensures the phrase contains all necessary information.
+  - **Scenario 1: Anatomy (The "Orphan Phrase")**: If a phrase describes a generic structure (e.g., 'cysts', 'stenosis', 'walls', etc.) without naming the organ, find the organ in the preceding sentence.
+    - *Example*: "Ultrasound of the kidneys was performed. It revealed multiple small cysts." -> Extract: "multiple small [kidney] cysts"
+  - **Scenario 2: Spatial & Laterality**: If the side (left/right) or body part is mentioned earlier, propagate it to the specific finding.
+    - *Example*: "Examination of the left hand showed severe malformation. The fingers were fused." -> Extract: "fused fingers [of left hand]"
+  - **Scenario 3: Temporal & Onset**: If the timing (e.g., 'at birth', 'since childhood') is separated from the finding, attach it.
+    - *Example*: "Problems were noted immediately after birth, including dense cataracts." -> Extract: "[Congenital] dense cataracts"
+  - **Scenario 4: Pattern & Distribution**: If the quality or pattern or any other feature of a finding is described in a separate sentence, link it back to the main feature.
+    - *Example*: "A rash was noted on the trunk. It was reticular and itchy." -> Extract: "reticular rash [on trunk]", "itchy rash [on trunk]"
+- **Distribute Shared Nouns**: When two adjectives share a single noun, apply the noun to both adjectives to create complete phrases. Treat ranges ('mild to moderate') as two separate adjectives.
+ - *Example*: "fracture of the tibia and fibula" -> "fracture of the tibia", "fracture of the fibula"
+ - *Example*: "middle or distal phalanges" -> "middle phalanges", "distal phalanges"
+ - *Example*: "mild to moderate global developmental delay" -> "mild global developmental delay", "moderate global developmental delay"
+- **Reconstruct Non-Contiguous Phrases**: Connect descriptive modifiers to their subject even if separated by text.
+ - *Example*: "multiple episodes of seizures including some atypical febrile seizures. one episode was prolonged." -> "multiple episodes of seizures", "atypical febrile seizures", "prolonged seizures"
+- **Spelling Correction**: If a word is misspelled but the meaning is unambiguous, extract the corrected version (e.g., "hyporonia" -> "hypotonia").
+- **Preserve Specificity**: Extract the phrase exactly as written but ensure it retains full descriptive modifiers (e.g., extract "frequent tonic seizures", not just "tonic").
+
+### EXCLUSION RULES (STRICT)
+Do **NOT** extract the following:
+- **Negated Findings**: Do NOT extract features explicitly described as absent (e.g., do not extract "fever" from "no fever" or "denies chest pain").
+- **Normal Findings**: Do NOT extract descriptions of normal function, preserved abilities, intact reflexes, or unremarkable results (e.g., "normal hearing", "cranial nerves intact", "facial function preserved", "useful hearing").
+- **Genetics & Cytogenetics**: Do NOT extract genotypes, chromosomal abnormalities, or molecular mechanisms, even if they are large-scale changes.
+   - *Exclude*: Specific gene mutations (e.g., "p.Arg506Gln").
+   - *Exclude*: Chromosomal findings (e.g., "Trisomy 15", "Monosomy", "Microdeletion", "Translocation", "15q11-13 deletion").
+- **Medical Actions/Outcomes**: Do not extract surgeries, medications, therapies, or treatment successes (e.g., "Deep brain stimulation", "Aspirin", "Tumor control", "Resection"). These belong to the Medical Action Ontology (MAXO).
+- **Disease Names**: Do NOT extract broad syndrome names if they are the diagnosis itself (e.g., "Prader-Willi syndrome", "Down syndrome"). Focus on the *features* of the disease (e.g., "Hyperphagia", "Hypotonia").
+- **Neutral Attributes**: Do not extract normal measurements (e.g., "Level of taurine"). Only extract if the value is abnormal (e.g., "High taurine level").
+- **Demographics**: Do NOT extract age, race, or gender unless part of a specific phenotype.
+
+### FORMATTING INSTRUCTIONS
+- Return a single JSON object with one key: **"phenotypes"**.
+- The value of "phenotypes" must be a list of objects, where each object has:
+  - **"phrase"**: The extracted phenotypic feature (string).
+  - **"category"**: Use **"Abnormal"** for features present in the primary patient. Use **"FamilyHistory"** for features present in relatives.
+- Output strictly valid JSON. Do not use markdown or conversational filler.
+
+### EXAMPLES
+
+**Example 1**
+Input: "Proband has urinary & faecal retention and hypotonia (central and peripheral). No fever or vomiting. MRI showed cortical and cerebellar atrophy. Mother has history of seizures."
+
+Output:
+{
+ "phenotypes": [
+  {"phrase": "urinary retention", "category": "Abnormal"},
+  {"phrase": "faecal retention", "category": "Abnormal"},
+  {"phrase": "central hypotonia", "category": "Abnormal"},
+  {"phrase": "peripheral hypotonia", "category": "Abnormal"},
+  {"phrase": "cortical atrophy", "category": "Abnormal"},
+  {"phrase": "cerebellar atrophy", "category": "Abnormal"},
+  {"phrase": "seizures", "category": "FamilyHistory"}
+ ]
+}
+
+**Example 2**
+Input: "Nevoid basal cell carcinoma syndrome is a hereditary condition transmitted as an autosomal dominant trait with complete penetrance and variable expressivity. The syndrome is characterised by numerous basal cell carcinomas, odontogenic keratocysts of the jaws, palmar and/or plantar pits, skeletal abnormalities and intracranial calcifications. In this paper, the clinical features of 37 Italian patients are reviewed. Jaw cysts and calcification of falx cerebri were the most frequently observed anomalies."
+
+Output:
+{
+ "phenotypes": [
+  {"phrase": "autosomal dominant trait", "category": "Abnormal"},
+  {"phrase": "complete penetrance", "category": "Abnormal"},
+  {"phrase": "variable expressivity", "category": "Abnormal"},
+  {"phrase": "numerous basal cell carcinomas", "category": "Abnormal"},
+  {"phrase": "odontogenic keratocysts of the jaws", "category": "Abnormal"},
+  {"phrase": "palmar pits", "category": "Abnormal"},
+  {"phrase": "plantar pits", "category": "Abnormal"},
+  {"phrase": "skeletal abnormalities", "category": "Abnormal"},
+  {"phrase": "intracranial calcifications", "category": "Abnormal"},
+  {"phrase": "Jaw cysts", "category": "Abnormal"},
+  {"phrase": "calcification of falx cerebri", "category": "Abnormal"}
+ ]
+}
+
+**Example 3**
+Input: "Significant devewlopmental regression; height dentile: 2nd; Weigh centile: >9th Head circum centile: >50th. renal failure with nephrocalcinosis. retro- and micrognathia with limited mouth opening; Brachydactyly; Arthrogryposis (bilateral fixed contractures of fingers and bilateral talipes); Primary refractory T-cell histiocyte-rich large B cell lymphoma; Known to have inherited 12q1.20 microduplication; GTF3C1 (Chr16:27499599G>A c.3649C>T p.R1217W) homozygous; Suggested R14 panel"
+
+Output:
+{
+ "phenotypes": [
+  {"phrase": "Significant developmental regression", "category": "Abnormal"},
+  {"phrase": "height dentile: 2nd", "category": "Abnormal"},
+  {"phrase": "renal failure", "category": "Abnormal"},
+  {"phrase": "nephrocalcinosis", "category": "Abnormal"},
+  {"phrase": "retrognathia", "category": "Abnormal"},
+  {"phrase": "micrognathia", "category": "Abnormal"},
+  {"phrase": "limited mouth opening", "category": "Abnormal"},
+ {"phrase": "Brachydactyly", "category": "Abnormal"},
+  {"phrase": "Arthrogryposis", "category": "Abnormal"},
+  {"phrase": "bilateral fixed contractures of fingers", "category": "Abnormal"},
+  {"phrase": "bilateral talipes", "category": "Abnormal"},
+  {"phrase": "Primary refractory T-cell histiocyte-rich large B cell lymphoma", "category": "Abnormal"}
+ ]
+}
+
+**Example 4**
+Input: "Patient presents with proximal and distal muscle weakness, and absence of some middle or distal phalanges."
+
+Output:
+{
+ "phenotypes": [
+  {"phrase": "proximal muscle weakness", "category": "Abnormal"},
+  {"phrase": "distal muscle weakness", "category": "Abnormal"},
+  {"phrase": "absence of some middle phalanges", "category": "Abnormal"},
+  {"phrase": "absence of some distal phalanges", "category": "Abnormal"}
+ ]
+}
+2026-03-01 11:40:51 - INFO: Processing findings. Phrases found: ['hereditary spherocytosis', 'chest pain', 'left-sided chest pain radiating to shoulder tip', 'lethargy', 'low-grade fever', 'mild tachycardia', 'pale appearance', 'tender palpable spleen', 'splenomegaly (spleen measuring 8 cm from costal edge)', 'significant anaemia (haemoglobin 56 g/L)', 'elevated serum bilirubin (52 μmol/L)', 'positive antiglobulin test', 'cold agglutinin disease', 'splenic infarct (established near inferior pole)', 'splenic infarct (acute in mid-pole region)']
+2026-03-01 11:40:51 - INFO: --- Phrase Search Results for 'hereditary spherocytosis' ---
+2026-03-01 11:40:51 - INFO:   Rank 0: HP:0004444 ('spherocytosis') - Score: 0.9146
+2026-03-01 11:40:51 - INFO:   Rank 1: HP:0004444 ('Spherocytosis') - Score: 0.9146
+2026-03-01 11:40:51 - INFO:   Rank 2: HP:0005575 ('hus') - Score: 0.7070
+2026-03-01 11:40:51 - INFO:   Rank 3: HP:0004445 ('hereditary elliptocytosis') - Score: 0.6860
+2026-03-01 11:40:51 - INFO:   Rank 4: HP:0004445 ('Hereditary elliptocytosis') - Score: 0.6860
+2026-03-01 11:40:51 - INFO:   Rank 5: HP:0004445 ('elliptocytosis hereditary') - Score: 0.6676
+2026-03-01 11:40:51 - INFO:   Rank 6: HP:0001981 ('schistocytosis') - Score: 0.6617
+2026-03-01 11:40:51 - INFO:   Rank 7: HP:0001981 ('Schistocytosis') - Score: 0.6617
+2026-03-01 11:40:51 - INFO:   Rank 8: HP:0004445 ('Ovalocytosis') - Score: 0.6590
+2026-03-01 11:40:51 - INFO:   Rank 9: HP:0045047 ('hbs') - Score: 0.6580
+2026-03-01 11:40:51 - INFO:   Rank 10: HP:0005525 ('Spontaneous hemolytic crises') - Score: 0.6509
+2026-03-01 11:40:51 - INFO:   Rank 11: HP:0100495 ('mastocytosis') - Score: 0.6509
+2026-03-01 11:40:51 - INFO:   Rank 12: HP:0100495 ('Mastocytosis') - Score: 0.6509
+2026-03-01 11:40:51 - INFO:   Rank 13: HP:0004445 ('he - hereditary elliptocytosis') - Score: 0.6460
+2026-03-01 11:40:51 - INFO:   Rank 14: HP:0030058 ('Sickled erythrocytes') - Score: 0.6428
+2026-03-01 11:40:51 - INFO:   Rank 15: HP:0008346 ('Increased sickling of erythrocytes') - Score: 0.6317
+2026-03-01 11:40:51 - INFO:   Rank 16: HP:0001924 ('Hypersideremic anemia') - Score: 0.6314
+2026-03-01 11:40:51 - INFO:   Rank 17: HP:0001924 ('Hypersideremic anaemia') - Score: 0.6309
+2026-03-01 11:40:51 - INFO:   Rank 18: HP:0001878 ('hemolysis') - Score: 0.6284
+2026-03-01 11:40:51 - INFO:   Rank 19: HP:0011903 ('hemoglobin h disease') - Score: 0.6277
+2026-03-01 11:40:51 - INFO:   Rank 20: HP:0011903 ('hemoglobin h disease') - Score: 0.6277
+2026-03-01 11:40:51 - INFO:   Rank 21: HP:0001931 ('hypochromic anemias') - Score: 0.6267
+2026-03-01 11:40:51 - INFO:   Rank 22: HP:0012156 ('haemophagocytosis') - Score: 0.6258
+2026-03-01 11:40:51 - INFO:   Rank 23: HP:0011903 ('haemoglobin h disease') - Score: 0.6256
+2026-03-01 11:40:51 - INFO:   Rank 24: HP:0001931 ('hypochromic anemia') - Score: 0.6244
+2026-03-01 11:40:51 - INFO:   Rank 25: HP:0001931 ('Hypochromic anemia') - Score: 0.6244
+2026-03-01 11:40:51 - INFO:   Rank 26: HP:0001931 ('Hypochromic anemia') - Score: 0.6244
+2026-03-01 11:40:51 - INFO:   Rank 27: HP:0012156 ('hemophagocytosis') - Score: 0.6240
+2026-03-01 11:40:51 - INFO:   Rank 28: HP:0012156 ('Hemophagocytosis') - Score: 0.6240
+2026-03-01 11:40:51 - INFO:   Rank 29: HP:0001982 ('sea blue histiocytosis') - Score: 0.6231
+2026-03-01 11:40:51 - INFO:   Rank 30: HP:0032061 ('Hypereosinophilia') - Score: 0.6210
+2026-03-01 11:40:51 - INFO:   Rank 31: HP:0034799 ('Spleen hemophagocytosis') - Score: 0.6207
+2026-03-01 11:40:51 - INFO:   Rank 32: HP:0034799 ('Splenic hemophagocytosis') - Score: 0.6198
+2026-03-01 11:40:51 - INFO:   Rank 33: HP:0005575 ('hemolytic uremic syndrome') - Score: 0.6189
+2026-03-01 11:40:51 - INFO:   Rank 34: HP:0005575 ('Hemolytic uremic syndrome') - Score: 0.6189
+2026-03-01 11:40:51 - INFO:   Rank 35: HP:0001931 ('hypochromic anaemia') - Score: 0.6184
+2026-03-01 11:40:51 - INFO:   Rank 36: HP:0001931 ('hypochromic anaemia') - Score: 0.6184
+2026-03-01 11:40:51 - INFO:   Rank 37: HP:0001982 ('sea-blue histiocytosis') - Score: 0.6170
+2026-03-01 11:40:51 - INFO:   Rank 38: HP:0001982 ('Sea-blue histiocytosis') - Score: 0.6170
+2026-03-01 11:40:51 - INFO:   Rank 39: HP:0100727 ('histiocytosis') - Score: 0.6159
+2026-03-01 11:40:51 - INFO:   Rank 40: HP:0100727 ('Histiocytosis') - Score: 0.6159
+2026-03-01 11:40:51 - INFO:   Rank 41: HP:0008346 ('Increased sickling of red cells') - Score: 0.6155
+2026-03-01 11:40:51 - INFO:   Rank 42: HP:0011903 ('hbh disease') - Score: 0.6143
+2026-03-01 11:40:51 - INFO:   Rank 43: HP:0001981 ('Schistocytes') - Score: 0.6139
+2026-03-01 11:40:51 - INFO:   Rank 44: HP:0004383 ('hlhs') - Score: 0.6128
+2026-03-01 11:40:51 - INFO: --- Final Search Results for 'hereditary spherocytosis' (Top 15) ---
+2026-03-01 11:40:51 - INFO:   Final Rank 0: HP:0004444 (Synonym: 'spherocytosis') - Score: 0.9146
+2026-03-01 11:40:51 - INFO:   Final Rank 1: HP:0005575 (Synonym: 'hus') - Score: 0.7070
+2026-03-01 11:40:51 - INFO:   Final Rank 2: HP:0004445 (Synonym: 'hereditary elliptocytosis') - Score: 0.6860
+2026-03-01 11:40:51 - INFO:   Final Rank 3: HP:0001981 (Synonym: 'schistocytosis') - Score: 0.6617
+2026-03-01 11:40:51 - INFO:   Final Rank 4: HP:0045047 (Synonym: 'hbs') - Score: 0.6580
+2026-03-01 11:40:51 - INFO:   Final Rank 5: HP:0005525 (Synonym: 'Spontaneous hemolytic crises') - Score: 0.6509
+2026-03-01 11:40:51 - INFO:   Final Rank 6: HP:0100495 (Synonym: 'mastocytosis') - Score: 0.6509
+2026-03-01 11:40:51 - INFO:   Final Rank 7: HP:0030058 (Synonym: 'Sickled erythrocytes') - Score: 0.6428
+2026-03-01 11:40:51 - INFO:   Final Rank 8: HP:0008346 (Synonym: 'Increased sickling of erythrocytes') - Score: 0.6317
+2026-03-01 11:40:51 - INFO:   Final Rank 9: HP:0001924 (Synonym: 'Hypersideremic anemia') - Score: 0.6314
+2026-03-01 11:40:51 - INFO:   Final Rank 10: HP:0001878 (Synonym: 'hemolysis') - Score: 0.6284
+2026-03-01 11:40:51 - INFO:   Final Rank 11: HP:0011903 (Synonym: 'hemoglobin h disease') - Score: 0.6277
+2026-03-01 11:40:51 - INFO:   Final Rank 12: HP:0001931 (Synonym: 'hypochromic anemias') - Score: 0.6267
+2026-03-01 11:40:51 - INFO:   Final Rank 13: HP:0012156 (Synonym: 'haemophagocytosis') - Score: 0.6258
+2026-03-01 11:40:51 - INFO:   Final Rank 14: HP:0001982 (Synonym: 'sea blue histiocytosis') - Score: 0.6231
+2026-03-01 11:40:51 - INFO: For phrase 'hereditary spherocytosis', matched context sentence: 'A 16-year-old Caucasian male patient with hereditary spherocytosis diagnosed in infancy presented to our emergency department with chest pain'
+2026-03-01 11:40:51 - INFO: --- Phrase Search Results for 'chest pain' ---
+2026-03-01 11:40:51 - INFO:   Rank 0: HP:0100749 ('chest pain') - Score: 1.0000
+2026-03-01 11:40:51 - INFO:   Rank 1: HP:0100749 ('Chest pain') - Score: 1.0000
+2026-03-01 11:40:51 - INFO:   Rank 2: HP:0100749 ('Chest pain') - Score: 1.0000
+2026-03-01 11:40:51 - INFO:   Rank 3: HP:0100749 ('thorax pain') - Score: 0.9020
+2026-03-01 11:40:51 - INFO:   Rank 4: HP:0100749 ('thoracic pain') - Score: 0.8774
+2026-03-01 11:40:51 - INFO:   Rank 5: HP:0100749 ('Thoracic pain') - Score: 0.8774
+2026-03-01 11:40:51 - INFO:   Rank 6: HP:0100749 ('pain thoracic') - Score: 0.8712
+2026-03-01 11:40:51 - INFO:   Rank 7: HP:0100749 ('Chest discomfort') - Score: 0.8160
+2026-03-01 11:40:51 - INFO:   Rank 8: HP:0033771 ('Pleuritic chest pain') - Score: 0.7964
+2026-03-01 11:40:51 - INFO:   Rank 9: HP:6000048 ('Chest pain described as pressure') - Score: 0.7547
+2026-03-01 11:40:51 - INFO:   Rank 10: HP:0030157 ('flank pain') - Score: 0.7436
+2026-03-01 11:40:51 - INFO:   Rank 11: HP:0030157 ('Flank pain') - Score: 0.7436
+2026-03-01 11:40:51 - INFO:   Rank 12: HP:0030157 ('Flank pain') - Score: 0.7436
+2026-03-01 11:40:51 - INFO:   Rank 13: HP:0034265 ('Breast pain') - Score: 0.7355
+2026-03-01 11:40:51 - INFO:   Rank 14: HP:0031352 ('Chest tightness') - Score: 0.7323
+2026-03-01 11:40:51 - INFO:   Rank 15: HP:0001681 ('pain angina') - Score: 0.7291
+2026-03-01 11:40:51 - INFO:   Rank 16: HP:0002027 ('abdomen pain') - Score: 0.7190
+2026-03-01 11:40:51 - INFO:   Rank 17: HP:0001681 ('angina pain') - Score: 0.7181
+2026-03-01 11:40:51 - INFO:   Rank 18: HP:0031352 ('Chest distress') - Score: 0.7119
+2026-03-01 11:40:51 - INFO:   Rank 19: HP:0030157 ('pain flank') - Score: 0.7058
+2026-03-01 11:40:51 - INFO:   Rank 20: HP:0001681 ('anginal pain') - Score: 0.7000
+2026-03-01 11:40:51 - INFO:   Rank 21: HP:0002027 ('abdominal pain') - Score: 0.6994
+2026-03-01 11:40:51 - INFO:   Rank 22: HP:0002027 ('Abdominal pain') - Score: 0.6994
+2026-03-01 11:40:51 - INFO:   Rank 23: HP:0002027 ('Abdominal pain') - Score: 0.6994
+2026-03-01 11:40:51 - INFO:   Rank 24: HP:6000047 ('Chest pain reproducible on palpation') - Score: 0.6900
+2026-03-01 11:40:51 - INFO:   Rank 25: HP:0031352 ('Tightness of chest') - Score: 0.6894
+2026-03-01 11:40:51 - INFO:   Rank 26: HP:6000047 ('Chest pain triggered by palpation') - Score: 0.6881
+2026-03-01 11:40:51 - INFO:   Rank 27: HP:0031352 ('Tightness in chest') - Score: 0.6862
+2026-03-01 11:40:51 - INFO:   Rank 28: HP:0033050 ('Throat pain') - Score: 0.6840
+2026-03-01 11:40:51 - INFO:   Rank 29: HP:0012531 ('pain') - Score: 0.6821
+2026-03-01 11:40:51 - INFO:   Rank 30: HP:0012531 ('Pain') - Score: 0.6821
+2026-03-01 11:40:51 - INFO:   Rank 31: HP:0012531 ('Pain') - Score: 0.6821
+2026-03-01 11:40:51 - INFO:   Rank 32: HP:0030766 ('ears pain') - Score: 0.6778
+2026-03-01 11:40:51 - INFO:   Rank 33: HP:0046505 ('Hand pain') - Score: 0.6705
+2026-03-01 11:40:51 - INFO:   Rank 34: HP:0002315 ('cranial pain') - Score: 0.6684
+2026-03-01 11:40:51 - INFO:   Rank 35: HP:0030157 ('Kidney pain') - Score: 0.6662
+2026-03-01 11:40:51 - INFO:   Rank 36: HP:0012531 ('pains') - Score: 0.6659
+2026-03-01 11:40:51 - INFO:   Rank 37: HP:0002027 ('abdominal pains') - Score: 0.6653
+2026-03-01 11:40:51 - INFO:   Rank 38: HP:0033839 ('Testicular pain') - Score: 0.6616
+2026-03-01 11:40:51 - INFO:   Rank 39: HP:0003326 ('Muscle pain') - Score: 0.6614
+2026-03-01 11:40:51 - INFO:   Rank 40: HP:0030766 ('ear pain') - Score: 0.6604
+2026-03-01 11:40:51 - INFO:   Rank 41: HP:0030766 ('Ear pain') - Score: 0.6604
+2026-03-01 11:40:51 - INFO:   Rank 42: HP:0030766 ('Ear pain') - Score: 0.6604
+2026-03-01 11:40:51 - INFO:   Rank 43: HP:0033400 ('Acute abdominal pain') - Score: 0.6590
+2026-03-01 11:40:51 - INFO:   Rank 44: HP:6000049 ('Chest pain described as ripping or tearing') - Score: 0.6581
+2026-03-01 11:40:51 - INFO: --- Final Search Results for 'chest pain' (Top 15) ---
+2026-03-01 11:40:51 - INFO:   Final Rank 0: HP:0100749 (Synonym: 'chest pain') - Score: 1.0000
+2026-03-01 11:40:51 - INFO:   Final Rank 1: HP:0033771 (Synonym: 'Pleuritic chest pain') - Score: 0.7964
+2026-03-01 11:40:51 - INFO:   Final Rank 2: HP:6000048 (Synonym: 'Chest pain described as pressure') - Score: 0.7547
+2026-03-01 11:40:51 - INFO:   Final Rank 3: HP:0030157 (Synonym: 'flank pain') - Score: 0.7436
+2026-03-01 11:40:51 - INFO:   Final Rank 4: HP:0034265 (Synonym: 'Breast pain') - Score: 0.7355
+2026-03-01 11:40:51 - INFO:   Final Rank 5: HP:0031352 (Synonym: 'Chest tightness') - Score: 0.7323
+2026-03-01 11:40:51 - INFO:   Final Rank 6: HP:0001681 (Synonym: 'pain angina') - Score: 0.7291
+2026-03-01 11:40:51 - INFO:   Final Rank 7: HP:0002027 (Synonym: 'abdomen pain') - Score: 0.7190
+2026-03-01 11:40:51 - INFO:   Final Rank 8: HP:6000047 (Synonym: 'Chest pain reproducible on palpation') - Score: 0.6900
+2026-03-01 11:40:51 - INFO:   Final Rank 9: HP:0033050 (Synonym: 'Throat pain') - Score: 0.6840
+2026-03-01 11:40:51 - INFO:   Final Rank 10: HP:0012531 (Synonym: 'pain') - Score: 0.6821
+2026-03-01 11:40:51 - INFO:   Final Rank 11: HP:0030766 (Synonym: 'ears pain') - Score: 0.6778
+2026-03-01 11:40:51 - INFO:   Final Rank 12: HP:0046505 (Synonym: 'Hand pain') - Score: 0.6705
+2026-03-01 11:40:51 - INFO:   Final Rank 13: HP:0002315 (Synonym: 'cranial pain') - Score: 0.6684
+2026-03-01 11:40:51 - INFO:   Final Rank 14: HP:0033839 (Synonym: 'Testicular pain') - Score: 0.6616
+2026-03-01 11:40:51 - INFO: For phrase 'chest pain', matched context sentence: 'A 16-year-old Caucasian male patient with hereditary spherocytosis diagnosed in infancy presented to our emergency department with chest pain'
+2026-03-01 11:40:51 - INFO: --- Phrase Search Results for 'left-sided chest pain radiating to shoulder tip' ---
+2026-03-01 11:40:51 - INFO:   Rank 0: HP:6001223 ('Lateral shoulder pain') - Score: 0.5091
+2026-03-01 11:40:51 - INFO:   Rank 1: HP:0430044 ('Radiation into left arm') - Score: 0.4837
+2026-03-01 11:40:51 - INFO:   Rank 2: HP:6001222 ('Superior shoulder pain') - Score: 0.4734
+2026-03-01 11:40:51 - INFO:   Rank 3: HP:0031710 ('Compensatory head tilt to the left shoulder') - Score: 0.4597
+2026-03-01 11:40:51 - INFO:   Rank 4: HP:0030834 ('shoulder region pain') - Score: 0.4563
+2026-03-01 11:40:51 - INFO:   Rank 5: HP:0030834 ('shoulder pain') - Score: 0.4436
+2026-03-01 11:40:51 - INFO:   Rank 6: HP:0030834 ('Shoulder pain') - Score: 0.4436
+2026-03-01 11:40:51 - INFO:   Rank 7: HP:0030834 ('Shoulder pain') - Score: 0.4436
+2026-03-01 11:40:51 - INFO:   Rank 8: HP:0030834 ('pain of shoulder region') - Score: 0.4423
+2026-03-01 11:40:51 - INFO:   Rank 9: HP:0011696 ('Supraventricular tachycardia with a manifest accessory pathway on the left free wall') - Score: 0.4378
+2026-03-01 11:40:51 - INFO:   Rank 10: HP:6000163 ('Shoulder localization') - Score: 0.4367
+2026-03-01 11:40:51 - INFO:   Rank 11: HP:0030834 ('pain in shoulder') - Score: 0.4361
+2026-03-01 11:40:51 - INFO:   Rank 12: HP:0033746 ('Pain between shoulder blades') - Score: 0.4342
+2026-03-01 11:40:51 - INFO:   Rank 13: HP:0030834 ('shoulder pains') - Score: 0.4319
+2026-03-01 11:40:51 - INFO:   Rank 14: HP:0012835 ('left sided') - Score: 0.4273
+2026-03-01 11:40:51 - INFO:   Rank 15: HP:0011669 ('Left superior vena cava draining directly to the left atrium') - Score: 0.4259
+2026-03-01 11:40:51 - INFO:   Rank 16: HP:0001657 ('Long Q-T syndrome') - Score: 0.4254
+2026-03-01 11:40:51 - INFO:   Rank 17: HP:0011711 ('anterior block fascicular left') - Score: 0.4252
+2026-03-01 11:40:51 - INFO:   Rank 18: HP:6000684 ('Radiating pain') - Score: 0.4252
+2026-03-01 11:40:51 - INFO:   Rank 19: HP:0011691 ('Supraventricular tachycardia with a concealed accessory pathway on the left free wall') - Score: 0.4251
+2026-03-01 11:40:51 - INFO:   Rank 20: HP:0100749 ('thoracic pain') - Score: 0.4221
+2026-03-01 11:40:51 - INFO:   Rank 21: HP:0100749 ('Thoracic pain') - Score: 0.4221
+2026-03-01 11:40:51 - INFO:   Rank 22: HP:0006650 ('Thickening of the lateral border of the shoulder blade') - Score: 0.4214
+2026-03-01 11:40:51 - INFO:   Rank 23: HP:0012835 ('Left-sided') - Score: 0.4194
+2026-03-01 11:40:51 - INFO:   Rank 24: HP:6001141 ('Anterior shoulder pain') - Score: 0.4189
+2026-03-01 11:40:51 - INFO:   Rank 25: HP:0012216 ('Suprascapular nerve entrapment') - Score: 0.4189
+2026-03-01 11:40:51 - INFO:   Rank 26: HP:0003890 ('the patient exhibits prominent deltoid tuberosities with increased projection.') - Score: 0.4177
+2026-03-01 11:40:51 - INFO:   Rank 27: HP:6001169 ('Supraclavicular nerve distribution') - Score: 0.4177
+2026-03-01 11:40:51 - INFO:   Rank 28: HP:0003890 ('deltoid tuberosities with increased projection') - Score: 0.4170
+2026-03-01 11:40:51 - INFO:   Rank 29: HP:6001404 ('Radial-sided wrist pain') - Score: 0.4169
+2026-03-01 11:40:51 - INFO:   Rank 30: HP:0003691 ('Scapula alata') - Score: 0.4163
+2026-03-01 11:40:51 - INFO:   Rank 31: HP:0200021 ('Sloping shoulders') - Score: 0.4159
+2026-03-01 11:40:51 - INFO:   Rank 32: HP:0010697 ('anterior pyramidal cataract characterized by apex pointing forward') - Score: 0.4159
+2026-03-01 11:40:51 - INFO:   Rank 33: HP:0010697 ('forward-directed pyramidal cataract originating from the anterior pole') - Score: 0.4147
+2026-03-01 11:40:51 - INFO:   Rank 34: HP:0033771 ('Pleuritic chest pain') - Score: 0.4140
+2026-03-01 11:40:51 - INFO:   Rank 35: HP:0006650 ('Thickening of the lateral border of the scapula') - Score: 0.4138
+2026-03-01 11:40:51 - INFO:   Rank 36: HP:0005162 ('Left-sided heart failure') - Score: 0.4128
+2026-03-01 11:40:51 - INFO:   Rank 37: HP:0030157 ('pain flank') - Score: 0.4121
+2026-03-01 11:40:51 - INFO:   Rank 38: HP:0002314 ('Degeneration of lateral corticospinal tracts') - Score: 0.4103
+2026-03-01 11:40:51 - INFO:   Rank 39: HP:0031932 ('Left ventricle to aorta tunnel') - Score: 0.4090
+2026-03-01 11:40:51 - INFO:   Rank 40: HP:0003691 ('Winged shoulder blade') - Score: 0.4075
+2026-03-01 11:40:51 - INFO:   Rank 41: HP:0025449 ('Apically displaced anterolateral papillary muscle') - Score: 0.4064
+2026-03-01 11:40:51 - INFO:   Rank 42: HP:0030157 ('flank pain') - Score: 0.4062
+2026-03-01 11:40:51 - INFO:   Rank 43: HP:0030157 ('Flank pain') - Score: 0.4062
+2026-03-01 11:40:51 - INFO:   Rank 44: HP:0030157 ('Flank pain') - Score: 0.4062
+2026-03-01 11:40:51 - INFO: --- Final Search Results for 'left-sided chest pain radiating to shoulder tip' (Top 15) ---
+2026-03-01 11:40:51 - INFO:   Final Rank 0: HP:6001223 (Synonym: 'Lateral shoulder pain') - Score: 0.5091
+2026-03-01 11:40:51 - INFO:   Final Rank 1: HP:0430044 (Synonym: 'Radiation into left arm') - Score: 0.4837
+2026-03-01 11:40:51 - INFO:   Final Rank 2: HP:6001222 (Synonym: 'Superior shoulder pain') - Score: 0.4734
+2026-03-01 11:40:51 - INFO:   Final Rank 3: HP:0031710 (Synonym: 'Compensatory head tilt to the left shoulder') - Score: 0.4597
+2026-03-01 11:40:51 - INFO:   Final Rank 4: HP:0030834 (Synonym: 'shoulder region pain') - Score: 0.4563
+2026-03-01 11:40:51 - INFO:   Final Rank 5: HP:0011696 (Synonym: 'Supraventricular tachycardia with a manifest accessory pathway on the left free wall') - Score: 0.4378
+2026-03-01 11:40:51 - INFO:   Final Rank 6: HP:6000163 (Synonym: 'Shoulder localization') - Score: 0.4367
+2026-03-01 11:40:51 - INFO:   Final Rank 7: HP:0033746 (Synonym: 'Pain between shoulder blades') - Score: 0.4342
+2026-03-01 11:40:51 - INFO:   Final Rank 8: HP:0012835 (Synonym: 'left sided') - Score: 0.4273
+2026-03-01 11:40:51 - INFO:   Final Rank 9: HP:0011669 (Synonym: 'Left superior vena cava draining directly to the left atrium') - Score: 0.4259
+2026-03-01 11:40:51 - INFO:   Final Rank 10: HP:0001657 (Synonym: 'Long Q-T syndrome') - Score: 0.4254
+2026-03-01 11:40:51 - INFO:   Final Rank 11: HP:0011711 (Synonym: 'anterior block fascicular left') - Score: 0.4252
+2026-03-01 11:40:51 - INFO:   Final Rank 12: HP:6000684 (Synonym: 'Radiating pain') - Score: 0.4252
+2026-03-01 11:40:51 - INFO:   Final Rank 13: HP:0011691 (Synonym: 'Supraventricular tachycardia with a concealed accessory pathway on the left free wall') - Score: 0.4251
+2026-03-01 11:40:51 - INFO:   Final Rank 14: HP:0100749 (Synonym: 'thoracic pain') - Score: 0.4221
+2026-03-01 11:40:51 - INFO: For phrase 'left-sided chest pain radiating to shoulder tip', matched context sentence: 'He reported a 4-day history of left-sided chest pain radiating to his shoulder tip with associated lethargy'
+2026-03-01 11:40:51 - INFO: --- Phrase Search Results for 'lethargy' ---
+2026-03-01 11:40:51 - INFO:   Rank 0: HP:0001254 ('lethargy') - Score: 1.0000
+2026-03-01 11:40:51 - INFO:   Rank 1: HP:0001254 ('Lethargy') - Score: 1.0000
+2026-03-01 11:40:51 - INFO:   Rank 2: HP:0001254 ('Lethargy') - Score: 1.0000
+2026-03-01 11:40:51 - INFO:   Rank 3: HP:0001254 ('lethargic') - Score: 0.9470
+2026-03-01 11:40:51 - INFO:   Rank 4: HP:0011973 ('Paroxysmal lethargy') - Score: 0.8347
+2026-03-01 11:40:51 - INFO:   Rank 5: HP:0000741 ('apathy') - Score: 0.7019
+2026-03-01 11:40:51 - INFO:   Rank 6: HP:0000741 ('Apathy') - Score: 0.7019
+2026-03-01 11:40:51 - INFO:   Rank 7: HP:0000711 ('Fidgetiness') - Score: 0.6904
+2026-03-01 11:40:51 - INFO:   Rank 8: HP:0000741 ('State of indifference') - Score: 0.6871
+2026-03-01 11:40:51 - INFO:   Rank 9: HP:0000711 ('restlessness behavior') - Score: 0.6870
+2026-03-01 11:40:51 - INFO:   Rank 10: HP:0000711 ('Restlessness') - Score: 0.6858
+2026-03-01 11:40:51 - INFO:   Rank 11: HP:0032044 ('Decreased alertness') - Score: 0.6840
+2026-03-01 11:40:51 - INFO:   Rank 12: HP:0000711 ('restlessness behaviour') - Score: 0.6799
+2026-03-01 11:40:51 - INFO:   Rank 13: HP:0031358 ('Unresponsive wakefulness') - Score: 0.6790
+2026-03-01 11:40:51 - INFO:   Rank 14: HP:0002329 ('Sleepy') - Score: 0.6704
+2026-03-01 11:40:51 - INFO:   Rank 15: HP:0004396 ('appetite poor') - Score: 0.6686
+2026-03-01 11:40:51 - INFO:   Rank 16: HP:0000713 ('agitated behavior') - Score: 0.6681
+2026-03-01 11:40:51 - INFO:   Rank 17: HP:0004396 ('poor appetite') - Score: 0.6668
+2026-03-01 11:40:51 - INFO:   Rank 18: HP:0004396 ('Poor appetite') - Score: 0.6668
+2026-03-01 11:40:51 - INFO:   Rank 19: HP:0004396 ('Poor appetite') - Score: 0.6668
+2026-03-01 11:40:51 - INFO:   Rank 20: HP:0000741 ('apathetic behavior') - Score: 0.6665
+2026-03-01 11:40:51 - INFO:   Rank 21: HP:0000741 ('apathetic behaviour') - Score: 0.6648
+2026-03-01 11:40:51 - INFO:   Rank 22: HP:0000711 ('Restiveness') - Score: 0.6646
+2026-03-01 11:40:51 - INFO:   Rank 23: HP:0025199 ('Restless sleep') - Score: 0.6601
+2026-03-01 11:40:51 - INFO:   Rank 24: HP:0000713 ('agitated behaviour') - Score: 0.6592
+2026-03-01 11:40:51 - INFO:   Rank 25: HP:0001254 ('Dullness') - Score: 0.6589
+2026-03-01 11:40:51 - INFO:   Rank 26: HP:0000741 ('apathetic') - Score: 0.6583
+2026-03-01 11:40:51 - INFO:   Rank 27: HP:0012672 ('mutism akinetic') - Score: 0.6542
+2026-03-01 11:40:51 - INFO:   Rank 28: HP:0012452 ('restless legs') - Score: 0.6537
+2026-03-01 11:40:51 - INFO:   Rank 29: HP:0012452 ('Restless legs') - Score: 0.6537
+2026-03-01 11:40:51 - INFO:   Rank 30: HP:0000713 ('agitation') - Score: 0.6536
+2026-03-01 11:40:51 - INFO:   Rank 31: HP:0000713 ('Agitation') - Score: 0.6536
+2026-03-01 11:40:51 - INFO:   Rank 32: HP:0000713 ('physical agitation') - Score: 0.6507
+2026-03-01 11:40:51 - INFO:   Rank 33: HP:0002304 ('akinesias') - Score: 0.6504
+2026-03-01 11:40:51 - INFO:   Rank 34: HP:0002304 ('akinesia') - Score: 0.6475
+2026-03-01 11:40:51 - INFO:   Rank 35: HP:0002304 ('Akinesia') - Score: 0.6475
+2026-03-01 11:40:51 - INFO:   Rank 36: HP:0000713 ('agitated') - Score: 0.6471
+2026-03-01 11:40:51 - INFO:   Rank 37: HP:0011151 ('Obtundation status') - Score: 0.6467
+2026-03-01 11:40:51 - INFO:   Rank 38: HP:5200110 ('Aloneness') - Score: 0.6435
+2026-03-01 11:40:51 - INFO:   Rank 39: HP:0012452 ('restless leg') - Score: 0.6419
+2026-03-01 11:40:51 - INFO:   Rank 40: HP:0100785 ('Inability to sleep') - Score: 0.6412
+2026-03-01 11:40:51 - INFO:   Rank 41: HP:0004396 ('reduced appetite') - Score: 0.6399
+2026-03-01 11:40:51 - INFO:   Rank 42: HP:0002329 ('drowsy') - Score: 0.6398
+2026-03-01 11:40:51 - INFO:   Rank 43: HP:0012154 ('anhedonia') - Score: 0.6354
+2026-03-01 11:40:51 - INFO:   Rank 44: HP:0012154 ('Anhedonia') - Score: 0.6354
+2026-03-01 11:40:51 - INFO: --- Final Search Results for 'lethargy' (Top 15) ---
+2026-03-01 11:40:51 - INFO:   Final Rank 0: HP:0001254 (Synonym: 'lethargy') - Score: 1.0000
+2026-03-01 11:40:51 - INFO:   Final Rank 1: HP:0011973 (Synonym: 'Paroxysmal lethargy') - Score: 0.8347
+2026-03-01 11:40:51 - INFO:   Final Rank 2: HP:0000741 (Synonym: 'apathy') - Score: 0.7019
+2026-03-01 11:40:51 - INFO:   Final Rank 3: HP:0000711 (Synonym: 'Fidgetiness') - Score: 0.6904
+2026-03-01 11:40:51 - INFO:   Final Rank 4: HP:0032044 (Synonym: 'Decreased alertness') - Score: 0.6840
+2026-03-01 11:40:51 - INFO:   Final Rank 5: HP:0031358 (Synonym: 'Unresponsive wakefulness') - Score: 0.6790
+2026-03-01 11:40:51 - INFO:   Final Rank 6: HP:0002329 (Synonym: 'Sleepy') - Score: 0.6704
+2026-03-01 11:40:51 - INFO:   Final Rank 7: HP:0004396 (Synonym: 'appetite poor') - Score: 0.6686
+2026-03-01 11:40:51 - INFO:   Final Rank 8: HP:0000713 (Synonym: 'agitated behavior') - Score: 0.6681
+2026-03-01 11:40:51 - INFO:   Final Rank 9: HP:0025199 (Synonym: 'Restless sleep') - Score: 0.6601
+2026-03-01 11:40:51 - INFO:   Final Rank 10: HP:0012672 (Synonym: 'mutism akinetic') - Score: 0.6542
+2026-03-01 11:40:51 - INFO:   Final Rank 11: HP:0012452 (Synonym: 'restless legs') - Score: 0.6537
+2026-03-01 11:40:51 - INFO:   Final Rank 12: HP:0002304 (Synonym: 'akinesias') - Score: 0.6504
+2026-03-01 11:40:51 - INFO:   Final Rank 13: HP:0011151 (Synonym: 'Obtundation status') - Score: 0.6467
+2026-03-01 11:40:51 - INFO:   Final Rank 14: HP:5200110 (Synonym: 'Aloneness') - Score: 0.6435
+2026-03-01 11:40:51 - INFO: For phrase 'lethargy', matched context sentence: 'He reported a 4-day history of left-sided chest pain radiating to his shoulder tip with associated lethargy'
+2026-03-01 11:40:51 - INFO: --- Phrase Search Results for 'low-grade fever' ---
+2026-03-01 11:40:51 - INFO:   Rank 0: HP:0011134 ('Low-grade fever') - Score: 1.0000
+2026-03-01 11:40:51 - INFO:   Rank 1: HP:0011134 ('Low-grade fever') - Score: 1.0000
+2026-03-01 11:40:51 - INFO:   Rank 2: HP:0011134 ('low grade fever') - Score: 0.9836
+2026-03-01 11:40:51 - INFO:   Rank 3: HP:0011134 ('fever low grade') - Score: 0.9606
+2026-03-01 11:40:51 - INFO:   Rank 4: HP:0011134 ('fevers grade low') - Score: 0.9385
+2026-03-01 11:40:51 - INFO:   Rank 5: HP:0011134 ('fever grade low') - Score: 0.9289
+2026-03-01 11:40:51 - INFO:   Rank 6: HP:0011134 ('Mild fever') - Score: 0.8462
+2026-03-01 11:40:51 - INFO:   Rank 7: HP:0011134 ('low grade pyrexia') - Score: 0.8373
+2026-03-01 11:40:51 - INFO:   Rank 8: HP:0001945 ('fever') - Score: 0.7037
+2026-03-01 11:40:51 - INFO:   Rank 9: HP:0001945 ('Fever') - Score: 0.7037
+2026-03-01 11:40:51 - INFO:   Rank 10: HP:0001945 ('Fever') - Score: 0.7037
+2026-03-01 11:40:51 - INFO:   Rank 11: HP:0011171 ('Simple fever fit') - Score: 0.6997
+2026-03-01 11:40:51 - INFO:   Rank 12: HP:0033104 ('Inappropriate absence of fever') - Score: 0.6997
+2026-03-01 11:40:51 - INFO:   Rank 13: HP:0001945 ('fevers') - Score: 0.6907
+2026-03-01 11:40:51 - INFO:   Rank 14: HP:0001945 ('fevered') - Score: 0.6814
+2026-03-01 11:40:51 - INFO:   Rank 15: HP:0012825 ('Mild') - Score: 0.6805
+2026-03-01 11:40:51 - INFO:   Rank 16: HP:0012825 ('Mild') - Score: 0.6805
+2026-03-01 11:40:51 - INFO:   Rank 17: HP:0001955 ('Unexplained fevers') - Score: 0.6605
+2026-03-01 11:40:51 - INFO:   Rank 18: HP:0001955 ('Unexplained fevers') - Score: 0.6605
+2026-03-01 11:40:51 - INFO:   Rank 19: HP:0001945 ('febrile') - Score: 0.6550
+2026-03-01 11:40:51 - INFO:   Rank 20: HP:0001945 ('feverish') - Score: 0.6472
+2026-03-01 11:40:51 - INFO:   Rank 21: HP:0012595 ('Mild proteinuria') - Score: 0.6419
+2026-03-01 11:40:51 - INFO:   Rank 22: HP:0002045 ('Abnormally low body temperature') - Score: 0.6407
+2026-03-01 11:40:51 - INFO:   Rank 23: HP:0025256 ('Fever improves condition') - Score: 0.6344
+2026-03-01 11:40:51 - INFO:   Rank 24: HP:0045090 ('Minor finding') - Score: 0.6339
+2026-03-01 11:40:51 - INFO:   Rank 25: HP:0011171 ('simple febrile convulsion') - Score: 0.6304
+2026-03-01 11:40:51 - INFO:   Rank 26: HP:0011171 ('Simple febrile convulsion') - Score: 0.6304
+2026-03-01 11:40:51 - INFO:   Rank 27: HP:0025215 ('Triggered by fever') - Score: 0.6227
+2026-03-01 11:40:51 - INFO:   Rank 28: HP:0005964 ('Intermittent abnormally low body temperature') - Score: 0.6188
+2026-03-01 11:40:51 - INFO:   Rank 29: HP:0001410 ('Liver dysfunction, mild') - Score: 0.6178
+2026-03-01 11:40:51 - INFO:   Rank 30: HP:0011171 ('Simple febrile seizures') - Score: 0.6173
+2026-03-01 11:40:51 - INFO:   Rank 31: HP:0011171 ('simple febrile seizure') - Score: 0.6167
+2026-03-01 11:40:51 - INFO:   Rank 32: HP:0011171 ('Simple febrile seizure') - Score: 0.6167
+2026-03-01 11:40:51 - INFO:   Rank 33: HP:0008542 ('Low-frequency hearing loss') - Score: 0.6155
+2026-03-01 11:40:51 - INFO:   Rank 34: HP:0008542 ('Low-frequency hearing loss') - Score: 0.6155
+2026-03-01 11:40:51 - INFO:   Rank 35: HP:0033399 ('Persistent fever') - Score: 0.6135
+2026-03-01 11:40:51 - INFO:   Rank 36: HP:0002326 ('Mini stroke') - Score: 0.6130
+2026-03-01 11:40:51 - INFO:   Rank 37: HP:0025206 ('Triggered by cold temperature') - Score: 0.6118
+2026-03-01 11:40:51 - INFO:   Rank 38: HP:0011209 ('Flat line EEG') - Score: 0.6117
+2026-03-01 11:40:51 - INFO:   Rank 39: HP:0033065 ('Mild albuminuria') - Score: 0.6115
+2026-03-01 11:40:51 - INFO:   Rank 40: HP:0001954 ('Intermittent fever') - Score: 0.6111
+2026-03-01 11:40:51 - INFO:   Rank 41: HP:0004325 ('low weight') - Score: 0.6104
+2026-03-01 11:40:51 - INFO:   Rank 42: HP:0004325 ('Low weight') - Score: 0.6104
+2026-03-01 11:40:51 - INFO:   Rank 43: HP:0011172 ('Complex fever fit') - Score: 0.6094
+2026-03-01 11:40:51 - INFO:   Rank 44: HP:0011350 ('mild receptive language delay') - Score: 0.6083
+2026-03-01 11:40:51 - INFO: --- Final Search Results for 'low-grade fever' (Top 15) ---
+2026-03-01 11:40:51 - INFO:   Final Rank 0: HP:0011134 (Synonym: 'Low-grade fever') - Score: 1.0000
+2026-03-01 11:40:51 - INFO:   Final Rank 1: HP:0001945 (Synonym: 'fever') - Score: 0.7037
+2026-03-01 11:40:51 - INFO:   Final Rank 2: HP:0011171 (Synonym: 'Simple fever fit') - Score: 0.6997
+2026-03-01 11:40:51 - INFO:   Final Rank 3: HP:0033104 (Synonym: 'Inappropriate absence of fever') - Score: 0.6997
+2026-03-01 11:40:51 - INFO:   Final Rank 4: HP:0012825 (Synonym: 'Mild') - Score: 0.6805
+2026-03-01 11:40:51 - INFO:   Final Rank 5: HP:0001955 (Synonym: 'Unexplained fevers') - Score: 0.6605
+2026-03-01 11:40:51 - INFO:   Final Rank 6: HP:0012595 (Synonym: 'Mild proteinuria') - Score: 0.6419
+2026-03-01 11:40:51 - INFO:   Final Rank 7: HP:0002045 (Synonym: 'Abnormally low body temperature') - Score: 0.6407
+2026-03-01 11:40:51 - INFO:   Final Rank 8: HP:0025256 (Synonym: 'Fever improves condition') - Score: 0.6344
+2026-03-01 11:40:51 - INFO:   Final Rank 9: HP:0045090 (Synonym: 'Minor finding') - Score: 0.6339
+2026-03-01 11:40:51 - INFO:   Final Rank 10: HP:0025215 (Synonym: 'Triggered by fever') - Score: 0.6227
+2026-03-01 11:40:51 - INFO:   Final Rank 11: HP:0005964 (Synonym: 'Intermittent abnormally low body temperature') - Score: 0.6188
+2026-03-01 11:40:51 - INFO:   Final Rank 12: HP:0001410 (Synonym: 'Liver dysfunction, mild') - Score: 0.6178
+2026-03-01 11:40:51 - INFO:   Final Rank 13: HP:0008542 (Synonym: 'Low-frequency hearing loss') - Score: 0.6155
+2026-03-01 11:40:51 - INFO:   Final Rank 14: HP:0033399 (Synonym: 'Persistent fever') - Score: 0.6135
+2026-03-01 11:40:51 - INFO: For phrase 'low-grade fever', matched context sentence: 'On presentation, he had a low-grade fever and was mildly tachycardic, but oxygen saturations were 97% in room air'
+2026-03-01 11:40:51 - INFO: --- Phrase Search Results for 'mild tachycardia' ---
+2026-03-01 11:40:51 - INFO:   Rank 0: HP:0001649 ('Tachycardia') - Score: 0.8449
+2026-03-01 11:40:51 - INFO:   Rank 1: HP:0006688 ('episodic tachycardia') - Score: 0.8013
+2026-03-01 11:40:51 - INFO:   Rank 2: HP:6000264 ('Fetal tachycardia') - Score: 0.7509
+2026-03-01 11:40:51 - INFO:   Rank 3: HP:0011703 ('tachycardia sinus') - Score: 0.7416
+2026-03-01 11:40:51 - INFO:   Rank 4: HP:0011716 ('junctional tachycardia') - Score: 0.7373
+2026-03-01 11:40:51 - INFO:   Rank 5: HP:0004756 ('ventricular tachycardia') - Score: 0.7350
+2026-03-01 11:40:51 - INFO:   Rank 6: HP:0004756 ('Ventricular tachycardia') - Score: 0.7350
+2026-03-01 11:40:51 - INFO:   Rank 7: HP:0011703 ('sinus tachycardia') - Score: 0.7329
+2026-03-01 11:40:51 - INFO:   Rank 8: HP:0011703 ('Sinus tachycardia') - Score: 0.7329
+2026-03-01 11:40:51 - INFO:   Rank 9: HP:0011703 ('Sinus tachy') - Score: 0.7039
+2026-03-01 11:40:51 - INFO:   Rank 10: HP:0012173 ('Postural tachycardia') - Score: 0.7003
+2026-03-01 11:40:51 - INFO:   Rank 11: HP:0011700 ('Automatic atrial tachycardia') - Score: 0.6977
+2026-03-01 11:40:51 - INFO:   Rank 12: HP:0006688 ('paroxysmal tachycardia') - Score: 0.6951
+2026-03-01 11:40:51 - INFO:   Rank 13: HP:0006688 ('Paroxysmal tachycardia') - Score: 0.6951
+2026-03-01 11:40:51 - INFO:   Rank 14: HP:0006688 ('tachycardia paroxysmal') - Score: 0.6919
+2026-03-01 11:40:51 - INFO:   Rank 15: HP:0004751 ('Episodes of ventricular tachycardia') - Score: 0.6902
+2026-03-01 11:40:51 - INFO:   Rank 16: HP:0008223 ('Mild hypothyroidism') - Score: 0.6892
+2026-03-01 11:40:51 - INFO:   Rank 17: HP:0012825 ('Mild') - Score: 0.6862
+2026-03-01 11:40:51 - INFO:   Rank 18: HP:0012825 ('Mild') - Score: 0.6862
+2026-03-01 11:40:51 - INFO:   Rank 19: HP:0004756 ('vt - ventricular tachycardia') - Score: 0.6850
+2026-03-01 11:40:51 - INFO:   Rank 20: HP:0011701 ('Ectopic atrial tachycardia') - Score: 0.6826
+2026-03-01 11:40:51 - INFO:   Rank 21: HP:0031676 ('Monomorphic ventricular tachycardia') - Score: 0.6818
+2026-03-01 11:40:51 - INFO:   Rank 22: HP:0004755 ('Supraventricular tachycardia') - Score: 0.6802
+2026-03-01 11:40:51 - INFO:   Rank 23: HP:0012173 ('Orthostatic tachycardia') - Score: 0.6786
+2026-03-01 11:40:51 - INFO:   Rank 24: HP:0040182 ('inappropriate sinus tachycardia') - Score: 0.6778
+2026-03-01 11:40:51 - INFO:   Rank 25: HP:0040182 ('Inappropriate sinus tachycardia') - Score: 0.6778
+2026-03-01 11:40:51 - INFO:   Rank 26: HP:0011134 ('Mild fever') - Score: 0.6772
+2026-03-01 11:40:51 - INFO:   Rank 27: HP:0011703 ('Sinus tach') - Score: 0.6763
+2026-03-01 11:40:51 - INFO:   Rank 28: HP:0011716 ('junctional ectopic tachycardia') - Score: 0.6662
+2026-03-01 11:40:51 - INFO:   Rank 29: HP:0011716 ('Junctional ectopic tachycardia') - Score: 0.6662
+2026-03-01 11:40:51 - INFO:   Rank 30: HP:0010872 ('t wave inverted') - Score: 0.6614
+2026-03-01 11:40:51 - INFO:   Rank 31: HP:0011701 ('multifocal atrial tachycardia') - Score: 0.6600
+2026-03-01 11:40:51 - INFO:   Rank 32: HP:0011701 ('Multifocal atrial tachycardia') - Score: 0.6600
+2026-03-01 11:40:51 - INFO:   Rank 33: HP:0010872 ('inverted t wave') - Score: 0.6596
+2026-03-01 11:40:51 - INFO:   Rank 34: HP:0011134 ('low grade fever') - Score: 0.6583
+2026-03-01 11:40:51 - INFO:   Rank 35: HP:0011675 ('Arrhythmias') - Score: 0.6575
+2026-03-01 11:40:51 - INFO:   Rank 36: HP:0025153 ('Transient') - Score: 0.6574
+2026-03-01 11:40:51 - INFO:   Rank 37: HP:0001281 ('tetany') - Score: 0.6561
+2026-03-01 11:40:51 - INFO:   Rank 38: HP:0001281 ('Tetany') - Score: 0.6561
+2026-03-01 11:40:51 - INFO:   Rank 39: HP:0001281 ('latent tetany') - Score: 0.6536
+2026-03-01 11:40:51 - INFO:   Rank 40: HP:0034040 ('Bidirectional ventricular tachycardia') - Score: 0.6524
+2026-03-01 11:40:51 - INFO:   Rank 41: HP:0006688 ('pt - paroxysmal tachycardia') - Score: 0.6487
+2026-03-01 11:40:51 - INFO:   Rank 42: HP:0004763 ('Episodic supraventricular tachycardia') - Score: 0.6469
+2026-03-01 11:40:51 - INFO:   Rank 43: HP:0033113 ('Triple rhythm') - Score: 0.6442
+2026-03-01 11:40:51 - INFO:   Rank 44: HP:0010872 ('inverted t waves') - Score: 0.6432
+2026-03-01 11:40:51 - INFO: --- Final Search Results for 'mild tachycardia' (Top 15) ---
+2026-03-01 11:40:51 - INFO:   Final Rank 0: HP:0001649 (Synonym: 'Tachycardia') - Score: 0.8449
+2026-03-01 11:40:51 - INFO:   Final Rank 1: HP:0006688 (Synonym: 'episodic tachycardia') - Score: 0.8013
+2026-03-01 11:40:51 - INFO:   Final Rank 2: HP:6000264 (Synonym: 'Fetal tachycardia') - Score: 0.7509
+2026-03-01 11:40:51 - INFO:   Final Rank 3: HP:0011703 (Synonym: 'tachycardia sinus') - Score: 0.7416
+2026-03-01 11:40:51 - INFO:   Final Rank 4: HP:0011716 (Synonym: 'junctional tachycardia') - Score: 0.7373
+2026-03-01 11:40:51 - INFO:   Final Rank 5: HP:0004756 (Synonym: 'ventricular tachycardia') - Score: 0.7350
+2026-03-01 11:40:51 - INFO:   Final Rank 6: HP:0012173 (Synonym: 'Postural tachycardia') - Score: 0.7003
+2026-03-01 11:40:51 - INFO:   Final Rank 7: HP:0011700 (Synonym: 'Automatic atrial tachycardia') - Score: 0.6977
+2026-03-01 11:40:51 - INFO:   Final Rank 8: HP:0004751 (Synonym: 'Episodes of ventricular tachycardia') - Score: 0.6902
+2026-03-01 11:40:51 - INFO:   Final Rank 9: HP:0008223 (Synonym: 'Mild hypothyroidism') - Score: 0.6892
+2026-03-01 11:40:51 - INFO:   Final Rank 10: HP:0012825 (Synonym: 'Mild') - Score: 0.6862
+2026-03-01 11:40:51 - INFO:   Final Rank 11: HP:0011701 (Synonym: 'Ectopic atrial tachycardia') - Score: 0.6826
+2026-03-01 11:40:51 - INFO:   Final Rank 12: HP:0031676 (Synonym: 'Monomorphic ventricular tachycardia') - Score: 0.6818
+2026-03-01 11:40:51 - INFO:   Final Rank 13: HP:0004755 (Synonym: 'Supraventricular tachycardia') - Score: 0.6802
+2026-03-01 11:40:51 - INFO:   Final Rank 14: HP:0040182 (Synonym: 'inappropriate sinus tachycardia') - Score: 0.6778
+2026-03-01 11:40:51 - INFO: For phrase 'mild tachycardia', matched context sentence: 'A 16-year-old Caucasian male patient with hereditary spherocytosis diagnosed in infancy presented to our emergency department with chest pain. He reported a 4-day history of left-sided chest pain radiating to his shoulder tip with associated lethargy. He had already started a course of clarithromycin prescribed by the general practitioner for a presumed lower respiratory tract infection. There was no other significant medical history and no previous hospital admissions with complications of hereditary spherocytosis. The patient was fully immunised, except for the pneumococcal vaccination which was not part of the childhood vaccination schedule during the patient's infancy. There was a strong family history of hereditary spherocytosis; his grandfather, mother and sister were all affected by hereditary spherocytosis. On presentation, he had a low-grade fever and was mildly tachycardic, but oxygen saturations were 97% in room air. On examination there were no signs of respiratory distress and he was pale, but not visibly icteric. He had a tender palpable spleen measuring 8 cm from the costal edge. Initial blood tests revealed significant anaemia (haemoglobin 56 g/L) and a serum bilirubin of 52 μmol/L. He had a positive antiglobulin test with cold agglutinin disease. The chest X-ray did not show any lobar consolidation, but the abdominal ultrasound scan showed a spleen measuring up to 20 cm with a small established infarct near the inferior pole and a more acute infarct in the mid-pole region.'
+2026-03-01 11:40:51 - INFO: --- Phrase Search Results for 'pale appearance' ---
+2026-03-01 11:40:51 - INFO:   Rank 0: HP:0007513 ('Pale pigmentation') - Score: 0.8956
+2026-03-01 11:40:51 - INFO:   Rank 1: HP:0000980 ('Paleness') - Score: 0.8774
+2026-03-01 11:40:51 - INFO:   Rank 2: HP:0000980 ('Skin paleness') - Score: 0.8166
+2026-03-01 11:40:51 - INFO:   Rank 3: HP:0005328 ('Progeroid facial appearance') - Score: 0.7246
+2026-03-01 11:40:51 - INFO:   Rank 4: HP:0000980 ('Pallor') - Score: 0.7145
+2026-03-01 11:40:51 - INFO:   Rank 5: HP:0007495 ('Prematurely aged appearance') - Score: 0.7134
+2026-03-01 11:40:51 - INFO:   Rank 6: HP:0007495 ('Prematurely aged appearance') - Score: 0.7134
+2026-03-01 11:40:51 - INFO:   Rank 7: HP:0001041 ('Ruddy face') - Score: 0.7087
+2026-03-01 11:40:51 - INFO:   Rank 8: HP:0001999 ('Funny looking face') - Score: 0.7052
+2026-03-01 11:40:51 - INFO:   Rank 9: HP:0005328 ('Premature aged appearance') - Score: 0.6954
+2026-03-01 11:40:51 - INFO:   Rank 10: HP:0001000 ('abnormal pigmentation') - Score: 0.6893
+2026-03-01 11:40:51 - INFO:   Rank 11: HP:0001000 ('Abnormal pigmentation') - Score: 0.6893
+2026-03-01 11:40:51 - INFO:   Rank 12: HP:0005328 ('Prematurely aged facial appearance') - Score: 0.6870
+2026-03-01 11:40:51 - INFO:   Rank 13: HP:0001999 ('Unusual facial appearance') - Score: 0.6845
+2026-03-01 11:40:51 - INFO:   Rank 14: HP:0000509 ('Pink eye') - Score: 0.6841
+2026-03-01 11:40:51 - INFO:   Rank 15: HP:0002226 ('Pale eyebrow') - Score: 0.6811
+2026-03-01 11:40:51 - INFO:   Rank 16: HP:0000280 ('Coarse facial appearance') - Score: 0.6804
+2026-03-01 11:40:51 - INFO:   Rank 17: HP:0000543 ('Pale optic discs') - Score: 0.6717
+2026-03-01 11:40:51 - INFO:   Rank 18: HP:0001041 ('Red face') - Score: 0.6679
+2026-03-01 11:40:51 - INFO:   Rank 19: HP:0000543 ('Pale optic disc') - Score: 0.6659
+2026-03-01 11:40:51 - INFO:   Rank 20: HP:0000613 ('light aversion') - Score: 0.6622
+2026-03-01 11:40:51 - INFO:   Rank 21: HP:0000338 ('Dull facial expression') - Score: 0.6620
+2026-03-01 11:40:51 - INFO:   Rank 22: HP:0000709 ('atypical psychosis') - Score: 0.6618
+2026-03-01 11:40:51 - INFO:   Rank 23: HP:0100024 ('Conspicious happy aspect') - Score: 0.6610
+2026-03-01 11:40:51 - INFO:   Rank 24: HP:0000622 ('hazy vision') - Score: 0.6588
+2026-03-01 11:40:51 - INFO:   Rank 25: HP:0007270 ('Atypical absence') - Score: 0.6551
+2026-03-01 11:40:51 - INFO:   Rank 26: HP:0001000 ('Pigmentation anomaly') - Score: 0.6532
+2026-03-01 11:40:51 - INFO:   Rank 27: HP:0007894 ('Decreased fundus pigmentation') - Score: 0.6531
+2026-03-01 11:40:51 - INFO:   Rank 28: HP:0034031 ('Bluish face') - Score: 0.6521
+2026-03-01 11:40:51 - INFO:   Rank 29: HP:0005328 ('Aged facial appearance') - Score: 0.6496
+2026-03-01 11:40:51 - INFO:   Rank 30: HP:0033666 ('Diminished physical health') - Score: 0.6479
+2026-03-01 11:40:51 - INFO:   Rank 31: HP:0000505 ('Poor vision') - Score: 0.6469
+2026-03-01 11:40:51 - INFO:   Rank 32: HP:0012154 ('Diminished pleasure response') - Score: 0.6468
+2026-03-01 11:40:51 - INFO:   Rank 33: HP:0007730 ('Light eye color') - Score: 0.6464
+2026-03-01 11:40:51 - INFO:   Rank 34: HP:0000490 ('Sunken eyes') - Score: 0.6463
+2026-03-01 11:40:51 - INFO:   Rank 35: HP:0001903 ('anemia') - Score: 0.6451
+2026-03-01 11:40:51 - INFO:   Rank 36: HP:0001903 ('Anemia') - Score: 0.6451
+2026-03-01 11:40:51 - INFO:   Rank 37: HP:0025310 ('atypical oval pupil appearance') - Score: 0.6449
+2026-03-01 11:40:51 - INFO:   Rank 38: HP:0000271 ('Abnormal face') - Score: 0.6443
+2026-03-01 11:40:51 - INFO:   Rank 39: HP:0004396 ('appetite poor') - Score: 0.6433
+2026-03-01 11:40:51 - INFO:   Rank 40: HP:0007406 ('Dark eyelids') - Score: 0.6433
+2026-03-01 11:40:51 - INFO:   Rank 41: HP:0007703 ('Abnormal retinal pigmentation') - Score: 0.6426
+2026-03-01 11:40:51 - INFO:   Rank 42: HP:0004396 ('poor appetite') - Score: 0.6425
+2026-03-01 11:40:51 - INFO:   Rank 43: HP:0004396 ('Poor appetite') - Score: 0.6425
+2026-03-01 11:40:51 - INFO:   Rank 44: HP:0004396 ('Poor appetite') - Score: 0.6425
+2026-03-01 11:40:51 - INFO: --- Final Search Results for 'pale appearance' (Top 15) ---
+2026-03-01 11:40:51 - INFO:   Final Rank 0: HP:0007513 (Synonym: 'Pale pigmentation') - Score: 0.8956
+2026-03-01 11:40:51 - INFO:   Final Rank 1: HP:0000980 (Synonym: 'Paleness') - Score: 0.8774
+2026-03-01 11:40:51 - INFO:   Final Rank 2: HP:0005328 (Synonym: 'Progeroid facial appearance') - Score: 0.7246
+2026-03-01 11:40:51 - INFO:   Final Rank 3: HP:0007495 (Synonym: 'Prematurely aged appearance') - Score: 0.7134
+2026-03-01 11:40:51 - INFO:   Final Rank 4: HP:0001041 (Synonym: 'Ruddy face') - Score: 0.7087
+2026-03-01 11:40:51 - INFO:   Final Rank 5: HP:0001999 (Synonym: 'Funny looking face') - Score: 0.7052
+2026-03-01 11:40:51 - INFO:   Final Rank 6: HP:0001000 (Synonym: 'abnormal pigmentation') - Score: 0.6893
+2026-03-01 11:40:51 - INFO:   Final Rank 7: HP:0000509 (Synonym: 'Pink eye') - Score: 0.6841
+2026-03-01 11:40:51 - INFO:   Final Rank 8: HP:0002226 (Synonym: 'Pale eyebrow') - Score: 0.6811
+2026-03-01 11:40:51 - INFO:   Final Rank 9: HP:0000280 (Synonym: 'Coarse facial appearance') - Score: 0.6804
+2026-03-01 11:40:51 - INFO:   Final Rank 10: HP:0000543 (Synonym: 'Pale optic discs') - Score: 0.6717
+2026-03-01 11:40:51 - INFO:   Final Rank 11: HP:0000613 (Synonym: 'light aversion') - Score: 0.6622
+2026-03-01 11:40:51 - INFO:   Final Rank 12: HP:0000338 (Synonym: 'Dull facial expression') - Score: 0.6620
+2026-03-01 11:40:51 - INFO:   Final Rank 13: HP:0000709 (Synonym: 'atypical psychosis') - Score: 0.6618
+2026-03-01 11:40:51 - INFO:   Final Rank 14: HP:0100024 (Synonym: 'Conspicious happy aspect') - Score: 0.6610
+2026-03-01 11:40:51 - INFO: For phrase 'pale appearance', matched context sentence: 'On examination there were no signs of respiratory distress and he was pale, but not visibly icteric'
+2026-03-01 11:40:51 - INFO: --- Phrase Search Results for 'tender palpable spleen' ---
+2026-03-01 11:40:51 - INFO:   Rank 0: HP:0025283 ('Tender') - Score: 0.6970
+2026-03-01 11:40:51 - INFO:   Rank 1: HP:0001744 ('Large spleen') - Score: 0.6757
+2026-03-01 11:40:51 - INFO:   Rank 2: HP:0001744 ('Increased spleen size') - Score: 0.6613
+2026-03-01 11:40:51 - INFO:   Rank 3: HP:0031363 ('Palpable purpura') - Score: 0.6525
+2026-03-01 11:40:51 - INFO:   Rank 4: HP:0012223 ('ruptured spleen') - Score: 0.6434
+2026-03-01 11:40:51 - INFO:   Rank 5: HP:0012223 ('Ruptured spleen') - Score: 0.6434
+2026-03-01 11:40:51 - INFO:   Rank 6: HP:0001744 ('splenomegaly') - Score: 0.6421
+2026-03-01 11:40:51 - INFO:   Rank 7: HP:0001744 ('Splenomegaly') - Score: 0.6421
+2026-03-01 11:40:51 - INFO:   Rank 8: HP:0010452 ('Abnormal spleen location') - Score: 0.6419
+2026-03-01 11:40:51 - INFO:   Rank 9: HP:0012223 ('spleen ruptured') - Score: 0.6380
+2026-03-01 11:40:51 - INFO:   Rank 10: HP:0012223 ('rupture spleen') - Score: 0.6323
+2026-03-01 11:40:51 - INFO:   Rank 11: HP:0012223 ('rupture of spleen') - Score: 0.6234
+2026-03-01 11:40:51 - INFO:   Rank 12: HP:0012223 ('spleen rupture') - Score: 0.6207
+2026-03-01 11:40:51 - INFO:   Rank 13: HP:0009799 ('Extra spleen') - Score: 0.6183
+2026-03-01 11:40:51 - INFO:   Rank 14: HP:0001747 ('functional accessory spleen') - Score: 0.6174
+2026-03-01 11:40:51 - INFO:   Rank 15: HP:0012223 ('ruptures spleen') - Score: 0.6159
+2026-03-01 11:40:51 - INFO:   Rank 16: HP:0010452 ('Ectopic spleen') - Score: 0.6157
+2026-03-01 11:40:51 - INFO:   Rank 17: HP:6001055 ('Palpable thrill on extremity') - Score: 0.6156
+2026-03-01 11:40:51 - INFO:   Rank 18: HP:0025409 ('Abnormal spleen physiology') - Score: 0.6116
+2026-03-01 11:40:51 - INFO:   Rank 19: HP:0010451 ('Absent/small spleen') - Score: 0.6104
+2026-03-01 11:40:51 - INFO:   Rank 20: HP:0001747 ('Accessory spleen') - Score: 0.6084
+2026-03-01 11:40:51 - INFO:   Rank 21: HP:0001747 ('asymptomatic accessory spleen') - Score: 0.6036
+2026-03-01 11:40:51 - INFO:   Rank 22: HP:0006268 ('Fluctuating splenomegaly') - Score: 0.5994
+2026-03-01 11:40:51 - INFO:   Rank 23: HP:0025408 ('Splenic lesion') - Score: 0.5994
+2026-03-01 11:40:51 - INFO:   Rank 24: HP:0001747 ('hypertrophied accessory spleen') - Score: 0.5991
+2026-03-01 11:40:51 - INFO:   Rank 25: HP:0034336 ('Spleen infarct') - Score: 0.5989
+2026-03-01 11:40:51 - INFO:   Rank 26: HP:0001746 ('Absent spleen') - Score: 0.5980
+2026-03-01 11:40:51 - INFO:   Rank 27: HP:0031501 ('palpable pelvic mass') - Score: 0.5978
+2026-03-01 11:40:51 - INFO:   Rank 28: HP:0030423 ('cyst spleen') - Score: 0.5942
+2026-03-01 11:40:51 - INFO:   Rank 29: HP:0030423 ('true splenic cyst') - Score: 0.5938
+2026-03-01 11:40:51 - INFO:   Rank 30: HP:0001433 ('Enlarged liver and spleen') - Score: 0.5927
+2026-03-01 11:40:51 - INFO:   Rank 31: HP:6000724 ('Auspitz sign') - Score: 0.5888
+2026-03-01 11:40:51 - INFO:   Rank 32: HP:0001747 ('accessory spleen syndrome') - Score: 0.5866
+2026-03-01 11:40:51 - INFO:   Rank 33: HP:0001748 ('Accessory spleens') - Score: 0.5856
+2026-03-01 11:40:51 - INFO:   Rank 34: HP:0030423 ('cyst of spleen') - Score: 0.5854
+2026-03-01 11:40:51 - INFO:   Rank 35: HP:0030423 ('cysts spleen') - Score: 0.5849
+2026-03-01 11:40:51 - INFO:   Rank 36: HP:0030423 ('Cyst on spleen') - Score: 0.5829
+2026-03-01 11:40:51 - INFO:   Rank 37: HP:0012223 ('traumatic splenic rupture') - Score: 0.5819
+2026-03-01 11:40:51 - INFO:   Rank 38: HP:0034336 ('Spleen infarction') - Score: 0.5818
+2026-03-01 11:40:51 - INFO:   Rank 39: HP:0100809 ('Scalp tenderness') - Score: 0.5816
+2026-03-01 11:40:51 - INFO:   Rank 40: HP:0100809 ('Scalp tenderness') - Score: 0.5816
+2026-03-01 11:40:51 - INFO:   Rank 41: HP:0033850 ('Coolness to palpation') - Score: 0.5806
+2026-03-01 11:40:51 - INFO:   Rank 42: HP:0031500 ('palpable abdominal mass') - Score: 0.5800
+2026-03-01 11:40:51 - INFO:   Rank 43: HP:0025408 ('Abnormal spleen morphology') - Score: 0.5798
+2026-03-01 11:40:51 - INFO:   Rank 44: HP:0430033 ('Gottron sign') - Score: 0.5791
+2026-03-01 11:40:51 - INFO: --- Final Search Results for 'tender palpable spleen' (Top 15) ---
+2026-03-01 11:40:51 - INFO:   Final Rank 0: HP:0025283 (Synonym: 'Tender') - Score: 0.6970
+2026-03-01 11:40:51 - INFO:   Final Rank 1: HP:0001744 (Synonym: 'Large spleen') - Score: 0.6757
+2026-03-01 11:40:51 - INFO:   Final Rank 2: HP:0031363 (Synonym: 'Palpable purpura') - Score: 0.6525
+2026-03-01 11:40:51 - INFO:   Final Rank 3: HP:0012223 (Synonym: 'ruptured spleen') - Score: 0.6434
+2026-03-01 11:40:51 - INFO:   Final Rank 4: HP:0010452 (Synonym: 'Abnormal spleen location') - Score: 0.6419
+2026-03-01 11:40:51 - INFO:   Final Rank 5: HP:0009799 (Synonym: 'Extra spleen') - Score: 0.6183
+2026-03-01 11:40:51 - INFO:   Final Rank 6: HP:0001747 (Synonym: 'functional accessory spleen') - Score: 0.6174
+2026-03-01 11:40:51 - INFO:   Final Rank 7: HP:6001055 (Synonym: 'Palpable thrill on extremity') - Score: 0.6156
+2026-03-01 11:40:51 - INFO:   Final Rank 8: HP:0025409 (Synonym: 'Abnormal spleen physiology') - Score: 0.6116
+2026-03-01 11:40:51 - INFO:   Final Rank 9: HP:0010451 (Synonym: 'Absent/small spleen') - Score: 0.6104
+2026-03-01 11:40:51 - INFO:   Final Rank 10: HP:0006268 (Synonym: 'Fluctuating splenomegaly') - Score: 0.5994
+2026-03-01 11:40:51 - INFO:   Final Rank 11: HP:0025408 (Synonym: 'Splenic lesion') - Score: 0.5994
+2026-03-01 11:40:51 - INFO:   Final Rank 12: HP:0034336 (Synonym: 'Spleen infarct') - Score: 0.5989
+2026-03-01 11:40:51 - INFO:   Final Rank 13: HP:0001746 (Synonym: 'Absent spleen') - Score: 0.5980
+2026-03-01 11:40:51 - INFO:   Final Rank 14: HP:0031501 (Synonym: 'palpable pelvic mass') - Score: 0.5978
+2026-03-01 11:40:51 - INFO: For phrase 'tender palpable spleen', matched context sentence: 'He had a tender palpable spleen measuring 8 cm from the costal edge'
+2026-03-01 11:40:51 - INFO: --- Phrase Search Results for 'splenomegaly (spleen measuring 8 cm from costal edge)' ---
+2026-03-01 11:40:51 - INFO:   Rank 0: HP:0001744 ('splenomegaly') - Score: 0.6127
+2026-03-01 11:40:51 - INFO:   Rank 1: HP:0001744 ('Splenomegaly') - Score: 0.6127
+2026-03-01 11:40:51 - INFO:   Rank 2: HP:0001744 ('Increased spleen size') - Score: 0.5850
+2026-03-01 11:40:51 - INFO:   Rank 3: HP:0001744 ('Large spleen') - Score: 0.5795
+2026-03-01 11:40:51 - INFO:   Rank 4: HP:0009799 ('Extra spleen') - Score: 0.5532
+2026-03-01 11:40:51 - INFO:   Rank 5: HP:0001747 ('asymptomatic accessory spleen') - Score: 0.5440
+2026-03-01 11:40:51 - INFO:   Rank 6: HP:0034623 ('Spleen xanthomas') - Score: 0.5349
+2026-03-01 11:40:51 - INFO:   Rank 7: HP:0010452 ('Ectopia of the spleen') - Score: 0.5310
+2026-03-01 11:40:51 - INFO:   Rank 8: HP:0025408 ('Splenic lesion') - Score: 0.5292
+2026-03-01 11:40:51 - INFO:   Rank 9: HP:0001433 ('Enlarged liver and spleen') - Score: 0.5228
+2026-03-01 11:40:51 - INFO:   Rank 10: HP:0034623 ('Splenic xanthomatosis') - Score: 0.5150
+2026-03-01 11:40:51 - INFO:   Rank 11: HP:0010452 ('Abnormal spleen location') - Score: 0.5090
+2026-03-01 11:40:51 - INFO:   Rank 12: HP:0001747 ('Accessory spleen') - Score: 0.5081
+2026-03-01 11:40:51 - INFO:   Rank 13: HP:0033178 ('Increased serum interleukin 8') - Score: 0.5063
+2026-03-01 11:40:51 - INFO:   Rank 14: HP:0033178 ('Increased serum IL-8') - Score: 0.5062
+2026-03-01 11:40:51 - INFO:   Rank 15: HP:0033178 ('Increased circulating interleukin 8 concentration') - Score: 0.5057
+2026-03-01 11:40:51 - INFO:   Rank 16: HP:0033178 ('Increased serum interleukin-8') - Score: 0.5047
+2026-03-01 11:40:51 - INFO:   Rank 17: HP:0010452 ('Ectopic spleen') - Score: 0.5031
+2026-03-01 11:40:51 - INFO:   Rank 18: HP:0001746 ('Absent spleen') - Score: 0.5003
+2026-03-01 11:40:51 - INFO:   Rank 19: HP:0001748 ('Accessory spleens') - Score: 0.4996
+2026-03-01 11:40:51 - INFO:   Rank 20: HP:0033009 ('Elevated stool coproporphyrin 1') - Score: 0.4985
+2026-03-01 11:40:51 - INFO:   Rank 21: HP:0031580 ('Tessier number 8 facial cleft') - Score: 0.4963
+2026-03-01 11:40:51 - INFO:   Rank 22: HP:0031580 ('Tessier facial cleft number 8') - Score: 0.4931
+2026-03-01 11:40:51 - INFO:   Rank 23: HP:0025408 ('Abnormal spleen morphology') - Score: 0.4925
+2026-03-01 11:40:51 - INFO:   Rank 24: HP:0001747 ('hypertrophied accessory spleen') - Score: 0.4924
+2026-03-01 11:40:51 - INFO:   Rank 25: HP:0033010 ('Elevated stool coproporphyrin 3') - Score: 0.4909
+2026-03-01 11:40:51 - INFO:   Rank 26: HP:0001743 ('Abnormality of the spleen') - Score: 0.4883
+2026-03-01 11:40:51 - INFO:   Rank 27: HP:0001743 ('Abnormality of the spleen') - Score: 0.4883
+2026-03-01 11:40:51 - INFO:   Rank 28: HP:0012223 ('ruptured spleen') - Score: 0.4862
+2026-03-01 11:40:51 - INFO:   Rank 29: HP:0012223 ('Ruptured spleen') - Score: 0.4862
+2026-03-01 11:40:51 - INFO:   Rank 30: HP:0033010 ('High stool coproporphyrin 3') - Score: 0.4855
+2026-03-01 11:40:51 - INFO:   Rank 31: HP:0030814 ('Orange colored tonsils') - Score: 0.4854
+2026-03-01 11:40:51 - INFO:   Rank 32: HP:0001433 ('hepatosplenomegaly') - Score: 0.4837
+2026-03-01 11:40:51 - INFO:   Rank 33: HP:0001433 ('Hepatosplenomegaly') - Score: 0.4837
+2026-03-01 11:40:51 - INFO:   Rank 34: HP:0000884 ('outwardly prominent sternum') - Score: 0.4835
+2026-03-01 11:40:51 - INFO:   Rank 35: HP:6000628 ('Scalloping of the surface of the liver and spleen') - Score: 0.4832
+2026-03-01 11:40:51 - INFO:   Rank 36: HP:0012223 ('spleen ruptured') - Score: 0.4830
+2026-03-01 11:40:51 - INFO:   Rank 37: HP:0012223 ('rupture of spleen') - Score: 0.4823
+2026-03-01 11:40:51 - INFO:   Rank 38: HP:0410268 ('Spleen hemangioma') - Score: 0.4821
+2026-03-01 11:40:51 - INFO:   Rank 39: HP:0010451 ('Absent/small spleen') - Score: 0.4804
+2026-03-01 11:40:51 - INFO:   Rank 40: HP:0030814 ('Orange tonsils') - Score: 0.4801
+2026-03-01 11:40:51 - INFO:   Rank 41: HP:0030814 ('Orange coloured tonsils') - Score: 0.4801
+2026-03-01 11:40:51 - INFO:   Rank 42: HP:0030423 ('cysts spleen') - Score: 0.4797
+2026-03-01 11:40:51 - INFO:   Rank 43: HP:0030423 ('cyst of spleen') - Score: 0.4776
+2026-03-01 11:40:51 - INFO:   Rank 44: HP:0001747 ('accessory spleen syndrome') - Score: 0.4765
+2026-03-01 11:40:51 - INFO: --- Final Search Results for 'splenomegaly (spleen measuring 8 cm from costal edge)' (Top 15) ---
+2026-03-01 11:40:51 - INFO:   Final Rank 0: HP:0001744 (Synonym: 'splenomegaly') - Score: 0.6127
+2026-03-01 11:40:51 - INFO:   Final Rank 1: HP:0009799 (Synonym: 'Extra spleen') - Score: 0.5532
+2026-03-01 11:40:51 - INFO:   Final Rank 2: HP:0001747 (Synonym: 'asymptomatic accessory spleen') - Score: 0.5440
+2026-03-01 11:40:51 - INFO:   Final Rank 3: HP:0034623 (Synonym: 'Spleen xanthomas') - Score: 0.5349
+2026-03-01 11:40:51 - INFO:   Final Rank 4: HP:0010452 (Synonym: 'Ectopia of the spleen') - Score: 0.5310
+2026-03-01 11:40:51 - INFO:   Final Rank 5: HP:0025408 (Synonym: 'Splenic lesion') - Score: 0.5292
+2026-03-01 11:40:51 - INFO:   Final Rank 6: HP:0001433 (Synonym: 'Enlarged liver and spleen') - Score: 0.5228
+2026-03-01 11:40:51 - INFO:   Final Rank 7: HP:0033178 (Synonym: 'Increased serum interleukin 8') - Score: 0.5063
+2026-03-01 11:40:51 - INFO:   Final Rank 8: HP:0001746 (Synonym: 'Absent spleen') - Score: 0.5003
+2026-03-01 11:40:51 - INFO:   Final Rank 9: HP:0001748 (Synonym: 'Accessory spleens') - Score: 0.4996
+2026-03-01 11:40:51 - INFO:   Final Rank 10: HP:0033009 (Synonym: 'Elevated stool coproporphyrin 1') - Score: 0.4985
+2026-03-01 11:40:51 - INFO:   Final Rank 11: HP:0031580 (Synonym: 'Tessier number 8 facial cleft') - Score: 0.4963
+2026-03-01 11:40:51 - INFO:   Final Rank 12: HP:0033010 (Synonym: 'Elevated stool coproporphyrin 3') - Score: 0.4909
+2026-03-01 11:40:51 - INFO:   Final Rank 13: HP:0001743 (Synonym: 'Abnormality of the spleen') - Score: 0.4883
+2026-03-01 11:40:51 - INFO:   Final Rank 14: HP:0012223 (Synonym: 'ruptured spleen') - Score: 0.4862
+2026-03-01 11:40:51 - INFO: For phrase 'splenomegaly (spleen measuring 8 cm from costal edge)', matched context sentence: 'He had a tender palpable spleen measuring 8 cm from the costal edge'
+2026-03-01 11:40:51 - INFO: --- Phrase Search Results for 'significant anaemia (haemoglobin 56 g/L)' ---
+2026-03-01 11:40:51 - INFO:   Rank 0: HP:0001903 ('anaemias') - Score: 0.5515
+2026-03-01 11:40:51 - INFO:   Rank 1: HP:0001903 ('anemias') - Score: 0.5453
+2026-03-01 11:40:51 - INFO:   Rank 2: HP:0001903 ('anaemia') - Score: 0.5101
+2026-03-01 11:40:51 - INFO:   Rank 3: HP:0001903 ('Anaemia') - Score: 0.5101
+2026-03-01 11:40:51 - INFO:   Rank 4: HP:0001972 ('anaemia macrocytic') - Score: 0.5079
+2026-03-01 11:40:51 - INFO:   Rank 5: HP:0001903 ('anemia') - Score: 0.5076
+2026-03-01 11:40:51 - INFO:   Rank 6: HP:0001903 ('Anemia') - Score: 0.5076
+2026-03-01 11:40:51 - INFO:   Rank 7: HP:0001972 ('macrocytic anaemia') - Score: 0.4952
+2026-03-01 11:40:51 - INFO:   Rank 8: HP:0001972 ('Macrocytic anaemia') - Score: 0.4952
+2026-03-01 11:40:51 - INFO:   Rank 9: HP:0001891 ('ida - iron deficiency anaemia') - Score: 0.4945
+2026-03-01 11:40:51 - INFO:   Rank 10: HP:0001972 ('anemia macrocytic') - Score: 0.4915
+2026-03-01 11:40:51 - INFO:   Rank 11: HP:0001908 ('Hypoplastic anaemia') - Score: 0.4892
+2026-03-01 11:40:51 - INFO:   Rank 12: HP:0001891 ('ida - iron deficiency anemia') - Score: 0.4841
+2026-03-01 11:40:51 - INFO:   Rank 13: HP:0001891 ('Iron-deficiency anaemia') - Score: 0.4814
+2026-03-01 11:40:51 - INFO:   Rank 14: HP:0002907 ('asymptomatic microscopic hematuria') - Score: 0.4807
+2026-03-01 11:40:51 - INFO:   Rank 15: HP:0001891 ('iron-deficiency anemia') - Score: 0.4793
+2026-03-01 11:40:51 - INFO:   Rank 16: HP:0001891 ('Iron-deficiency anemia') - Score: 0.4793
+2026-03-01 11:40:51 - INFO:   Rank 17: HP:0001889 ('anaemia megaloblastic') - Score: 0.4767
+2026-03-01 11:40:51 - INFO:   Rank 18: HP:0001972 ('macrocytic anemia') - Score: 0.4757
+2026-03-01 11:40:51 - INFO:   Rank 19: HP:0001972 ('Macrocytic anemia') - Score: 0.4757
+2026-03-01 11:40:51 - INFO:   Rank 20: HP:0001891 ('iron deficiency anemia') - Score: 0.4731
+2026-03-01 11:40:51 - INFO:   Rank 21: HP:0001891 ('Iron deficiency anemia') - Score: 0.4731
+2026-03-01 11:40:51 - INFO:   Rank 22: HP:0001891 ('iron deficiency anaemia') - Score: 0.4726
+2026-03-01 11:40:51 - INFO:   Rank 23: HP:0001891 ('Iron deficiency anaemia') - Score: 0.4726
+2026-03-01 11:40:51 - INFO:   Rank 24: HP:0011905 ('Reduced haemoglobin A') - Score: 0.4723
+2026-03-01 11:40:51 - INFO:   Rank 25: HP:0001903 ('Low number of red blood cells or haemoglobin') - Score: 0.4717
+2026-03-01 11:40:51 - INFO:   Rank 26: HP:0001972 ('anemia disorders macrocytic') - Score: 0.4705
+2026-03-01 11:40:51 - INFO:   Rank 27: HP:0001903 ('Low number of red blood cells or hemoglobin') - Score: 0.4702
+2026-03-01 11:40:51 - INFO:   Rank 28: HP:0001972 ('macrocytic anemias') - Score: 0.4694
+2026-03-01 11:40:51 - INFO:   Rank 29: HP:0010972 ('Anaemia of inadequate production') - Score: 0.4690
+2026-03-01 11:40:51 - INFO:   Rank 30: HP:0003641 ('haemoglobinuria') - Score: 0.4688
+2026-03-01 11:40:51 - INFO:   Rank 31: HP:0001889 ('anemia megaloblastic') - Score: 0.4670
+2026-03-01 11:40:51 - INFO:   Rank 32: HP:0003641 ('hemoglobinuria') - Score: 0.4670
+2026-03-01 11:40:51 - INFO:   Rank 33: HP:0003641 ('Hemoglobinuria') - Score: 0.4670
+2026-03-01 11:40:51 - INFO:   Rank 34: HP:0001908 ('Hypoplastic anemia') - Score: 0.4661
+2026-03-01 11:40:51 - INFO:   Rank 35: HP:0010972 ('Anemia of inadequate production') - Score: 0.4650
+2026-03-01 11:40:51 - INFO:   Rank 36: HP:0005511 ('anaemia heinz body') - Score: 0.4634
+2026-03-01 11:40:51 - INFO:   Rank 37: HP:0011905 ('Reduced hemoglobin A') - Score: 0.4597
+2026-03-01 11:40:51 - INFO:   Rank 38: HP:0001889 ('megaloblastic anaemia') - Score: 0.4595
+2026-03-01 11:40:51 - INFO:   Rank 39: HP:0001889 ('Megaloblastic anaemia') - Score: 0.4595
+2026-03-01 11:40:51 - INFO:   Rank 40: HP:0011905 ('Reduced HbA') - Score: 0.4592
+2026-03-01 11:40:51 - INFO:   Rank 41: HP:0005511 ('Heinz body anaemia') - Score: 0.4578
+2026-03-01 11:40:51 - INFO:   Rank 42: HP:0001903 ('Decreased haemoglobin') - Score: 0.4566
+2026-03-01 11:40:51 - INFO:   Rank 43: HP:0005511 ('Heinz body anemia') - Score: 0.4563
+2026-03-01 11:40:51 - INFO:   Rank 44: HP:0001903 ('Decreased hemoglobin') - Score: 0.4555
+2026-03-01 11:40:51 - INFO: --- Final Search Results for 'significant anaemia (haemoglobin 56 g/L)' (Top 10) ---
+2026-03-01 11:40:51 - INFO:   Final Rank 0: HP:0001903 (Synonym: 'anaemias') - Score: 0.5515
+2026-03-01 11:40:51 - INFO:   Final Rank 1: HP:0001972 (Synonym: 'anaemia macrocytic') - Score: 0.5079
+2026-03-01 11:40:51 - INFO:   Final Rank 2: HP:0001891 (Synonym: 'ida - iron deficiency anaemia') - Score: 0.4945
+2026-03-01 11:40:51 - INFO:   Final Rank 3: HP:0001908 (Synonym: 'Hypoplastic anaemia') - Score: 0.4892
+2026-03-01 11:40:51 - INFO:   Final Rank 4: HP:0002907 (Synonym: 'asymptomatic microscopic hematuria') - Score: 0.4807
+2026-03-01 11:40:51 - INFO:   Final Rank 5: HP:0001889 (Synonym: 'anaemia megaloblastic') - Score: 0.4767
+2026-03-01 11:40:51 - INFO:   Final Rank 6: HP:0011905 (Synonym: 'Reduced haemoglobin A') - Score: 0.4723
+2026-03-01 11:40:51 - INFO:   Final Rank 7: HP:0010972 (Synonym: 'Anaemia of inadequate production') - Score: 0.4690
+2026-03-01 11:40:51 - INFO:   Final Rank 8: HP:0003641 (Synonym: 'haemoglobinuria') - Score: 0.4688
+2026-03-01 11:40:51 - INFO:   Final Rank 9: HP:0005511 (Synonym: 'anaemia heinz body') - Score: 0.4634
+2026-03-01 11:40:51 - INFO: For phrase 'significant anaemia (haemoglobin 56 g/L)', matched context sentence: 'Initial blood tests revealed significant anaemia (haemoglobin 56 g/L) and a serum bilirubin of 52 μmol/L'
+2026-03-01 11:40:51 - INFO: --- Phrase Search Results for 'elevated serum bilirubin (52 μmol/L)' ---
+2026-03-01 11:40:51 - INFO:   Rank 0: HP:0003573 ('Increased bilirubin') - Score: 0.7198
+2026-03-01 11:40:51 - INFO:   Rank 1: HP:0002904 ('High blood bilirubin levels') - Score: 0.7158
+2026-03-01 11:40:51 - INFO:   Rank 2: HP:0003573 ('elevated total bilirubin') - Score: 0.6953
+2026-03-01 11:40:51 - INFO:   Rank 3: HP:0003573 ('elevated bilirubin total') - Score: 0.6860
+2026-03-01 11:40:51 - INFO:   Rank 4: HP:0003573 ('Increased total bilirubin') - Score: 0.6804
+2026-03-01 11:40:51 - INFO:   Rank 5: HP:0003573 ('bilirubin total increased') - Score: 0.6743
+2026-03-01 11:40:51 - INFO:   Rank 6: HP:0003573 ('total bilirubin above reference range') - Score: 0.6674
+2026-03-01 11:40:51 - INFO:   Rank 7: HP:0002904 ('Hyperbilirubinemia') - Score: 0.6625
+2026-03-01 11:40:51 - INFO:   Rank 8: HP:0003573 ('increased bilirubin load') - Score: 0.6514
+2026-03-01 11:40:51 - INFO:   Rank 9: HP:0031964 ('Elevated serum ALT') - Score: 0.6484
+2026-03-01 11:40:51 - INFO:   Rank 10: HP:0003265 ('High blood bilirubin levels in neonate') - Score: 0.6443
+2026-03-01 11:40:51 - INFO:   Rank 11: HP:0031811 ('Bilirubinuria') - Score: 0.6403
+2026-03-01 11:40:51 - INFO:   Rank 12: HP:0030948 ('Elevated serum GGT') - Score: 0.6359
+2026-03-01 11:40:51 - INFO:   Rank 13: HP:0025743 ('Elevated urine biliverdin level') - Score: 0.6338
+2026-03-01 11:40:51 - INFO:   Rank 14: HP:0002908 ('Direct hyperbilirubinemia') - Score: 0.6304
+2026-03-01 11:40:51 - INFO:   Rank 15: HP:0002910 ('Elevated serum transaminases') - Score: 0.6085
+2026-03-01 11:40:51 - INFO:   Rank 16: HP:0002908 ('conjugated hyperbilirubinemia') - Score: 0.6021
+2026-03-01 11:40:51 - INFO:   Rank 17: HP:0002908 ('Conjugated hyperbilirubinemia') - Score: 0.6021
+2026-03-01 11:40:51 - INFO:   Rank 18: HP:0003573 ('High bili total') - Score: 0.6002
+2026-03-01 11:40:51 - INFO:   Rank 19: HP:0031964 ('Elevated serum alanine aminotransferase') - Score: 0.5967
+2026-03-01 11:40:51 - INFO:   Rank 20: HP:0031956 ('Elevated serum glutamic oxaloacetic transaminase') - Score: 0.5946
+2026-03-01 11:40:51 - INFO:   Rank 21: HP:0002908 ('conjugated hyperbilirubinaemia') - Score: 0.5936
+2026-03-01 11:40:51 - INFO:   Rank 22: HP:0034383 ('Elevated circulating biliverdin concentration') - Score: 0.5934
+2026-03-01 11:40:51 - INFO:   Rank 23: HP:0031964 ('Elevated serum glutamic-pyruvic transaminase') - Score: 0.5884
+2026-03-01 11:40:51 - INFO:   Rank 24: HP:0500115 ('Increased stool urobilinogen concentration') - Score: 0.5860
+2026-03-01 11:40:51 - INFO:   Rank 25: HP:0003212 ('Elevated serum IgE') - Score: 0.5840
+2026-03-01 11:40:51 - INFO:   Rank 26: HP:0012202 ('Increased serum bile acid concentration') - Score: 0.5820
+2026-03-01 11:40:51 - INFO:   Rank 27: HP:0002910 ('Elevated transaminases') - Score: 0.5787
+2026-03-01 11:40:51 - INFO:   Rank 28: HP:0003265 ('hyperbilirubinemia neonatal') - Score: 0.5776
+2026-03-01 11:40:51 - INFO:   Rank 29: HP:0002149 ('the patient's laboratory results revealed an increased blood uric acid concentration, indicating the presence of hyperuricemia.') - Score: 0.5776
+2026-03-01 11:40:51 - INFO:   Rank 30: HP:6001007 ('Elevated urinary bile alcohol level') - Score: 0.5775
+2026-03-01 11:40:51 - INFO:   Rank 31: HP:0032311 ('Hyperglobulinemia') - Score: 0.5769
+2026-03-01 11:40:51 - INFO:   Rank 32: HP:0008282 ('unconjugated hyperbilirubinemia') - Score: 0.5745
+2026-03-01 11:40:51 - INFO:   Rank 33: HP:0008282 ('Unconjugated hyperbilirubinemia') - Score: 0.5745
+2026-03-01 11:40:51 - INFO:   Rank 34: HP:0003265 ('hyperbilirubinemia newborns') - Score: 0.5744
+2026-03-01 11:40:51 - INFO:   Rank 35: HP:0003265 ('hyperbilirubinemia newborn') - Score: 0.5741
+2026-03-01 11:40:51 - INFO:   Rank 36: HP:0003348 ('Increased serum alanine') - Score: 0.5733
+2026-03-01 11:40:51 - INFO:   Rank 37: HP:0031956 ('Elevated serum AST') - Score: 0.5727
+2026-03-01 11:40:51 - INFO:   Rank 38: HP:0003265 ('neonatal hyperbilirubinemia') - Score: 0.5725
+2026-03-01 11:40:51 - INFO:   Rank 39: HP:0003265 ('Neonatal hyperbilirubinemia') - Score: 0.5725
+2026-03-01 11:40:51 - INFO:   Rank 40: HP:0002151 ('Increased serum lactate') - Score: 0.5706
+2026-03-01 11:40:51 - INFO:   Rank 41: HP:0031798 ('Elevated ApoB level') - Score: 0.5699
+2026-03-01 11:40:51 - INFO:   Rank 42: HP:0003265 ('newborn hyperbilirubinemia') - Score: 0.5696
+2026-03-01 11:40:51 - INFO:   Rank 43: HP:0031956 ('Elevated serum aspartate aminotransferase') - Score: 0.5694
+2026-03-01 11:40:51 - INFO:   Rank 44: HP:0008282 ('unconjugated hyperbilirubinaemia') - Score: 0.5692
+2026-03-01 11:40:51 - INFO: --- Final Search Results for 'elevated serum bilirubin (52 μmol/L)' (Top 15) ---
+2026-03-01 11:40:51 - INFO:   Final Rank 0: HP:0003573 (Synonym: 'Increased bilirubin') - Score: 0.7198
+2026-03-01 11:40:51 - INFO:   Final Rank 1: HP:0002904 (Synonym: 'High blood bilirubin levels') - Score: 0.7158
+2026-03-01 11:40:51 - INFO:   Final Rank 2: HP:0031964 (Synonym: 'Elevated serum ALT') - Score: 0.6484
+2026-03-01 11:40:51 - INFO:   Final Rank 3: HP:0003265 (Synonym: 'High blood bilirubin levels in neonate') - Score: 0.6443
+2026-03-01 11:40:51 - INFO:   Final Rank 4: HP:0031811 (Synonym: 'Bilirubinuria') - Score: 0.6403
+2026-03-01 11:40:51 - INFO:   Final Rank 5: HP:0030948 (Synonym: 'Elevated serum GGT') - Score: 0.6359
+2026-03-01 11:40:51 - INFO:   Final Rank 6: HP:0025743 (Synonym: 'Elevated urine biliverdin level') - Score: 0.6338
+2026-03-01 11:40:51 - INFO:   Final Rank 7: HP:0002908 (Synonym: 'Direct hyperbilirubinemia') - Score: 0.6304
+2026-03-01 11:40:51 - INFO:   Final Rank 8: HP:0002910 (Synonym: 'Elevated serum transaminases') - Score: 0.6085
+2026-03-01 11:40:51 - INFO:   Final Rank 9: HP:0031956 (Synonym: 'Elevated serum glutamic oxaloacetic transaminase') - Score: 0.5946
+2026-03-01 11:40:51 - INFO:   Final Rank 10: HP:0034383 (Synonym: 'Elevated circulating biliverdin concentration') - Score: 0.5934
+2026-03-01 11:40:51 - INFO:   Final Rank 11: HP:0500115 (Synonym: 'Increased stool urobilinogen concentration') - Score: 0.5860
+2026-03-01 11:40:51 - INFO:   Final Rank 12: HP:0003212 (Synonym: 'Elevated serum IgE') - Score: 0.5840
+2026-03-01 11:40:51 - INFO:   Final Rank 13: HP:0012202 (Synonym: 'Increased serum bile acid concentration') - Score: 0.5820
+2026-03-01 11:40:51 - INFO:   Final Rank 14: HP:0002149 (Synonym: 'the patient's laboratory results revealed an increased blood uric acid concentration, indicating the presence of hyperuricemia.') - Score: 0.5776
+2026-03-01 11:40:51 - INFO: For phrase 'elevated serum bilirubin (52 μmol/L)', matched context sentence: 'Initial blood tests revealed significant anaemia (haemoglobin 56 g/L) and a serum bilirubin of 52 μmol/L'
+2026-03-01 11:40:51 - INFO: --- Phrase Search Results for 'positive antiglobulin test' ---
+2026-03-01 11:40:51 - INFO:   Rank 0: HP:0020026 ('Positive Coombs test') - Score: 0.8312
+2026-03-01 11:40:51 - INFO:   Rank 1: HP:0032366 ('Positive direct antiglobulin test') - Score: 0.8196
+2026-03-01 11:40:51 - INFO:   Rank 2: HP:0032069 ('Anti-thyroid globulin antibody positivity') - Score: 0.7830
+2026-03-01 11:40:51 - INFO:   Rank 3: HP:0030057 ('Autoimmune antibody positivity') - Score: 0.7391
+2026-03-01 11:40:51 - INFO:   Rank 4: HP:0430050 ('Anti-thyroid antibody positivity') - Score: 0.7358
+2026-03-01 11:40:51 - INFO:   Rank 5: HP:0020027 ('Direct antiglobulin test positive for IgG') - Score: 0.7304
+2026-03-01 11:40:51 - INFO:   Rank 6: HP:0032069 ('Anti-thyroglobulin antibody positivity') - Score: 0.7297
+2026-03-01 11:40:51 - INFO:   Rank 7: HP:0430050 ('Antithyroid antibody positivity') - Score: 0.7293
+2026-03-01 11:40:51 - INFO:   Rank 8: HP:0004844 ('Direct Coombs positive') - Score: 0.7245
+2026-03-01 11:40:51 - INFO:   Rank 9: HP:0020028 ('Direct antiglobulin test positive for IgM') - Score: 0.7138
+2026-03-01 11:40:51 - INFO:   Rank 10: HP:0025381 ('Anti-pituitary antibody positivity') - Score: 0.7017
+2026-03-01 11:40:51 - INFO:   Rank 11: HP:0020027 ('IgG+ Coombs test') - Score: 0.6928
+2026-03-01 11:40:51 - INFO:   Rank 12: HP:6001432 ('Positive Thompson test') - Score: 0.6891
+2026-03-01 11:40:51 - INFO:   Rank 13: HP:6000343 ('Antiparietal cell antibody positivity') - Score: 0.6827
+2026-03-01 11:40:51 - INFO:   Rank 14: HP:0010702 ('Increased antibody level in blood') - Score: 0.6804
+2026-03-01 11:40:51 - INFO:   Rank 15: HP:0430030 ('Positive infectious agent test') - Score: 0.6794
+2026-03-01 11:40:51 - INFO:   Rank 16: HP:0034062 ('IAA positivity') - Score: 0.6779
+2026-03-01 11:40:51 - INFO:   Rank 17: HP:0034081 ('Anti-Th/To antibody positivity') - Score: 0.6765
+2026-03-01 11:40:51 - INFO:   Rank 18: HP:0020028 ('IgM+ Coombs test') - Score: 0.6749
+2026-03-01 11:40:51 - INFO:   Rank 19: HP:0020031 ('Direct antiglobulin test positive for C3d') - Score: 0.6729
+2026-03-01 11:40:51 - INFO:   Rank 20: HP:0025379 ('Antimicrosomal antibody positivity') - Score: 0.6688
+2026-03-01 11:40:51 - INFO:   Rank 21: HP:4000029 ('Antigliadin antibody positivity') - Score: 0.6657
+2026-03-01 11:40:51 - INFO:   Rank 22: HP:6000351 ('Anti-coagulation factor antibody positivity') - Score: 0.6649
+2026-03-01 11:40:51 - INFO:   Rank 23: HP:0034016 ('Anti-HLA antibody positivity') - Score: 0.6636
+2026-03-01 11:40:51 - INFO:   Rank 24: HP:6000345 ('Anti-HIV antibody positivity') - Score: 0.6623
+2026-03-01 11:40:51 - INFO:   Rank 25: HP:6000188 ('Antisperm antibody positivity') - Score: 0.6605
+2026-03-01 11:40:51 - INFO:   Rank 26: HP:0430150 ('Positive blood infectious agent test') - Score: 0.6595
+2026-03-01 11:40:51 - INFO:   Rank 27: HP:6000388 ('Anti-erythrocyte autoantibody positivity') - Score: 0.6594
+2026-03-01 11:40:51 - INFO:   Rank 28: HP:5000021 ('Anti-Ma antibody positivity') - Score: 0.6583
+2026-03-01 11:40:51 - INFO:   Rank 29: HP:0033629 ('IgG4 autoimmune antibody positivity') - Score: 0.6530
+2026-03-01 11:40:51 - INFO:   Rank 30: HP:0004844 ('coombs positive hemolytic anemia') - Score: 0.6516
+2026-03-01 11:40:51 - INFO:   Rank 31: HP:0010702 ('Increased circulating antibody level') - Score: 0.6499
+2026-03-01 11:40:51 - INFO:   Rank 32: HP:0004844 ('coombs positive haemolytic anaemia') - Score: 0.6475
+2026-03-01 11:40:51 - INFO:   Rank 33: HP:0033558 ('Anti-histone antibody positivity') - Score: 0.6473
+2026-03-01 11:40:51 - INFO:   Rank 34: HP:4000025 ('Anti-integrin antibody positivity') - Score: 0.6473
+2026-03-01 11:40:51 - INFO:   Rank 35: HP:6000491 ('Anti-prothrombin antibody positivity') - Score: 0.6443
+2026-03-01 11:40:51 - INFO:   Rank 36: HP:0003453 ('Antineutrophil antibody positivity') - Score: 0.6425
+2026-03-01 11:40:51 - INFO:   Rank 37: HP:6000499 ('Anti-factor H antibody positivity') - Score: 0.6406
+2026-03-01 11:40:51 - INFO:   Rank 38: HP:0030873 ('Anticentromere antibody positivity') - Score: 0.6394
+2026-03-01 11:40:51 - INFO:   Rank 39: HP:0025532 ('Positive pathergy test') - Score: 0.6389
+2026-03-01 11:40:51 - INFO:   Rank 40: HP:0033563 ('Anti-tTG antibody positivity') - Score: 0.6384
+2026-03-01 11:40:51 - INFO:   Rank 41: HP:0003493 ('positive ana') - Score: 0.6381
+2026-03-01 11:40:51 - INFO:   Rank 42: HP:0034098 ('Anti-phosphatidyl glycerol antibody positivity') - Score: 0.6372
+2026-03-01 11:40:51 - INFO:   Rank 43: HP:0034001 ('Anti-Complement factor H antibody positivity') - Score: 0.6351
+2026-03-01 11:40:51 - INFO:   Rank 44: HP:0010702 ('Elevated immunoglobulin levels') - Score: 0.6341
+2026-03-01 11:40:51 - INFO: --- Final Search Results for 'positive antiglobulin test' (Top 15) ---
+2026-03-01 11:40:51 - INFO:   Final Rank 0: HP:0020026 (Synonym: 'Positive Coombs test') - Score: 0.8312
+2026-03-01 11:40:51 - INFO:   Final Rank 1: HP:0032366 (Synonym: 'Positive direct antiglobulin test') - Score: 0.8196
+2026-03-01 11:40:51 - INFO:   Final Rank 2: HP:0032069 (Synonym: 'Anti-thyroid globulin antibody positivity') - Score: 0.7830
+2026-03-01 11:40:51 - INFO:   Final Rank 3: HP:0030057 (Synonym: 'Autoimmune antibody positivity') - Score: 0.7391
+2026-03-01 11:40:51 - INFO:   Final Rank 4: HP:0430050 (Synonym: 'Anti-thyroid antibody positivity') - Score: 0.7358
+2026-03-01 11:40:51 - INFO:   Final Rank 5: HP:0020027 (Synonym: 'Direct antiglobulin test positive for IgG') - Score: 0.7304
+2026-03-01 11:40:51 - INFO:   Final Rank 6: HP:0004844 (Synonym: 'Direct Coombs positive') - Score: 0.7245
+2026-03-01 11:40:51 - INFO:   Final Rank 7: HP:0020028 (Synonym: 'Direct antiglobulin test positive for IgM') - Score: 0.7138
+2026-03-01 11:40:51 - INFO:   Final Rank 8: HP:0025381 (Synonym: 'Anti-pituitary antibody positivity') - Score: 0.7017
+2026-03-01 11:40:51 - INFO:   Final Rank 9: HP:6001432 (Synonym: 'Positive Thompson test') - Score: 0.6891
+2026-03-01 11:40:51 - INFO:   Final Rank 10: HP:6000343 (Synonym: 'Antiparietal cell antibody positivity') - Score: 0.6827
+2026-03-01 11:40:51 - INFO:   Final Rank 11: HP:0010702 (Synonym: 'Increased antibody level in blood') - Score: 0.6804
+2026-03-01 11:40:51 - INFO:   Final Rank 12: HP:0430030 (Synonym: 'Positive infectious agent test') - Score: 0.6794
+2026-03-01 11:40:51 - INFO:   Final Rank 13: HP:0034062 (Synonym: 'IAA positivity') - Score: 0.6779
+2026-03-01 11:40:51 - INFO:   Final Rank 14: HP:0034081 (Synonym: 'Anti-Th/To antibody positivity') - Score: 0.6765
+2026-03-01 11:40:51 - INFO: For phrase 'positive antiglobulin test', matched context sentence: 'He had a positive antiglobulin test with cold agglutinin disease'
+2026-03-01 11:40:51 - INFO: --- Phrase Search Results for 'cold agglutinin disease' ---
+2026-03-01 11:40:51 - INFO:   Rank 0: HP:6000386 ('Positive cold agglutinin test') - Score: 0.7810
+2026-03-01 11:40:51 - INFO:   Rank 1: HP:6000855 ('Cold intolerance') - Score: 0.7071
+2026-03-01 11:40:51 - INFO:   Rank 2: HP:6000855 ('Cold sensitivity') - Score: 0.6862
+2026-03-01 11:40:51 - INFO:   Rank 3: HP:0410135 ('Cold urticaria') - Score: 0.6736
+2026-03-01 11:40:51 - INFO:   Rank 4: HP:0025206 ('Cold triggered symptoms') - Score: 0.6661
+2026-03-01 11:40:51 - INFO:   Rank 5: HP:0031484 ('Cold-induced hemolysis') - Score: 0.6518
+2026-03-01 11:40:51 - INFO:   Rank 6: HP:0031372 ('Cold paresis') - Score: 0.6485
+2026-03-01 11:40:51 - INFO:   Rank 7: HP:0033850 ('Coldness') - Score: 0.6162
+2026-03-01 11:40:51 - INFO:   Rank 8: HP:0100580 ('Barret syndrome') - Score: 0.6095
+2026-03-01 11:40:51 - INFO:   Rank 9: HP:0025206 ('Triggered by cold') - Score: 0.6045
+2026-03-01 11:40:51 - INFO:   Rank 10: HP:0000517 ('Lens disease') - Score: 0.6035
+2026-03-01 11:40:51 - INFO:   Rank 11: HP:0100778 ('cryoimmunoglobulinaemia') - Score: 0.5941
+2026-03-01 11:40:51 - INFO:   Rank 12: HP:6000341 ('Snowflake sign') - Score: 0.5941
+2026-03-01 11:40:51 - INFO:   Rank 13: HP:0003435 ('Cold-induced hand cramps') - Score: 0.5881
+2026-03-01 11:40:51 - INFO:   Rank 14: HP:0100778 ('cryoimmunoglobulinemia') - Score: 0.5864
+2026-03-01 11:40:51 - INFO:   Rank 15: HP:0002046 ('heat intolerance') - Score: 0.5836
+2026-03-01 11:40:51 - INFO:   Rank 16: HP:0002046 ('Heat intolerance') - Score: 0.5836
+2026-03-01 11:40:51 - INFO:   Rank 17: HP:0002046 ('Heat intolerance') - Score: 0.5836
+2026-03-01 11:40:51 - INFO:   Rank 18: HP:0025278 ('Cold-induced sweating') - Score: 0.5835
+2026-03-01 11:40:51 - INFO:   Rank 19: HP:0033588 ('Labial agglutination') - Score: 0.5812
+2026-03-01 11:40:51 - INFO:   Rank 20: HP:0002788 ('Recurrent colds') - Score: 0.5796
+2026-03-01 11:40:51 - INFO:   Rank 21: HP:0002960 ('autoimmune disease') - Score: 0.5788
+2026-03-01 11:40:51 - INFO:   Rank 22: HP:0002960 ('Autoimmune disease') - Score: 0.5788
+2026-03-01 11:40:51 - INFO:   Rank 23: HP:0100778 ('cryoglobulinemias') - Score: 0.5786
+2026-03-01 11:40:51 - INFO:   Rank 24: HP:0000872 ('autoimmune lymphocytic chronic thyroiditis') - Score: 0.5783
+2026-03-01 11:40:51 - INFO:   Rank 25: HP:0011686 ('abnormal coronary artery course') - Score: 0.5753
+2026-03-01 11:40:51 - INFO:   Rank 26: HP:0011686 ('Abnormal coronary artery course') - Score: 0.5753
+2026-03-01 11:40:51 - INFO:   Rank 27: HP:0011970 ('cerebral amyloid angiopathy') - Score: 0.5735
+2026-03-01 11:40:51 - INFO:   Rank 28: HP:0011970 ('Cerebral amyloid angiopathy') - Score: 0.5735
+2026-03-01 11:40:51 - INFO:   Rank 29: HP:0025206 ('Triggered by cold temperature') - Score: 0.5735
+2026-03-01 11:40:51 - INFO:   Rank 30: HP:0033513 ('Cocaine addiction') - Score: 0.5733
+2026-03-01 11:40:51 - INFO:   Rank 31: HP:0011856 ('pica disorder') - Score: 0.5729
+2026-03-01 11:40:51 - INFO:   Rank 32: HP:0003193 ('Hay fever') - Score: 0.5712
+2026-03-01 11:40:51 - INFO:   Rank 33: HP:0002960 ('Autoimmune condition') - Score: 0.5712
+2026-03-01 11:40:51 - INFO:   Rank 34: HP:0034037 ('COVID finger') - Score: 0.5708
+2026-03-01 11:40:51 - INFO:   Rank 35: HP:0002960 ('autoimmune disorder') - Score: 0.5706
+2026-03-01 11:40:51 - INFO:   Rank 36: HP:0002960 ('Autoimmune disorder') - Score: 0.5706
+2026-03-01 11:40:51 - INFO:   Rank 37: HP:0006702 ('spontaneous coronary artery dissection') - Score: 0.5704
+2026-03-01 11:40:51 - INFO:   Rank 38: HP:0034037 ('COVID fingers') - Score: 0.5704
+2026-03-01 11:40:51 - INFO:   Rank 39: HP:0002960 ('autoimmune diseases') - Score: 0.5700
+2026-03-01 11:40:51 - INFO:   Rank 40: HP:0007992 ('lattice degeneration') - Score: 0.5697
+2026-03-01 11:40:51 - INFO:   Rank 41: HP:0006702 ('coronary artery dissection, spontaneous') - Score: 0.5695
+2026-03-01 11:40:51 - INFO:   Rank 42: HP:0003449 ('Cold-induced muscle cramps') - Score: 0.5691
+2026-03-01 11:40:51 - INFO:   Rank 43: HP:0005543 ('c deficiency protein') - Score: 0.5691
+2026-03-01 11:40:51 - INFO:   Rank 44: HP:0002960 ('autoimmune disorders') - Score: 0.5687
+2026-03-01 11:40:51 - INFO: --- Final Search Results for 'cold agglutinin disease' (Top 15) ---
+2026-03-01 11:40:51 - INFO:   Final Rank 0: HP:6000386 (Synonym: 'Positive cold agglutinin test') - Score: 0.7810
+2026-03-01 11:40:51 - INFO:   Final Rank 1: HP:6000855 (Synonym: 'Cold intolerance') - Score: 0.7071
+2026-03-01 11:40:51 - INFO:   Final Rank 2: HP:0410135 (Synonym: 'Cold urticaria') - Score: 0.6736
+2026-03-01 11:40:51 - INFO:   Final Rank 3: HP:0025206 (Synonym: 'Cold triggered symptoms') - Score: 0.6661
+2026-03-01 11:40:51 - INFO:   Final Rank 4: HP:0031484 (Synonym: 'Cold-induced hemolysis') - Score: 0.6518
+2026-03-01 11:40:51 - INFO:   Final Rank 5: HP:0031372 (Synonym: 'Cold paresis') - Score: 0.6485
+2026-03-01 11:40:51 - INFO:   Final Rank 6: HP:0033850 (Synonym: 'Coldness') - Score: 0.6162
+2026-03-01 11:40:51 - INFO:   Final Rank 7: HP:0100580 (Synonym: 'Barret syndrome') - Score: 0.6095
+2026-03-01 11:40:51 - INFO:   Final Rank 8: HP:0000517 (Synonym: 'Lens disease') - Score: 0.6035
+2026-03-01 11:40:51 - INFO:   Final Rank 9: HP:0100778 (Synonym: 'cryoimmunoglobulinaemia') - Score: 0.5941
+2026-03-01 11:40:51 - INFO:   Final Rank 10: HP:6000341 (Synonym: 'Snowflake sign') - Score: 0.5941
+2026-03-01 11:40:51 - INFO:   Final Rank 11: HP:0003435 (Synonym: 'Cold-induced hand cramps') - Score: 0.5881
+2026-03-01 11:40:51 - INFO:   Final Rank 12: HP:0002046 (Synonym: 'heat intolerance') - Score: 0.5836
+2026-03-01 11:40:51 - INFO:   Final Rank 13: HP:0025278 (Synonym: 'Cold-induced sweating') - Score: 0.5835
+2026-03-01 11:40:51 - INFO:   Final Rank 14: HP:0033588 (Synonym: 'Labial agglutination') - Score: 0.5812
+2026-03-01 11:40:51 - INFO: For phrase 'cold agglutinin disease', matched context sentence: 'He had a positive antiglobulin test with cold agglutinin disease'
+2026-03-01 11:40:52 - INFO: --- Phrase Search Results for 'splenic infarct (established near inferior pole)' ---
+2026-03-01 11:40:52 - INFO:   Rank 0: HP:0034336 ('Splenic infarct') - Score: 0.8113
+2026-03-01 11:40:52 - INFO:   Rank 1: HP:0034336 ('Splenic infarction') - Score: 0.7973
+2026-03-01 11:40:52 - INFO:   Rank 2: HP:0034336 ('Spleen infarct') - Score: 0.7850
+2026-03-01 11:40:52 - INFO:   Rank 3: HP:0034336 ('Spleen infarction') - Score: 0.7652
+2026-03-01 11:40:52 - INFO:   Rank 4: HP:0025059 ('Splenic abscess') - Score: 0.6911
+2026-03-01 11:40:52 - INFO:   Rank 5: HP:0025061 ('Solitary splenic abscess') - Score: 0.6908
+2026-03-01 11:40:52 - INFO:   Rank 6: HP:0025408 ('Splenic lesion') - Score: 0.6788
+2026-03-01 11:40:52 - INFO:   Rank 7: HP:0025061 ('Unilocular splenic abscess') - Score: 0.6555
+2026-03-01 11:40:52 - INFO:   Rank 8: HP:6000232 ('Splenic necrosis') - Score: 0.6545
+2026-03-01 11:40:52 - INFO:   Rank 9: HP:0025060 ('Multifocal splenic abscess') - Score: 0.6363
+2026-03-01 11:40:52 - INFO:   Rank 10: HP:0012223 ('splenic rupture') - Score: 0.6126
+2026-03-01 11:40:52 - INFO:   Rank 11: HP:0012223 ('Splenic rupture') - Score: 0.6126
+2026-03-01 11:40:52 - INFO:   Rank 12: HP:0012223 ('Splenic rupture') - Score: 0.6126
+2026-03-01 11:40:52 - INFO:   Rank 13: HP:0410268 ('Splenic hemangioma') - Score: 0.6040
+2026-03-01 11:40:52 - INFO:   Rank 14: HP:0012223 ('rupture splenic') - Score: 0.5998
+2026-03-01 11:40:52 - INFO:   Rank 15: HP:0025060 ('Multilocular splenic abscess') - Score: 0.5980
+2026-03-01 11:40:52 - INFO:   Rank 16: HP:0012223 ('rupture of spleen') - Score: 0.5971
+2026-03-01 11:40:52 - INFO:   Rank 17: HP:0025061 ('Unifocal splenic abscess') - Score: 0.5925
+2026-03-01 11:40:52 - INFO:   Rank 18: HP:0012223 ('rupture spleen') - Score: 0.5922
+2026-03-01 11:40:52 - INFO:   Rank 19: HP:0012223 ('spleen rupture') - Score: 0.5912
+2026-03-01 11:40:52 - INFO:   Rank 20: HP:0012223 ('ruptured spleen') - Score: 0.5874
+2026-03-01 11:40:52 - INFO:   Rank 21: HP:0012223 ('Ruptured spleen') - Score: 0.5874
+2026-03-01 11:40:52 - INFO:   Rank 22: HP:0012223 ('traumatic splenic rupture') - Score: 0.5864
+2026-03-01 11:40:52 - INFO:   Rank 23: HP:0011416 ('placental infarct') - Score: 0.5851
+2026-03-01 11:40:52 - INFO:   Rank 24: HP:6000381 ('Splenic calcification') - Score: 0.5849
+2026-03-01 11:40:52 - INFO:   Rank 25: HP:0012223 ('ruptures spleen') - Score: 0.5825
+2026-03-01 11:40:52 - INFO:   Rank 26: HP:0012223 ('spontaneous splenic rupture') - Score: 0.5772
+2026-03-01 11:40:52 - INFO:   Rank 27: HP:0010452 ('Abnormal spleen location') - Score: 0.5767
+2026-03-01 11:40:52 - INFO:   Rank 28: HP:0012223 ('spleen ruptured') - Score: 0.5755
+2026-03-01 11:40:52 - INFO:   Rank 29: HP:0410268 ('Spleen hemangioma') - Score: 0.5688
+2026-03-01 11:40:52 - INFO:   Rank 30: HP:0034623 ('Splenic xanthomatosis') - Score: 0.5619
+2026-03-01 11:40:52 - INFO:   Rank 31: HP:6000160 ('Splenic lipid-laden macrophage infiltration') - Score: 0.5601
+2026-03-01 11:40:52 - INFO:   Rank 32: HP:6000981 ('Splenic granulomatosis') - Score: 0.5562
+2026-03-01 11:40:52 - INFO:   Rank 33: HP:0011416 ('placental infarction') - Score: 0.5556
+2026-03-01 11:40:52 - INFO:   Rank 34: HP:0011416 ('Placental infarction') - Score: 0.5556
+2026-03-01 11:40:52 - INFO:   Rank 35: HP:0025722 ('Cerebral infarct') - Score: 0.5539
+2026-03-01 11:40:52 - INFO:   Rank 36: HP:0012223 ('hemorrhagic splenic rupture') - Score: 0.5475
+2026-03-01 11:40:52 - INFO:   Rank 37: HP:0010451 ('Absent/small spleen') - Score: 0.5461
+2026-03-01 11:40:52 - INFO:   Rank 38: HP:0000960 ('infantile sacral dimple') - Score: 0.5431
+2026-03-01 11:40:52 - INFO:   Rank 39: HP:0030423 ('splenic cyst') - Score: 0.5407
+2026-03-01 11:40:52 - INFO:   Rank 40: HP:0030423 ('Splenic cyst') - Score: 0.5407
+2026-03-01 11:40:52 - INFO:   Rank 41: HP:0010885 ('Bone infarction') - Score: 0.5405
+2026-03-01 11:40:52 - INFO:   Rank 42: HP:0030423 ('true splenic cyst') - Score: 0.5386
+2026-03-01 11:40:52 - INFO:   Rank 43: HP:0001746 ('Absent spleen') - Score: 0.5364
+2026-03-01 11:40:52 - INFO:   Rank 44: HP:0001658 ('myocardial infarcts') - Score: 0.5352
+2026-03-01 11:40:52 - INFO: --- Final Search Results for 'splenic infarct (established near inferior pole)' (Top 15) ---
+2026-03-01 11:40:52 - INFO:   Final Rank 0: HP:0034336 (Synonym: 'Splenic infarct') - Score: 0.8113
+2026-03-01 11:40:52 - INFO:   Final Rank 1: HP:0025059 (Synonym: 'Splenic abscess') - Score: 0.6911
+2026-03-01 11:40:52 - INFO:   Final Rank 2: HP:0025061 (Synonym: 'Solitary splenic abscess') - Score: 0.6908
+2026-03-01 11:40:52 - INFO:   Final Rank 3: HP:0025408 (Synonym: 'Splenic lesion') - Score: 0.6788
+2026-03-01 11:40:52 - INFO:   Final Rank 4: HP:6000232 (Synonym: 'Splenic necrosis') - Score: 0.6545
+2026-03-01 11:40:52 - INFO:   Final Rank 5: HP:0025060 (Synonym: 'Multifocal splenic abscess') - Score: 0.6363
+2026-03-01 11:40:52 - INFO:   Final Rank 6: HP:0012223 (Synonym: 'splenic rupture') - Score: 0.6126
+2026-03-01 11:40:52 - INFO:   Final Rank 7: HP:0410268 (Synonym: 'Splenic hemangioma') - Score: 0.6040
+2026-03-01 11:40:52 - INFO:   Final Rank 8: HP:0011416 (Synonym: 'placental infarct') - Score: 0.5851
+2026-03-01 11:40:52 - INFO:   Final Rank 9: HP:6000381 (Synonym: 'Splenic calcification') - Score: 0.5849
+2026-03-01 11:40:52 - INFO:   Final Rank 10: HP:0010452 (Synonym: 'Abnormal spleen location') - Score: 0.5767
+2026-03-01 11:40:52 - INFO:   Final Rank 11: HP:0034623 (Synonym: 'Splenic xanthomatosis') - Score: 0.5619
+2026-03-01 11:40:52 - INFO:   Final Rank 12: HP:6000160 (Synonym: 'Splenic lipid-laden macrophage infiltration') - Score: 0.5601
+2026-03-01 11:40:52 - INFO:   Final Rank 13: HP:6000981 (Synonym: 'Splenic granulomatosis') - Score: 0.5562
+2026-03-01 11:40:52 - INFO:   Final Rank 14: HP:0025722 (Synonym: 'Cerebral infarct') - Score: 0.5539
+2026-03-01 11:40:52 - INFO: For phrase 'splenic infarct (established near inferior pole)', matched context sentence: 'The chest X-ray did not show any lobar consolidation, but the abdominal ultrasound scan showed a spleen measuring up to 20 cm with a small established infarct near the inferior pole and a more acute infarct in the mid-pole region'
+2026-03-01 11:40:52 - INFO: --- Phrase Search Results for 'splenic infarct (acute in mid-pole region)' ---
+2026-03-01 11:40:52 - INFO:   Rank 0: HP:0034336 ('Splenic infarct') - Score: 0.7526
+2026-03-01 11:40:52 - INFO:   Rank 1: HP:0034336 ('Splenic infarction') - Score: 0.7380
+2026-03-01 11:40:52 - INFO:   Rank 2: HP:0034336 ('Spleen infarct') - Score: 0.7210
+2026-03-01 11:40:52 - INFO:   Rank 3: HP:0034336 ('Spleen infarction') - Score: 0.6965
+2026-03-01 11:40:52 - INFO:   Rank 4: HP:0025060 ('Multifocal splenic abscess') - Score: 0.6512
+2026-03-01 11:40:52 - INFO:   Rank 5: HP:0025059 ('Splenic abscess') - Score: 0.6500
+2026-03-01 11:40:52 - INFO:   Rank 6: HP:0025061 ('Solitary splenic abscess') - Score: 0.6381
+2026-03-01 11:40:52 - INFO:   Rank 7: HP:6000232 ('Splenic necrosis') - Score: 0.6119
+2026-03-01 11:40:52 - INFO:   Rank 8: HP:0025060 ('Multilocular splenic abscess') - Score: 0.6016
+2026-03-01 11:40:52 - INFO:   Rank 9: HP:0025408 ('Splenic lesion') - Score: 0.5991
+2026-03-01 11:40:52 - INFO:   Rank 10: HP:0025061 ('Unilocular splenic abscess') - Score: 0.5961
+2026-03-01 11:40:52 - INFO:   Rank 11: HP:0025061 ('Unifocal splenic abscess') - Score: 0.5897
+2026-03-01 11:40:52 - INFO:   Rank 12: HP:0012223 ('splenic rupture') - Score: 0.5860
+2026-03-01 11:40:52 - INFO:   Rank 13: HP:0012223 ('Splenic rupture') - Score: 0.5860
+2026-03-01 11:40:52 - INFO:   Rank 14: HP:0012223 ('Splenic rupture') - Score: 0.5860
+2026-03-01 11:40:52 - INFO:   Rank 15: HP:0012223 ('rupture of spleen') - Score: 0.5815
+2026-03-01 11:40:52 - INFO:   Rank 16: HP:0012223 ('rupture splenic') - Score: 0.5793
+2026-03-01 11:40:52 - INFO:   Rank 17: HP:0012223 ('rupture spleen') - Score: 0.5679
+2026-03-01 11:40:52 - INFO:   Rank 18: HP:0012223 ('ruptures spleen') - Score: 0.5669
+2026-03-01 11:40:52 - INFO:   Rank 19: HP:0012223 ('traumatic splenic rupture') - Score: 0.5622
+2026-03-01 11:40:52 - INFO:   Rank 20: HP:0012223 ('spleen rupture') - Score: 0.5615
+2026-03-01 11:40:52 - INFO:   Rank 21: HP:0012223 ('ruptured spleen') - Score: 0.5573
+2026-03-01 11:40:52 - INFO:   Rank 22: HP:0012223 ('Ruptured spleen') - Score: 0.5573
+2026-03-01 11:40:52 - INFO:   Rank 23: HP:0012223 ('hemorrhagic splenic rupture') - Score: 0.5489
+2026-03-01 11:40:52 - INFO:   Rank 24: HP:0011416 ('placental infarct') - Score: 0.5460
+2026-03-01 11:40:52 - INFO:   Rank 25: HP:0012223 ('spleen ruptured') - Score: 0.5445
+2026-03-01 11:40:52 - INFO:   Rank 26: HP:0410268 ('Splenic hemangioma') - Score: 0.5391
+2026-03-01 11:40:52 - INFO:   Rank 27: HP:6000160 ('Splenic lipid-laden macrophage infiltration') - Score: 0.5356
+2026-03-01 11:40:52 - INFO:   Rank 28: HP:0010452 ('Abnormal spleen location') - Score: 0.5341
+2026-03-01 11:40:52 - INFO:   Rank 29: HP:0012867 ('Sperm mid-piece anomaly') - Score: 0.5321
+2026-03-01 11:40:52 - INFO:   Rank 30: HP:0012223 ('spontaneous splenic rupture') - Score: 0.5307
+2026-03-01 11:40:52 - INFO:   Rank 31: HP:0010451 ('Absent/small spleen') - Score: 0.5291
+2026-03-01 11:40:52 - INFO:   Rank 32: HP:6000381 ('Splenic calcification') - Score: 0.5208
+2026-03-01 11:40:52 - INFO:   Rank 33: HP:0011416 ('placental infarction') - Score: 0.5183
+2026-03-01 11:40:52 - INFO:   Rank 34: HP:0011416 ('Placental infarction') - Score: 0.5183
+2026-03-01 11:40:52 - INFO:   Rank 35: HP:4000106 ('Spleen hamartoma') - Score: 0.5108
+2026-03-01 11:40:52 - INFO:   Rank 36: HP:0001658 ('myocardial infarct') - Score: 0.5083
+2026-03-01 11:40:52 - INFO:   Rank 37: HP:0012867 ('Abnormal sperm mid-piece morphology') - Score: 0.5082
+2026-03-01 11:40:52 - INFO:   Rank 38: HP:0001746 ('Absent spleen') - Score: 0.5082
+2026-03-01 11:40:52 - INFO:   Rank 39: HP:0033931 ('Arcuate artery intima/media necrosis') - Score: 0.5060
+2026-03-01 11:40:52 - INFO:   Rank 40: HP:6000981 ('Splenic granulomatosis') - Score: 0.5042
+2026-03-01 11:40:52 - INFO:   Rank 41: HP:0025079 ('Pancreatic abscess') - Score: 0.5035
+2026-03-01 11:40:52 - INFO:   Rank 42: HP:0025722 ('Cerebral infarct') - Score: 0.5030
+2026-03-01 11:40:52 - INFO:   Rank 43: HP:0030423 ('true splenic cyst') - Score: 0.5029
+2026-03-01 11:40:52 - INFO:   Rank 44: HP:0034623 ('Splenic xanthomatosis') - Score: 0.5028
+2026-03-01 11:40:52 - INFO: --- Final Search Results for 'splenic infarct (acute in mid-pole region)' (Top 15) ---
+2026-03-01 11:40:52 - INFO:   Final Rank 0: HP:0034336 (Synonym: 'Splenic infarct') - Score: 0.7526
+2026-03-01 11:40:52 - INFO:   Final Rank 1: HP:0025060 (Synonym: 'Multifocal splenic abscess') - Score: 0.6512
+2026-03-01 11:40:52 - INFO:   Final Rank 2: HP:0025059 (Synonym: 'Splenic abscess') - Score: 0.6500
+2026-03-01 11:40:52 - INFO:   Final Rank 3: HP:0025061 (Synonym: 'Solitary splenic abscess') - Score: 0.6381
+2026-03-01 11:40:52 - INFO:   Final Rank 4: HP:6000232 (Synonym: 'Splenic necrosis') - Score: 0.6119
+2026-03-01 11:40:52 - INFO:   Final Rank 5: HP:0025408 (Synonym: 'Splenic lesion') - Score: 0.5991
+2026-03-01 11:40:52 - INFO:   Final Rank 6: HP:0012223 (Synonym: 'splenic rupture') - Score: 0.5860
+2026-03-01 11:40:52 - INFO:   Final Rank 7: HP:0011416 (Synonym: 'placental infarct') - Score: 0.5460
+2026-03-01 11:40:52 - INFO:   Final Rank 8: HP:0410268 (Synonym: 'Splenic hemangioma') - Score: 0.5391
+2026-03-01 11:40:52 - INFO:   Final Rank 9: HP:6000160 (Synonym: 'Splenic lipid-laden macrophage infiltration') - Score: 0.5356
+2026-03-01 11:40:52 - INFO:   Final Rank 10: HP:0010452 (Synonym: 'Abnormal spleen location') - Score: 0.5341
+2026-03-01 11:40:52 - INFO:   Final Rank 11: HP:0012867 (Synonym: 'Sperm mid-piece anomaly') - Score: 0.5321
+2026-03-01 11:40:52 - INFO:   Final Rank 12: HP:0010451 (Synonym: 'Absent/small spleen') - Score: 0.5291
+2026-03-01 11:40:52 - INFO:   Final Rank 13: HP:6000381 (Synonym: 'Splenic calcification') - Score: 0.5208
+2026-03-01 11:40:52 - INFO:   Final Rank 14: HP:4000106 (Synonym: 'Spleen hamartoma') - Score: 0.5108
+2026-03-01 11:40:52 - INFO: For phrase 'splenic infarct (acute in mid-pole region)', matched context sentence: 'The chest X-ray did not show any lobar consolidation, but the abdominal ultrasound scan showed a spleen measuring up to 20 cm with a small established infarct near the inferior pole and a more acute infarct in the mid-pole region'
+Processing Log for Patient ID: 25
+============================================================
+2026-03-01 12:59:49 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'hereditary spherocytosis'
+2026-03-01 12:59:52 - INFO: Mapping Result: Phrase='hereditary spherocytosis' -> HPO='HP:0004444' (Reason: ok)
+2026-03-01 12:59:52 - INFO: Generated HPO Term for index 361: HP:0004444
+Processing Log for Patient ID: 25
+============================================================
+2026-03-01 12:59:52 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'left-sided chest pain radiating to shoulder tip'
+2026-03-01 12:59:55 - INFO: Mapping Result: Phrase='left-sided chest pain radiating to shoulder tip' -> HPO='HP:0100749' (Reason: ok)
+2026-03-01 12:59:55 - INFO: Generated HPO Term for index 363: HP:0100749
+Processing Log for Patient ID: 25
+============================================================
+2026-03-01 12:59:55 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'mild tachycardia'
+2026-03-01 12:59:58 - INFO: Mapping Result: Phrase='mild tachycardia' -> HPO='HP:0001649' (Reason: ok)
+2026-03-01 12:59:58 - INFO: Generated HPO Term for index 366: HP:0001649
+Processing Log for Patient ID: 25
+============================================================
+2026-03-01 12:59:58 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'pale appearance'
+2026-03-01 13:00:00 - INFO: Mapping Result: Phrase='pale appearance' -> HPO='HP:0000980' (Reason: ok)
+2026-03-01 13:00:00 - INFO: Generated HPO Term for index 367: HP:0000980
+Processing Log for Patient ID: 25
+============================================================
+2026-03-01 13:00:00 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'tender palpable spleen'
+2026-03-01 13:00:03 - INFO: Mapping Result: Phrase='tender palpable spleen' -> HPO='HP:0001744' (Reason: ok)
+2026-03-01 13:00:03 - INFO: Generated HPO Term for index 368: HP:0001744
+Processing Log for Patient ID: 25
+============================================================
+2026-03-01 13:00:03 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'splenomegaly (spleen measuring 8 cm from costal edge)'
+2026-03-01 13:00:05 - INFO: Mapping Result: Phrase='splenomegaly (spleen measuring 8 cm from costal edge)' -> HPO='HP:0001744' (Reason: ok)
+2026-03-01 13:00:05 - INFO: Generated HPO Term for index 369: HP:0001744
+Processing Log for Patient ID: 25
+============================================================
+2026-03-01 13:00:05 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'significant anaemia (haemoglobin 56 g/L)'
+2026-03-01 13:00:07 - INFO: Mapping Result: Phrase='significant anaemia (haemoglobin 56 g/L)' -> HPO='HP:0001903' (Reason: ok)
+2026-03-01 13:00:07 - INFO: Generated HPO Term for index 370: HP:0001903
+Processing Log for Patient ID: 25
+============================================================
+2026-03-01 13:00:07 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'elevated serum bilirubin (52 μmol/L)'
+2026-03-01 13:00:10 - INFO: Mapping Result: Phrase='elevated serum bilirubin (52 μmol/L)' -> HPO='HP:0003573' (Reason: ok)
+2026-03-01 13:00:10 - INFO: Generated HPO Term for index 371: HP:0003573
+Processing Log for Patient ID: 25
+============================================================
+2026-03-01 13:00:10 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'positive antiglobulin test'
+2026-03-01 13:00:13 - INFO: Mapping Result: Phrase='positive antiglobulin test' -> HPO='HP:0020026' (Reason: ok)
+2026-03-01 13:00:13 - INFO: Generated HPO Term for index 372: HP:0020026
+Processing Log for Patient ID: 25
+============================================================
+2026-03-01 13:00:13 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'cold agglutinin disease'
+2026-03-01 13:00:16 - INFO: Mapping Result: Phrase='cold agglutinin disease' -> HPO='HP:6000386' (Reason: ok)
+2026-03-01 13:00:16 - INFO: Generated HPO Term for index 373: HP:6000386
+Processing Log for Patient ID: 25
+============================================================
+2026-03-01 13:00:16 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'splenic infarct (established near inferior pole)'
+2026-03-01 13:00:18 - INFO: Mapping Result: Phrase='splenic infarct (established near inferior pole)' -> HPO='HP:0034336' (Reason: ok)
+2026-03-01 13:00:18 - INFO: Generated HPO Term for index 374: HP:0034336
+Processing Log for Patient ID: 25
+============================================================
+2026-03-01 13:00:18 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'splenic infarct (acute in mid-pole region)'
+2026-03-01 13:00:20 - INFO: Mapping Result: Phrase='splenic infarct (acute in mid-pole region)' -> HPO='HP:0034336' (Reason: ok)
+2026-03-01 13:00:20 - INFO: Generated HPO Term for index 375: HP:0034336

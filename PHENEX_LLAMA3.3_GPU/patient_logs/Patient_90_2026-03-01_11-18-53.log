@@ -1,0 +1,1683 @@
+Processing Log for Patient ID: 90
+============================================================
+2026-03-01 12:34:22 - INFO: 
+============================================================
+>>> PROCESSING PATIENT ID: 90
+============================================================
+2026-03-01 12:34:22 - INFO: Running Layer I Abbreviation Handling...
+2026-03-01 12:34:22 - INFO: Starting smart abbreviation handling (Strict Case/Symbol Support)...
+2026-03-01 12:34:22 - INFO: Potential abbreviations identified: []
+2026-03-01 12:34:22 - INFO: Running Layer II Abbreviation Handling...
+2026-03-01 12:34:22 - INFO: Extracting high-value abbreviation candidates...
+2026-03-01 12:34:22 - INFO: Identified 1 abbreviations in note.
+2026-03-01 12:34:22 - INFO: Candidates JSON Output:
+{
+    "CVS": [
+        "Challenge virus standard",
+        "Coated vesicles",
+        "cardiovascular surgery",
+        "cardiovascular system",
+        "central vein stenosis",
+        "central venous stenosis",
+        "centrifugal visual system",
+        "cerebral vasospasm",
+        "cervicovaginal secretions",
+        "challenge virus strain",
+        "chorionic villi sample",
+        "chorionic villi sampling",
+        "chorionic villous sampling",
+        "chorionic villus sample",
+        "chorionic villus samples",
+        "chorionic villus sampling",
+        "chorionic villus samplings",
+        "chronic variable stress",
+        "clathrin-coated vesicles",
+        "coefficient of variations",
+        "coefficients of variation",
+        "coefficients of variations",
+        "computer vision syndrome",
+        "conduction velocities",
+        "congenital varicella syndrome",
+        "cvs",
+        "cyclic vomiting syndrome",
+        "cyclical vomiting syndrome"
+    ]
+}
+2026-03-01 12:34:22 - INFO: Sending candidates to LLM for disambiguation...
+2026-03-01 12:34:22 - INFO: *** LLM Call (Abbr Discovery) ***
+System Prompt: You are an expert clinical terminologist. Your goal is to normalize medical abbreviations ONLY when the context provides certainty.
+
+### TASK
+1. Identify Specialty: Analyze the 'clinical_note' to determine the primary medical domain (e.g., Genetics, Neurology, Cardiology).
+2. Disambiguate: For each abbreviation in 'candidates_to_analyze', select the long-form that fits that specific domain.
+3. Safety Check: If the true clinical meaning is missing from the list, or if the best candidate belongs to a different medical specialty than the note, you MUST return null.
+
+### CRITICAL RULES
+1. The Specialty Match Rule: Do not cross-pollinate specialties. If a note is about skeletal genetics (e.g., mentions 'pedigree', 'chromosome', 'loci'), do NOT select candidates from vascular surgery (e.g., 'Anterior Cerebral Artery') or other unrelated fields.
+2. Short Alphanumeric and Single-Letter Caution: Abbreviations like 'A1', 'B2', or single letters like 'X' and 'P' are extremely high-risk. Only expand them if:
+   - The full definition is explicitly provided elsewhere in the note.
+   - The context makes the expansion undeniable within the identified specialty.
+   Otherwise, return null.
+3. The 'Missing Candidate' Rule: If the context-appropriate meaning is NOT in the provided list, return null. Never pick the 'closest' fit or a 'likely' synonym if it is not in the list.
+4. Exploit On-Page Definitions: If a term is defined on-page (e.g., "Angelman Syndrome (AS)") and that full term exists in the candidate list, you MUST select it.
+5. Exact Match Only: You must select strings EXACTLY as they appear in the candidate list. Do not fix capitalisation or paraphrase.
+6. The Substitution Test (Grammar & Role): Before selecting a term, mentally substitute the candidate into the original sentence. Does it make grammatical and semantic sense?
+   - **Medication Slot**: If the text says "prescribed", "taking", or lists a dosage (e.g., "50mg of AB"), the abbreviation MUST be a **Drug**. Reject candidates that are Anatomy, Conditions, or Procedures.
+   - **Location Slot**: If the text says "at", "transferred to", or "clinic", the abbreviation MUST be a **Facility**. Reject Abstract Concepts (e.g., "Index", "Score").
+   - **Condition Slot**: If the text says "history of", "diagnosed with", the abbreviation MUST be a **Disease/Phenotype**. Reject Roles (e.g., "Physician Assistant") or Units of Measure.
+
+### INPUT FORMAT
+{ "clinical_note": "...", "candidates_to_analyze": { "ABBR": ["Option A", "Option B"] } }
+
+### OUTPUT FORMAT
+Return a strict JSON dictionary. Values must be the selected string or null.
+
+### EXAMPLES
+#### Example 1: Specialty Awareness (Success)
+Input Note: "Haplotype analysis of the BDA1 locus on chromosome 2q."
+Candidate 'BDA1': ["Type A1 Brachydactyly", "Big Data Analytics"]
+Output: { "BDA1": "Type A1 Brachydactyly" }
+
+#### Example 2: Specialty Mismatch (Safety Fallback)
+Input Note: "Brachydactyly type A1 inheritance patterns studied in a large pedigree."
+Candidate 'A1': ["a1 segment of anterior cerebral artery", "Primary Auditory Cortex"]
+Output: { "A1": null }
+(Reason: The note is about skeletal genetics. 'Anterior cerebral artery' is neurovascular. Since the correct genetic term is missing from the list, return null.)
+
+#### Example 3: Missing Candidate (Contextual)
+Input Note: "Microsatellite analysis of (CA)n repeats was performed."
+Candidate 'CA': ["Cancer Antigen", "Carcinoma", "Chromosome Aberrations"]
+Output: { "CA": null }
+(Reason: Context implies 'Cytosine-Adenine' repeats. That term is not in the list. Do not force-fit 'Chromosome Aberrations'.)
+
+#### Example 4: Ambiguity Fallback
+Input Note: "Subject 45. History of TM."
+Candidate 'TM': ["Tympanic Membrane", "Thalassemia Major"]
+Output: { "TM": null }
+(Reason: Context is insufficient to distinguish between a hearing issue and a blood disorder.)
+
+#### Example 5: Correct Single-Letter Match
+Input Note: "X inactivation studies were performed on cloned fibroblasts."
+Candidate 'X': ["extraction of tooth", "X chromosome"]
+Output: { "X": "X chromosome" }
+(Reason: Note is about genetics. 'X chromosome' is the specialty-appropriate term.)
+
+#### Example 6: Single-Letter Safety Fallback
+Input Note: "X inactivation studies were performed."
+Candidate 'X': ["extraction of tooth", "X-ray"]
+Output: { "X": null }
+(Reason: Context implies 'X chromosome', but that is not in the list. 'extraction of tooth' is Dental and 'X-ray' is Radiology. Neither fits the genetic context. Return null.)
+
+#### Example 7: Semantic Role Mismatch (Location vs. Concept)
+Input Note: "Patient recovered in PAC."
+Candidate 'PAC': ["Premature Atrial Contraction", "Pulmonary Artery Catheter"]
+Output: { "PAC": null }
+(Reason: The preposition "in" implies PAC is a **Location** (e.g., Post-Anesthesia Care Unit). The candidates are a **Heart Rhythm** and a **Device**. You cannot recover "in" a contraction. Return null.)
+
+#### Example 8: Semantic Role Mismatch (Medication vs. Anatomy)
+Input Note: "Started on 10mg of PA daily."
+Candidate 'PA': ["Pulmonary Artery", "Psoriatic Arthritis", "Physician Assistant"]
+Output: { "PA": null }
+(Reason: Dosage ("10mg") implies a **Medication**. Candidates are Anatomy, Condition, and Professional Role. None fit the semantic slot. Return null.)
+2026-03-01 12:34:41 - INFO: Expanded: 'CVS' -> 'chorionic villus sampling'
+2026-03-01 12:34:41 - INFO: Augmented note post-expansion:
+A late adolescent primigravida presented for a first-trimester ultrasound at 12 3/7 weeks’ gestation. Sonographic findings were significant for cystic hygroma and shortened limbs. Detailed personal and family histories revealed no known skeletal disorders. The patient was counselled about the differential diagnosis including, but not limited to, aneuploidy and skeletal dysplasia and underwent chorionic villus sampling and microarray testing. The patient returned 4 weeks later for an early second-trimester detailed sonographic evaluation. Transvaginal and transabdominal ultrasounds demonstrated abnormalities of upper and lower extremities. The limbs appeared to be replaced by soft-tissue masses ending in digit-like projections, forming hand-like and foot-like structures bilaterally (figures 1–4). No humerus, radius, ulna, femur, tibia or fibula were identified. The scapula and clavicle were identified. A thorough skeletal evaluation revealed normal ossification of the skull with midfacial hypoplasia and a flattened nasal bridge. The spine was noted to be poorly ossified (figure 5). The ossified ribs were short extending only halfway around the thoracic circumference, with the edge of the ribs being flared or bell-shaped, bilaterally (figures 6 and 7). The chest was noted to be hypoplastic. The patient was informed of the severe nature of the skeletal dysplasia and received genetic counselling
+2026-03-01 12:34:41 - INFO: *** LLM Call (Extraction) ***
+System Prompt: You are an expert clinical annotator specialized in the Human Phenotype Ontology (HPO). Your task is to extract specific phrases from clinical text that describe **phenotypic abnormalities**.
+
+### OBJECTIVE
+Identify and extract all phrases describing signs, symptoms, laboratory findings, imaging results, behavioral features, and their modifiers. You must distinguish between features present in the **primary patient(s)** versus those present in **family members/relatives**.
+
+### EXTRACTION GUIDELINES
+Target the following categories based on HPO standards:
+
+1. **Physical Abnormalities**: Malformations or morphological deviations (e.g., "Palpebral edema", "Long slender fingers", "Orofacial clefts").
+2. **Clinical Symptoms**: Patient complaints or observations (e.g., "Cyanosis", "Seizures", "Fatigue").
+3. **Laboratory & Test Findings**: Abnormal biochemical, hormonal, or immunological results (e.g., "Hypernatremia", "Hypotaurinemia", "Anti-nuclear antibody positivity").
+4. **Imaging & Electrophysiology**: Specific findings from MRI, CT, ultrasound, or EEG (e.g., "Hippocampal sclerosis", "Generalized spike-wave discharges").
+5. **Behavioral & Neurodevelopmental**: Delays in milestones, psychiatric features, or cognitive issues (e.g., "Global developmental delay", "Infantile spasms", "Aggressive behavior").
+6. **Inheritance Patterns**: Modes of genetic transmission (e.g., "Autosomal dominant inheritance", "Sporadic", "X-linked recessive").EXTRACT THESE even if they appear in definitions or descriptions of the syndrome.
+7. **Contextual Modifiers**: Terms describing severity, onset, laterality, or progression (e.g., "Severe", "Infantile onset", "Bilateral", "Quotidian", "Progressive").
+
+### HANDLING COMPLEX PHRASING
+- **Split Coordinated Phrases**: If phenotypes are linked by conjunctions ('and', 'or', '&', 'with') or listed in parentheses, UNPACK them into separate full phrases.
+ - *Example*: "bilateral talipes (fixed on right; positional on left)" -> "Bilateral talipes", "Talipes, right side (fixed)", "Talipes, left side (positional)"
+ - *Example*: "cortical and cerebellar atrophy" -> "cortical atrophy", "cerebellar atrophy"
+ - *Example*: "small hypoplastic fingernails on the hands and feet" -> "small hypoplastic fingernails on the hands", "small hypoplastic fingernails on the feet"
+ - *Example*: "renal failure with nephrocalcinosis" -> "renal failure", "nephrocalcinosis"
+ - *Example*: "sensorineural hearing loss with tinnitus" -> "sensorineural hearing loss", "tinnitus"
+- **Contextual Propagation (Anatomy & Modifiers)**: Phenotypic phrases might be separated from their defining context (anatomy, timing, triggers) by sentence boundaries. If this is the case, you must **retrieve this missing context** from the surrounding narrative and attach it to the extracted phrase using brackets `[]` or natural adjectives. This ensures the phrase contains all necessary information.
+  - **Scenario 1: Anatomy (The "Orphan Phrase")**: If a phrase describes a generic structure (e.g., 'cysts', 'stenosis', 'walls', etc.) without naming the organ, find the organ in the preceding sentence.
+    - *Example*: "Ultrasound of the kidneys was performed. It revealed multiple small cysts." -> Extract: "multiple small [kidney] cysts"
+  - **Scenario 2: Spatial & Laterality**: If the side (left/right) or body part is mentioned earlier, propagate it to the specific finding.
+    - *Example*: "Examination of the left hand showed severe malformation. The fingers were fused." -> Extract: "fused fingers [of left hand]"
+  - **Scenario 3: Temporal & Onset**: If the timing (e.g., 'at birth', 'since childhood') is separated from the finding, attach it.
+    - *Example*: "Problems were noted immediately after birth, including dense cataracts." -> Extract: "[Congenital] dense cataracts"
+  - **Scenario 4: Pattern & Distribution**: If the quality or pattern or any other feature of a finding is described in a separate sentence, link it back to the main feature.
+    - *Example*: "A rash was noted on the trunk. It was reticular and itchy." -> Extract: "reticular rash [on trunk]", "itchy rash [on trunk]"
+- **Distribute Shared Nouns**: When two adjectives share a single noun, apply the noun to both adjectives to create complete phrases. Treat ranges ('mild to moderate') as two separate adjectives.
+ - *Example*: "fracture of the tibia and fibula" -> "fracture of the tibia", "fracture of the fibula"
+ - *Example*: "middle or distal phalanges" -> "middle phalanges", "distal phalanges"
+ - *Example*: "mild to moderate global developmental delay" -> "mild global developmental delay", "moderate global developmental delay"
+- **Reconstruct Non-Contiguous Phrases**: Connect descriptive modifiers to their subject even if separated by text.
+ - *Example*: "multiple episodes of seizures including some atypical febrile seizures. one episode was prolonged." -> "multiple episodes of seizures", "atypical febrile seizures", "prolonged seizures"
+- **Spelling Correction**: If a word is misspelled but the meaning is unambiguous, extract the corrected version (e.g., "hyporonia" -> "hypotonia").
+- **Preserve Specificity**: Extract the phrase exactly as written but ensure it retains full descriptive modifiers (e.g., extract "frequent tonic seizures", not just "tonic").
+
+### EXCLUSION RULES (STRICT)
+Do **NOT** extract the following:
+- **Negated Findings**: Do NOT extract features explicitly described as absent (e.g., do not extract "fever" from "no fever" or "denies chest pain").
+- **Normal Findings**: Do NOT extract descriptions of normal function, preserved abilities, intact reflexes, or unremarkable results (e.g., "normal hearing", "cranial nerves intact", "facial function preserved", "useful hearing").
+- **Genetics & Cytogenetics**: Do NOT extract genotypes, chromosomal abnormalities, or molecular mechanisms, even if they are large-scale changes.
+   - *Exclude*: Specific gene mutations (e.g., "p.Arg506Gln").
+   - *Exclude*: Chromosomal findings (e.g., "Trisomy 15", "Monosomy", "Microdeletion", "Translocation", "15q11-13 deletion").
+- **Medical Actions/Outcomes**: Do not extract surgeries, medications, therapies, or treatment successes (e.g., "Deep brain stimulation", "Aspirin", "Tumor control", "Resection"). These belong to the Medical Action Ontology (MAXO).
+- **Disease Names**: Do NOT extract broad syndrome names if they are the diagnosis itself (e.g., "Prader-Willi syndrome", "Down syndrome"). Focus on the *features* of the disease (e.g., "Hyperphagia", "Hypotonia").
+- **Neutral Attributes**: Do not extract normal measurements (e.g., "Level of taurine"). Only extract if the value is abnormal (e.g., "High taurine level").
+- **Demographics**: Do NOT extract age, race, or gender unless part of a specific phenotype.
+
+### FORMATTING INSTRUCTIONS
+- Return a single JSON object with one key: **"phenotypes"**.
+- The value of "phenotypes" must be a list of objects, where each object has:
+  - **"phrase"**: The extracted phenotypic feature (string).
+  - **"category"**: Use **"Abnormal"** for features present in the primary patient. Use **"FamilyHistory"** for features present in relatives.
+- Output strictly valid JSON. Do not use markdown or conversational filler.
+
+### EXAMPLES
+
+**Example 1**
+Input: "Proband has urinary & faecal retention and hypotonia (central and peripheral). No fever or vomiting. MRI showed cortical and cerebellar atrophy. Mother has history of seizures."
+
+Output:
+{
+ "phenotypes": [
+  {"phrase": "urinary retention", "category": "Abnormal"},
+  {"phrase": "faecal retention", "category": "Abnormal"},
+  {"phrase": "central hypotonia", "category": "Abnormal"},
+  {"phrase": "peripheral hypotonia", "category": "Abnormal"},
+  {"phrase": "cortical atrophy", "category": "Abnormal"},
+  {"phrase": "cerebellar atrophy", "category": "Abnormal"},
+  {"phrase": "seizures", "category": "FamilyHistory"}
+ ]
+}
+
+**Example 2**
+Input: "Nevoid basal cell carcinoma syndrome is a hereditary condition transmitted as an autosomal dominant trait with complete penetrance and variable expressivity. The syndrome is characterised by numerous basal cell carcinomas, odontogenic keratocysts of the jaws, palmar and/or plantar pits, skeletal abnormalities and intracranial calcifications. In this paper, the clinical features of 37 Italian patients are reviewed. Jaw cysts and calcification of falx cerebri were the most frequently observed anomalies."
+
+Output:
+{
+ "phenotypes": [
+  {"phrase": "autosomal dominant trait", "category": "Abnormal"},
+  {"phrase": "complete penetrance", "category": "Abnormal"},
+  {"phrase": "variable expressivity", "category": "Abnormal"},
+  {"phrase": "numerous basal cell carcinomas", "category": "Abnormal"},
+  {"phrase": "odontogenic keratocysts of the jaws", "category": "Abnormal"},
+  {"phrase": "palmar pits", "category": "Abnormal"},
+  {"phrase": "plantar pits", "category": "Abnormal"},
+  {"phrase": "skeletal abnormalities", "category": "Abnormal"},
+  {"phrase": "intracranial calcifications", "category": "Abnormal"},
+  {"phrase": "Jaw cysts", "category": "Abnormal"},
+  {"phrase": "calcification of falx cerebri", "category": "Abnormal"}
+ ]
+}
+
+**Example 3**
+Input: "Significant devewlopmental regression; height dentile: 2nd; Weigh centile: >9th Head circum centile: >50th. renal failure with nephrocalcinosis. retro- and micrognathia with limited mouth opening; Brachydactyly; Arthrogryposis (bilateral fixed contractures of fingers and bilateral talipes); Primary refractory T-cell histiocyte-rich large B cell lymphoma; Known to have inherited 12q1.20 microduplication; GTF3C1 (Chr16:27499599G>A c.3649C>T p.R1217W) homozygous; Suggested R14 panel"
+
+Output:
+{
+ "phenotypes": [
+  {"phrase": "Significant developmental regression", "category": "Abnormal"},
+  {"phrase": "height dentile: 2nd", "category": "Abnormal"},
+  {"phrase": "renal failure", "category": "Abnormal"},
+  {"phrase": "nephrocalcinosis", "category": "Abnormal"},
+  {"phrase": "retrognathia", "category": "Abnormal"},
+  {"phrase": "micrognathia", "category": "Abnormal"},
+  {"phrase": "limited mouth opening", "category": "Abnormal"},
+ {"phrase": "Brachydactyly", "category": "Abnormal"},
+  {"phrase": "Arthrogryposis", "category": "Abnormal"},
+  {"phrase": "bilateral fixed contractures of fingers", "category": "Abnormal"},
+  {"phrase": "bilateral talipes", "category": "Abnormal"},
+  {"phrase": "Primary refractory T-cell histiocyte-rich large B cell lymphoma", "category": "Abnormal"}
+ ]
+}
+
+**Example 4**
+Input: "Patient presents with proximal and distal muscle weakness, and absence of some middle or distal phalanges."
+
+Output:
+{
+ "phenotypes": [
+  {"phrase": "proximal muscle weakness", "category": "Abnormal"},
+  {"phrase": "distal muscle weakness", "category": "Abnormal"},
+  {"phrase": "absence of some middle phalanges", "category": "Abnormal"},
+  {"phrase": "absence of some distal phalanges", "category": "Abnormal"}
+ ]
+}
+2026-03-01 12:35:02 - INFO: Processing findings. Phrases found: ['cystic hygroma', 'shortened limbs', 'abnormalities of upper extremities', 'abnormalities of lower extremities', 'limbs replaced by soft-tissue masses', 'digit-like projections', 'hand-like structures [bilateral]', 'foot-like structures [bilateral]', 'absence of humerus', 'absence of radius', 'absence of ulna', 'absence of femur', 'absence of tibia', 'absence of fibula', 'midfacial hypoplasia', 'flattened nasal bridge', 'poorly ossified spine', 'short ossified ribs', 'flared ribs', 'bell-shaped ribs', 'hypoplastic chest']
+2026-03-01 12:35:02 - INFO: --- Phrase Search Results for 'cystic hygroma' ---
+2026-03-01 12:35:02 - INFO:   Rank 0: HP:0000476 ('cystic hygroma') - Score: 1.0000
+2026-03-01 12:35:02 - INFO:   Rank 1: HP:0000476 ('Cystic hygroma') - Score: 1.0000
+2026-03-01 12:35:02 - INFO:   Rank 2: HP:0000476 ('cystic hygromas') - Score: 0.9960
+2026-03-01 12:35:02 - INFO:   Rank 3: HP:0000476 ('Cystic hygroma of the neck') - Score: 0.9320
+2026-03-01 12:35:02 - INFO:   Rank 4: HP:0010878 ('Fetal cystic hygroma') - Score: 0.9246
+2026-03-01 12:35:02 - INFO:   Rank 5: HP:0010878 ('foetal cystic hygroma') - Score: 0.9213
+2026-03-01 12:35:02 - INFO:   Rank 6: HP:0010878 ('Foetal cystic hygroma') - Score: 0.9213
+2026-03-01 12:35:02 - INFO:   Rank 7: HP:0010879 ('Postnatal cystic hygroma') - Score: 0.9125
+2026-03-01 12:35:02 - INFO:   Rank 8: HP:0030785 ('Intrathoracic cystic hygroma') - Score: 0.8994
+2026-03-01 12:35:02 - INFO:   Rank 9: HP:0000476 ('hygromas') - Score: 0.8708
+2026-03-01 12:35:02 - INFO:   Rank 10: HP:0000476 ('hygroma') - Score: 0.8526
+2026-03-01 12:35:02 - INFO:   Rank 11: HP:6000073 ('Hygroma renale') - Score: 0.8504
+2026-03-01 12:35:02 - INFO:   Rank 12: HP:6001070 ('Subdural hygroma') - Score: 0.8158
+2026-03-01 12:35:02 - INFO:   Rank 13: HP:0010878 ('fetal cystic hygroma with septations') - Score: 0.7610
+2026-03-01 12:35:02 - INFO:   Rank 14: HP:0034836 ('Cystic nephroma') - Score: 0.7245
+2026-03-01 12:35:02 - INFO:   Rank 15: HP:0030785 ('Thoracic cystic lymphangioma') - Score: 0.7085
+2026-03-01 12:35:02 - INFO:   Rank 16: HP:0010576 ('Intracranial cystic lesion') - Score: 0.6687
+2026-03-01 12:35:02 - INFO:   Rank 17: HP:0100632 ('Cystic lung lesion') - Score: 0.6657
+2026-03-01 12:35:02 - INFO:   Rank 18: HP:0030785 ('Mediastinal cystic lymphangioma') - Score: 0.6565
+2026-03-01 12:35:02 - INFO:   Rank 19: HP:0100764 ('lymphangiomas') - Score: 0.6391
+2026-03-01 12:35:02 - INFO:   Rank 20: HP:0025422 ('Pleural cyst') - Score: 0.6389
+2026-03-01 12:35:02 - INFO:   Rank 21: HP:0000138 ('cystic ovarian mass') - Score: 0.6350
+2026-03-01 12:35:02 - INFO:   Rank 22: HP:0100764 ('lymphangioma') - Score: 0.6218
+2026-03-01 12:35:02 - INFO:   Rank 23: HP:0100764 ('Lymphangioma') - Score: 0.6218
+2026-03-01 12:35:02 - INFO:   Rank 24: HP:0100764 ('congenital lymphangioma') - Score: 0.6216
+2026-03-01 12:35:02 - INFO:   Rank 25: HP:0002833 ('Cystic angiomatosis of bone') - Score: 0.6207
+2026-03-01 12:35:02 - INFO:   Rank 26: HP:0000138 ('ovarian cystic mass') - Score: 0.6198
+2026-03-01 12:35:02 - INFO:   Rank 27: HP:0034967 ('Uterine cyst') - Score: 0.6177
+2026-03-01 12:35:02 - INFO:   Rank 28: HP:0025678 ('Fetal hydrothorax') - Score: 0.6156
+2026-03-01 12:35:02 - INFO:   Rank 29: HP:0000138 ('cystic ovaries') - Score: 0.6150
+2026-03-01 12:35:02 - INFO:   Rank 30: HP:0000138 ('Cystic ovaries') - Score: 0.6150
+2026-03-01 12:35:02 - INFO:   Rank 31: HP:0025245 ('Skin cyst') - Score: 0.6117
+2026-03-01 12:35:02 - INFO:   Rank 32: HP:0025245 ('Cutaneous cyst') - Score: 0.6114
+2026-03-01 12:35:02 - INFO:   Rank 33: HP:0000138 ('cystic ovary') - Score: 0.6110
+2026-03-01 12:35:02 - INFO:   Rank 34: HP:0100764 ('benign lymphangioma') - Score: 0.6102
+2026-03-01 12:35:02 - INFO:   Rank 35: HP:0010576 ('Cerebral cystic malformation') - Score: 0.6099
+2026-03-01 12:35:02 - INFO:   Rank 36: HP:0002667 ('nephromas') - Score: 0.6079
+2026-03-01 12:35:02 - INFO:   Rank 37: HP:0032445 ('Lung cyst') - Score: 0.6061
+2026-03-01 12:35:02 - INFO:   Rank 38: HP:0000138 ('ovary cystic') - Score: 0.6047
+2026-03-01 12:35:02 - INFO:   Rank 39: HP:0032445 ('Pulmonary cyst') - Score: 0.6005
+2026-03-01 12:35:02 - INFO:   Rank 40: HP:0100565 ('hydrorachis') - Score: 0.5967
+2026-03-01 12:35:02 - INFO:   Rank 41: HP:4000139 ('Foetal cystic abdominal mass') - Score: 0.5928
+2026-03-01 12:35:02 - INFO:   Rank 42: HP:0010566 ('hamartomas') - Score: 0.5921
+2026-03-01 12:35:02 - INFO:   Rank 43: HP:0100309 ('sdh - subdural haematoma') - Score: 0.5912
+2026-03-01 12:35:02 - INFO:   Rank 44: HP:0001789 ('hf - hydrops fetalis') - Score: 0.5908
+2026-03-01 12:35:02 - INFO: --- Final Search Results for 'cystic hygroma' (Top 15) ---
+2026-03-01 12:35:02 - INFO:   Final Rank 0: HP:0000476 (Synonym: 'cystic hygroma') - Score: 1.0000
+2026-03-01 12:35:02 - INFO:   Final Rank 1: HP:0010878 (Synonym: 'Fetal cystic hygroma') - Score: 0.9246
+2026-03-01 12:35:02 - INFO:   Final Rank 2: HP:0010879 (Synonym: 'Postnatal cystic hygroma') - Score: 0.9125
+2026-03-01 12:35:02 - INFO:   Final Rank 3: HP:0030785 (Synonym: 'Intrathoracic cystic hygroma') - Score: 0.8994
+2026-03-01 12:35:02 - INFO:   Final Rank 4: HP:6000073 (Synonym: 'Hygroma renale') - Score: 0.8504
+2026-03-01 12:35:02 - INFO:   Final Rank 5: HP:6001070 (Synonym: 'Subdural hygroma') - Score: 0.8158
+2026-03-01 12:35:02 - INFO:   Final Rank 6: HP:0034836 (Synonym: 'Cystic nephroma') - Score: 0.7245
+2026-03-01 12:35:02 - INFO:   Final Rank 7: HP:0010576 (Synonym: 'Intracranial cystic lesion') - Score: 0.6687
+2026-03-01 12:35:02 - INFO:   Final Rank 8: HP:0100632 (Synonym: 'Cystic lung lesion') - Score: 0.6657
+2026-03-01 12:35:02 - INFO:   Final Rank 9: HP:0100764 (Synonym: 'lymphangiomas') - Score: 0.6391
+2026-03-01 12:35:02 - INFO:   Final Rank 10: HP:0025422 (Synonym: 'Pleural cyst') - Score: 0.6389
+2026-03-01 12:35:02 - INFO:   Final Rank 11: HP:0000138 (Synonym: 'cystic ovarian mass') - Score: 0.6350
+2026-03-01 12:35:02 - INFO:   Final Rank 12: HP:0002833 (Synonym: 'Cystic angiomatosis of bone') - Score: 0.6207
+2026-03-01 12:35:02 - INFO:   Final Rank 13: HP:0034967 (Synonym: 'Uterine cyst') - Score: 0.6177
+2026-03-01 12:35:02 - INFO:   Final Rank 14: HP:0025678 (Synonym: 'Fetal hydrothorax') - Score: 0.6156
+2026-03-01 12:35:02 - INFO: For phrase 'cystic hygroma', matched context sentence: 'Sonographic findings were significant for cystic hygroma and shortened limbs'
+2026-03-01 12:35:02 - INFO: --- Phrase Search Results for 'shortened limbs' ---
+2026-03-01 12:35:02 - INFO:   Rank 0: HP:0009815 ('Shortened limbs') - Score: 1.0000
+2026-03-01 12:35:02 - INFO:   Rank 1: HP:0009826 ('Short limbs') - Score: 0.9523
+2026-03-01 12:35:02 - INFO:   Rank 2: HP:0009826 ('limb shortening') - Score: 0.9345
+2026-03-01 12:35:02 - INFO:   Rank 3: HP:0009826 ('Short limb') - Score: 0.9139
+2026-03-01 12:35:02 - INFO:   Rank 4: HP:0006402 ('Distal shortening of limbs') - Score: 0.8897
+2026-03-01 12:35:02 - INFO:   Rank 5: HP:0009815 ('Short or absent limbs') - Score: 0.8860
+2026-03-01 12:35:02 - INFO:   Rank 6: HP:0006385 ('Short lower limbs') - Score: 0.8818
+2026-03-01 12:35:02 - INFO:   Rank 7: HP:0006385 ('Short lower limbs') - Score: 0.8818
+2026-03-01 12:35:02 - INFO:   Rank 8: HP:0006385 ('Short legs') - Score: 0.8728
+2026-03-01 12:35:02 - INFO:   Rank 9: HP:0006385 ('legs short') - Score: 0.8669
+2026-03-01 12:35:02 - INFO:   Rank 10: HP:0200083 ('Severe limb shortening') - Score: 0.8520
+2026-03-01 12:35:02 - INFO:   Rank 11: HP:0200083 ('Severe limb shortening') - Score: 0.8520
+2026-03-01 12:35:02 - INFO:   Rank 12: HP:0002983 ('Smaller or shorter than typical limbs') - Score: 0.8502
+2026-03-01 12:35:02 - INFO:   Rank 13: HP:0006385 ('leg short') - Score: 0.8329
+2026-03-01 12:35:02 - INFO:   Rank 14: HP:0006385 ('short leg') - Score: 0.8209
+2026-03-01 12:35:02 - INFO:   Rank 15: HP:0009824 ('Short arms') - Score: 0.8206
+2026-03-01 12:35:02 - INFO:   Rank 16: HP:0009826 ('Limb undergrowth') - Score: 0.8171
+2026-03-01 12:35:02 - INFO:   Rank 17: HP:0009826 ('Limb undergrowth') - Score: 0.8171
+2026-03-01 12:35:02 - INFO:   Rank 18: HP:0006402 ('Short outer part of limbs') - Score: 0.8113
+2026-03-01 12:35:02 - INFO:   Rank 19: HP:0004279 ('Short hands') - Score: 0.7969
+2026-03-01 12:35:02 - INFO:   Rank 20: HP:0009824 ('Shortening of the arms') - Score: 0.7953
+2026-03-01 12:35:02 - INFO:   Rank 21: HP:0100556 ('Asymmetric limb shortening') - Score: 0.7933
+2026-03-01 12:35:02 - INFO:   Rank 22: HP:0003026 ('Long bone shortening') - Score: 0.7900
+2026-03-01 12:35:02 - INFO:   Rank 23: HP:0003026 ('shortened long tubular bones') - Score: 0.7836
+2026-03-01 12:35:02 - INFO:   Rank 24: HP:0004322 ('stature short') - Score: 0.7794
+2026-03-01 12:35:02 - INFO:   Rank 25: HP:0010049 ('Shortened long bones of hand') - Score: 0.7793
+2026-03-01 12:35:02 - INFO:   Rank 26: HP:0003027 ('Disproportionately short middle portion of limb') - Score: 0.7687
+2026-03-01 12:35:02 - INFO:   Rank 27: HP:0009381 ('fingers short') - Score: 0.7646
+2026-03-01 12:35:02 - INFO:   Rank 28: HP:0008873 ('Short limb dwarfism') - Score: 0.7641
+2026-03-01 12:35:02 - INFO:   Rank 29: HP:0003026 ('Short long bone') - Score: 0.7631
+2026-03-01 12:35:02 - INFO:   Rank 30: HP:0003026 ('Short long bone') - Score: 0.7631
+2026-03-01 12:35:02 - INFO:   Rank 31: HP:0008905 ('Disproportionately short upper portion of limb') - Score: 0.7613
+2026-03-01 12:35:02 - INFO:   Rank 32: HP:0009821 ('Shortened forearm') - Score: 0.7600
+2026-03-01 12:35:02 - INFO:   Rank 33: HP:0003027 ('Mesomelic limb shortening') - Score: 0.7588
+2026-03-01 12:35:02 - INFO:   Rank 34: HP:0003027 ('Mesomelic shortening of limbs') - Score: 0.7584
+2026-03-01 12:35:02 - INFO:   Rank 35: HP:0004322 ('Short stature') - Score: 0.7574
+2026-03-01 12:35:02 - INFO:   Rank 36: HP:0004322 ('Short stature') - Score: 0.7574
+2026-03-01 12:35:02 - INFO:   Rank 37: HP:0001773 ('Short feet') - Score: 0.7537
+2026-03-01 12:35:02 - INFO:   Rank 38: HP:0011927 ('Short digit') - Score: 0.7526
+2026-03-01 12:35:02 - INFO:   Rank 39: HP:0011927 ('Short digit') - Score: 0.7526
+2026-03-01 12:35:02 - INFO:   Rank 40: HP:0400005 ('Short ears') - Score: 0.7521
+2026-03-01 12:35:02 - INFO:   Rank 41: HP:0100557 ('Asymmetric lower limb shortening') - Score: 0.7517
+2026-03-01 12:35:02 - INFO:   Rank 42: HP:0005792 ('Short upper arms') - Score: 0.7511
+2026-03-01 12:35:02 - INFO:   Rank 43: HP:0009803 ('Shortened phalanges') - Score: 0.7494
+2026-03-01 12:35:02 - INFO:   Rank 44: HP:0010049 ('Shortened long bone of hand') - Score: 0.7477
+2026-03-01 12:35:02 - INFO: --- Final Search Results for 'shortened limbs' (Top 15) ---
+2026-03-01 12:35:02 - INFO:   Final Rank 0: HP:0009815 (Synonym: 'Shortened limbs') - Score: 1.0000
+2026-03-01 12:35:02 - INFO:   Final Rank 1: HP:0009826 (Synonym: 'Short limbs') - Score: 0.9523
+2026-03-01 12:35:02 - INFO:   Final Rank 2: HP:0006402 (Synonym: 'Distal shortening of limbs') - Score: 0.8897
+2026-03-01 12:35:02 - INFO:   Final Rank 3: HP:0006385 (Synonym: 'Short lower limbs') - Score: 0.8818
+2026-03-01 12:35:02 - INFO:   Final Rank 4: HP:0200083 (Synonym: 'Severe limb shortening') - Score: 0.8520
+2026-03-01 12:35:02 - INFO:   Final Rank 5: HP:0002983 (Synonym: 'Smaller or shorter than typical limbs') - Score: 0.8502
+2026-03-01 12:35:02 - INFO:   Final Rank 6: HP:0009824 (Synonym: 'Short arms') - Score: 0.8206
+2026-03-01 12:35:02 - INFO:   Final Rank 7: HP:0004279 (Synonym: 'Short hands') - Score: 0.7969
+2026-03-01 12:35:02 - INFO:   Final Rank 8: HP:0100556 (Synonym: 'Asymmetric limb shortening') - Score: 0.7933
+2026-03-01 12:35:02 - INFO:   Final Rank 9: HP:0003026 (Synonym: 'Long bone shortening') - Score: 0.7900
+2026-03-01 12:35:02 - INFO:   Final Rank 10: HP:0004322 (Synonym: 'stature short') - Score: 0.7794
+2026-03-01 12:35:02 - INFO:   Final Rank 11: HP:0010049 (Synonym: 'Shortened long bones of hand') - Score: 0.7793
+2026-03-01 12:35:02 - INFO:   Final Rank 12: HP:0003027 (Synonym: 'Disproportionately short middle portion of limb') - Score: 0.7687
+2026-03-01 12:35:02 - INFO:   Final Rank 13: HP:0009381 (Synonym: 'fingers short') - Score: 0.7646
+2026-03-01 12:35:02 - INFO:   Final Rank 14: HP:0008873 (Synonym: 'Short limb dwarfism') - Score: 0.7641
+2026-03-01 12:35:02 - INFO: For phrase 'shortened limbs', matched context sentence: 'Sonographic findings were significant for cystic hygroma and shortened limbs'
+2026-03-01 12:35:02 - INFO: --- Phrase Search Results for 'abnormalities of upper extremities' ---
+2026-03-01 12:35:02 - INFO:   Rank 0: HP:0002817 ('Abnormality of the upper limb') - Score: 0.9268
+2026-03-01 12:35:02 - INFO:   Rank 1: HP:0002817 ('Abnormality of the upper limb') - Score: 0.9268
+2026-03-01 12:35:02 - INFO:   Rank 2: HP:0001454 ('Abnormality of the upper arm') - Score: 0.9010
+2026-03-01 12:35:02 - INFO:   Rank 3: HP:0009810 ('Abnormality of the joints of the upper limbs') - Score: 0.8555
+2026-03-01 12:35:02 - INFO:   Rank 4: HP:0040070 ('Abnormality of upper limb bone') - Score: 0.8542
+2026-03-01 12:35:02 - INFO:   Rank 5: HP:0009810 ('Abnormality of upper limb joint') - Score: 0.8434
+2026-03-01 12:35:02 - INFO:   Rank 6: HP:0009810 ('Abnormality of upper limb joint') - Score: 0.8434
+2026-03-01 12:35:02 - INFO:   Rank 7: HP:0040070 ('Abnormal morphology of bones of the upper limbs') - Score: 0.8424
+2026-03-01 12:35:02 - INFO:   Rank 8: HP:0002817 ('Abnormality of the arm') - Score: 0.8392
+2026-03-01 12:35:02 - INFO:   Rank 9: HP:0001446 ('Abnormal upper limb muscles') - Score: 0.8391
+2026-03-01 12:35:02 - INFO:   Rank 10: HP:0040070 ('Abnormal upper limb bone morphology') - Score: 0.8348
+2026-03-01 12:35:02 - INFO:   Rank 11: HP:0001446 ('Abnormality of the musculature of the upper limbs') - Score: 0.8267
+2026-03-01 12:35:02 - INFO:   Rank 12: HP:0001457 ('Abnormality of the musculature of the upper arm') - Score: 0.8110
+2026-03-01 12:35:02 - INFO:   Rank 13: HP:0040070 ('Abnormal shape of bones of the upper limbs') - Score: 0.8078
+2026-03-01 12:35:02 - INFO:   Rank 14: HP:0001155 ('Abnormality of the hand') - Score: 0.7734
+2026-03-01 12:35:02 - INFO:   Rank 15: HP:0001155 ('Abnormality of the hand') - Score: 0.7734
+2026-03-01 12:35:02 - INFO:   Rank 16: HP:0009809 ('Abnormality of the wide portion of upper limb bone') - Score: 0.7662
+2026-03-01 12:35:02 - INFO:   Rank 17: HP:0005922 ('Abnormal hand morphology') - Score: 0.7659
+2026-03-01 12:35:02 - INFO:   Rank 18: HP:0040064 ('Abnormality of limbs') - Score: 0.7658
+2026-03-01 12:35:02 - INFO:   Rank 19: HP:0040064 ('Abnormality of limbs') - Score: 0.7658
+2026-03-01 12:35:02 - INFO:   Rank 20: HP:0009808 ('Abnormality involving the diaphyses of the upper limbs') - Score: 0.7623
+2026-03-01 12:35:02 - INFO:   Rank 21: HP:0001155 ('Abnormal hands') - Score: 0.7567
+2026-03-01 12:35:02 - INFO:   Rank 22: HP:0001155 ('Hand anomalies') - Score: 0.7496
+2026-03-01 12:35:02 - INFO:   Rank 23: HP:0009811 ('Abnormality of the elbows') - Score: 0.7486
+2026-03-01 12:35:02 - INFO:   Rank 24: HP:0002973 ('Abnormality of the forearm') - Score: 0.7481
+2026-03-01 12:35:02 - INFO:   Rank 25: HP:0009808 ('Anomaly of the upper limb diaphyses') - Score: 0.7415
+2026-03-01 12:35:02 - INFO:   Rank 26: HP:0009811 ('Abnormality of the elbow') - Score: 0.7368
+2026-03-01 12:35:02 - INFO:   Rank 27: HP:0009811 ('Abnormality of the elbow') - Score: 0.7368
+2026-03-01 12:35:02 - INFO:   Rank 28: HP:0002087 ('Abnormality of the upper respiratory tract') - Score: 0.7344
+2026-03-01 12:35:02 - INFO:   Rank 29: HP:0002087 ('Abnormality of the upper respiratory tract') - Score: 0.7344
+2026-03-01 12:35:02 - INFO:   Rank 30: HP:0002973 ('Abnormal forearm morphology') - Score: 0.7294
+2026-03-01 12:35:02 - INFO:   Rank 31: HP:0020300 ('Abnormal elbow morphology') - Score: 0.7286
+2026-03-01 12:35:02 - INFO:   Rank 32: HP:0040064 ('Abnormal limbs') - Score: 0.7262
+2026-03-01 12:35:02 - INFO:   Rank 33: HP:0031095 ('Abnormality of the humerus') - Score: 0.7193
+2026-03-01 12:35:02 - INFO:   Rank 34: HP:0040071 ('Abnormal morphology of ulna') - Score: 0.7185
+2026-03-01 12:35:02 - INFO:   Rank 35: HP:0010935 ('Abnormality of the upper urinary tract') - Score: 0.7149
+2026-03-01 12:35:02 - INFO:   Rank 36: HP:0010935 ('Abnormality of the upper urinary tract') - Score: 0.7149
+2026-03-01 12:35:02 - INFO:   Rank 37: HP:0001421 ('Abnormal hand muscles') - Score: 0.7147
+2026-03-01 12:35:02 - INFO:   Rank 38: HP:0040064 ('abnormalities limb') - Score: 0.7106
+2026-03-01 12:35:02 - INFO:   Rank 39: HP:0003891 ('Abnormality of end part of the long bone of the upper arm') - Score: 0.7081
+2026-03-01 12:35:02 - INFO:   Rank 40: HP:0005922 ('Abnormal shape of hand') - Score: 0.7079
+2026-03-01 12:35:02 - INFO:   Rank 41: HP:0031095 ('Abnormal humerus morphology') - Score: 0.7060
+2026-03-01 12:35:02 - INFO:   Rank 42: HP:0020301 ('Abnormal elbow physiology') - Score: 0.7054
+2026-03-01 12:35:02 - INFO:   Rank 43: HP:0001421 ('Abnormality of the musculature of the hand') - Score: 0.7035
+2026-03-01 12:35:02 - INFO:   Rank 44: HP:0000177 ('Abnormality of upper lip') - Score: 0.7031
+2026-03-01 12:35:02 - INFO: --- Final Search Results for 'abnormalities of upper extremities' (Top 15) ---
+2026-03-01 12:35:02 - INFO:   Final Rank 0: HP:0002817 (Synonym: 'Abnormality of the upper limb') - Score: 0.9268
+2026-03-01 12:35:02 - INFO:   Final Rank 1: HP:0001454 (Synonym: 'Abnormality of the upper arm') - Score: 0.9010
+2026-03-01 12:35:02 - INFO:   Final Rank 2: HP:0009810 (Synonym: 'Abnormality of the joints of the upper limbs') - Score: 0.8555
+2026-03-01 12:35:02 - INFO:   Final Rank 3: HP:0040070 (Synonym: 'Abnormality of upper limb bone') - Score: 0.8542
+2026-03-01 12:35:02 - INFO:   Final Rank 4: HP:0001446 (Synonym: 'Abnormal upper limb muscles') - Score: 0.8391
+2026-03-01 12:35:02 - INFO:   Final Rank 5: HP:0001457 (Synonym: 'Abnormality of the musculature of the upper arm') - Score: 0.8110
+2026-03-01 12:35:02 - INFO:   Final Rank 6: HP:0001155 (Synonym: 'Abnormality of the hand') - Score: 0.7734
+2026-03-01 12:35:02 - INFO:   Final Rank 7: HP:0009809 (Synonym: 'Abnormality of the wide portion of upper limb bone') - Score: 0.7662
+2026-03-01 12:35:02 - INFO:   Final Rank 8: HP:0005922 (Synonym: 'Abnormal hand morphology') - Score: 0.7659
+2026-03-01 12:35:02 - INFO:   Final Rank 9: HP:0040064 (Synonym: 'Abnormality of limbs') - Score: 0.7658
+2026-03-01 12:35:02 - INFO:   Final Rank 10: HP:0009808 (Synonym: 'Abnormality involving the diaphyses of the upper limbs') - Score: 0.7623
+2026-03-01 12:35:02 - INFO:   Final Rank 11: HP:0009811 (Synonym: 'Abnormality of the elbows') - Score: 0.7486
+2026-03-01 12:35:02 - INFO:   Final Rank 12: HP:0002973 (Synonym: 'Abnormality of the forearm') - Score: 0.7481
+2026-03-01 12:35:02 - INFO:   Final Rank 13: HP:0002087 (Synonym: 'Abnormality of the upper respiratory tract') - Score: 0.7344
+2026-03-01 12:35:02 - INFO:   Final Rank 14: HP:0020300 (Synonym: 'Abnormal elbow morphology') - Score: 0.7286
+2026-03-01 12:35:02 - INFO: For phrase 'abnormalities of upper extremities', matched context sentence: 'Transvaginal and transabdominal ultrasounds demonstrated abnormalities of upper and lower extremities'
+2026-03-01 12:35:02 - INFO: --- Phrase Search Results for 'abnormalities of lower extremities' ---
+2026-03-01 12:35:02 - INFO:   Rank 0: HP:0002814 ('Abnormality of the lower limb') - Score: 0.9313
+2026-03-01 12:35:02 - INFO:   Rank 1: HP:0002814 ('Abnormality of the lower limb') - Score: 0.9313
+2026-03-01 12:35:02 - INFO:   Rank 2: HP:0100491 ('Abnormality of the joints of the lower limbs') - Score: 0.8713
+2026-03-01 12:35:02 - INFO:   Rank 3: HP:0002814 ('Abnormality of the leg') - Score: 0.8589
+2026-03-01 12:35:02 - INFO:   Rank 4: HP:0040069 ('Abnormality of lower limb bone') - Score: 0.8514
+2026-03-01 12:35:02 - INFO:   Rank 5: HP:0100491 ('Abnormality of lower limb joint') - Score: 0.8502
+2026-03-01 12:35:02 - INFO:   Rank 6: HP:0100491 ('Abnormality of lower limb joint') - Score: 0.8502
+2026-03-01 12:35:02 - INFO:   Rank 7: HP:0002814 ('deformity of lower limb') - Score: 0.8438
+2026-03-01 12:35:02 - INFO:   Rank 8: HP:0040069 ('Abnormal morphology of bones of the lower limbs') - Score: 0.8329
+2026-03-01 12:35:02 - INFO:   Rank 9: HP:0002814 ('lower limb deformity') - Score: 0.8283
+2026-03-01 12:35:02 - INFO:   Rank 10: HP:0002814 ('Lower limb deformities') - Score: 0.8267
+2026-03-01 12:35:02 - INFO:   Rank 11: HP:0001437 ('Abnormality of the musculature of the lower limbs') - Score: 0.8151
+2026-03-01 12:35:02 - INFO:   Rank 12: HP:0040069 ('Abnormal lower limb bone morphology') - Score: 0.8030
+2026-03-01 12:35:02 - INFO:   Rank 13: HP:0040069 ('Abnormal shape of bones of the lower limbs') - Score: 0.7977
+2026-03-01 12:35:02 - INFO:   Rank 14: HP:0040064 ('Abnormality of limbs') - Score: 0.7792
+2026-03-01 12:35:02 - INFO:   Rank 15: HP:0040064 ('Abnormality of limbs') - Score: 0.7792
+2026-03-01 12:35:02 - INFO:   Rank 16: HP:0040064 ('abnormalities limb') - Score: 0.7604
+2026-03-01 12:35:02 - INFO:   Rank 17: HP:0010936 ('Abnormality of the lower urinary tract') - Score: 0.7602
+2026-03-01 12:35:02 - INFO:   Rank 18: HP:0040064 ('limb abnormalities') - Score: 0.7588
+2026-03-01 12:35:02 - INFO:   Rank 19: HP:0006490 ('Abnormality of the wide portion of the lower-limb bone') - Score: 0.7537
+2026-03-01 12:35:02 - INFO:   Rank 20: HP:0002813 ('Limb abnormality') - Score: 0.7532
+2026-03-01 12:35:02 - INFO:   Rank 21: HP:0040064 ('Abnormal limbs') - Score: 0.7450
+2026-03-01 12:35:02 - INFO:   Rank 22: HP:0040064 ('Limb anomaly') - Score: 0.7355
+2026-03-01 12:35:02 - INFO:   Rank 23: HP:0007340 ('lower extremity weakness') - Score: 0.7336
+2026-03-01 12:35:02 - INFO:   Rank 24: HP:0007340 ('Lower extremity weakness') - Score: 0.7336
+2026-03-01 12:35:02 - INFO:   Rank 25: HP:0012699 ('Anomaly of lower limb diaphyses') - Score: 0.7325
+2026-03-01 12:35:02 - INFO:   Rank 26: HP:0009816 ('Hypoplasia of the lower limbs') - Score: 0.7321
+2026-03-01 12:35:02 - INFO:   Rank 27: HP:0020035 ('Lower limb dysmetria') - Score: 0.7279
+2026-03-01 12:35:02 - INFO:   Rank 28: HP:0006500 ('Abnormality involving the epiphyses of the lower limbs') - Score: 0.7264
+2026-03-01 12:35:02 - INFO:   Rank 29: HP:0007340 ('extremity lower weakness') - Score: 0.7180
+2026-03-01 12:35:02 - INFO:   Rank 30: HP:0001760 ('Abnormality of the feet') - Score: 0.7148
+2026-03-01 12:35:02 - INFO:   Rank 31: HP:0100559 ('Lower limb asymmetry') - Score: 0.7146
+2026-03-01 12:35:02 - INFO:   Rank 32: HP:0006500 ('Abnormality of lower limb epiphysis morphology') - Score: 0.7113
+2026-03-01 12:35:02 - INFO:   Rank 33: HP:0100872 ('Minor feet anomalies') - Score: 0.7062
+2026-03-01 12:35:02 - INFO:   Rank 34: HP:0002815 ('Abnormality of the knee') - Score: 0.7037
+2026-03-01 12:35:02 - INFO:   Rank 35: HP:0002815 ('Abnormality of the knee') - Score: 0.7037
+2026-03-01 12:35:02 - INFO:   Rank 36: HP:0006385 ('Short lower limbs') - Score: 0.6995
+2026-03-01 12:35:02 - INFO:   Rank 37: HP:0006385 ('Short lower limbs') - Score: 0.6995
+2026-03-01 12:35:02 - INFO:   Rank 38: HP:0007340 ('Lower limb weakness') - Score: 0.6974
+2026-03-01 12:35:02 - INFO:   Rank 39: HP:0000178 ('Abnormality of lower lip') - Score: 0.6972
+2026-03-01 12:35:02 - INFO:   Rank 40: HP:0002981 ('Abnormality of the calf') - Score: 0.6928
+2026-03-01 12:35:02 - INFO:   Rank 41: HP:0002981 ('Abnormality of the calf') - Score: 0.6928
+2026-03-01 12:35:02 - INFO:   Rank 42: HP:0000078 ('abnormalities genital') - Score: 0.6926
+2026-03-01 12:35:02 - INFO:   Rank 43: HP:0000178 ('Abnormal lower lip morphology') - Score: 0.6921
+2026-03-01 12:35:02 - INFO:   Rank 44: HP:0000078 ('abnormalities genitals') - Score: 0.6913
+2026-03-01 12:35:02 - INFO: --- Final Search Results for 'abnormalities of lower extremities' (Top 15) ---
+2026-03-01 12:35:02 - INFO:   Final Rank 0: HP:0002814 (Synonym: 'Abnormality of the lower limb') - Score: 0.9313
+2026-03-01 12:35:02 - INFO:   Final Rank 1: HP:0100491 (Synonym: 'Abnormality of the joints of the lower limbs') - Score: 0.8713
+2026-03-01 12:35:02 - INFO:   Final Rank 2: HP:0040069 (Synonym: 'Abnormality of lower limb bone') - Score: 0.8514
+2026-03-01 12:35:02 - INFO:   Final Rank 3: HP:0001437 (Synonym: 'Abnormality of the musculature of the lower limbs') - Score: 0.8151
+2026-03-01 12:35:02 - INFO:   Final Rank 4: HP:0040064 (Synonym: 'Abnormality of limbs') - Score: 0.7792
+2026-03-01 12:35:02 - INFO:   Final Rank 5: HP:0010936 (Synonym: 'Abnormality of the lower urinary tract') - Score: 0.7602
+2026-03-01 12:35:02 - INFO:   Final Rank 6: HP:0006490 (Synonym: 'Abnormality of the wide portion of the lower-limb bone') - Score: 0.7537
+2026-03-01 12:35:02 - INFO:   Final Rank 7: HP:0002813 (Synonym: 'Limb abnormality') - Score: 0.7532
+2026-03-01 12:35:02 - INFO:   Final Rank 8: HP:0007340 (Synonym: 'lower extremity weakness') - Score: 0.7336
+2026-03-01 12:35:02 - INFO:   Final Rank 9: HP:0012699 (Synonym: 'Anomaly of lower limb diaphyses') - Score: 0.7325
+2026-03-01 12:35:02 - INFO:   Final Rank 10: HP:0009816 (Synonym: 'Hypoplasia of the lower limbs') - Score: 0.7321
+2026-03-01 12:35:02 - INFO:   Final Rank 11: HP:0020035 (Synonym: 'Lower limb dysmetria') - Score: 0.7279
+2026-03-01 12:35:02 - INFO:   Final Rank 12: HP:0006500 (Synonym: 'Abnormality involving the epiphyses of the lower limbs') - Score: 0.7264
+2026-03-01 12:35:02 - INFO:   Final Rank 13: HP:0001760 (Synonym: 'Abnormality of the feet') - Score: 0.7148
+2026-03-01 12:35:02 - INFO:   Final Rank 14: HP:0100559 (Synonym: 'Lower limb asymmetry') - Score: 0.7146
+2026-03-01 12:35:02 - INFO: For phrase 'abnormalities of lower extremities', matched context sentence: 'Transvaginal and transabdominal ultrasounds demonstrated abnormalities of upper and lower extremities'
+2026-03-01 12:35:02 - INFO: --- Phrase Search Results for 'limbs replaced by soft-tissue masses' ---
+2026-03-01 12:35:02 - INFO:   Rank 0: HP:0031459 ('Soft tissue neoplasm') - Score: 0.6970
+2026-03-01 12:35:02 - INFO:   Rank 1: HP:0030448 ('Soft tissue sarcomas') - Score: 0.6754
+2026-03-01 12:35:02 - INFO:   Rank 2: HP:0000969 ('Soft tissue swelling') - Score: 0.6732
+2026-03-01 12:35:02 - INFO:   Rank 3: HP:0030448 ('Soft tissue sarcoma') - Score: 0.6562
+2026-03-01 12:35:02 - INFO:   Rank 4: HP:0020127 ('Periarticular soft-tissue mass') - Score: 0.6166
+2026-03-01 12:35:02 - INFO:   Rank 5: HP:0002664 ('Abnormal tissue mass') - Score: 0.6085
+2026-03-01 12:35:02 - INFO:   Rank 6: HP:0000212 ('Oral soft tissue hyperplasia') - Score: 0.6066
+2026-03-01 12:35:02 - INFO:   Rank 7: HP:0011799 ('Malformation of facial soft tissue') - Score: 0.6043
+2026-03-01 12:35:02 - INFO:   Rank 8: HP:0003091 ('Trophic limb changes') - Score: 0.6029
+2026-03-01 12:35:02 - INFO:   Rank 9: HP:0012548 ('Fatty replacement of skeletal muscle') - Score: 0.5854
+2026-03-01 12:35:02 - INFO:   Rank 10: HP:6000840 ('Localized soft-tissue swelling on extremity') - Score: 0.5852
+2026-03-01 12:35:02 - INFO:   Rank 11: HP:0000977 ('Soft skin') - Score: 0.5823
+2026-03-01 12:35:02 - INFO:   Rank 12: HP:0000977 ('Soft skin') - Score: 0.5823
+2026-03-01 12:35:02 - INFO:   Rank 13: HP:0025759 ('Mobile lump') - Score: 0.5806
+2026-03-01 12:35:02 - INFO:   Rank 14: HP:0031188 ('genital edema in soft tissues') - Score: 0.5763
+2026-03-01 12:35:02 - INFO:   Rank 15: HP:0006769 ('Myxoid subcutaneous tumors') - Score: 0.5752
+2026-03-01 12:35:02 - INFO:   Rank 16: HP:0004349 ('Low solidness and mass of the bones') - Score: 0.5721
+2026-03-01 12:35:02 - INFO:   Rank 17: HP:0006769 ('Myxoid subcutaneous tumours') - Score: 0.5668
+2026-03-01 12:35:02 - INFO:   Rank 18: HP:0040197 ('Cerebral softening') - Score: 0.5638
+2026-03-01 12:35:02 - INFO:   Rank 19: HP:0009025 ('Increased connective tissue') - Score: 0.5562
+2026-03-01 12:35:02 - INFO:   Rank 20: HP:0002749 ('Softening of the bones') - Score: 0.5549
+2026-03-01 12:35:02 - INFO:   Rank 21: HP:0002748 ('Weak and soft bones') - Score: 0.5537
+2026-03-01 12:35:02 - INFO:   Rank 22: HP:0002859 ('rhabdomyosarcomas') - Score: 0.5415
+2026-03-01 12:35:02 - INFO:   Rank 23: HP:0100242 ('Malignant connective tissue tumour') - Score: 0.5413
+2026-03-01 12:35:02 - INFO:   Rank 24: HP:0012316 ('Fibrous tissue neoplasm') - Score: 0.5410
+2026-03-01 12:35:02 - INFO:   Rank 25: HP:6000363 ('Flank mass') - Score: 0.5398
+2026-03-01 12:35:02 - INFO:   Rank 26: HP:0002859 ('rhabdomyosarcoma') - Score: 0.5369
+2026-03-01 12:35:02 - INFO:   Rank 27: HP:0002859 ('Rhabdomyosarcoma') - Score: 0.5369
+2026-03-01 12:35:02 - INFO:   Rank 28: HP:6000285 ('Retroperitoneal mass') - Score: 0.5364
+2026-03-01 12:35:02 - INFO:   Rank 29: HP:0025759 ('Mobile mass') - Score: 0.5315
+2026-03-01 12:35:02 - INFO:   Rank 30: HP:0100243 ('leiomyosarcoma') - Score: 0.5309
+2026-03-01 12:35:02 - INFO:   Rank 31: HP:0100243 ('Leiomyosarcoma') - Score: 0.5309
+2026-03-01 12:35:02 - INFO:   Rank 32: HP:0100243 ('leiomyosarcomas') - Score: 0.5301
+2026-03-01 12:35:02 - INFO:   Rank 33: HP:0011799 ('Deformity of facial soft tissue') - Score: 0.5300
+2026-03-01 12:35:02 - INFO:   Rank 34: HP:0100242 ('Malignant connective tissue tumor') - Score: 0.5296
+2026-03-01 12:35:02 - INFO:   Rank 35: HP:0025760 ('Immobile mass') - Score: 0.5283
+2026-03-01 12:35:02 - INFO:   Rank 36: HP:0031451 ('Lower extremity subcutanous fat hypertrophy') - Score: 0.5277
+2026-03-01 12:35:02 - INFO:   Rank 37: HP:6000307 ('Jaw mass') - Score: 0.5271
+2026-03-01 12:35:02 - INFO:   Rank 38: HP:0011799 ('Abnormality of facial soft tissue') - Score: 0.5250
+2026-03-01 12:35:02 - INFO:   Rank 39: HP:0011799 ('Abnormality of facial soft tissue') - Score: 0.5250
+2026-03-01 12:35:02 - INFO:   Rank 40: HP:0001394 ('Scar tissue replaces healthy tissue in the liver') - Score: 0.5248
+2026-03-01 12:35:02 - INFO:   Rank 41: HP:0025758 ('Characteristic of mass') - Score: 0.5245
+2026-03-01 12:35:02 - INFO:   Rank 42: HP:0000647 ('Hardening of skin and connective tissue') - Score: 0.5229
+2026-03-01 12:35:02 - INFO:   Rank 43: HP:0003635 ('Loss of subcutaneous adipose tissue in limbs') - Score: 0.5225
+2026-03-01 12:35:02 - INFO:   Rank 44: HP:0003027 ('Disproportionately short middle portion of limb') - Score: 0.5224
+2026-03-01 12:35:02 - INFO: --- Final Search Results for 'limbs replaced by soft-tissue masses' (Top 15) ---
+2026-03-01 12:35:02 - INFO:   Final Rank 0: HP:0031459 (Synonym: 'Soft tissue neoplasm') - Score: 0.6970
+2026-03-01 12:35:02 - INFO:   Final Rank 1: HP:0030448 (Synonym: 'Soft tissue sarcomas') - Score: 0.6754
+2026-03-01 12:35:02 - INFO:   Final Rank 2: HP:0000969 (Synonym: 'Soft tissue swelling') - Score: 0.6732
+2026-03-01 12:35:02 - INFO:   Final Rank 3: HP:0020127 (Synonym: 'Periarticular soft-tissue mass') - Score: 0.6166
+2026-03-01 12:35:02 - INFO:   Final Rank 4: HP:0002664 (Synonym: 'Abnormal tissue mass') - Score: 0.6085
+2026-03-01 12:35:02 - INFO:   Final Rank 5: HP:0000212 (Synonym: 'Oral soft tissue hyperplasia') - Score: 0.6066
+2026-03-01 12:35:02 - INFO:   Final Rank 6: HP:0011799 (Synonym: 'Malformation of facial soft tissue') - Score: 0.6043
+2026-03-01 12:35:02 - INFO:   Final Rank 7: HP:0003091 (Synonym: 'Trophic limb changes') - Score: 0.6029
+2026-03-01 12:35:02 - INFO:   Final Rank 8: HP:0012548 (Synonym: 'Fatty replacement of skeletal muscle') - Score: 0.5854
+2026-03-01 12:35:02 - INFO:   Final Rank 9: HP:6000840 (Synonym: 'Localized soft-tissue swelling on extremity') - Score: 0.5852
+2026-03-01 12:35:02 - INFO:   Final Rank 10: HP:0000977 (Synonym: 'Soft skin') - Score: 0.5823
+2026-03-01 12:35:02 - INFO:   Final Rank 11: HP:0025759 (Synonym: 'Mobile lump') - Score: 0.5806
+2026-03-01 12:35:02 - INFO:   Final Rank 12: HP:0031188 (Synonym: 'genital edema in soft tissues') - Score: 0.5763
+2026-03-01 12:35:02 - INFO:   Final Rank 13: HP:0006769 (Synonym: 'Myxoid subcutaneous tumors') - Score: 0.5752
+2026-03-01 12:35:02 - INFO:   Final Rank 14: HP:0004349 (Synonym: 'Low solidness and mass of the bones') - Score: 0.5721
+2026-03-01 12:35:02 - INFO: For phrase 'limbs replaced by soft-tissue masses', matched context sentence: 'The limbs appeared to be replaced by soft-tissue masses ending in digit-like projections, forming hand-like and foot-like structures bilaterally (figures 1–4)'
+2026-03-01 12:35:02 - INFO: --- Phrase Search Results for 'digit-like projections' ---
+2026-03-01 12:35:02 - INFO:   Rank 0: HP:0001199 ('Finger-like thumb') - Score: 0.7136
+2026-03-01 12:35:02 - INFO:   Rank 1: HP:0011298 ('Prominent digit pad') - Score: 0.6989
+2026-03-01 12:35:02 - INFO:   Rank 2: HP:0011298 ('Prominent digit pad') - Score: 0.6989
+2026-03-01 12:35:02 - INFO:   Rank 3: HP:0007602 ('Complex palmar dermatoglyphic pattern') - Score: 0.6586
+2026-03-01 12:35:02 - INFO:   Rank 4: HP:0010441 ('Ectopic accessory finger-like appendage') - Score: 0.6486
+2026-03-01 12:35:02 - INFO:   Rank 5: HP:0030084 ('Curvature of digit') - Score: 0.6466
+2026-03-01 12:35:02 - INFO:   Rank 6: HP:0007460 ('Autoamputation of digits') - Score: 0.6413
+2026-03-01 12:35:02 - INFO:   Rank 7: HP:0030029 ('Spreading of the fingers') - Score: 0.6396
+2026-03-01 12:35:02 - INFO:   Rank 8: HP:0041093 ('Ladder nail sign') - Score: 0.6395
+2026-03-01 12:35:02 - INFO:   Rank 9: HP:0001212 ('Persistence of fingerpads') - Score: 0.6352
+2026-03-01 12:35:02 - INFO:   Rank 10: HP:0031092 ('Spindle-shaped finger') - Score: 0.6349
+2026-03-01 12:35:02 - INFO:   Rank 11: HP:0010442 ('polydactyly') - Score: 0.6342
+2026-03-01 12:35:02 - INFO:   Rank 12: HP:0010442 ('Polydactyly') - Score: 0.6342
+2026-03-01 12:35:02 - INFO:   Rank 13: HP:0010689 ('Mirror image polydactyly') - Score: 0.6336
+2026-03-01 12:35:02 - INFO:   Rank 14: HP:0010793 ('duplicated nail') - Score: 0.6335
+2026-03-01 12:35:02 - INFO:   Rank 15: HP:0001199 ('Digitalized thumb') - Score: 0.6329
+2026-03-01 12:35:02 - INFO:   Rank 16: HP:0006159 ('Interdigital finger polydactyly') - Score: 0.6320
+2026-03-01 12:35:02 - INFO:   Rank 17: HP:0001188 ('Thumb clasp') - Score: 0.6301
+2026-03-01 12:35:02 - INFO:   Rank 18: HP:0001181 ('Thumb-in-palm pattern') - Score: 0.6301
+2026-03-01 12:35:02 - INFO:   Rank 19: HP:0007560 ('Unusual dermatoglyphics') - Score: 0.6299
+2026-03-01 12:35:02 - INFO:   Rank 20: HP:0010442 ('polydactylism') - Score: 0.6282
+2026-03-01 12:35:02 - INFO:   Rank 21: HP:0001161 ('Finger polydactyly') - Score: 0.6274
+2026-03-01 12:35:02 - INFO:   Rank 22: HP:0011300 ('Broad fingertip') - Score: 0.6257
+2026-03-01 12:35:02 - INFO:   Rank 23: HP:0011300 ('Broad fingertip') - Score: 0.6257
+2026-03-01 12:35:02 - INFO:   Rank 24: HP:0001212 ('Prominent fingertip pads') - Score: 0.6256
+2026-03-01 12:35:02 - INFO:   Rank 25: HP:0001212 ('Prominent fingertip pads') - Score: 0.6256
+2026-03-01 12:35:02 - INFO:   Rank 26: HP:0007566 ('Index finger dermatoglyphic radial loop') - Score: 0.6252
+2026-03-01 12:35:02 - INFO:   Rank 27: HP:0011297 ('Digital anomalies') - Score: 0.6249
+2026-03-01 12:35:02 - INFO:   Rank 28: HP:0001829 ('polydactyly toe') - Score: 0.6239
+2026-03-01 12:35:02 - INFO:   Rank 29: HP:0010442 ('polydactylia') - Score: 0.6237
+2026-03-01 12:35:02 - INFO:   Rank 30: HP:0001829 ('polydactyly of toes') - Score: 0.6215
+2026-03-01 12:35:02 - INFO:   Rank 31: HP:0011300 ('Broad fingertips') - Score: 0.6213
+2026-03-01 12:35:02 - INFO:   Rank 32: HP:0010689 ('Mirror image duplication of digits') - Score: 0.6210
+2026-03-01 12:35:02 - INFO:   Rank 33: HP:0100260 ('Insertional polydactyly') - Score: 0.6204
+2026-03-01 12:35:02 - INFO:   Rank 34: HP:0001161 ('Extra finger') - Score: 0.6189
+2026-03-01 12:35:02 - INFO:   Rank 35: HP:0041093 ('Ladder nail') - Score: 0.6184
+2026-03-01 12:35:02 - INFO:   Rank 36: HP:0020243 ('Floral-pattern lymph node follicles') - Score: 0.6177
+2026-03-01 12:35:02 - INFO:   Rank 37: HP:0010440 ('Ectopic accessory toe-like appendage') - Score: 0.6174
+2026-03-01 12:35:02 - INFO:   Rank 38: HP:0100260 ('Intercalary polydactyly') - Score: 0.6174
+2026-03-01 12:35:02 - INFO:   Rank 39: HP:0004099 ('Finger overgrowth') - Score: 0.6172
+2026-03-01 12:35:02 - INFO:   Rank 40: HP:0010691 ('Mirror image foot polydactyly') - Score: 0.6168
+2026-03-01 12:35:02 - INFO:   Rank 41: HP:0011927 ('Short digit') - Score: 0.6160
+2026-03-01 12:35:02 - INFO:   Rank 42: HP:0011927 ('Short digit') - Score: 0.6160
+2026-03-01 12:35:02 - INFO:   Rank 43: HP:0001161 ('Hand polydactyly') - Score: 0.6159
+2026-03-01 12:35:02 - INFO:   Rank 44: HP:0030367 ('Finger hyperphalangy') - Score: 0.6153
+2026-03-01 12:35:02 - INFO: --- Final Search Results for 'digit-like projections' (Top 15) ---
+2026-03-01 12:35:02 - INFO:   Final Rank 0: HP:0001199 (Synonym: 'Finger-like thumb') - Score: 0.7136
+2026-03-01 12:35:02 - INFO:   Final Rank 1: HP:0011298 (Synonym: 'Prominent digit pad') - Score: 0.6989
+2026-03-01 12:35:02 - INFO:   Final Rank 2: HP:0007602 (Synonym: 'Complex palmar dermatoglyphic pattern') - Score: 0.6586
+2026-03-01 12:35:02 - INFO:   Final Rank 3: HP:0010441 (Synonym: 'Ectopic accessory finger-like appendage') - Score: 0.6486
+2026-03-01 12:35:02 - INFO:   Final Rank 4: HP:0030084 (Synonym: 'Curvature of digit') - Score: 0.6466
+2026-03-01 12:35:02 - INFO:   Final Rank 5: HP:0007460 (Synonym: 'Autoamputation of digits') - Score: 0.6413
+2026-03-01 12:35:02 - INFO:   Final Rank 6: HP:0030029 (Synonym: 'Spreading of the fingers') - Score: 0.6396
+2026-03-01 12:35:02 - INFO:   Final Rank 7: HP:0041093 (Synonym: 'Ladder nail sign') - Score: 0.6395
+2026-03-01 12:35:02 - INFO:   Final Rank 8: HP:0001212 (Synonym: 'Persistence of fingerpads') - Score: 0.6352
+2026-03-01 12:35:02 - INFO:   Final Rank 9: HP:0031092 (Synonym: 'Spindle-shaped finger') - Score: 0.6349
+2026-03-01 12:35:02 - INFO:   Final Rank 10: HP:0010442 (Synonym: 'polydactyly') - Score: 0.6342
+2026-03-01 12:35:02 - INFO:   Final Rank 11: HP:0010689 (Synonym: 'Mirror image polydactyly') - Score: 0.6336
+2026-03-01 12:35:02 - INFO:   Final Rank 12: HP:0010793 (Synonym: 'duplicated nail') - Score: 0.6335
+2026-03-01 12:35:02 - INFO:   Final Rank 13: HP:0006159 (Synonym: 'Interdigital finger polydactyly') - Score: 0.6320
+2026-03-01 12:35:02 - INFO:   Final Rank 14: HP:0001188 (Synonym: 'Thumb clasp') - Score: 0.6301
+2026-03-01 12:35:02 - INFO: For phrase 'digit-like projections', matched context sentence: 'The limbs appeared to be replaced by soft-tissue masses ending in digit-like projections, forming hand-like and foot-like structures bilaterally (figures 1–4)'
+2026-03-01 12:35:02 - INFO: --- Phrase Search Results for 'hand-like structures [bilateral]' ---
+2026-03-01 12:35:02 - INFO:   Rank 0: HP:0001335 ('Mirror hand movements') - Score: 0.6641
+2026-03-01 12:35:02 - INFO:   Rank 1: HP:0001171 ('Split-hand') - Score: 0.6559
+2026-03-01 12:35:02 - INFO:   Rank 2: HP:4000076 ('Hand-leading gesture') - Score: 0.6541
+2026-03-01 12:35:02 - INFO:   Rank 3: HP:0001155 ('Hand anomalies') - Score: 0.6508
+2026-03-01 12:35:02 - INFO:   Rank 4: HP:0001335 ('Hand mirror movements') - Score: 0.6411
+2026-03-01 12:35:02 - INFO:   Rank 5: HP:0100257 ('Lobster claw hand') - Score: 0.6381
+2026-03-01 12:35:02 - INFO:   Rank 6: HP:0001171 ('Split hand') - Score: 0.6311
+2026-03-01 12:35:02 - INFO:   Rank 7: HP:0001171 ('Split hand') - Score: 0.6311
+2026-03-01 12:35:02 - INFO:   Rank 8: HP:0001155 ('hand malformation') - Score: 0.6254
+2026-03-01 12:35:02 - INFO:   Rank 9: HP:4000076 ('Hand-taking gestures') - Score: 0.6220
+2026-03-01 12:35:02 - INFO:   Rank 10: HP:0001155 ('malformation hand') - Score: 0.6202
+2026-03-01 12:35:02 - INFO:   Rank 11: HP:0100257 ('Cleft hand') - Score: 0.6144
+2026-03-01 12:35:02 - INFO:   Rank 12: HP:0004050 ('congenital absence of hand') - Score: 0.6126
+2026-03-01 12:35:02 - INFO:   Rank 13: HP:0001155 ('hand deformity') - Score: 0.6115
+2026-03-01 12:35:02 - INFO:   Rank 14: HP:0001176 ('large hand') - Score: 0.6087
+2026-03-01 12:35:02 - INFO:   Rank 15: HP:0001176 ('large hand') - Score: 0.6087
+2026-03-01 12:35:02 - INFO:   Rank 16: HP:0001171 ('Ectrodactyly of the hand') - Score: 0.6071
+2026-03-01 12:35:02 - INFO:   Rank 17: HP:0001199 ('Finger-like thumb') - Score: 0.6057
+2026-03-01 12:35:02 - INFO:   Rank 18: HP:0004275 ('Duplication of hand bones') - Score: 0.6051
+2026-03-01 12:35:02 - INFO:   Rank 19: HP:0004275 ('Duplication of hand bones') - Score: 0.6051
+2026-03-01 12:35:02 - INFO:   Rank 20: HP:0009700 ('Symphalangism of the hand') - Score: 0.6002
+2026-03-01 12:35:02 - INFO:   Rank 21: HP:0001188 ('Fisted hand') - Score: 0.5998
+2026-03-01 12:35:02 - INFO:   Rank 22: HP:0004278 ('Fused hand bones') - Score: 0.5974
+2026-03-01 12:35:02 - INFO:   Rank 23: HP:0001155 ('hand deformities') - Score: 0.5956
+2026-03-01 12:35:02 - INFO:   Rank 24: HP:0001155 ('Hand deformities') - Score: 0.5956
+2026-03-01 12:35:02 - INFO:   Rank 25: HP:0012831 ('laterality') - Score: 0.5922
+2026-03-01 12:35:02 - INFO:   Rank 26: HP:0012831 ('Laterality') - Score: 0.5922
+2026-03-01 12:35:02 - INFO:   Rank 27: HP:0005922 ('Abnormal hand morphology') - Score: 0.5917
+2026-03-01 12:35:02 - INFO:   Rank 28: HP:0004050 ('Absent hand') - Score: 0.5893
+2026-03-01 12:35:02 - INFO:   Rank 29: HP:0004050 ('Absent hand') - Score: 0.5893
+2026-03-01 12:35:02 - INFO:   Rank 30: HP:0001169 ('Broad hand') - Score: 0.5885
+2026-03-01 12:35:02 - INFO:   Rank 31: HP:0009774 ('Triangular shaped hand bones') - Score: 0.5864
+2026-03-01 12:35:02 - INFO:   Rank 32: HP:0009769 ('Bullet-shaped hand bones') - Score: 0.5859
+2026-03-01 12:35:02 - INFO:   Rank 33: HP:0002378 ('tremor hand') - Score: 0.5846
+2026-03-01 12:35:02 - INFO:   Rank 34: HP:0001176 ('Large hands') - Score: 0.5845
+2026-03-01 12:35:02 - INFO:   Rank 35: HP:0001176 ('Large hands') - Score: 0.5845
+2026-03-01 12:35:02 - INFO:   Rank 36: HP:0001335 ('Bimanual synkinesia') - Score: 0.5838
+2026-03-01 12:35:02 - INFO:   Rank 37: HP:0004277 ('broken hand') - Score: 0.5838
+2026-03-01 12:35:02 - INFO:   Rank 38: HP:0001171 ('Hand ectrodactyly') - Score: 0.5810
+2026-03-01 12:35:02 - INFO:   Rank 39: HP:0001155 ('Abnormal hands') - Score: 0.5802
+2026-03-01 12:35:02 - INFO:   Rank 40: HP:0004058 ('Hand monodactyly') - Score: 0.5800
+2026-03-01 12:35:02 - INFO:   Rank 41: HP:0001335 ('Mirror movements') - Score: 0.5793
+2026-03-01 12:35:02 - INFO:   Rank 42: HP:0001204 ('Fused outermost bones of hand') - Score: 0.5781
+2026-03-01 12:35:02 - INFO:   Rank 43: HP:0009883 ('Duplication of the outermost bone of hand') - Score: 0.5781
+2026-03-01 12:35:02 - INFO:   Rank 44: HP:0032588 ('Hand apraxia') - Score: 0.5779
+2026-03-01 12:35:02 - INFO: --- Final Search Results for 'hand-like structures [bilateral]' (Top 15) ---
+2026-03-01 12:35:02 - INFO:   Final Rank 0: HP:0001335 (Synonym: 'Mirror hand movements') - Score: 0.6641
+2026-03-01 12:35:02 - INFO:   Final Rank 1: HP:0001171 (Synonym: 'Split-hand') - Score: 0.6559
+2026-03-01 12:35:02 - INFO:   Final Rank 2: HP:4000076 (Synonym: 'Hand-leading gesture') - Score: 0.6541
+2026-03-01 12:35:02 - INFO:   Final Rank 3: HP:0001155 (Synonym: 'Hand anomalies') - Score: 0.6508
+2026-03-01 12:35:02 - INFO:   Final Rank 4: HP:0100257 (Synonym: 'Lobster claw hand') - Score: 0.6381
+2026-03-01 12:35:02 - INFO:   Final Rank 5: HP:0004050 (Synonym: 'congenital absence of hand') - Score: 0.6126
+2026-03-01 12:35:02 - INFO:   Final Rank 6: HP:0001176 (Synonym: 'large hand') - Score: 0.6087
+2026-03-01 12:35:02 - INFO:   Final Rank 7: HP:0001199 (Synonym: 'Finger-like thumb') - Score: 0.6057
+2026-03-01 12:35:02 - INFO:   Final Rank 8: HP:0004275 (Synonym: 'Duplication of hand bones') - Score: 0.6051
+2026-03-01 12:35:02 - INFO:   Final Rank 9: HP:0009700 (Synonym: 'Symphalangism of the hand') - Score: 0.6002
+2026-03-01 12:35:02 - INFO:   Final Rank 10: HP:0001188 (Synonym: 'Fisted hand') - Score: 0.5998
+2026-03-01 12:35:02 - INFO:   Final Rank 11: HP:0004278 (Synonym: 'Fused hand bones') - Score: 0.5974
+2026-03-01 12:35:02 - INFO:   Final Rank 12: HP:0012831 (Synonym: 'laterality') - Score: 0.5922
+2026-03-01 12:35:02 - INFO:   Final Rank 13: HP:0005922 (Synonym: 'Abnormal hand morphology') - Score: 0.5917
+2026-03-01 12:35:02 - INFO:   Final Rank 14: HP:0001169 (Synonym: 'Broad hand') - Score: 0.5885
+2026-03-01 12:35:02 - INFO: For phrase 'hand-like structures [bilateral]', matched context sentence: 'The limbs appeared to be replaced by soft-tissue masses ending in digit-like projections, forming hand-like and foot-like structures bilaterally (figures 1–4)'
+2026-03-01 12:35:02 - INFO: --- Phrase Search Results for 'foot-like structures [bilateral]' ---
+2026-03-01 12:35:02 - INFO:   Rank 0: HP:0001839 ('Split-foot') - Score: 0.6460
+2026-03-01 12:35:02 - INFO:   Rank 1: HP:0001839 ('split foot') - Score: 0.6261
+2026-03-01 12:35:02 - INFO:   Rank 2: HP:0001839 ('Split foot') - Score: 0.6261
+2026-03-01 12:35:02 - INFO:   Rank 3: HP:0001839 ('Split foot') - Score: 0.6261
+2026-03-01 12:35:02 - INFO:   Rank 4: HP:0009136 ('Duplication involving bones of the feet') - Score: 0.6069
+2026-03-01 12:35:02 - INFO:   Rank 5: HP:0009136 ('Duplication involving bones of the feet') - Score: 0.6069
+2026-03-01 12:35:02 - INFO:   Rank 6: HP:0001760 ('Abnormal feet structure') - Score: 0.5974
+2026-03-01 12:35:02 - INFO:   Rank 7: HP:0001833 ('large feet') - Score: 0.5969
+2026-03-01 12:35:02 - INFO:   Rank 8: HP:0001770 ('Fused toes') - Score: 0.5867
+2026-03-01 12:35:02 - INFO:   Rank 9: HP:0001449 ('Duplication of long bones of foot') - Score: 0.5794
+2026-03-01 12:35:02 - INFO:   Rank 10: HP:0001770 ('Syndactyly of feet') - Score: 0.5785
+2026-03-01 12:35:02 - INFO:   Rank 11: HP:0100872 ('Minor feet anomalies') - Score: 0.5761
+2026-03-01 12:35:02 - INFO:   Rank 12: HP:0001776 ('Bilateral clubfoot') - Score: 0.5732
+2026-03-01 12:35:02 - INFO:   Rank 13: HP:0001833 ('Disproportionately large feet') - Score: 0.5729
+2026-03-01 12:35:02 - INFO:   Rank 14: HP:0001829 ('Polydactyly of the foot') - Score: 0.5718
+2026-03-01 12:35:02 - INFO:   Rank 15: HP:0100888 ('Interdigital loops') - Score: 0.5714
+2026-03-01 12:35:02 - INFO:   Rank 16: HP:0001829 ('Polydactyly of feet') - Score: 0.5713
+2026-03-01 12:35:02 - INFO:   Rank 17: HP:0001829 ('polydactyly of foot') - Score: 0.5693
+2026-03-01 12:35:02 - INFO:   Rank 18: HP:0012832 ('bilateral') - Score: 0.5655
+2026-03-01 12:35:02 - INFO:   Rank 19: HP:0012832 ('Bilateral') - Score: 0.5655
+2026-03-01 12:35:02 - INFO:   Rank 20: HP:0001839 ('Foot ectrodactyly') - Score: 0.5649
+2026-03-01 12:35:02 - INFO:   Rank 21: HP:0001762 ('Clubbing of feet') - Score: 0.5648
+2026-03-01 12:35:02 - INFO:   Rank 22: HP:0009027 ('Foot drop') - Score: 0.5647
+2026-03-01 12:35:02 - INFO:   Rank 23: HP:0001762 ('Club feet') - Score: 0.5638
+2026-03-01 12:35:02 - INFO:   Rank 24: HP:0010507 ('Foot asymmetry') - Score: 0.5636
+2026-03-01 12:35:02 - INFO:   Rank 25: HP:0010503 ('Fibular duplication') - Score: 0.5628
+2026-03-01 12:35:02 - INFO:   Rank 26: HP:0001769 ('Broad foot') - Score: 0.5628
+2026-03-01 12:35:02 - INFO:   Rank 27: HP:0001769 ('Broad foot') - Score: 0.5628
+2026-03-01 12:35:02 - INFO:   Rank 28: HP:0001769 ('Broad feet') - Score: 0.5613
+2026-03-01 12:35:02 - INFO:   Rank 29: HP:0010567 ('Y-shaped long bone of foot') - Score: 0.5593
+2026-03-01 12:35:02 - INFO:   Rank 30: HP:0001159 ('Webbed fingers or toes') - Score: 0.5590
+2026-03-01 12:35:02 - INFO:   Rank 31: HP:0010621 ('Cutaneous syndactyly of feet') - Score: 0.5589
+2026-03-01 12:35:02 - INFO:   Rank 32: HP:0001830 ('Posterior polydactyly of foot') - Score: 0.5583
+2026-03-01 12:35:02 - INFO:   Rank 33: HP:0001833 ('long feet') - Score: 0.5570
+2026-03-01 12:35:02 - INFO:   Rank 34: HP:0010691 ('Mirror image duplication of toes') - Score: 0.5564
+2026-03-01 12:35:02 - INFO:   Rank 35: HP:0001859 ('Distal foot symphalangism') - Score: 0.5557
+2026-03-01 12:35:02 - INFO:   Rank 36: HP:0010441 ('Ectopic accessory finger-like appendage') - Score: 0.5550
+2026-03-01 12:35:02 - INFO:   Rank 37: HP:0001770 ('Foot syndactyly') - Score: 0.5543
+2026-03-01 12:35:02 - INFO:   Rank 38: HP:0010440 ('Ectopic accessory toe-like appendage') - Score: 0.5541
+2026-03-01 12:35:02 - INFO:   Rank 39: HP:0001770 ('Webbed toes') - Score: 0.5538
+2026-03-01 12:35:02 - INFO:   Rank 40: HP:0010691 ('mirror image dupliction of toes') - Score: 0.5537
+2026-03-01 12:35:02 - INFO:   Rank 41: HP:0001760 ('Abnormality of the feet') - Score: 0.5535
+2026-03-01 12:35:02 - INFO:   Rank 42: HP:6001164 ('Foot mass') - Score: 0.5521
+2026-03-01 12:35:02 - INFO:   Rank 43: HP:0032649 ('Skew-foot') - Score: 0.5519
+2026-03-01 12:35:02 - INFO:   Rank 44: HP:0001761 ('cavus foot') - Score: 0.5511
+2026-03-01 12:35:02 - INFO: --- Final Search Results for 'foot-like structures [bilateral]' (Top 15) ---
+2026-03-01 12:35:02 - INFO:   Final Rank 0: HP:0001839 (Synonym: 'Split-foot') - Score: 0.6460
+2026-03-01 12:35:02 - INFO:   Final Rank 1: HP:0009136 (Synonym: 'Duplication involving bones of the feet') - Score: 0.6069
+2026-03-01 12:35:02 - INFO:   Final Rank 2: HP:0001760 (Synonym: 'Abnormal feet structure') - Score: 0.5974
+2026-03-01 12:35:02 - INFO:   Final Rank 3: HP:0001833 (Synonym: 'large feet') - Score: 0.5969
+2026-03-01 12:35:02 - INFO:   Final Rank 4: HP:0001770 (Synonym: 'Fused toes') - Score: 0.5867
+2026-03-01 12:35:02 - INFO:   Final Rank 5: HP:0001449 (Synonym: 'Duplication of long bones of foot') - Score: 0.5794
+2026-03-01 12:35:02 - INFO:   Final Rank 6: HP:0100872 (Synonym: 'Minor feet anomalies') - Score: 0.5761
+2026-03-01 12:35:02 - INFO:   Final Rank 7: HP:0001776 (Synonym: 'Bilateral clubfoot') - Score: 0.5732
+2026-03-01 12:35:02 - INFO:   Final Rank 8: HP:0001829 (Synonym: 'Polydactyly of the foot') - Score: 0.5718
+2026-03-01 12:35:02 - INFO:   Final Rank 9: HP:0100888 (Synonym: 'Interdigital loops') - Score: 0.5714
+2026-03-01 12:35:02 - INFO:   Final Rank 10: HP:0012832 (Synonym: 'bilateral') - Score: 0.5655
+2026-03-01 12:35:02 - INFO:   Final Rank 11: HP:0001762 (Synonym: 'Clubbing of feet') - Score: 0.5648
+2026-03-01 12:35:02 - INFO:   Final Rank 12: HP:0009027 (Synonym: 'Foot drop') - Score: 0.5647
+2026-03-01 12:35:02 - INFO:   Final Rank 13: HP:0010507 (Synonym: 'Foot asymmetry') - Score: 0.5636
+2026-03-01 12:35:02 - INFO:   Final Rank 14: HP:0010503 (Synonym: 'Fibular duplication') - Score: 0.5628
+2026-03-01 12:35:02 - INFO: For phrase 'foot-like structures [bilateral]', matched context sentence: 'The limbs appeared to be replaced by soft-tissue masses ending in digit-like projections, forming hand-like and foot-like structures bilaterally (figures 1–4)'
+2026-03-01 12:35:02 - INFO: --- Phrase Search Results for 'absence of humerus' ---
+2026-03-01 12:35:02 - INFO:   Rank 0: HP:0003862 ('Absent humerus') - Score: 0.9555
+2026-03-01 12:35:02 - INFO:   Rank 1: HP:0003862 ('Aplasia of the humerus') - Score: 0.9002
+2026-03-01 12:35:02 - INFO:   Rank 2: HP:0003862 ('Aplastic humerus') - Score: 0.8355
+2026-03-01 12:35:02 - INFO:   Rank 3: HP:0006507 ('Aplasia/hypoplasia of the humerus') - Score: 0.8146
+2026-03-01 12:35:02 - INFO:   Rank 4: HP:0009823 ('Absent bones of the upper limbs') - Score: 0.7908
+2026-03-01 12:35:02 - INFO:   Rank 5: HP:0003862 ('Absent long bone in upper arm') - Score: 0.7403
+2026-03-01 12:35:02 - INFO:   Rank 6: HP:0005792 ('Hypoplastic humerus') - Score: 0.7382
+2026-03-01 12:35:02 - INFO:   Rank 7: HP:0009823 ('Aplasia involving bones of the upper limbs') - Score: 0.7323
+2026-03-01 12:35:02 - INFO:   Rank 8: HP:0009822 ('Absent forearm bones') - Score: 0.7265
+2026-03-01 12:35:02 - INFO:   Rank 9: HP:0005792 ('Short humerus') - Score: 0.7261
+2026-03-01 12:35:02 - INFO:   Rank 10: HP:0005792 ('Short humerus') - Score: 0.7261
+2026-03-01 12:35:02 - INFO:   Rank 11: HP:0003864 ('Bifid humerus') - Score: 0.7213
+2026-03-01 12:35:02 - INFO:   Rank 12: HP:0041055 ('bone humerus') - Score: 0.7188
+2026-03-01 12:35:02 - INFO:   Rank 13: HP:0005632 ('Absent forearms') - Score: 0.7174
+2026-03-01 12:35:02 - INFO:   Rank 14: HP:0005792 ('Humeral hypoplasia') - Score: 0.7156
+2026-03-01 12:35:02 - INFO:   Rank 15: HP:0003892 ('Absent ossification of the humeral epiphyses') - Score: 0.7152
+2026-03-01 12:35:02 - INFO:   Rank 16: HP:0003953 ('Absent forearm bone') - Score: 0.7135
+2026-03-01 12:35:02 - INFO:   Rank 17: HP:0003953 ('Absent forearm bone') - Score: 0.7135
+2026-03-01 12:35:02 - INFO:   Rank 18: HP:0005632 ('Absent forearm') - Score: 0.7116
+2026-03-01 12:35:02 - INFO:   Rank 19: HP:0005632 ('Absent forearm') - Score: 0.7116
+2026-03-01 12:35:02 - INFO:   Rank 20: HP:0003876 ('Osteoporotic humerus') - Score: 0.7114
+2026-03-01 12:35:02 - INFO:   Rank 21: HP:0003982 ('Absent ulnae') - Score: 0.7093
+2026-03-01 12:35:02 - INFO:   Rank 22: HP:0003892 ('Absent humeral epiphyseal ossification') - Score: 0.7083
+2026-03-01 12:35:02 - INFO:   Rank 23: HP:0012744 ('Absent femur') - Score: 0.6994
+2026-03-01 12:35:02 - INFO:   Rank 24: HP:0010317 ('Absent scapula') - Score: 0.6992
+2026-03-01 12:35:02 - INFO:   Rank 25: HP:0006441 ('aplasia of lateral condyle of humerus') - Score: 0.6969
+2026-03-01 12:35:02 - INFO:   Rank 26: HP:0004050 ('Absent hand') - Score: 0.6946
+2026-03-01 12:35:02 - INFO:   Rank 27: HP:0004050 ('Absent hand') - Score: 0.6946
+2026-03-01 12:35:02 - INFO:   Rank 28: HP:0006496 ('Absent/small bones of the upper limbs') - Score: 0.6832
+2026-03-01 12:35:02 - INFO:   Rank 29: HP:0009825 ('Absent bones of the extremities') - Score: 0.6823
+2026-03-01 12:35:02 - INFO:   Rank 30: HP:0006507 ('Absent/small long bone in upper arm') - Score: 0.6811
+2026-03-01 12:35:02 - INFO:   Rank 31: HP:0003953 ('Aplasia of the forearm bones') - Score: 0.6802
+2026-03-01 12:35:02 - INFO:   Rank 32: HP:0006496 ('Aplasia/hypoplasia involving bones of the upper limbs') - Score: 0.6788
+2026-03-01 12:35:02 - INFO:   Rank 33: HP:0003982 ('Absent ulna') - Score: 0.6753
+2026-03-01 12:35:02 - INFO:   Rank 34: HP:0002221 ('Absent axillary hair') - Score: 0.6732
+2026-03-01 12:35:02 - INFO:   Rank 35: HP:0040008 ('Absence of facial bones') - Score: 0.6712
+2026-03-01 12:35:02 - INFO:   Rank 36: HP:0001468 ('Aplasia/Hypoplasia involving the musculature of the upper arm') - Score: 0.6705
+2026-03-01 12:35:02 - INFO:   Rank 37: HP:0006496 ('Absent/underdeveloped bones of the upper limbs') - Score: 0.6694
+2026-03-01 12:35:02 - INFO:   Rank 38: HP:0009822 ('Aplasia involving forearm bones') - Score: 0.6672
+2026-03-01 12:35:02 - INFO:   Rank 39: HP:0004050 ('congenital absence of hand') - Score: 0.6664
+2026-03-01 12:35:02 - INFO:   Rank 40: HP:0006441 ('aplasia of lateral humeral condyle') - Score: 0.6661
+2026-03-01 12:35:02 - INFO:   Rank 41: HP:0009556 ('Absent tibia') - Score: 0.6645
+2026-03-01 12:35:02 - INFO:   Rank 42: HP:0003884 ('Triangular humerus') - Score: 0.6639
+2026-03-01 12:35:02 - INFO:   Rank 43: HP:0009817 ('Absent bones of the lower limbs') - Score: 0.6638
+2026-03-01 12:35:02 - INFO:   Rank 44: HP:0500023 ('Absent shoulder muscle') - Score: 0.6636
+2026-03-01 12:35:02 - INFO: --- Final Search Results for 'absence of humerus' (Top 15) ---
+2026-03-01 12:35:02 - INFO:   Final Rank 0: HP:0003862 (Synonym: 'Absent humerus') - Score: 0.9555
+2026-03-01 12:35:02 - INFO:   Final Rank 1: HP:0006507 (Synonym: 'Aplasia/hypoplasia of the humerus') - Score: 0.8146
+2026-03-01 12:35:02 - INFO:   Final Rank 2: HP:0009823 (Synonym: 'Absent bones of the upper limbs') - Score: 0.7908
+2026-03-01 12:35:02 - INFO:   Final Rank 3: HP:0005792 (Synonym: 'Hypoplastic humerus') - Score: 0.7382
+2026-03-01 12:35:02 - INFO:   Final Rank 4: HP:0009822 (Synonym: 'Absent forearm bones') - Score: 0.7265
+2026-03-01 12:35:02 - INFO:   Final Rank 5: HP:0003864 (Synonym: 'Bifid humerus') - Score: 0.7213
+2026-03-01 12:35:02 - INFO:   Final Rank 6: HP:0041055 (Synonym: 'bone humerus') - Score: 0.7188
+2026-03-01 12:35:02 - INFO:   Final Rank 7: HP:0005632 (Synonym: 'Absent forearms') - Score: 0.7174
+2026-03-01 12:35:02 - INFO:   Final Rank 8: HP:0003892 (Synonym: 'Absent ossification of the humeral epiphyses') - Score: 0.7152
+2026-03-01 12:35:02 - INFO:   Final Rank 9: HP:0003953 (Synonym: 'Absent forearm bone') - Score: 0.7135
+2026-03-01 12:35:02 - INFO:   Final Rank 10: HP:0003876 (Synonym: 'Osteoporotic humerus') - Score: 0.7114
+2026-03-01 12:35:02 - INFO:   Final Rank 11: HP:0003982 (Synonym: 'Absent ulnae') - Score: 0.7093
+2026-03-01 12:35:02 - INFO:   Final Rank 12: HP:0012744 (Synonym: 'Absent femur') - Score: 0.6994
+2026-03-01 12:35:02 - INFO:   Final Rank 13: HP:0010317 (Synonym: 'Absent scapula') - Score: 0.6992
+2026-03-01 12:35:02 - INFO:   Final Rank 14: HP:0006441 (Synonym: 'aplasia of lateral condyle of humerus') - Score: 0.6969
+2026-03-01 12:35:02 - INFO: For phrase 'absence of humerus', matched context sentence: 'Transvaginal and transabdominal ultrasounds demonstrated abnormalities of upper and lower extremities'
+2026-03-01 12:35:02 - INFO: --- Phrase Search Results for 'absence of radius' ---
+2026-03-01 12:35:02 - INFO:   Rank 0: HP:0003974 ('Absent radius') - Score: 0.9521
+2026-03-01 12:35:02 - INFO:   Rank 1: HP:0003974 ('Aplasia of the radius') - Score: 0.9081
+2026-03-01 12:35:02 - INFO:   Rank 2: HP:0003974 ('absence of radius and ulna') - Score: 0.8653
+2026-03-01 12:35:02 - INFO:   Rank 3: HP:0004977 ('Bilateral absence of radius') - Score: 0.8539
+2026-03-01 12:35:02 - INFO:   Rank 4: HP:0003974 ('Absent ossification/absence of radius') - Score: 0.8390
+2026-03-01 12:35:02 - INFO:   Rank 5: HP:0003974 ('Radial aplasia') - Score: 0.8360
+2026-03-01 12:35:02 - INFO:   Rank 6: HP:0006501 ('Aplasia/Hypoplasia of the radius') - Score: 0.8327
+2026-03-01 12:35:02 - INFO:   Rank 7: HP:0006501 ('Absent/small radius') - Score: 0.8262
+2026-03-01 12:35:02 - INFO:   Rank 8: HP:0006501 ('Absent/underdeveloped radius') - Score: 0.8100
+2026-03-01 12:35:02 - INFO:   Rank 9: HP:0020118 ('Radial artery aplasia') - Score: 0.7957
+2026-03-01 12:35:02 - INFO:   Rank 10: HP:0009822 ('Absent forearm bones') - Score: 0.7924
+2026-03-01 12:35:02 - INFO:   Rank 11: HP:0006501 ('Absence or underdevelopment of the radius bone of the arm') - Score: 0.7924
+2026-03-01 12:35:02 - INFO:   Rank 12: HP:0005632 ('Absent forearm') - Score: 0.7904
+2026-03-01 12:35:02 - INFO:   Rank 13: HP:0005632 ('Absent forearm') - Score: 0.7904
+2026-03-01 12:35:02 - INFO:   Rank 14: HP:0003953 ('Absent forearm bone') - Score: 0.7832
+2026-03-01 12:35:02 - INFO:   Rank 15: HP:0003953 ('Absent forearm bone') - Score: 0.7832
+2026-03-01 12:35:02 - INFO:   Rank 16: HP:0002984 ('Hypoplasia of the radius') - Score: 0.7828
+2026-03-01 12:35:02 - INFO:   Rank 17: HP:0003953 ('Aplasia of the forearm bones') - Score: 0.7810
+2026-03-01 12:35:02 - INFO:   Rank 18: HP:0005632 ('Absent forearms') - Score: 0.7783
+2026-03-01 12:35:02 - INFO:   Rank 19: HP:0004977 ('Bilateral radial aplasia') - Score: 0.7711
+2026-03-01 12:35:02 - INFO:   Rank 20: HP:0009822 ('Aplasia involving forearm bones') - Score: 0.7630
+2026-03-01 12:35:02 - INFO:   Rank 21: HP:0011908 ('Unilateral radial aplasia') - Score: 0.7596
+2026-03-01 12:35:02 - INFO:   Rank 22: HP:0006501 ('Radial aplasia/hypoplasia') - Score: 0.7584
+2026-03-01 12:35:02 - INFO:   Rank 23: HP:0004977 ('congenital bilateral radial aplasia') - Score: 0.7535
+2026-03-01 12:35:02 - INFO:   Rank 24: HP:0002984 ('Shortening of radius') - Score: 0.7522
+2026-03-01 12:35:02 - INFO:   Rank 25: HP:0002984 ('Short radius') - Score: 0.7514
+2026-03-01 12:35:02 - INFO:   Rank 26: HP:0004231 ('Absent wrist bone') - Score: 0.7414
+2026-03-01 12:35:02 - INFO:   Rank 27: HP:0005093 ('Absent proximal radial epiphyses') - Score: 0.7404
+2026-03-01 12:35:02 - INFO:   Rank 28: HP:0030030 ('Absent ray') - Score: 0.7377
+2026-03-01 12:35:02 - INFO:   Rank 29: HP:0002984 ('Hypoplastic radius') - Score: 0.7353
+2026-03-01 12:35:02 - INFO:   Rank 30: HP:0003974 ('Missing outer large bone of forearm') - Score: 0.7321
+2026-03-01 12:35:02 - INFO:   Rank 31: HP:0006434 ('Hypoplasia of proximal radius') - Score: 0.7206
+2026-03-01 12:35:02 - INFO:   Rank 32: HP:0005773 ('Hypoplasia of both radius and ulna') - Score: 0.7204
+2026-03-01 12:35:02 - INFO:   Rank 33: HP:0006433 ('Radial ray deficiency') - Score: 0.7194
+2026-03-01 12:35:02 - INFO:   Rank 34: HP:0002984 ('Short radii') - Score: 0.7184
+2026-03-01 12:35:02 - INFO:   Rank 35: HP:0004231 ('Missing wrist bone') - Score: 0.7156
+2026-03-01 12:35:02 - INFO:   Rank 36: HP:0003976 ('Constricted radius') - Score: 0.7109
+2026-03-01 12:35:02 - INFO:   Rank 37: HP:0006503 ('Absent/small forearm bones') - Score: 0.7107
+2026-03-01 12:35:02 - INFO:   Rank 38: HP:0010728 ('Absent retina') - Score: 0.7092
+2026-03-01 12:35:02 - INFO:   Rank 39: HP:0002984 ('Radial ray hypoplasia') - Score: 0.7067
+2026-03-01 12:35:02 - INFO:   Rank 40: HP:0006424 ('Elongated radius') - Score: 0.7037
+2026-03-01 12:35:02 - INFO:   Rank 41: HP:0002984 ('Hypoplastic radii') - Score: 0.7033
+2026-03-01 12:35:02 - INFO:   Rank 42: HP:0003979 ('Lytic defects of the radius') - Score: 0.7030
+2026-03-01 12:35:02 - INFO:   Rank 43: HP:0003982 ('Absent ulnae') - Score: 0.7016
+2026-03-01 12:35:02 - INFO:   Rank 44: HP:0004050 ('Absent hand') - Score: 0.7015
+2026-03-01 12:35:02 - INFO: --- Final Search Results for 'absence of radius' (Top 15) ---
+2026-03-01 12:35:02 - INFO:   Final Rank 0: HP:0003974 (Synonym: 'Absent radius') - Score: 0.9521
+2026-03-01 12:35:02 - INFO:   Final Rank 1: HP:0004977 (Synonym: 'Bilateral absence of radius') - Score: 0.8539
+2026-03-01 12:35:02 - INFO:   Final Rank 2: HP:0006501 (Synonym: 'Aplasia/Hypoplasia of the radius') - Score: 0.8327
+2026-03-01 12:35:02 - INFO:   Final Rank 3: HP:0020118 (Synonym: 'Radial artery aplasia') - Score: 0.7957
+2026-03-01 12:35:02 - INFO:   Final Rank 4: HP:0009822 (Synonym: 'Absent forearm bones') - Score: 0.7924
+2026-03-01 12:35:02 - INFO:   Final Rank 5: HP:0005632 (Synonym: 'Absent forearm') - Score: 0.7904
+2026-03-01 12:35:02 - INFO:   Final Rank 6: HP:0003953 (Synonym: 'Absent forearm bone') - Score: 0.7832
+2026-03-01 12:35:02 - INFO:   Final Rank 7: HP:0002984 (Synonym: 'Hypoplasia of the radius') - Score: 0.7828
+2026-03-01 12:35:02 - INFO:   Final Rank 8: HP:0011908 (Synonym: 'Unilateral radial aplasia') - Score: 0.7596
+2026-03-01 12:35:02 - INFO:   Final Rank 9: HP:0004231 (Synonym: 'Absent wrist bone') - Score: 0.7414
+2026-03-01 12:35:02 - INFO:   Final Rank 10: HP:0005093 (Synonym: 'Absent proximal radial epiphyses') - Score: 0.7404
+2026-03-01 12:35:02 - INFO:   Final Rank 11: HP:0030030 (Synonym: 'Absent ray') - Score: 0.7377
+2026-03-01 12:35:02 - INFO:   Final Rank 12: HP:0006434 (Synonym: 'Hypoplasia of proximal radius') - Score: 0.7206
+2026-03-01 12:35:02 - INFO:   Final Rank 13: HP:0005773 (Synonym: 'Hypoplasia of both radius and ulna') - Score: 0.7204
+2026-03-01 12:35:02 - INFO:   Final Rank 14: HP:0006433 (Synonym: 'Radial ray deficiency') - Score: 0.7194
+2026-03-01 12:35:02 - INFO: For phrase 'absence of radius', matched context sentence: 'Transvaginal and transabdominal ultrasounds demonstrated abnormalities of upper and lower extremities'
+2026-03-01 12:35:02 - INFO: --- Phrase Search Results for 'absence of ulna' ---
+2026-03-01 12:35:02 - INFO:   Rank 0: HP:0003982 ('Absent ulna') - Score: 0.9698
+2026-03-01 12:35:02 - INFO:   Rank 1: HP:0003982 ('Absent ulnae') - Score: 0.9172
+2026-03-01 12:35:02 - INFO:   Rank 2: HP:0003982 ('aplasia of ulna') - Score: 0.9129
+2026-03-01 12:35:02 - INFO:   Rank 3: HP:0003982 ('Aplasia of the ulna') - Score: 0.8999
+2026-03-01 12:35:02 - INFO:   Rank 4: HP:0006495 ('Absent/small ulna') - Score: 0.8530
+2026-03-01 12:35:02 - INFO:   Rank 5: HP:0003982 ('Absent ossification/absent ulna') - Score: 0.8386
+2026-03-01 12:35:02 - INFO:   Rank 6: HP:0006495 ('Aplasia/Hypoplasia of the ulna') - Score: 0.8371
+2026-03-01 12:35:02 - INFO:   Rank 7: HP:0003974 ('absence of radius and ulna') - Score: 0.8079
+2026-03-01 12:35:02 - INFO:   Rank 8: HP:0006495 ('Absent-hypoplastic ulnae') - Score: 0.8030
+2026-03-01 12:35:02 - INFO:   Rank 9: HP:0006495 ('Hypoplasia or unilateral/bilateral absence of ulna') - Score: 0.7999
+2026-03-01 12:35:02 - INFO:   Rank 10: HP:0003022 ('Hypoplasia of the ulna') - Score: 0.7930
+2026-03-01 12:35:02 - INFO:   Rank 11: HP:0003022 ('Hypoplastic ulna') - Score: 0.7789
+2026-03-01 12:35:02 - INFO:   Rank 12: HP:0003022 ('Underdeveloped ulna') - Score: 0.7691
+2026-03-01 12:35:02 - INFO:   Rank 13: HP:0003022 ('Short ulna') - Score: 0.7687
+2026-03-01 12:35:02 - INFO:   Rank 14: HP:0003988 ('markedly long ulna') - Score: 0.7332
+2026-03-01 12:35:02 - INFO:   Rank 15: HP:0003990 ('Pointed ulna') - Score: 0.7325
+2026-03-01 12:35:02 - INFO:   Rank 16: HP:0003988 ('Long ulna') - Score: 0.7266
+2026-03-01 12:35:02 - INFO:   Rank 17: HP:0003022 ('Short ulnae') - Score: 0.7257
+2026-03-01 12:35:02 - INFO:   Rank 18: HP:0009822 ('Absent forearm bones') - Score: 0.7209
+2026-03-01 12:35:02 - INFO:   Rank 19: HP:0010292 ('Absent uvula') - Score: 0.7193
+2026-03-01 12:35:02 - INFO:   Rank 20: HP:0003974 ('Absent radius') - Score: 0.7169
+2026-03-01 12:35:02 - INFO:   Rank 21: HP:0003988 ('abnormally long ulna') - Score: 0.7162
+2026-03-01 12:35:02 - INFO:   Rank 22: HP:0009823 ('Absent bones of the upper limbs') - Score: 0.7136
+2026-03-01 12:35:02 - INFO:   Rank 23: HP:0003993 ('Wide ulna') - Score: 0.7114
+2026-03-01 12:35:02 - INFO:   Rank 24: HP:0003992 ('Slender ulna') - Score: 0.7075
+2026-03-01 12:35:02 - INFO:   Rank 25: HP:0003989 ('Notched ulna') - Score: 0.7060
+2026-03-01 12:35:02 - INFO:   Rank 26: HP:0003953 ('Aplasia of the forearm bones') - Score: 0.7012
+2026-03-01 12:35:02 - INFO:   Rank 27: HP:0010292 ('Uvula aplasia') - Score: 0.7001
+2026-03-01 12:35:02 - INFO:   Rank 28: HP:0005068 ('Absent styloid process of ulna') - Score: 0.6983
+2026-03-01 12:35:02 - INFO:   Rank 29: HP:0003953 ('Absent forearm bone') - Score: 0.6959
+2026-03-01 12:35:02 - INFO:   Rank 30: HP:0003953 ('Absent forearm bone') - Score: 0.6959
+2026-03-01 12:35:02 - INFO:   Rank 31: HP:0005632 ('Absent forearm') - Score: 0.6945
+2026-03-01 12:35:02 - INFO:   Rank 32: HP:0005632 ('Absent forearm') - Score: 0.6945
+2026-03-01 12:35:02 - INFO:   Rank 33: HP:0003974 ('Absent ossification/absence of radius') - Score: 0.6932
+2026-03-01 12:35:02 - INFO:   Rank 34: HP:0003991 ('Sclerotic ulna') - Score: 0.6928
+2026-03-01 12:35:02 - INFO:   Rank 35: HP:0009822 ('Aplasia involving forearm bones') - Score: 0.6927
+2026-03-01 12:35:02 - INFO:   Rank 36: HP:0005632 ('Absent forearms') - Score: 0.6911
+2026-03-01 12:35:02 - INFO:   Rank 37: HP:0010292 ('Missing uvula') - Score: 0.6900
+2026-03-01 12:35:02 - INFO:   Rank 38: HP:0004050 ('Absent hand') - Score: 0.6884
+2026-03-01 12:35:02 - INFO:   Rank 39: HP:0004050 ('Absent hand') - Score: 0.6884
+2026-03-01 12:35:02 - INFO:   Rank 40: HP:0003993 ('Broad ulna') - Score: 0.6873
+2026-03-01 12:35:02 - INFO:   Rank 41: HP:0009823 ('Aplasia involving bones of the upper limbs') - Score: 0.6861
+2026-03-01 12:35:02 - INFO:   Rank 42: HP:0003974 ('Radial aplasia') - Score: 0.6856
+2026-03-01 12:35:02 - INFO:   Rank 43: HP:0005033 ('Hypoplastic distal ulna') - Score: 0.6810
+2026-03-01 12:35:02 - INFO:   Rank 44: HP:0011908 ('Unilateral radial aplasia') - Score: 0.6806
+2026-03-01 12:35:02 - INFO: --- Final Search Results for 'absence of ulna' (Top 15) ---
+2026-03-01 12:35:02 - INFO:   Final Rank 0: HP:0003982 (Synonym: 'Absent ulna') - Score: 0.9698
+2026-03-01 12:35:02 - INFO:   Final Rank 1: HP:0006495 (Synonym: 'Absent/small ulna') - Score: 0.8530
+2026-03-01 12:35:02 - INFO:   Final Rank 2: HP:0003974 (Synonym: 'absence of radius and ulna') - Score: 0.8079
+2026-03-01 12:35:02 - INFO:   Final Rank 3: HP:0003022 (Synonym: 'Hypoplasia of the ulna') - Score: 0.7930
+2026-03-01 12:35:02 - INFO:   Final Rank 4: HP:0003988 (Synonym: 'markedly long ulna') - Score: 0.7332
+2026-03-01 12:35:02 - INFO:   Final Rank 5: HP:0003990 (Synonym: 'Pointed ulna') - Score: 0.7325
+2026-03-01 12:35:02 - INFO:   Final Rank 6: HP:0009822 (Synonym: 'Absent forearm bones') - Score: 0.7209
+2026-03-01 12:35:02 - INFO:   Final Rank 7: HP:0010292 (Synonym: 'Absent uvula') - Score: 0.7193
+2026-03-01 12:35:02 - INFO:   Final Rank 8: HP:0009823 (Synonym: 'Absent bones of the upper limbs') - Score: 0.7136
+2026-03-01 12:35:02 - INFO:   Final Rank 9: HP:0003993 (Synonym: 'Wide ulna') - Score: 0.7114
+2026-03-01 12:35:02 - INFO:   Final Rank 10: HP:0003992 (Synonym: 'Slender ulna') - Score: 0.7075
+2026-03-01 12:35:02 - INFO:   Final Rank 11: HP:0003989 (Synonym: 'Notched ulna') - Score: 0.7060
+2026-03-01 12:35:02 - INFO:   Final Rank 12: HP:0003953 (Synonym: 'Aplasia of the forearm bones') - Score: 0.7012
+2026-03-01 12:35:02 - INFO:   Final Rank 13: HP:0005068 (Synonym: 'Absent styloid process of ulna') - Score: 0.6983
+2026-03-01 12:35:02 - INFO:   Final Rank 14: HP:0005632 (Synonym: 'Absent forearm') - Score: 0.6945
+2026-03-01 12:35:02 - INFO: For phrase 'absence of ulna', matched context sentence: 'Transvaginal and transabdominal ultrasounds demonstrated abnormalities of upper and lower extremities'
+2026-03-01 12:35:02 - INFO: --- Phrase Search Results for 'absence of femur' ---
+2026-03-01 12:35:02 - INFO:   Rank 0: HP:0012744 ('Absent femur') - Score: 0.9566
+2026-03-01 12:35:02 - INFO:   Rank 1: HP:0012744 ('Aplasia of the femur') - Score: 0.9116
+2026-03-01 12:35:02 - INFO:   Rank 2: HP:0012744 ('Femoral aplasia') - Score: 0.8504
+2026-03-01 12:35:02 - INFO:   Rank 3: HP:0005613 ('Aplasia/hypoplasia of the femur') - Score: 0.8233
+2026-03-01 12:35:02 - INFO:   Rank 4: HP:0100862 ('aplasia of head of femur') - Score: 0.8096
+2026-03-01 12:35:02 - INFO:   Rank 5: HP:0100862 ('aplasia of femoral head') - Score: 0.7864
+2026-03-01 12:35:02 - INFO:   Rank 6: HP:0100862 ('Aplasia of the femoral head') - Score: 0.7799
+2026-03-01 12:35:02 - INFO:   Rank 7: HP:0012744 ('Absent thighbone') - Score: 0.7765
+2026-03-01 12:35:02 - INFO:   Rank 8: HP:0005613 ('Hypoplastic to absent femora') - Score: 0.7661
+2026-03-01 12:35:02 - INFO:   Rank 9: HP:0100863 ('aplasia of neck of femur') - Score: 0.7606
+2026-03-01 12:35:02 - INFO:   Rank 10: HP:0009556 ('Absent tibia') - Score: 0.7560
+2026-03-01 12:35:02 - INFO:   Rank 11: HP:0005613 ('Hypoplastic/aplastic femora') - Score: 0.7481
+2026-03-01 12:35:02 - INFO:   Rank 12: HP:0040008 ('Absence of facial bones') - Score: 0.7467
+2026-03-01 12:35:02 - INFO:   Rank 13: HP:0009817 ('Absent bones of the lower limbs') - Score: 0.7453
+2026-03-01 12:35:02 - INFO:   Rank 14: HP:0100862 ('Absent femoral head') - Score: 0.7439
+2026-03-01 12:35:02 - INFO:   Rank 15: HP:0100863 ('aplasia of femoral neck') - Score: 0.7354
+2026-03-01 12:35:02 - INFO:   Rank 16: HP:0100863 ('Aplasia of the femoral neck') - Score: 0.7316
+2026-03-01 12:35:02 - INFO:   Rank 17: HP:0003953 ('Absent forearm bone') - Score: 0.7298
+2026-03-01 12:35:02 - INFO:   Rank 18: HP:0003953 ('Absent forearm bone') - Score: 0.7298
+2026-03-01 12:35:02 - INFO:   Rank 19: HP:0040008 ('Agenesis of facial bones') - Score: 0.7270
+2026-03-01 12:35:02 - INFO:   Rank 20: HP:0200161 ('Absence of lower front tooth') - Score: 0.7190
+2026-03-01 12:35:02 - INFO:   Rank 21: HP:0003097 ('Hypoplasia of the femora') - Score: 0.7189
+2026-03-01 12:35:02 - INFO:   Rank 22: HP:0003862 ('Absent humerus') - Score: 0.7161
+2026-03-01 12:35:02 - INFO:   Rank 23: HP:0009822 ('Absent forearm bones') - Score: 0.7149
+2026-03-01 12:35:02 - INFO:   Rank 24: HP:0003097 ('Short femurs') - Score: 0.7127
+2026-03-01 12:35:02 - INFO:   Rank 25: HP:0030261 ('Absent penis') - Score: 0.7118
+2026-03-01 12:35:02 - INFO:   Rank 26: HP:0030261 ('Absent penis') - Score: 0.7118
+2026-03-01 12:35:02 - INFO:   Rank 27: HP:0003097 ('Short femur') - Score: 0.7099
+2026-03-01 12:35:02 - INFO:   Rank 28: HP:0009939 ('Absence of mandible') - Score: 0.7098
+2026-03-01 12:35:02 - INFO:   Rank 29: HP:0010443 ('Bifid femur') - Score: 0.7093
+2026-03-01 12:35:02 - INFO:   Rank 30: HP:0002990 ('Absent fibulae') - Score: 0.7086
+2026-03-01 12:35:02 - INFO:   Rank 31: HP:0005613 ('Absent/small thighbone') - Score: 0.7052
+2026-03-01 12:35:02 - INFO:   Rank 32: HP:0040008 ('Missing facial bones') - Score: 0.7051
+2026-03-01 12:35:02 - INFO:   Rank 33: HP:0006443 ('Absent patella') - Score: 0.7042
+2026-03-01 12:35:02 - INFO:   Rank 34: HP:0040008 ('Aplasia of facial bones') - Score: 0.7039
+2026-03-01 12:35:02 - INFO:   Rank 35: HP:0002990 ('Absent calf bone') - Score: 0.7018
+2026-03-01 12:35:02 - INFO:   Rank 36: HP:0009939 ('Absent mandible') - Score: 0.7002
+2026-03-01 12:35:02 - INFO:   Rank 37: HP:0009939 ('Absence of lower jaw bone') - Score: 0.6981
+2026-03-01 12:35:02 - INFO:   Rank 38: HP:0009939 ('Absence of lower jaw bones') - Score: 0.6976
+2026-03-01 12:35:02 - INFO:   Rank 39: HP:0005632 ('Absent forearm') - Score: 0.6965
+2026-03-01 12:35:02 - INFO:   Rank 40: HP:0005632 ('Absent forearm') - Score: 0.6965
+2026-03-01 12:35:02 - INFO:   Rank 41: HP:0009825 ('Absent bones of the extremities') - Score: 0.6930
+2026-03-01 12:35:02 - INFO:   Rank 42: HP:0003097 ('congenital short femur') - Score: 0.6916
+2026-03-01 12:35:02 - INFO:   Rank 43: HP:0010469 ('Absent testes') - Score: 0.6907
+2026-03-01 12:35:02 - INFO:   Rank 44: HP:0010463 ('Absent ovary') - Score: 0.6903
+2026-03-01 12:35:02 - INFO: --- Final Search Results for 'absence of femur' (Top 15) ---
+2026-03-01 12:35:02 - INFO:   Final Rank 0: HP:0012744 (Synonym: 'Absent femur') - Score: 0.9566
+2026-03-01 12:35:02 - INFO:   Final Rank 1: HP:0005613 (Synonym: 'Aplasia/hypoplasia of the femur') - Score: 0.8233
+2026-03-01 12:35:02 - INFO:   Final Rank 2: HP:0100862 (Synonym: 'aplasia of head of femur') - Score: 0.8096
+2026-03-01 12:35:02 - INFO:   Final Rank 3: HP:0100863 (Synonym: 'aplasia of neck of femur') - Score: 0.7606
+2026-03-01 12:35:02 - INFO:   Final Rank 4: HP:0009556 (Synonym: 'Absent tibia') - Score: 0.7560
+2026-03-01 12:35:02 - INFO:   Final Rank 5: HP:0040008 (Synonym: 'Absence of facial bones') - Score: 0.7467
+2026-03-01 12:35:02 - INFO:   Final Rank 6: HP:0009817 (Synonym: 'Absent bones of the lower limbs') - Score: 0.7453
+2026-03-01 12:35:02 - INFO:   Final Rank 7: HP:0003953 (Synonym: 'Absent forearm bone') - Score: 0.7298
+2026-03-01 12:35:02 - INFO:   Final Rank 8: HP:0200161 (Synonym: 'Absence of lower front tooth') - Score: 0.7190
+2026-03-01 12:35:02 - INFO:   Final Rank 9: HP:0003097 (Synonym: 'Hypoplasia of the femora') - Score: 0.7189
+2026-03-01 12:35:02 - INFO:   Final Rank 10: HP:0003862 (Synonym: 'Absent humerus') - Score: 0.7161
+2026-03-01 12:35:02 - INFO:   Final Rank 11: HP:0009822 (Synonym: 'Absent forearm bones') - Score: 0.7149
+2026-03-01 12:35:02 - INFO:   Final Rank 12: HP:0030261 (Synonym: 'Absent penis') - Score: 0.7118
+2026-03-01 12:35:02 - INFO:   Final Rank 13: HP:0009939 (Synonym: 'Absence of mandible') - Score: 0.7098
+2026-03-01 12:35:02 - INFO:   Final Rank 14: HP:0010443 (Synonym: 'Bifid femur') - Score: 0.7093
+2026-03-01 12:35:02 - INFO: For phrase 'absence of femur', matched context sentence: 'Transvaginal and transabdominal ultrasounds demonstrated abnormalities of upper and lower extremities'
+2026-03-01 12:35:02 - INFO: --- Phrase Search Results for 'absence of tibia' ---
+2026-03-01 12:35:02 - INFO:   Rank 0: HP:0009556 ('Absent tibia') - Score: 0.9619
+2026-03-01 12:35:02 - INFO:   Rank 1: HP:0009556 ('Aplasia of the tibia') - Score: 0.8984
+2026-03-01 12:35:02 - INFO:   Rank 2: HP:0006426 ('Rudimentary to absent tibiae') - Score: 0.8519
+2026-03-01 12:35:02 - INFO:   Rank 3: HP:0005772 ('Aplasia/Hypoplasia of the tibia') - Score: 0.8249
+2026-03-01 12:35:02 - INFO:   Rank 4: HP:0005772 ('Absent/hypoplastic tibia') - Score: 0.8232
+2026-03-01 12:35:02 - INFO:   Rank 5: HP:0005772 ('Aplastic/hypoplastic tibia') - Score: 0.7818
+2026-03-01 12:35:02 - INFO:   Rank 6: HP:0005736 ('Hypoplasia of the tibia') - Score: 0.7767
+2026-03-01 12:35:02 - INFO:   Rank 7: HP:0010509 ('Absent ankle bone') - Score: 0.7736
+2026-03-01 12:35:02 - INFO:   Rank 8: HP:0002990 ('Absent calf bone') - Score: 0.7726
+2026-03-01 12:35:02 - INFO:   Rank 9: HP:0009817 ('Absent bones of the lower limbs') - Score: 0.7622
+2026-03-01 12:35:02 - INFO:   Rank 10: HP:0010509 ('Aplasia of the tarsal bones') - Score: 0.7618
+2026-03-01 12:35:02 - INFO:   Rank 11: HP:0010745 ('Absent bones of the toes') - Score: 0.7576
+2026-03-01 12:35:02 - INFO:   Rank 12: HP:0010509 ('Absent tarsals') - Score: 0.7509
+2026-03-01 12:35:02 - INFO:   Rank 13: HP:0100364 ('Absent little toe bones') - Score: 0.7501
+2026-03-01 12:35:02 - INFO:   Rank 14: HP:0010760 ('Absent toes') - Score: 0.7478
+2026-03-01 12:35:02 - INFO:   Rank 15: HP:0010760 ('Absent toe') - Score: 0.7461
+2026-03-01 12:35:02 - INFO:   Rank 16: HP:0010760 ('Absent toe') - Score: 0.7461
+2026-03-01 12:35:02 - INFO:   Rank 17: HP:0010760 ('Aplasia of toe') - Score: 0.7404
+2026-03-01 12:35:02 - INFO:   Rank 18: HP:0002990 ('Absent fibulae') - Score: 0.7302
+2026-03-01 12:35:02 - INFO:   Rank 19: HP:0005736 ('Hypoplastic tibia') - Score: 0.7293
+2026-03-01 12:35:02 - INFO:   Rank 20: HP:0005736 ('Short tibia') - Score: 0.7239
+2026-03-01 12:35:02 - INFO:   Rank 21: HP:0033977 ('Absent talus') - Score: 0.7202
+2026-03-01 12:35:02 - INFO:   Rank 22: HP:0010760 ('Aplasia of the toes') - Score: 0.7197
+2026-03-01 12:35:02 - INFO:   Rank 23: HP:0010110 ('Absent bone of big toe') - Score: 0.7186
+2026-03-01 12:35:02 - INFO:   Rank 24: HP:0008363 ('Absent/small ankle bone') - Score: 0.7170
+2026-03-01 12:35:02 - INFO:   Rank 25: HP:0012744 ('Absent femur') - Score: 0.7140
+2026-03-01 12:35:02 - INFO:   Rank 26: HP:0005766 ('Marked shortening of tibia') - Score: 0.7125
+2026-03-01 12:35:02 - INFO:   Rank 27: HP:0001849 ('Missing toes') - Score: 0.7112
+2026-03-01 12:35:02 - INFO:   Rank 28: HP:0006443 ('Absent patellas') - Score: 0.7102
+2026-03-01 12:35:02 - INFO:   Rank 29: HP:0006443 ('Absent patella') - Score: 0.7097
+2026-03-01 12:35:02 - INFO:   Rank 30: HP:0010744 ('Absent long bone of foot') - Score: 0.7091
+2026-03-01 12:35:02 - INFO:   Rank 31: HP:0005736 ('Shortening of the tibia') - Score: 0.7047
+2026-03-01 12:35:02 - INFO:   Rank 32: HP:0041143 ('bone tibia') - Score: 0.7041
+2026-03-01 12:35:02 - INFO:   Rank 33: HP:0008363 ('Aplasia/Hypoplasia of the tarsal bones') - Score: 0.7022
+2026-03-01 12:35:02 - INFO:   Rank 34: HP:0005736 ('Short tibiae') - Score: 0.7013
+2026-03-01 12:35:02 - INFO:   Rank 35: HP:0010744 ('Absent metatarsal bone') - Score: 0.7009
+2026-03-01 12:35:02 - INFO:   Rank 36: HP:0010645 ('Absent outermost bone of the toes') - Score: 0.6990
+2026-03-01 12:35:02 - INFO:   Rank 37: HP:0012744 ('Absent thighbone') - Score: 0.6982
+2026-03-01 12:35:02 - INFO:   Rank 38: HP:0010744 ('Aplasia of the metatarsal bones') - Score: 0.6972
+2026-03-01 12:35:02 - INFO:   Rank 39: HP:0009939 ('Absence of lower jaw bone') - Score: 0.6955
+2026-03-01 12:35:02 - INFO:   Rank 40: HP:0002990 ('Fibular aplasia') - Score: 0.6953
+2026-03-01 12:35:02 - INFO:   Rank 41: HP:0009939 ('Absence of lower jaw bones') - Score: 0.6948
+2026-03-01 12:35:02 - INFO:   Rank 42: HP:0011301 ('Aplasia of the foot') - Score: 0.6945
+2026-03-01 12:35:02 - INFO:   Rank 43: HP:0009817 ('Aplasia involving bones of the lower limbs') - Score: 0.6943
+2026-03-01 12:35:02 - INFO:   Rank 44: HP:0012386 ('Absent big toe') - Score: 0.6931
+2026-03-01 12:35:02 - INFO: --- Final Search Results for 'absence of tibia' (Top 15) ---
+2026-03-01 12:35:02 - INFO:   Final Rank 0: HP:0009556 (Synonym: 'Absent tibia') - Score: 0.9619
+2026-03-01 12:35:02 - INFO:   Final Rank 1: HP:0006426 (Synonym: 'Rudimentary to absent tibiae') - Score: 0.8519
+2026-03-01 12:35:02 - INFO:   Final Rank 2: HP:0005772 (Synonym: 'Aplasia/Hypoplasia of the tibia') - Score: 0.8249
+2026-03-01 12:35:02 - INFO:   Final Rank 3: HP:0005736 (Synonym: 'Hypoplasia of the tibia') - Score: 0.7767
+2026-03-01 12:35:02 - INFO:   Final Rank 4: HP:0010509 (Synonym: 'Absent ankle bone') - Score: 0.7736
+2026-03-01 12:35:02 - INFO:   Final Rank 5: HP:0002990 (Synonym: 'Absent calf bone') - Score: 0.7726
+2026-03-01 12:35:02 - INFO:   Final Rank 6: HP:0009817 (Synonym: 'Absent bones of the lower limbs') - Score: 0.7622
+2026-03-01 12:35:02 - INFO:   Final Rank 7: HP:0010745 (Synonym: 'Absent bones of the toes') - Score: 0.7576
+2026-03-01 12:35:02 - INFO:   Final Rank 8: HP:0100364 (Synonym: 'Absent little toe bones') - Score: 0.7501
+2026-03-01 12:35:02 - INFO:   Final Rank 9: HP:0010760 (Synonym: 'Absent toes') - Score: 0.7478
+2026-03-01 12:35:02 - INFO:   Final Rank 10: HP:0033977 (Synonym: 'Absent talus') - Score: 0.7202
+2026-03-01 12:35:02 - INFO:   Final Rank 11: HP:0010110 (Synonym: 'Absent bone of big toe') - Score: 0.7186
+2026-03-01 12:35:02 - INFO:   Final Rank 12: HP:0008363 (Synonym: 'Absent/small ankle bone') - Score: 0.7170
+2026-03-01 12:35:02 - INFO:   Final Rank 13: HP:0012744 (Synonym: 'Absent femur') - Score: 0.7140
+2026-03-01 12:35:02 - INFO:   Final Rank 14: HP:0005766 (Synonym: 'Marked shortening of tibia') - Score: 0.7125
+2026-03-01 12:35:02 - INFO: For phrase 'absence of tibia', matched context sentence: 'Transvaginal and transabdominal ultrasounds demonstrated abnormalities of upper and lower extremities'
+2026-03-01 12:35:02 - INFO: --- Phrase Search Results for 'absence of fibula' ---
+2026-03-01 12:35:02 - INFO:   Rank 0: HP:0002990 ('Absent fibulae') - Score: 0.9369
+2026-03-01 12:35:02 - INFO:   Rank 1: HP:0002990 ('Fibular aplasia') - Score: 0.8689
+2026-03-01 12:35:02 - INFO:   Rank 2: HP:0006381 ('Rudimentary to absent fibulae') - Score: 0.8518
+2026-03-01 12:35:02 - INFO:   Rank 3: HP:0006492 ('Aplasia/Hypoplasia of the fibula') - Score: 0.8430
+2026-03-01 12:35:02 - INFO:   Rank 4: HP:0006381 ('Small to absent fibula') - Score: 0.8329
+2026-03-01 12:35:02 - INFO:   Rank 5: HP:0002990 ('unilateral or bilateral fibular aplasia') - Score: 0.8064
+2026-03-01 12:35:02 - INFO:   Rank 6: HP:0006381 ('Rudimentary fibula') - Score: 0.8019
+2026-03-01 12:35:02 - INFO:   Rank 7: HP:0002990 ('Absent-hypoplastic fibulae') - Score: 0.7996
+2026-03-01 12:35:02 - INFO:   Rank 8: HP:0006492 ('Fibular aplasia/hypoplasia') - Score: 0.7825
+2026-03-01 12:35:02 - INFO:   Rank 9: HP:0031107 ('Thin fibula') - Score: 0.7809
+2026-03-01 12:35:02 - INFO:   Rank 10: HP:0006442 ('Hypoplasia of proximal fibula') - Score: 0.7748
+2026-03-01 12:35:02 - INFO:   Rank 11: HP:0003038 ('Short fibula') - Score: 0.7714
+2026-03-01 12:35:02 - INFO:   Rank 12: HP:0003038 ('Hypoplastic fibula') - Score: 0.7591
+2026-03-01 12:35:02 - INFO:   Rank 13: HP:0003038 ('Fibular hypoplasia') - Score: 0.7544
+2026-03-01 12:35:02 - INFO:   Rank 14: HP:0006492 ('Hypoplastic/aplastic fibulae') - Score: 0.7482
+2026-03-01 12:35:02 - INFO:   Rank 15: HP:0011301 ('Absent foot') - Score: 0.7469
+2026-03-01 12:35:02 - INFO:   Rank 16: HP:0011301 ('Absent foot') - Score: 0.7469
+2026-03-01 12:35:02 - INFO:   Rank 17: HP:0011301 ('Aplasia of the foot') - Score: 0.7468
+2026-03-01 12:35:02 - INFO:   Rank 18: HP:0002990 ('Absent calf bone') - Score: 0.7435
+2026-03-01 12:35:02 - INFO:   Rank 19: HP:0011301 ('congenital absence of foot') - Score: 0.7395
+2026-03-01 12:35:02 - INFO:   Rank 20: HP:0010744 ('Absent long bone of foot') - Score: 0.7356
+2026-03-01 12:35:02 - INFO:   Rank 21: HP:0010509 ('Absent ankle bone') - Score: 0.7311
+2026-03-01 12:35:02 - INFO:   Rank 22: HP:0041222 ('bone fibula') - Score: 0.7297
+2026-03-01 12:35:02 - INFO:   Rank 23: HP:0009556 ('Absent tibia') - Score: 0.7294
+2026-03-01 12:35:02 - INFO:   Rank 24: HP:0009817 ('Absent bones of the lower limbs') - Score: 0.7157
+2026-03-01 12:35:02 - INFO:   Rank 25: HP:0003038 ('Short fibulae') - Score: 0.7140
+2026-03-01 12:35:02 - INFO:   Rank 26: HP:0012107 ('Thick fibula') - Score: 0.6987
+2026-03-01 12:35:02 - INFO:   Rank 27: HP:0005632 ('Absent forearms') - Score: 0.6964
+2026-03-01 12:35:02 - INFO:   Rank 28: HP:0003953 ('Absent forearm bone') - Score: 0.6903
+2026-03-01 12:35:02 - INFO:   Rank 29: HP:0003953 ('Absent forearm bone') - Score: 0.6903
+2026-03-01 12:35:02 - INFO:   Rank 30: HP:0011727 ('Fibularis muscle weakness') - Score: 0.6895
+2026-03-01 12:35:02 - INFO:   Rank 31: HP:0033977 ('Absent talus') - Score: 0.6850
+2026-03-01 12:35:02 - INFO:   Rank 32: HP:0003085 ('Long fibula') - Score: 0.6843
+2026-03-01 12:35:02 - INFO:   Rank 33: HP:0003085 ('Long fibula') - Score: 0.6843
+2026-03-01 12:35:02 - INFO:   Rank 34: HP:0009822 ('Absent forearm bones') - Score: 0.6805
+2026-03-01 12:35:02 - INFO:   Rank 35: HP:0012107 ('Wide fibula') - Score: 0.6782
+2026-03-01 12:35:02 - INFO:   Rank 36: HP:0003982 ('Absent ulnae') - Score: 0.6777
+2026-03-01 12:35:02 - INFO:   Rank 37: HP:0012744 ('Absent femur') - Score: 0.6775
+2026-03-01 12:35:02 - INFO:   Rank 38: HP:0010104 ('Absent 1st long bone of foot') - Score: 0.6763
+2026-03-01 12:35:02 - INFO:   Rank 39: HP:0005632 ('Absent forearm') - Score: 0.6757
+2026-03-01 12:35:02 - INFO:   Rank 40: HP:0005632 ('Absent forearm') - Score: 0.6757
+2026-03-01 12:35:02 - INFO:   Rank 41: HP:0030032 ('Partial absence of foot') - Score: 0.6756
+2026-03-01 12:35:02 - INFO:   Rank 42: HP:0030032 ('Partial absence of foot') - Score: 0.6756
+2026-03-01 12:35:02 - INFO:   Rank 43: HP:0041222 ('Broken fibula') - Score: 0.6725
+2026-03-01 12:35:02 - INFO:   Rank 44: HP:0010760 ('Absent toes') - Score: 0.6721
+2026-03-01 12:35:02 - INFO: --- Final Search Results for 'absence of fibula' (Top 15) ---
+2026-03-01 12:35:02 - INFO:   Final Rank 0: HP:0002990 (Synonym: 'Absent fibulae') - Score: 0.9369
+2026-03-01 12:35:02 - INFO:   Final Rank 1: HP:0006381 (Synonym: 'Rudimentary to absent fibulae') - Score: 0.8518
+2026-03-01 12:35:02 - INFO:   Final Rank 2: HP:0006492 (Synonym: 'Aplasia/Hypoplasia of the fibula') - Score: 0.8430
+2026-03-01 12:35:02 - INFO:   Final Rank 3: HP:0031107 (Synonym: 'Thin fibula') - Score: 0.7809
+2026-03-01 12:35:02 - INFO:   Final Rank 4: HP:0006442 (Synonym: 'Hypoplasia of proximal fibula') - Score: 0.7748
+2026-03-01 12:35:02 - INFO:   Final Rank 5: HP:0003038 (Synonym: 'Short fibula') - Score: 0.7714
+2026-03-01 12:35:02 - INFO:   Final Rank 6: HP:0011301 (Synonym: 'Absent foot') - Score: 0.7469
+2026-03-01 12:35:02 - INFO:   Final Rank 7: HP:0010744 (Synonym: 'Absent long bone of foot') - Score: 0.7356
+2026-03-01 12:35:02 - INFO:   Final Rank 8: HP:0010509 (Synonym: 'Absent ankle bone') - Score: 0.7311
+2026-03-01 12:35:02 - INFO:   Final Rank 9: HP:0041222 (Synonym: 'bone fibula') - Score: 0.7297
+2026-03-01 12:35:02 - INFO:   Final Rank 10: HP:0009556 (Synonym: 'Absent tibia') - Score: 0.7294
+2026-03-01 12:35:02 - INFO:   Final Rank 11: HP:0009817 (Synonym: 'Absent bones of the lower limbs') - Score: 0.7157
+2026-03-01 12:35:02 - INFO:   Final Rank 12: HP:0012107 (Synonym: 'Thick fibula') - Score: 0.6987
+2026-03-01 12:35:02 - INFO:   Final Rank 13: HP:0005632 (Synonym: 'Absent forearms') - Score: 0.6964
+2026-03-01 12:35:02 - INFO:   Final Rank 14: HP:0003953 (Synonym: 'Absent forearm bone') - Score: 0.6903
+2026-03-01 12:35:02 - INFO: For phrase 'absence of fibula', matched context sentence: 'Transvaginal and transabdominal ultrasounds demonstrated abnormalities of upper and lower extremities'
+2026-03-01 12:35:02 - INFO: --- Phrase Search Results for 'midfacial hypoplasia' ---
+2026-03-01 12:35:02 - INFO:   Rank 0: HP:0011800 ('Midface hypoplasia') - Score: 0.8898
+2026-03-01 12:35:02 - INFO:   Rank 1: HP:0011800 ('Hypoplasia of midface') - Score: 0.8482
+2026-03-01 12:35:02 - INFO:   Rank 2: HP:0012371 ('Midfacial excess') - Score: 0.8176
+2026-03-01 12:35:02 - INFO:   Rank 3: HP:0011332 ('Hemifacial hypoplasia') - Score: 0.8079
+2026-03-01 12:35:02 - INFO:   Rank 4: HP:0000274 ('Facial hypoplasia') - Score: 0.8004
+2026-03-01 12:35:02 - INFO:   Rank 5: HP:0011800 ('Small midface') - Score: 0.8004
+2026-03-01 12:35:02 - INFO:   Rank 6: HP:0011800 ('Midface deficiency') - Score: 0.7931
+2026-03-01 12:35:02 - INFO:   Rank 7: HP:0011800 ('Hypotrophic midface') - Score: 0.7848
+2026-03-01 12:35:02 - INFO:   Rank 8: HP:0000327 ('maxillary hypoplasia') - Score: 0.7794
+2026-03-01 12:35:02 - INFO:   Rank 9: HP:0000327 ('Maxillary hypoplasia') - Score: 0.7794
+2026-03-01 12:35:02 - INFO:   Rank 10: HP:0011800 ('Decreased size of midface') - Score: 0.7763
+2026-03-01 12:35:02 - INFO:   Rank 11: HP:0005439 ('Maxillozygomatic hypoplasia') - Score: 0.7761
+2026-03-01 12:35:02 - INFO:   Rank 12: HP:0000272 ('Malar hypoplasia') - Score: 0.7663
+2026-03-01 12:35:02 - INFO:   Rank 13: HP:0000327 ('hypoplasia maxillary') - Score: 0.7648
+2026-03-01 12:35:02 - INFO:   Rank 14: HP:0000347 ('Mandibular hypoplasia') - Score: 0.7618
+2026-03-01 12:35:02 - INFO:   Rank 15: HP:0011800 ('Underdevelopment of midface') - Score: 0.7566
+2026-03-01 12:35:02 - INFO:   Rank 16: HP:0000309 ('Abnormal midface morphology') - Score: 0.7491
+2026-03-01 12:35:02 - INFO:   Rank 17: HP:0012371 ('Midface hyperplasia') - Score: 0.7476
+2026-03-01 12:35:02 - INFO:   Rank 18: HP:0000274 ('Hypoplasia of face') - Score: 0.7434
+2026-03-01 12:35:02 - INFO:   Rank 19: HP:0000347 ('Lower jaw hypoplasia') - Score: 0.7365
+2026-03-01 12:35:02 - INFO:   Rank 20: HP:0011332 ('Hemifacial microsomia') - Score: 0.7333
+2026-03-01 12:35:02 - INFO:   Rank 21: HP:0012371 ('Midfacial prominence') - Score: 0.7285
+2026-03-01 12:35:02 - INFO:   Rank 22: HP:0011331 ('hemifacial atrophy') - Score: 0.7283
+2026-03-01 12:35:02 - INFO:   Rank 23: HP:0011331 ('Hemifacial atrophy') - Score: 0.7283
+2026-03-01 12:35:02 - INFO:   Rank 24: HP:0004660 ('Hypoplasia of facial musculature') - Score: 0.7255
+2026-03-01 12:35:02 - INFO:   Rank 25: HP:0000309 ('Malformation of the midface') - Score: 0.7238
+2026-03-01 12:35:02 - INFO:   Rank 26: HP:0000275 ('Transverse hypoplasia of face') - Score: 0.7235
+2026-03-01 12:35:02 - INFO:   Rank 27: HP:0001104 ('macular hypoplasia') - Score: 0.7207
+2026-03-01 12:35:02 - INFO:   Rank 28: HP:0001104 ('Macular hypoplasia') - Score: 0.7207
+2026-03-01 12:35:02 - INFO:   Rank 29: HP:0012371 ('Hypertrophy of midface') - Score: 0.7166
+2026-03-01 12:35:02 - INFO:   Rank 30: HP:0011800 ('Decreased projection of midface') - Score: 0.7161
+2026-03-01 12:35:02 - INFO:   Rank 31: HP:0410218 ('Hypoplasia of maxilla relative to mandible') - Score: 0.7156
+2026-03-01 12:35:02 - INFO:   Rank 32: HP:0002692 ('Hypoplasia of facial skeleton') - Score: 0.7142
+2026-03-01 12:35:02 - INFO:   Rank 33: HP:0005439 ('Hypoplasia of malar bone complex') - Score: 0.7139
+2026-03-01 12:35:02 - INFO:   Rank 34: HP:0000327 ('Small maxilla') - Score: 0.7126
+2026-03-01 12:35:02 - INFO:   Rank 35: HP:0002010 ('Transverse hypoplasia of maxilla') - Score: 0.7109
+2026-03-01 12:35:02 - INFO:   Rank 36: HP:0011800 ('Midface retrusion') - Score: 0.7107
+2026-03-01 12:35:02 - INFO:   Rank 37: HP:0011800 ('Midface retrusion') - Score: 0.7107
+2026-03-01 12:35:02 - INFO:   Rank 38: HP:0410219 ('Hypoplasia of mandible relative to maxilla') - Score: 0.7093
+2026-03-01 12:35:02 - INFO:   Rank 39: HP:0011800 ('Flat midface') - Score: 0.7091
+2026-03-01 12:35:02 - INFO:   Rank 40: HP:0000327 ('Hypotrophic maxilla') - Score: 0.7090
+2026-03-01 12:35:02 - INFO:   Rank 41: HP:0012371 ('Large midface') - Score: 0.7081
+2026-03-01 12:35:02 - INFO:   Rank 42: HP:0000274 ('Small face') - Score: 0.7070
+2026-03-01 12:35:02 - INFO:   Rank 43: HP:0000274 ('Small face') - Score: 0.7070
+2026-03-01 12:35:02 - INFO:   Rank 44: HP:0000309 ('Abnormal morphology of the midface') - Score: 0.7055
+2026-03-01 12:35:02 - INFO: --- Final Search Results for 'midfacial hypoplasia' (Top 15) ---
+2026-03-01 12:35:02 - INFO:   Final Rank 0: HP:0011800 (Synonym: 'Midface hypoplasia') - Score: 0.8898
+2026-03-01 12:35:02 - INFO:   Final Rank 1: HP:0012371 (Synonym: 'Midfacial excess') - Score: 0.8176
+2026-03-01 12:35:02 - INFO:   Final Rank 2: HP:0011332 (Synonym: 'Hemifacial hypoplasia') - Score: 0.8079
+2026-03-01 12:35:02 - INFO:   Final Rank 3: HP:0000274 (Synonym: 'Facial hypoplasia') - Score: 0.8004
+2026-03-01 12:35:02 - INFO:   Final Rank 4: HP:0000327 (Synonym: 'maxillary hypoplasia') - Score: 0.7794
+2026-03-01 12:35:02 - INFO:   Final Rank 5: HP:0005439 (Synonym: 'Maxillozygomatic hypoplasia') - Score: 0.7761
+2026-03-01 12:35:02 - INFO:   Final Rank 6: HP:0000272 (Synonym: 'Malar hypoplasia') - Score: 0.7663
+2026-03-01 12:35:02 - INFO:   Final Rank 7: HP:0000347 (Synonym: 'Mandibular hypoplasia') - Score: 0.7618
+2026-03-01 12:35:02 - INFO:   Final Rank 8: HP:0000309 (Synonym: 'Abnormal midface morphology') - Score: 0.7491
+2026-03-01 12:35:02 - INFO:   Final Rank 9: HP:0011331 (Synonym: 'hemifacial atrophy') - Score: 0.7283
+2026-03-01 12:35:02 - INFO:   Final Rank 10: HP:0004660 (Synonym: 'Hypoplasia of facial musculature') - Score: 0.7255
+2026-03-01 12:35:02 - INFO:   Final Rank 11: HP:0000275 (Synonym: 'Transverse hypoplasia of face') - Score: 0.7235
+2026-03-01 12:35:02 - INFO:   Final Rank 12: HP:0001104 (Synonym: 'macular hypoplasia') - Score: 0.7207
+2026-03-01 12:35:02 - INFO:   Final Rank 13: HP:0410218 (Synonym: 'Hypoplasia of maxilla relative to mandible') - Score: 0.7156
+2026-03-01 12:35:02 - INFO:   Final Rank 14: HP:0002692 (Synonym: 'Hypoplasia of facial skeleton') - Score: 0.7142
+2026-03-01 12:35:02 - INFO: For phrase 'midfacial hypoplasia', matched context sentence: 'A thorough skeletal evaluation revealed normal ossification of the skull with midfacial hypoplasia and a flattened nasal bridge'
+2026-03-01 12:35:02 - INFO: --- Phrase Search Results for 'flattened nasal bridge' ---
+2026-03-01 12:35:02 - INFO:   Rank 0: HP:0005280 ('Flattened nasal bridge') - Score: 1.0000
+2026-03-01 12:35:02 - INFO:   Rank 1: HP:0005280 ('Flat nasal bridge') - Score: 0.9470
+2026-03-01 12:35:02 - INFO:   Rank 2: HP:0005280 ('Depressed nasal bridge') - Score: 0.9310
+2026-03-01 12:35:02 - INFO:   Rank 3: HP:0005280 ('Depressed nasal bridge') - Score: 0.9310
+2026-03-01 12:35:02 - INFO:   Rank 4: HP:0005280 ('Flat, nasal bridge') - Score: 0.9154
+2026-03-01 12:35:02 - INFO:   Rank 5: HP:0005280 ('Low nasal bridge') - Score: 0.9123
+2026-03-01 12:35:02 - INFO:   Rank 6: HP:0005280 ('Concave nasal bridge') - Score: 0.9094
+2026-03-01 12:35:02 - INFO:   Rank 7: HP:0000431 ('Broad flat nasal bridge') - Score: 0.8943
+2026-03-01 12:35:02 - INFO:   Rank 8: HP:0000426 ('Convex nasal bridge') - Score: 0.8879
+2026-03-01 12:35:02 - INFO:   Rank 9: HP:0005280 ('Flat bridge of nose') - Score: 0.8770
+2026-03-01 12:35:02 - INFO:   Rank 10: HP:0000446 ('Narrow nasal bridge') - Score: 0.8739
+2026-03-01 12:35:02 - INFO:   Rank 11: HP:0000446 ('Narrow nasal bridge') - Score: 0.8739
+2026-03-01 12:35:02 - INFO:   Rank 12: HP:0000426 ('Prominent nasal bridge') - Score: 0.8739
+2026-03-01 12:35:02 - INFO:   Rank 13: HP:0000426 ('Prominent nasal bridge') - Score: 0.8739
+2026-03-01 12:35:02 - INFO:   Rank 14: HP:0000446 ('Nasal Bridge, Narrow') - Score: 0.8647
+2026-03-01 12:35:02 - INFO:   Rank 15: HP:0000446 ('Nasal bridge, thin') - Score: 0.8647
+2026-03-01 12:35:02 - INFO:   Rank 16: HP:0000426 ('High nasal bridge') - Score: 0.8634
+2026-03-01 12:35:02 - INFO:   Rank 17: HP:0005281 ('Hypotrophic nasal bridge') - Score: 0.8614
+2026-03-01 12:35:02 - INFO:   Rank 18: HP:0003194 ('Short nasal bridge') - Score: 0.8611
+2026-03-01 12:35:02 - INFO:   Rank 19: HP:0003194 ('Short nasal bridge') - Score: 0.8611
+2026-03-01 12:35:02 - INFO:   Rank 20: HP:0000426 ('Elevated nasal bridge') - Score: 0.8608
+2026-03-01 12:35:02 - INFO:   Rank 21: HP:0011803 ('Bifid nasal bridge') - Score: 0.8607
+2026-03-01 12:35:02 - INFO:   Rank 22: HP:0005280 ('Retruded nasal bridge') - Score: 0.8560
+2026-03-01 12:35:02 - INFO:   Rank 23: HP:0005281 ('Small nasal bridge') - Score: 0.8518
+2026-03-01 12:35:02 - INFO:   Rank 24: HP:0005280 ('Depressed bridge of nose') - Score: 0.8500
+2026-03-01 12:35:02 - INFO:   Rank 25: HP:0005281 ('Hypoplastic nasal bridge') - Score: 0.8496
+2026-03-01 12:35:02 - INFO:   Rank 26: HP:0000446 ('Pinched nasal bridge') - Score: 0.8366
+2026-03-01 12:35:02 - INFO:   Rank 27: HP:0005285 ('Missing nasal bridge') - Score: 0.8314
+2026-03-01 12:35:02 - INFO:   Rank 28: HP:0005285 ('Absent nasal bridge') - Score: 0.8288
+2026-03-01 12:35:02 - INFO:   Rank 29: HP:0005285 ('Absent nasal bridge') - Score: 0.8288
+2026-03-01 12:35:02 - INFO:   Rank 30: HP:0005280 ('Concave bridge of nose') - Score: 0.8279
+2026-03-01 12:35:02 - INFO:   Rank 31: HP:0000431 ('Broad nasal bridge') - Score: 0.8206
+2026-03-01 12:35:02 - INFO:   Rank 32: HP:0005280 ('Depressed nasal root/bridge') - Score: 0.8201
+2026-03-01 12:35:02 - INFO:   Rank 33: HP:0000426 ('Protruding nasal bridge') - Score: 0.8137
+2026-03-01 12:35:02 - INFO:   Rank 34: HP:0005281 ('Decreased size of nasal bridge') - Score: 0.8129
+2026-03-01 12:35:02 - INFO:   Rank 35: HP:0000446 ('Narrow bridge of nose') - Score: 0.8120
+2026-03-01 12:35:02 - INFO:   Rank 36: HP:0000426 ('Convex bridge of nose') - Score: 0.8110
+2026-03-01 12:35:02 - INFO:   Rank 37: HP:0012809 ('Thin nasal base') - Score: 0.8081
+2026-03-01 12:35:02 - INFO:   Rank 38: HP:0011803 ('Cleft nasal bridge') - Score: 0.8058
+2026-03-01 12:35:02 - INFO:   Rank 39: HP:0012809 ('Narrow nasal base') - Score: 0.8053
+2026-03-01 12:35:02 - INFO:   Rank 40: HP:0012809 ('Narrow nasal base') - Score: 0.8053
+2026-03-01 12:35:02 - INFO:   Rank 41: HP:0005281 ('Hypotrophic bridge of nose') - Score: 0.8046
+2026-03-01 12:35:02 - INFO:   Rank 42: HP:0003194 ('Short bridge of nose') - Score: 0.8028
+2026-03-01 12:35:02 - INFO:   Rank 43: HP:0033142 ('Long nasal bridge') - Score: 0.7996
+2026-03-01 12:35:02 - INFO:   Rank 44: HP:0000431 ('Wide nasal bridge') - Score: 0.7995
+2026-03-01 12:35:02 - INFO: --- Final Search Results for 'flattened nasal bridge' (Top 10) ---
+2026-03-01 12:35:02 - INFO:   Final Rank 0: HP:0005280 (Synonym: 'Flattened nasal bridge') - Score: 1.0000
+2026-03-01 12:35:02 - INFO:   Final Rank 1: HP:0000431 (Synonym: 'Broad flat nasal bridge') - Score: 0.8943
+2026-03-01 12:35:02 - INFO:   Final Rank 2: HP:0000426 (Synonym: 'Convex nasal bridge') - Score: 0.8879
+2026-03-01 12:35:02 - INFO:   Final Rank 3: HP:0000446 (Synonym: 'Narrow nasal bridge') - Score: 0.8739
+2026-03-01 12:35:02 - INFO:   Final Rank 4: HP:0005281 (Synonym: 'Hypotrophic nasal bridge') - Score: 0.8614
+2026-03-01 12:35:02 - INFO:   Final Rank 5: HP:0003194 (Synonym: 'Short nasal bridge') - Score: 0.8611
+2026-03-01 12:35:02 - INFO:   Final Rank 6: HP:0011803 (Synonym: 'Bifid nasal bridge') - Score: 0.8607
+2026-03-01 12:35:02 - INFO:   Final Rank 7: HP:0005285 (Synonym: 'Missing nasal bridge') - Score: 0.8314
+2026-03-01 12:35:02 - INFO:   Final Rank 8: HP:0012809 (Synonym: 'Thin nasal base') - Score: 0.8081
+2026-03-01 12:35:02 - INFO:   Final Rank 9: HP:0033142 (Synonym: 'Long nasal bridge') - Score: 0.7996
+2026-03-01 12:35:02 - INFO: For phrase 'flattened nasal bridge', matched context sentence: 'A thorough skeletal evaluation revealed normal ossification of the skull with midfacial hypoplasia and a flattened nasal bridge'
+2026-03-01 12:35:02 - INFO: --- Phrase Search Results for 'poorly ossified spine' ---
+2026-03-01 12:35:02 - INFO:   Rank 0: HP:0100856 ('Poorly ossified vertebrae') - Score: 0.9011
+2026-03-01 12:35:02 - INFO:   Rank 1: HP:0004331 ('Poorly ossified skull') - Score: 0.8373
+2026-03-01 12:35:02 - INFO:   Rank 2: HP:0008477 ('Poorly ossified cervical vertebrae') - Score: 0.8290
+2026-03-01 12:35:02 - INFO:   Rank 3: HP:0004331 ('Poorly ossified skull bones') - Score: 0.8007
+2026-03-01 12:35:02 - INFO:   Rank 4: HP:0100569 ('Abnormally ossified vertebrae') - Score: 0.7940
+2026-03-01 12:35:02 - INFO:   Rank 5: HP:0004563 ('Dense spinal bone') - Score: 0.7734
+2026-03-01 12:35:02 - INFO:   Rank 6: HP:0004563 ('dense spinal bone structure') - Score: 0.7555
+2026-03-01 12:35:02 - INFO:   Rank 7: HP:0004563 ('Increased density of spinal bone') - Score: 0.7423
+2026-03-01 12:35:02 - INFO:   Rank 8: HP:0031096 ('Delayed vertebral ossification') - Score: 0.7373
+2026-03-01 12:35:02 - INFO:   Rank 9: HP:0004563 ('Ivory spinal bone') - Score: 0.7367
+2026-03-01 12:35:02 - INFO:   Rank 10: HP:0004331 ('Poorly mineralized skull') - Score: 0.7341
+2026-03-01 12:35:02 - INFO:   Rank 11: HP:0005474 ('Poorly ossified calvarium') - Score: 0.7289
+2026-03-01 12:35:02 - INFO:   Rank 12: HP:0004599 ('Absent or minimally ossified vertebral bodies') - Score: 0.7280
+2026-03-01 12:35:02 - INFO:   Rank 13: HP:0008417 ('hypoplasia of spine') - Score: 0.7277
+2026-03-01 12:35:02 - INFO:   Rank 14: HP:0004606 ('Unossified vertebral bodies') - Score: 0.7194
+2026-03-01 12:35:02 - INFO:   Rank 15: HP:0100569 ('Abnormal vertebral ossification') - Score: 0.7167
+2026-03-01 12:35:02 - INFO:   Rank 16: HP:0004563 ('Increased spinal bone density') - Score: 0.7142
+2026-03-01 12:35:02 - INFO:   Rank 17: HP:0003304 ('spondylolyses') - Score: 0.7134
+2026-03-01 12:35:02 - INFO:   Rank 18: HP:0005474 ('Poorly ossified calvaria') - Score: 0.7118
+2026-03-01 12:35:02 - INFO:   Rank 19: HP:0008518 ('Absent/underdeveloped spine') - Score: 0.7087
+2026-03-01 12:35:02 - INFO:   Rank 20: HP:0002750 ('Retarded ossification') - Score: 0.7042
+2026-03-01 12:35:02 - INFO:   Rank 21: HP:0008479 ('Hypoplastic vertebral bodies') - Score: 0.7000
+2026-03-01 12:35:02 - INFO:   Rank 22: HP:0030290 ('Unossified sacrum') - Score: 0.6997
+2026-03-01 12:35:02 - INFO:   Rank 23: HP:0025371 ('Delayed ossification of the sacrum') - Score: 0.6984
+2026-03-01 12:35:02 - INFO:   Rank 24: HP:0008460 ('Underdeveloped spinal processes') - Score: 0.6946
+2026-03-01 12:35:02 - INFO:   Rank 25: HP:0100795 ('Abnormally straight spine') - Score: 0.6946
+2026-03-01 12:35:02 - INFO:   Rank 26: HP:0100795 ('Abnormally straight spine') - Score: 0.6946
+2026-03-01 12:35:02 - INFO:   Rank 27: HP:0004331 ('Deficient skull ossification') - Score: 0.6902
+2026-03-01 12:35:02 - INFO:   Rank 28: HP:0100569 ('Abnormality of ossification/mineralisation of vertebrae') - Score: 0.6873
+2026-03-01 12:35:02 - INFO:   Rank 29: HP:0005625 ('Osteoporosis of vertebrae') - Score: 0.6854
+2026-03-01 12:35:02 - INFO:   Rank 30: HP:0002766 ('Relatively short spine') - Score: 0.6841
+2026-03-01 12:35:02 - INFO:   Rank 31: HP:0002766 ('Relatively short spine') - Score: 0.6841
+2026-03-01 12:35:02 - INFO:   Rank 32: HP:0100569 ('Abnormal bone maturation of vertebra') - Score: 0.6840
+2026-03-01 12:35:02 - INFO:   Rank 33: HP:0004563 ('Sclerosis of spinal bone') - Score: 0.6835
+2026-03-01 12:35:02 - INFO:   Rank 34: HP:0000925 ('Abnormal spine') - Score: 0.6828
+2026-03-01 12:35:02 - INFO:   Rank 35: HP:0008460 ('Hypoplastic spinal processes') - Score: 0.6813
+2026-03-01 12:35:02 - INFO:   Rank 36: HP:0008479 ('Underdeveloped back bones') - Score: 0.6806
+2026-03-01 12:35:02 - INFO:   Rank 37: HP:0004563 ('Concrete spinal bone') - Score: 0.6793
+2026-03-01 12:35:02 - INFO:   Rank 38: HP:0008417 ('Underdeveloped vertebrae') - Score: 0.6769
+2026-03-01 12:35:02 - INFO:   Rank 39: HP:0000926 ('Flattened vertebral bodies') - Score: 0.6713
+2026-03-01 12:35:02 - INFO:   Rank 40: HP:0008518 ('Absent/small spine') - Score: 0.6690
+2026-03-01 12:35:02 - INFO:   Rank 41: HP:0025370 ('Abnormal ossification of the sacrum') - Score: 0.6689
+2026-03-01 12:35:02 - INFO:   Rank 42: HP:0004331 ('Decreased skull ossification') - Score: 0.6678
+2026-03-01 12:35:02 - INFO:   Rank 43: HP:0004349 ('Low solidness and mass of the bones') - Score: 0.6674
+2026-03-01 12:35:02 - INFO:   Rank 44: HP:0004568 ('Beaked vertebral bodies') - Score: 0.6671
+2026-03-01 12:35:02 - INFO: --- Final Search Results for 'poorly ossified spine' (Top 15) ---
+2026-03-01 12:35:02 - INFO:   Final Rank 0: HP:0100856 (Synonym: 'Poorly ossified vertebrae') - Score: 0.9011
+2026-03-01 12:35:02 - INFO:   Final Rank 1: HP:0004331 (Synonym: 'Poorly ossified skull') - Score: 0.8373
+2026-03-01 12:35:02 - INFO:   Final Rank 2: HP:0008477 (Synonym: 'Poorly ossified cervical vertebrae') - Score: 0.8290
+2026-03-01 12:35:02 - INFO:   Final Rank 3: HP:0100569 (Synonym: 'Abnormally ossified vertebrae') - Score: 0.7940
+2026-03-01 12:35:02 - INFO:   Final Rank 4: HP:0004563 (Synonym: 'Dense spinal bone') - Score: 0.7734
+2026-03-01 12:35:02 - INFO:   Final Rank 5: HP:0031096 (Synonym: 'Delayed vertebral ossification') - Score: 0.7373
+2026-03-01 12:35:02 - INFO:   Final Rank 6: HP:0005474 (Synonym: 'Poorly ossified calvarium') - Score: 0.7289
+2026-03-01 12:35:02 - INFO:   Final Rank 7: HP:0004599 (Synonym: 'Absent or minimally ossified vertebral bodies') - Score: 0.7280
+2026-03-01 12:35:02 - INFO:   Final Rank 8: HP:0008417 (Synonym: 'hypoplasia of spine') - Score: 0.7277
+2026-03-01 12:35:02 - INFO:   Final Rank 9: HP:0004606 (Synonym: 'Unossified vertebral bodies') - Score: 0.7194
+2026-03-01 12:35:02 - INFO:   Final Rank 10: HP:0003304 (Synonym: 'spondylolyses') - Score: 0.7134
+2026-03-01 12:35:02 - INFO:   Final Rank 11: HP:0008518 (Synonym: 'Absent/underdeveloped spine') - Score: 0.7087
+2026-03-01 12:35:02 - INFO:   Final Rank 12: HP:0002750 (Synonym: 'Retarded ossification') - Score: 0.7042
+2026-03-01 12:35:02 - INFO:   Final Rank 13: HP:0008479 (Synonym: 'Hypoplastic vertebral bodies') - Score: 0.7000
+2026-03-01 12:35:02 - INFO:   Final Rank 14: HP:0030290 (Synonym: 'Unossified sacrum') - Score: 0.6997
+2026-03-01 12:35:02 - INFO: For phrase 'poorly ossified spine', matched context sentence: 'The spine was noted to be poorly ossified (figure 5)'
+2026-03-01 12:35:02 - INFO: --- Phrase Search Results for 'short ossified ribs' ---
+2026-03-01 12:35:02 - INFO:   Rank 0: HP:0000773 ('Short ribs') - Score: 0.8893
+2026-03-01 12:35:02 - INFO:   Rank 1: HP:0000773 ('Short ribs') - Score: 0.8893
+2026-03-01 12:35:02 - INFO:   Rank 2: HP:0000773 ('short rib') - Score: 0.8563
+2026-03-01 12:35:02 - INFO:   Rank 3: HP:0000883 ('Thin ribs') - Score: 0.8366
+2026-03-01 12:35:02 - INFO:   Rank 4: HP:0000883 ('Thin ribs') - Score: 0.8366
+2026-03-01 12:35:02 - INFO:   Rank 5: HP:0000773 ('Hypoplastic ribs') - Score: 0.8315
+2026-03-01 12:35:02 - INFO:   Rank 6: HP:0006712 ('Hypoplastic or missing ribs') - Score: 0.8114
+2026-03-01 12:35:02 - INFO:   Rank 7: HP:0000883 ('Slender ribs') - Score: 0.8064
+2026-03-01 12:35:02 - INFO:   Rank 8: HP:0006634 ('Osteosclerosis of ribs') - Score: 0.7984
+2026-03-01 12:35:02 - INFO:   Rank 9: HP:0000883 ('thin rib') - Score: 0.7980
+2026-03-01 12:35:02 - INFO:   Rank 10: HP:0006657 ('Hypoplastic first ribs') - Score: 0.7781
+2026-03-01 12:35:02 - INFO:   Rank 11: HP:0006712 ('Absent/small ribs') - Score: 0.7775
+2026-03-01 12:35:02 - INFO:   Rank 12: HP:0040059 ('Calcification of ribs') - Score: 0.7761
+2026-03-01 12:35:02 - INFO:   Rank 13: HP:0012306 ('Abnormal rib ossification') - Score: 0.7738
+2026-03-01 12:35:02 - INFO:   Rank 14: HP:0012306 ('Abnormal maturation of rib bones') - Score: 0.7699
+2026-03-01 12:35:02 - INFO:   Rank 15: HP:0041159 ('bone rib') - Score: 0.7607
+2026-03-01 12:35:02 - INFO:   Rank 16: HP:0000773 ('Rib hypoplasia') - Score: 0.7578
+2026-03-01 12:35:02 - INFO:   Rank 17: HP:0000921 ('missing ribs') - Score: 0.7515
+2026-03-01 12:35:02 - INFO:   Rank 18: HP:0000921 ('Missing ribs') - Score: 0.7515
+2026-03-01 12:35:02 - INFO:   Rank 19: HP:0000921 ('Missing ribs') - Score: 0.7515
+2026-03-01 12:35:02 - INFO:   Rank 20: HP:0000892 ('bifid ribs') - Score: 0.7485
+2026-03-01 12:35:02 - INFO:   Rank 21: HP:0000892 ('Bifid ribs') - Score: 0.7485
+2026-03-01 12:35:02 - INFO:   Rank 22: HP:0000892 ('Cleft ribs') - Score: 0.7462
+2026-03-01 12:35:02 - INFO:   Rank 23: HP:0006657 ('Hypoplasia of first ribs') - Score: 0.7449
+2026-03-01 12:35:02 - INFO:   Rank 24: HP:0006634 ('Increased bone density in ribs') - Score: 0.7448
+2026-03-01 12:35:02 - INFO:   Rank 25: HP:0010561 ('Undulate ribs') - Score: 0.7418
+2026-03-01 12:35:02 - INFO:   Rank 26: HP:0000900 ('Thickened ribs') - Score: 0.7414
+2026-03-01 12:35:02 - INFO:   Rank 27: HP:0006712 ('Aplasia/Hypoplasia of the ribs') - Score: 0.7410
+2026-03-01 12:35:02 - INFO:   Rank 28: HP:0006657 ('Hypoplastic first rib') - Score: 0.7408
+2026-03-01 12:35:02 - INFO:   Rank 29: HP:0000885 ('Broad ribs') - Score: 0.7388
+2026-03-01 12:35:02 - INFO:   Rank 30: HP:0000885 ('Broad ribs') - Score: 0.7388
+2026-03-01 12:35:02 - INFO:   Rank 31: HP:0006712 ('Absent/underdeveloped ribs') - Score: 0.7364
+2026-03-01 12:35:02 - INFO:   Rank 32: HP:0000921 ('Decreased rib number') - Score: 0.7357
+2026-03-01 12:35:02 - INFO:   Rank 33: HP:0100818 ('Long rib cage') - Score: 0.7340
+2026-03-01 12:35:02 - INFO:   Rank 34: HP:0006655 ('Rib segmentation abnormalities') - Score: 0.7334
+2026-03-01 12:35:02 - INFO:   Rank 35: HP:0000885 ('Wide ribs') - Score: 0.7327
+2026-03-01 12:35:02 - INFO:   Rank 36: HP:6000652 ('Rib spur') - Score: 0.7279
+2026-03-01 12:35:02 - INFO:   Rank 37: HP:0010561 ('Wavy ribs') - Score: 0.7254
+2026-03-01 12:35:02 - INFO:   Rank 38: HP:0000921 ('Absent ribs') - Score: 0.7232
+2026-03-01 12:35:02 - INFO:   Rank 39: HP:0005815 ('Extra ribs') - Score: 0.7222
+2026-03-01 12:35:02 - INFO:   Rank 40: HP:0000772 ('Rib anomalies') - Score: 0.7220
+2026-03-01 12:35:02 - INFO:   Rank 41: HP:0006657 ('Small first rib') - Score: 0.7212
+2026-03-01 12:35:02 - INFO:   Rank 42: HP:0012307 ('Spatulate ribs') - Score: 0.7198
+2026-03-01 12:35:02 - INFO:   Rank 43: HP:0000892 ('Split ribs') - Score: 0.7190
+2026-03-01 12:35:02 - INFO:   Rank 44: HP:0000772 ('Rib abnormalities') - Score: 0.7180
+2026-03-01 12:35:02 - INFO: --- Final Search Results for 'short ossified ribs' (Top 15) ---
+2026-03-01 12:35:02 - INFO:   Final Rank 0: HP:0000773 (Synonym: 'Short ribs') - Score: 0.8893
+2026-03-01 12:35:02 - INFO:   Final Rank 1: HP:0000883 (Synonym: 'Thin ribs') - Score: 0.8366
+2026-03-01 12:35:02 - INFO:   Final Rank 2: HP:0006712 (Synonym: 'Hypoplastic or missing ribs') - Score: 0.8114
+2026-03-01 12:35:02 - INFO:   Final Rank 3: HP:0006634 (Synonym: 'Osteosclerosis of ribs') - Score: 0.7984
+2026-03-01 12:35:02 - INFO:   Final Rank 4: HP:0006657 (Synonym: 'Hypoplastic first ribs') - Score: 0.7781
+2026-03-01 12:35:02 - INFO:   Final Rank 5: HP:0040059 (Synonym: 'Calcification of ribs') - Score: 0.7761
+2026-03-01 12:35:02 - INFO:   Final Rank 6: HP:0012306 (Synonym: 'Abnormal rib ossification') - Score: 0.7738
+2026-03-01 12:35:02 - INFO:   Final Rank 7: HP:0041159 (Synonym: 'bone rib') - Score: 0.7607
+2026-03-01 12:35:02 - INFO:   Final Rank 8: HP:0000921 (Synonym: 'missing ribs') - Score: 0.7515
+2026-03-01 12:35:02 - INFO:   Final Rank 9: HP:0000892 (Synonym: 'bifid ribs') - Score: 0.7485
+2026-03-01 12:35:02 - INFO:   Final Rank 10: HP:0010561 (Synonym: 'Undulate ribs') - Score: 0.7418
+2026-03-01 12:35:02 - INFO:   Final Rank 11: HP:0000900 (Synonym: 'Thickened ribs') - Score: 0.7414
+2026-03-01 12:35:02 - INFO:   Final Rank 12: HP:0000885 (Synonym: 'Broad ribs') - Score: 0.7388
+2026-03-01 12:35:02 - INFO:   Final Rank 13: HP:0100818 (Synonym: 'Long rib cage') - Score: 0.7340
+2026-03-01 12:35:02 - INFO:   Final Rank 14: HP:0006655 (Synonym: 'Rib segmentation abnormalities') - Score: 0.7334
+2026-03-01 12:35:02 - INFO: For phrase 'short ossified ribs', matched context sentence: 'The ossified ribs were short extending only halfway around the thoracic circumference, with the edge of the ribs being flared or bell-shaped, bilaterally (figures 6 and 7)'
+2026-03-01 12:35:02 - INFO: --- Phrase Search Results for 'flared ribs' ---
+2026-03-01 12:35:02 - INFO:   Rank 0: HP:0006603 ('Flared, irregular rib ends') - Score: 0.8376
+2026-03-01 12:35:02 - INFO:   Rank 1: HP:0006603 ('Flared, irregular rib ends') - Score: 0.8376
+2026-03-01 12:35:02 - INFO:   Rank 2: HP:0000904 ('Flaring of rib cage') - Score: 0.8331
+2026-03-01 12:35:02 - INFO:   Rank 3: HP:0000904 ('Flaring of rib cage') - Score: 0.8331
+2026-03-01 12:35:02 - INFO:   Rank 4: HP:0006641 ('Prominent floating ribs') - Score: 0.8237
+2026-03-01 12:35:02 - INFO:   Rank 5: HP:0006641 ('Prominent floating ribs') - Score: 0.8237
+2026-03-01 12:35:02 - INFO:   Rank 6: HP:0000887 ('Rib flaring') - Score: 0.8149
+2026-03-01 12:35:02 - INFO:   Rank 7: HP:6000652 ('Rib spur') - Score: 0.8131
+2026-03-01 12:35:02 - INFO:   Rank 8: HP:0000900 ('Thickened ribs') - Score: 0.7946
+2026-03-01 12:35:02 - INFO:   Rank 9: HP:0000904 ('Anterior flaring of ribs') - Score: 0.7941
+2026-03-01 12:35:02 - INFO:   Rank 10: HP:0006641 ('exceedingly prominent floating ribs') - Score: 0.7772
+2026-03-01 12:35:02 - INFO:   Rank 11: HP:0006634 ('Osteosclerosis of ribs') - Score: 0.7749
+2026-03-01 12:35:02 - INFO:   Rank 12: HP:0006589 ('Flaring of lower rib cage') - Score: 0.7593
+2026-03-01 12:35:02 - INFO:   Rank 13: HP:0006589 ('Flaring of lower rib cage') - Score: 0.7593
+2026-03-01 12:35:02 - INFO:   Rank 14: HP:0000883 ('Slender ribs') - Score: 0.7563
+2026-03-01 12:35:02 - INFO:   Rank 15: HP:0000887 ('Cupped ribs') - Score: 0.7499
+2026-03-01 12:35:02 - INFO:   Rank 16: HP:0000887 ('Cupped ribs') - Score: 0.7499
+2026-03-01 12:35:02 - INFO:   Rank 17: HP:0006634 ('Increased bone density in ribs') - Score: 0.7430
+2026-03-01 12:35:02 - INFO:   Rank 18: HP:0000885 ('Broad ribs') - Score: 0.7413
+2026-03-01 12:35:02 - INFO:   Rank 19: HP:0000885 ('Broad ribs') - Score: 0.7413
+2026-03-01 12:35:02 - INFO:   Rank 20: HP:0000886 ('Deformed rib cage') - Score: 0.7291
+2026-03-01 12:35:02 - INFO:   Rank 21: HP:0000886 ('Deformed rib cage') - Score: 0.7291
+2026-03-01 12:35:02 - INFO:   Rank 22: HP:0012307 ('Spatulate ribs') - Score: 0.7274
+2026-03-01 12:35:02 - INFO:   Rank 23: HP:0000887 ('Rib cupping') - Score: 0.7256
+2026-03-01 12:35:02 - INFO:   Rank 24: HP:0000892 ('bifid ribs') - Score: 0.7225
+2026-03-01 12:35:02 - INFO:   Rank 25: HP:0000892 ('Bifid ribs') - Score: 0.7225
+2026-03-01 12:35:02 - INFO:   Rank 26: HP:0000907 ('Anterior cupping of ribs') - Score: 0.7189
+2026-03-01 12:35:02 - INFO:   Rank 27: HP:0000907 ('Anteriorly splayed ribs') - Score: 0.7149
+2026-03-01 12:35:02 - INFO:   Rank 28: HP:0000885 ('Wide ribs') - Score: 0.7092
+2026-03-01 12:35:02 - INFO:   Rank 29: HP:0010561 ('Undulate ribs') - Score: 0.7090
+2026-03-01 12:35:02 - INFO:   Rank 30: HP:0040059 ('Calcification of ribs') - Score: 0.7083
+2026-03-01 12:35:02 - INFO:   Rank 31: HP:0000892 ('bifid rib') - Score: 0.7003
+2026-03-01 12:35:02 - INFO:   Rank 32: HP:0000892 ('Cleft ribs') - Score: 0.7002
+2026-03-01 12:35:02 - INFO:   Rank 33: HP:0100818 ('Long rib cage') - Score: 0.6989
+2026-03-01 12:35:02 - INFO:   Rank 34: HP:0010561 ('Wavy ribs') - Score: 0.6960
+2026-03-01 12:35:02 - INFO:   Rank 35: HP:0100625 ('Wide rib cage') - Score: 0.6935
+2026-03-01 12:35:02 - INFO:   Rank 36: HP:0012306 ('Abnormal rib ossification') - Score: 0.6927
+2026-03-01 12:35:02 - INFO:   Rank 37: HP:0000896 ('Rib exostoses') - Score: 0.6921
+2026-03-01 12:35:02 - INFO:   Rank 38: HP:0005815 ('Extra ribs') - Score: 0.6862
+2026-03-01 12:35:02 - INFO:   Rank 39: HP:0000922 ('Posterior rib cupping') - Score: 0.6843
+2026-03-01 12:35:02 - INFO:   Rank 40: HP:0006665 ('Coat hanger sign of ribs') - Score: 0.6840
+2026-03-01 12:35:02 - INFO:   Rank 41: HP:0006665 ('Coat hanger sign of ribs') - Score: 0.6840
+2026-03-01 12:35:02 - INFO:   Rank 42: HP:0000907 ('Anterior rib cupping') - Score: 0.6830
+2026-03-01 12:35:02 - INFO:   Rank 43: HP:0000883 ('Thin ribs') - Score: 0.6811
+2026-03-01 12:35:02 - INFO:   Rank 44: HP:0000883 ('Thin ribs') - Score: 0.6811
+2026-03-01 12:35:02 - INFO: --- Final Search Results for 'flared ribs' (Top 15) ---
+2026-03-01 12:35:02 - INFO:   Final Rank 0: HP:0006603 (Synonym: 'Flared, irregular rib ends') - Score: 0.8376
+2026-03-01 12:35:02 - INFO:   Final Rank 1: HP:0000904 (Synonym: 'Flaring of rib cage') - Score: 0.8331
+2026-03-01 12:35:02 - INFO:   Final Rank 2: HP:0006641 (Synonym: 'Prominent floating ribs') - Score: 0.8237
+2026-03-01 12:35:02 - INFO:   Final Rank 3: HP:0000887 (Synonym: 'Rib flaring') - Score: 0.8149
+2026-03-01 12:35:02 - INFO:   Final Rank 4: HP:6000652 (Synonym: 'Rib spur') - Score: 0.8131
+2026-03-01 12:35:02 - INFO:   Final Rank 5: HP:0000900 (Synonym: 'Thickened ribs') - Score: 0.7946
+2026-03-01 12:35:02 - INFO:   Final Rank 6: HP:0006634 (Synonym: 'Osteosclerosis of ribs') - Score: 0.7749
+2026-03-01 12:35:02 - INFO:   Final Rank 7: HP:0006589 (Synonym: 'Flaring of lower rib cage') - Score: 0.7593
+2026-03-01 12:35:02 - INFO:   Final Rank 8: HP:0000883 (Synonym: 'Slender ribs') - Score: 0.7563
+2026-03-01 12:35:02 - INFO:   Final Rank 9: HP:0000885 (Synonym: 'Broad ribs') - Score: 0.7413
+2026-03-01 12:35:02 - INFO:   Final Rank 10: HP:0000886 (Synonym: 'Deformed rib cage') - Score: 0.7291
+2026-03-01 12:35:02 - INFO:   Final Rank 11: HP:0012307 (Synonym: 'Spatulate ribs') - Score: 0.7274
+2026-03-01 12:35:02 - INFO:   Final Rank 12: HP:0000892 (Synonym: 'bifid ribs') - Score: 0.7225
+2026-03-01 12:35:02 - INFO:   Final Rank 13: HP:0000907 (Synonym: 'Anterior cupping of ribs') - Score: 0.7189
+2026-03-01 12:35:02 - INFO:   Final Rank 14: HP:0010561 (Synonym: 'Undulate ribs') - Score: 0.7090
+2026-03-01 12:35:02 - INFO: For phrase 'flared ribs', matched context sentence: 'The ossified ribs were short extending only halfway around the thoracic circumference, with the edge of the ribs being flared or bell-shaped, bilaterally (figures 6 and 7)'
+2026-03-01 12:35:02 - INFO: --- Phrase Search Results for 'bell-shaped ribs' ---
+2026-03-01 12:35:02 - INFO:   Rank 0: HP:0001591 ('Bell-shaped chest') - Score: 0.7749
+2026-03-01 12:35:02 - INFO:   Rank 1: HP:0000892 ('bifid ribs') - Score: 0.7665
+2026-03-01 12:35:02 - INFO:   Rank 2: HP:0000892 ('Bifid ribs') - Score: 0.7665
+2026-03-01 12:35:02 - INFO:   Rank 3: HP:0000887 ('Cupped ribs') - Score: 0.7580
+2026-03-01 12:35:02 - INFO:   Rank 4: HP:0000887 ('Cupped ribs') - Score: 0.7580
+2026-03-01 12:35:02 - INFO:   Rank 5: HP:0010561 ('Wavy ribs') - Score: 0.7529
+2026-03-01 12:35:02 - INFO:   Rank 6: HP:0001591 ('Bell-shaped thorax') - Score: 0.7489
+2026-03-01 12:35:02 - INFO:   Rank 7: HP:0000892 ('bifid rib') - Score: 0.7375
+2026-03-01 12:35:02 - INFO:   Rank 8: HP:0000883 ('Slender ribs') - Score: 0.7349
+2026-03-01 12:35:02 - INFO:   Rank 9: HP:0000883 ('Thin ribs') - Score: 0.7301
+2026-03-01 12:35:02 - INFO:   Rank 10: HP:0000883 ('Thin ribs') - Score: 0.7301
+2026-03-01 12:35:02 - INFO:   Rank 11: HP:0000885 ('Broad ribs') - Score: 0.7224
+2026-03-01 12:35:02 - INFO:   Rank 12: HP:0000885 ('Broad ribs') - Score: 0.7224
+2026-03-01 12:35:02 - INFO:   Rank 13: HP:0000892 ('Cleft ribs') - Score: 0.7218
+2026-03-01 12:35:02 - INFO:   Rank 14: HP:0012307 ('Spatulate ribs') - Score: 0.7128
+2026-03-01 12:35:02 - INFO:   Rank 15: HP:0000772 ('Abnormality of the ribs') - Score: 0.7110
+2026-03-01 12:35:02 - INFO:   Rank 16: HP:0000773 ('Hypoplastic ribs') - Score: 0.7105
+2026-03-01 12:35:02 - INFO:   Rank 17: HP:0000885 ('Wide ribs') - Score: 0.7096
+2026-03-01 12:35:02 - INFO:   Rank 18: HP:0000773 ('Short ribs') - Score: 0.7092
+2026-03-01 12:35:02 - INFO:   Rank 19: HP:0000773 ('Short ribs') - Score: 0.7092
+2026-03-01 12:35:02 - INFO:   Rank 20: HP:0000772 ('Rib anomalies') - Score: 0.7091
+2026-03-01 12:35:02 - INFO:   Rank 21: HP:0000888 ('Horizontal ribs') - Score: 0.7051
+2026-03-01 12:35:02 - INFO:   Rank 22: HP:0000888 ('Horizontal ribs') - Score: 0.7051
+2026-03-01 12:35:02 - INFO:   Rank 23: HP:0000891 ('cervical ribs present') - Score: 0.7029
+2026-03-01 12:35:02 - INFO:   Rank 24: HP:0000772 ('Abnormal rib morphology') - Score: 0.7014
+2026-03-01 12:35:02 - INFO:   Rank 25: HP:0006712 ('Absent/small ribs') - Score: 0.7011
+2026-03-01 12:35:02 - INFO:   Rank 26: HP:0000772 ('Rib abnormalities') - Score: 0.7009
+2026-03-01 12:35:02 - INFO:   Rank 27: HP:0006712 ('Hypoplastic or missing ribs') - Score: 0.6988
+2026-03-01 12:35:02 - INFO:   Rank 28: HP:0000883 ('thin rib') - Score: 0.6985
+2026-03-01 12:35:02 - INFO:   Rank 29: HP:0012306 ('Abnormal maturation of rib bones') - Score: 0.6976
+2026-03-01 12:35:02 - INFO:   Rank 30: HP:0000892 ('Split ribs') - Score: 0.6976
+2026-03-01 12:35:02 - INFO:   Rank 31: HP:0000773 ('Rib hypoplasia') - Score: 0.6970
+2026-03-01 12:35:02 - INFO:   Rank 32: HP:0041159 ('bone rib') - Score: 0.6951
+2026-03-01 12:35:02 - INFO:   Rank 33: HP:0006655 ('Rib segmentation abnormalities') - Score: 0.6915
+2026-03-01 12:35:02 - INFO:   Rank 34: HP:0000886 ('Deformed rib cage') - Score: 0.6913
+2026-03-01 12:35:02 - INFO:   Rank 35: HP:0000886 ('Deformed rib cage') - Score: 0.6913
+2026-03-01 12:35:02 - INFO:   Rank 36: HP:0010561 ('Undulate ribs') - Score: 0.6911
+2026-03-01 12:35:02 - INFO:   Rank 37: HP:0000900 ('Thickened ribs') - Score: 0.6892
+2026-03-01 12:35:02 - INFO:   Rank 38: HP:0000887 ('Rib cupping') - Score: 0.6887
+2026-03-01 12:35:02 - INFO:   Rank 39: HP:0000921 ('missing ribs') - Score: 0.6883
+2026-03-01 12:35:02 - INFO:   Rank 40: HP:0000921 ('Missing ribs') - Score: 0.6883
+2026-03-01 12:35:02 - INFO:   Rank 41: HP:0000921 ('Missing ribs') - Score: 0.6883
+2026-03-01 12:35:02 - INFO:   Rank 42: HP:6000652 ('Rib spur') - Score: 0.6848
+2026-03-01 12:35:02 - INFO:   Rank 43: HP:0006603 ('Flared, irregular rib ends') - Score: 0.6815
+2026-03-01 12:35:02 - INFO:   Rank 44: HP:0006603 ('Flared, irregular rib ends') - Score: 0.6815
+2026-03-01 12:35:02 - INFO: --- Final Search Results for 'bell-shaped ribs' (Top 15) ---
+2026-03-01 12:35:02 - INFO:   Final Rank 0: HP:0001591 (Synonym: 'Bell-shaped chest') - Score: 0.7749
+2026-03-01 12:35:02 - INFO:   Final Rank 1: HP:0000892 (Synonym: 'bifid ribs') - Score: 0.7665
+2026-03-01 12:35:02 - INFO:   Final Rank 2: HP:0000887 (Synonym: 'Cupped ribs') - Score: 0.7580
+2026-03-01 12:35:02 - INFO:   Final Rank 3: HP:0010561 (Synonym: 'Wavy ribs') - Score: 0.7529
+2026-03-01 12:35:02 - INFO:   Final Rank 4: HP:0000883 (Synonym: 'Slender ribs') - Score: 0.7349
+2026-03-01 12:35:02 - INFO:   Final Rank 5: HP:0000885 (Synonym: 'Broad ribs') - Score: 0.7224
+2026-03-01 12:35:02 - INFO:   Final Rank 6: HP:0012307 (Synonym: 'Spatulate ribs') - Score: 0.7128
+2026-03-01 12:35:02 - INFO:   Final Rank 7: HP:0000772 (Synonym: 'Abnormality of the ribs') - Score: 0.7110
+2026-03-01 12:35:02 - INFO:   Final Rank 8: HP:0000773 (Synonym: 'Hypoplastic ribs') - Score: 0.7105
+2026-03-01 12:35:02 - INFO:   Final Rank 9: HP:0000888 (Synonym: 'Horizontal ribs') - Score: 0.7051
+2026-03-01 12:35:02 - INFO:   Final Rank 10: HP:0000891 (Synonym: 'cervical ribs present') - Score: 0.7029
+2026-03-01 12:35:02 - INFO:   Final Rank 11: HP:0006712 (Synonym: 'Absent/small ribs') - Score: 0.7011
+2026-03-01 12:35:02 - INFO:   Final Rank 12: HP:0012306 (Synonym: 'Abnormal maturation of rib bones') - Score: 0.6976
+2026-03-01 12:35:02 - INFO:   Final Rank 13: HP:0041159 (Synonym: 'bone rib') - Score: 0.6951
+2026-03-01 12:35:02 - INFO:   Final Rank 14: HP:0006655 (Synonym: 'Rib segmentation abnormalities') - Score: 0.6915
+2026-03-01 12:35:02 - INFO: For phrase 'bell-shaped ribs', matched context sentence: 'The ossified ribs were short extending only halfway around the thoracic circumference, with the edge of the ribs being flared or bell-shaped, bilaterally (figures 6 and 7)'
+2026-03-01 12:35:02 - INFO: --- Phrase Search Results for 'hypoplastic chest' ---
+2026-03-01 12:35:02 - INFO:   Rank 0: HP:0002089 ('Hypoplastic lungs') - Score: 0.8872
+2026-03-01 12:35:02 - INFO:   Rank 1: HP:0002089 ('Hypoplastic lung') - Score: 0.8809
+2026-03-01 12:35:02 - INFO:   Rank 2: HP:0005257 ('Small chest') - Score: 0.8547
+2026-03-01 12:35:02 - INFO:   Rank 3: HP:0001961 ('Hypoplastic heart') - Score: 0.8459
+2026-03-01 12:35:02 - INFO:   Rank 4: HP:0005257 ('Small thorax') - Score: 0.8330
+2026-03-01 12:35:02 - INFO:   Rank 5: HP:0010306 ('short thorax') - Score: 0.8174
+2026-03-01 12:35:02 - INFO:   Rank 6: HP:0010306 ('Short thorax') - Score: 0.8174
+2026-03-01 12:35:02 - INFO:   Rank 7: HP:0005257 ('thoracic hypoplasia') - Score: 0.7974
+2026-03-01 12:35:02 - INFO:   Rank 8: HP:0005257 ('Thoracic hypoplasia') - Score: 0.7974
+2026-03-01 12:35:02 - INFO:   Rank 9: HP:0000879 ('Hypoplastic sternum') - Score: 0.7946
+2026-03-01 12:35:02 - INFO:   Rank 10: HP:0000774 ('narrow thorax') - Score: 0.7926
+2026-03-01 12:35:02 - INFO:   Rank 11: HP:0000774 ('Narrow thorax') - Score: 0.7926
+2026-03-01 12:35:02 - INFO:   Rank 12: HP:0002089 ('Underdeveloped lung') - Score: 0.7910
+2026-03-01 12:35:02 - INFO:   Rank 13: HP:0008551 ('Hypoplastic ears') - Score: 0.7900
+2026-03-01 12:35:02 - INFO:   Rank 14: HP:0000774 ('Narrow chest') - Score: 0.7856
+2026-03-01 12:35:02 - INFO:   Rank 15: HP:0000774 ('Narrow chest') - Score: 0.7856
+2026-03-01 12:35:02 - INFO:   Rank 16: HP:0002089 ('congenital hypoplasia of lung') - Score: 0.7796
+2026-03-01 12:35:02 - INFO:   Rank 17: HP:0002089 ('hypoplasia lungs') - Score: 0.7672
+2026-03-01 12:35:02 - INFO:   Rank 18: HP:0005254 ('Unilateral chest hypoplasia') - Score: 0.7586
+2026-03-01 12:35:02 - INFO:   Rank 19: HP:0002089 ('hypoplasia lung') - Score: 0.7585
+2026-03-01 12:35:02 - INFO:   Rank 20: HP:0010954 ('Hypoplastic right heart') - Score: 0.7583
+2026-03-01 12:35:02 - INFO:   Rank 21: HP:0002692 ('Hypoplastic facial bones') - Score: 0.7555
+2026-03-01 12:35:02 - INFO:   Rank 22: HP:0004383 ('left heart hypoplastic') - Score: 0.7529
+2026-03-01 12:35:02 - INFO:   Rank 23: HP:0001555 ('Asymmetric chest') - Score: 0.7495
+2026-03-01 12:35:02 - INFO:   Rank 24: HP:0004383 ('hypoplastic left heart') - Score: 0.7475
+2026-03-01 12:35:02 - INFO:   Rank 25: HP:0004383 ('Hypoplastic left heart') - Score: 0.7475
+2026-03-01 12:35:02 - INFO:   Rank 26: HP:0000013 ('Hypoplastic uterus') - Score: 0.7461
+2026-03-01 12:35:02 - INFO:   Rank 27: HP:0000274 ('Hypoplasia of face') - Score: 0.7421
+2026-03-01 12:35:02 - INFO:   Rank 28: HP:0002089 ('lung hypoplasia') - Score: 0.7408
+2026-03-01 12:35:02 - INFO:   Rank 29: HP:0002089 ('Lung hypoplasia') - Score: 0.7408
+2026-03-01 12:35:02 - INFO:   Rank 30: HP:0005254 ('congenital unilateral chest hypoplasia') - Score: 0.7408
+2026-03-01 12:35:02 - INFO:   Rank 31: HP:0000274 ('Small face') - Score: 0.7390
+2026-03-01 12:35:02 - INFO:   Rank 32: HP:0000274 ('Small face') - Score: 0.7390
+2026-03-01 12:35:02 - INFO:   Rank 33: HP:0000089 ('hypoplastic kidney') - Score: 0.7375
+2026-03-01 12:35:02 - INFO:   Rank 34: HP:0000089 ('Hypoplastic kidney') - Score: 0.7375
+2026-03-01 12:35:02 - INFO:   Rank 35: HP:0008998 ('Hypoplastic pectoral muscle') - Score: 0.7374
+2026-03-01 12:35:02 - INFO:   Rank 36: HP:0004279 ('Hypoplastic hands') - Score: 0.7371
+2026-03-01 12:35:02 - INFO:   Rank 37: HP:0006703 ('Absent/underdeveloped lungs') - Score: 0.7359
+2026-03-01 12:35:02 - INFO:   Rank 38: HP:0005990 ('Hypoplastic thyroid') - Score: 0.7358
+2026-03-01 12:35:02 - INFO:   Rank 39: HP:0005254 ('Small chest on one side') - Score: 0.7353
+2026-03-01 12:35:02 - INFO:   Rank 40: HP:0008839 ('Hypoplastic pelvis') - Score: 0.7324
+2026-03-01 12:35:02 - INFO:   Rank 41: HP:6000327 ('Flat chest') - Score: 0.7307
+2026-03-01 12:35:02 - INFO:   Rank 42: HP:0000089 ('hypoplastic kidneys') - Score: 0.7299
+2026-03-01 12:35:02 - INFO:   Rank 43: HP:0000089 ('Hypoplastic kidneys') - Score: 0.7299
+2026-03-01 12:35:02 - INFO:   Rank 44: HP:0000274 ('Small facies') - Score: 0.7294
+2026-03-01 12:35:02 - INFO: --- Final Search Results for 'hypoplastic chest' (Top 15) ---
+2026-03-01 12:35:02 - INFO:   Final Rank 0: HP:0002089 (Synonym: 'Hypoplastic lungs') - Score: 0.8872
+2026-03-01 12:35:02 - INFO:   Final Rank 1: HP:0005257 (Synonym: 'Small chest') - Score: 0.8547
+2026-03-01 12:35:02 - INFO:   Final Rank 2: HP:0001961 (Synonym: 'Hypoplastic heart') - Score: 0.8459
+2026-03-01 12:35:02 - INFO:   Final Rank 3: HP:0010306 (Synonym: 'short thorax') - Score: 0.8174
+2026-03-01 12:35:02 - INFO:   Final Rank 4: HP:0000879 (Synonym: 'Hypoplastic sternum') - Score: 0.7946
+2026-03-01 12:35:02 - INFO:   Final Rank 5: HP:0000774 (Synonym: 'narrow thorax') - Score: 0.7926
+2026-03-01 12:35:02 - INFO:   Final Rank 6: HP:0008551 (Synonym: 'Hypoplastic ears') - Score: 0.7900
+2026-03-01 12:35:02 - INFO:   Final Rank 7: HP:0005254 (Synonym: 'Unilateral chest hypoplasia') - Score: 0.7586
+2026-03-01 12:35:02 - INFO:   Final Rank 8: HP:0010954 (Synonym: 'Hypoplastic right heart') - Score: 0.7583
+2026-03-01 12:35:02 - INFO:   Final Rank 9: HP:0002692 (Synonym: 'Hypoplastic facial bones') - Score: 0.7555
+2026-03-01 12:35:02 - INFO:   Final Rank 10: HP:0004383 (Synonym: 'left heart hypoplastic') - Score: 0.7529
+2026-03-01 12:35:02 - INFO:   Final Rank 11: HP:0001555 (Synonym: 'Asymmetric chest') - Score: 0.7495
+2026-03-01 12:35:02 - INFO:   Final Rank 12: HP:0000013 (Synonym: 'Hypoplastic uterus') - Score: 0.7461
+2026-03-01 12:35:02 - INFO:   Final Rank 13: HP:0000274 (Synonym: 'Hypoplasia of face') - Score: 0.7421
+2026-03-01 12:35:02 - INFO:   Final Rank 14: HP:0000089 (Synonym: 'hypoplastic kidney') - Score: 0.7375
+2026-03-01 12:35:02 - INFO: For phrase 'hypoplastic chest', matched context sentence: 'The chest was noted to be hypoplastic'
+Processing Log for Patient ID: 90
+============================================================
+2026-03-01 13:40:48 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'abnormalities of upper extremities'
+2026-03-01 13:40:50 - INFO: Mapping Result: Phrase='abnormalities of upper extremities' -> HPO='HP:0002817' (Reason: ok)
+2026-03-01 13:40:50 - INFO: Generated HPO Term for index 1579: HP:0002817
+Processing Log for Patient ID: 90
+============================================================
+2026-03-01 13:40:50 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'abnormalities of lower extremities'
+2026-03-01 13:40:52 - INFO: Mapping Result: Phrase='abnormalities of lower extremities' -> HPO='HP:0002814' (Reason: ok)
+2026-03-01 13:40:52 - INFO: Generated HPO Term for index 1580: HP:0002814
+Processing Log for Patient ID: 90
+============================================================
+2026-03-01 13:40:52 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'limbs replaced by soft-tissue masses'
+2026-03-01 13:40:55 - INFO: Mapping Result: Phrase='limbs replaced by soft-tissue masses' -> HPO='HP:0012548' (Reason: ok)
+2026-03-01 13:40:55 - INFO: Generated HPO Term for index 1581: HP:0012548
+Processing Log for Patient ID: 90
+============================================================
+2026-03-01 13:40:55 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'digit-like projections'
+2026-03-01 13:40:58 - INFO: Mapping Result: Phrase='digit-like projections' -> HPO='HP:0010441' (Reason: ok)
+2026-03-01 13:40:58 - INFO: Generated HPO Term for index 1582: HP:0010441
+Processing Log for Patient ID: 90
+============================================================
+2026-03-01 13:40:58 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'hand-like structures [bilateral]'
+2026-03-01 13:41:01 - INFO: Mapping Result: Phrase='hand-like structures [bilateral]' -> HPO='HP:0001155' (Reason: ok)
+2026-03-01 13:41:01 - INFO: Generated HPO Term for index 1583: HP:0001155
+Processing Log for Patient ID: 90
+============================================================
+2026-03-01 13:41:01 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'foot-like structures [bilateral]'
+2026-03-01 13:41:03 - INFO: Mapping Result: Phrase='foot-like structures [bilateral]' -> HPO='HP:0001760' (Reason: ok)
+2026-03-01 13:41:03 - INFO: Generated HPO Term for index 1584: HP:0001760
+Processing Log for Patient ID: 90
+============================================================
+2026-03-01 13:41:03 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'absence of humerus'
+2026-03-01 13:41:05 - INFO: Mapping Result: Phrase='absence of humerus' -> HPO='HP:0003862' (Reason: ok)
+2026-03-01 13:41:05 - INFO: Generated HPO Term for index 1585: HP:0003862
+Processing Log for Patient ID: 90
+============================================================
+2026-03-01 13:41:05 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'absence of radius'
+2026-03-01 13:41:08 - INFO: Mapping Result: Phrase='absence of radius' -> HPO='HP:0003974' (Reason: ok)
+2026-03-01 13:41:08 - INFO: Generated HPO Term for index 1586: HP:0003974
+Processing Log for Patient ID: 90
+============================================================
+2026-03-01 13:41:08 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'absence of ulna'
+2026-03-01 13:41:10 - INFO: Mapping Result: Phrase='absence of ulna' -> HPO='HP:0003982' (Reason: ok)
+2026-03-01 13:41:10 - INFO: Generated HPO Term for index 1587: HP:0003982
+Processing Log for Patient ID: 90
+============================================================
+2026-03-01 13:41:10 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'absence of femur'
+2026-03-01 13:41:12 - INFO: Mapping Result: Phrase='absence of femur' -> HPO='HP:0012744' (Reason: ok)
+2026-03-01 13:41:12 - INFO: Generated HPO Term for index 1588: HP:0012744
+Processing Log for Patient ID: 90
+============================================================
+2026-03-01 13:41:12 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'absence of tibia'
+2026-03-01 13:41:15 - INFO: Mapping Result: Phrase='absence of tibia' -> HPO='HP:0009556' (Reason: ok)
+2026-03-01 13:41:15 - INFO: Generated HPO Term for index 1589: HP:0009556
+Processing Log for Patient ID: 90
+============================================================
+2026-03-01 13:41:15 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'absence of fibula'
+2026-03-01 13:41:17 - INFO: Mapping Result: Phrase='absence of fibula' -> HPO='HP:0002990' (Reason: ok)
+2026-03-01 13:41:17 - INFO: Generated HPO Term for index 1590: HP:0002990
+Processing Log for Patient ID: 90
+============================================================
+2026-03-01 13:41:17 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'midfacial hypoplasia'
+2026-03-01 13:41:20 - INFO: Mapping Result: Phrase='midfacial hypoplasia' -> HPO='HP:0000309' (Reason: ok)
+2026-03-01 13:41:20 - INFO: Generated HPO Term for index 1591: HP:0000309
+Processing Log for Patient ID: 90
+============================================================
+2026-03-01 13:41:20 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'poorly ossified spine'
+2026-03-01 13:41:22 - INFO: Mapping Result: Phrase='poorly ossified spine' -> HPO='HP:0100856' (Reason: ok)
+2026-03-01 13:41:22 - INFO: Generated HPO Term for index 1593: HP:0100856
+Processing Log for Patient ID: 90
+============================================================
+2026-03-01 13:41:22 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'short ossified ribs'
+2026-03-01 13:41:24 - INFO: Mapping Result: Phrase='short ossified ribs' -> HPO='HP:0000773' (Reason: ok)
+2026-03-01 13:41:24 - INFO: Generated HPO Term for index 1594: HP:0000773
+Processing Log for Patient ID: 90
+============================================================
+2026-03-01 13:41:24 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'flared ribs'
+2026-03-01 13:41:26 - INFO: Mapping Result: Phrase='flared ribs' -> HPO='HP:0000887' (Reason: ok)
+2026-03-01 13:41:26 - INFO: Generated HPO Term for index 1595: HP:0000887
+Processing Log for Patient ID: 90
+============================================================
+2026-03-01 13:41:26 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'bell-shaped ribs'
+2026-03-01 13:41:29 - INFO: Mapping Result: Phrase='bell-shaped ribs' -> HPO='HP:0012307' (Reason: ok)
+2026-03-01 13:41:29 - INFO: Generated HPO Term for index 1596: HP:0012307
+Processing Log for Patient ID: 90
+============================================================
+2026-03-01 13:41:29 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'hypoplastic chest'
+2026-03-01 13:41:31 - INFO: Mapping Result: Phrase='hypoplastic chest' -> HPO='HP:0005257' (Reason: ok)
+2026-03-01 13:41:31 - INFO: Generated HPO Term for index 1597: HP:0005257

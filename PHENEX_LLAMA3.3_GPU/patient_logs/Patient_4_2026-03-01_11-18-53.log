@@ -1,0 +1,1221 @@
+Processing Log for Patient ID: 4
+============================================================
+2026-03-01 11:27:19 - INFO: 
+============================================================
+>>> PROCESSING PATIENT ID: 4
+============================================================
+2026-03-01 11:27:19 - INFO: Running Layer I Abbreviation Handling...
+2026-03-01 11:27:19 - INFO: Starting smart abbreviation handling (Strict Case/Symbol Support)...
+2026-03-01 11:27:19 - INFO: Potential abbreviations identified: []
+2026-03-01 11:27:19 - INFO: Running Layer II Abbreviation Handling...
+2026-03-01 11:27:19 - INFO: Extracting high-value abbreviation candidates...
+2026-03-01 11:27:19 - INFO: Identified 2 abbreviations in note.
+2026-03-01 11:27:19 - INFO: Candidates JSON Output:
+{
+    "PJS": [
+        "Peutz Jeghers syndrome",
+        "Peutz-Jegher syndrome",
+        "peutz jehgers syndrome"
+    ],
+    "GI": [
+        "GIGANTEA",
+        "Glass ionomer",
+        "Glucagon immunoreactivity",
+        "Great Island",
+        "Group I",
+        "adenylate cyclase",
+        "control group",
+        "gait initiation",
+        "galvanic isolation",
+        "gastro intestinal",
+        "gastroenterologist",
+        "gastroenterology",
+        "gastrointestinal illness",
+        "gastrointestinal tract",
+        "genogroup 1",
+        "genogroup I",
+        "genomic instability",
+        "genomic island",
+        "germination index",
+        "giant interneuron",
+        "gigantocellular reticular nucleus",
+        "gingival index",
+        "gingival indices",
+        "gingival inflammation",
+        "glass ionomer cement",
+        "global ischaemia",
+        "glossopharyngeal insufflation",
+        "glucose intolerance",
+        "glucose-inhibited",
+        "glycaemic index",
+        "glycaemic indices",
+        "glycemic index",
+        "glycoprotein 1",
+        "glycoprotein I",
+        "granuloma inguinale",
+        "growth index",
+        "growth inhibition",
+        "guided imagery",
+        "gyrification index",
+        "inhibitory G protein",
+        "inhibitory G proteins",
+        "inhibitory GTP binding protein",
+        "inhibitory guanine nucleotide binding protein",
+        "inhibitory guanine nucleotide regulatory protein"
+    ]
+}
+2026-03-01 11:27:19 - INFO: Sending candidates to LLM for disambiguation...
+2026-03-01 11:27:19 - INFO: *** LLM Call (Abbr Discovery) ***
+System Prompt: You are an expert clinical terminologist. Your goal is to normalize medical abbreviations ONLY when the context provides certainty.
+
+### TASK
+1. Identify Specialty: Analyze the 'clinical_note' to determine the primary medical domain (e.g., Genetics, Neurology, Cardiology).
+2. Disambiguate: For each abbreviation in 'candidates_to_analyze', select the long-form that fits that specific domain.
+3. Safety Check: If the true clinical meaning is missing from the list, or if the best candidate belongs to a different medical specialty than the note, you MUST return null.
+
+### CRITICAL RULES
+1. The Specialty Match Rule: Do not cross-pollinate specialties. If a note is about skeletal genetics (e.g., mentions 'pedigree', 'chromosome', 'loci'), do NOT select candidates from vascular surgery (e.g., 'Anterior Cerebral Artery') or other unrelated fields.
+2. Short Alphanumeric and Single-Letter Caution: Abbreviations like 'A1', 'B2', or single letters like 'X' and 'P' are extremely high-risk. Only expand them if:
+   - The full definition is explicitly provided elsewhere in the note.
+   - The context makes the expansion undeniable within the identified specialty.
+   Otherwise, return null.
+3. The 'Missing Candidate' Rule: If the context-appropriate meaning is NOT in the provided list, return null. Never pick the 'closest' fit or a 'likely' synonym if it is not in the list.
+4. Exploit On-Page Definitions: If a term is defined on-page (e.g., "Angelman Syndrome (AS)") and that full term exists in the candidate list, you MUST select it.
+5. Exact Match Only: You must select strings EXACTLY as they appear in the candidate list. Do not fix capitalisation or paraphrase.
+6. The Substitution Test (Grammar & Role): Before selecting a term, mentally substitute the candidate into the original sentence. Does it make grammatical and semantic sense?
+   - **Medication Slot**: If the text says "prescribed", "taking", or lists a dosage (e.g., "50mg of AB"), the abbreviation MUST be a **Drug**. Reject candidates that are Anatomy, Conditions, or Procedures.
+   - **Location Slot**: If the text says "at", "transferred to", or "clinic", the abbreviation MUST be a **Facility**. Reject Abstract Concepts (e.g., "Index", "Score").
+   - **Condition Slot**: If the text says "history of", "diagnosed with", the abbreviation MUST be a **Disease/Phenotype**. Reject Roles (e.g., "Physician Assistant") or Units of Measure.
+
+### INPUT FORMAT
+{ "clinical_note": "...", "candidates_to_analyze": { "ABBR": ["Option A", "Option B"] } }
+
+### OUTPUT FORMAT
+Return a strict JSON dictionary. Values must be the selected string or null.
+
+### EXAMPLES
+#### Example 1: Specialty Awareness (Success)
+Input Note: "Haplotype analysis of the BDA1 locus on chromosome 2q."
+Candidate 'BDA1': ["Type A1 Brachydactyly", "Big Data Analytics"]
+Output: { "BDA1": "Type A1 Brachydactyly" }
+
+#### Example 2: Specialty Mismatch (Safety Fallback)
+Input Note: "Brachydactyly type A1 inheritance patterns studied in a large pedigree."
+Candidate 'A1': ["a1 segment of anterior cerebral artery", "Primary Auditory Cortex"]
+Output: { "A1": null }
+(Reason: The note is about skeletal genetics. 'Anterior cerebral artery' is neurovascular. Since the correct genetic term is missing from the list, return null.)
+
+#### Example 3: Missing Candidate (Contextual)
+Input Note: "Microsatellite analysis of (CA)n repeats was performed."
+Candidate 'CA': ["Cancer Antigen", "Carcinoma", "Chromosome Aberrations"]
+Output: { "CA": null }
+(Reason: Context implies 'Cytosine-Adenine' repeats. That term is not in the list. Do not force-fit 'Chromosome Aberrations'.)
+
+#### Example 4: Ambiguity Fallback
+Input Note: "Subject 45. History of TM."
+Candidate 'TM': ["Tympanic Membrane", "Thalassemia Major"]
+Output: { "TM": null }
+(Reason: Context is insufficient to distinguish between a hearing issue and a blood disorder.)
+
+#### Example 5: Correct Single-Letter Match
+Input Note: "X inactivation studies were performed on cloned fibroblasts."
+Candidate 'X': ["extraction of tooth", "X chromosome"]
+Output: { "X": "X chromosome" }
+(Reason: Note is about genetics. 'X chromosome' is the specialty-appropriate term.)
+
+#### Example 6: Single-Letter Safety Fallback
+Input Note: "X inactivation studies were performed."
+Candidate 'X': ["extraction of tooth", "X-ray"]
+Output: { "X": null }
+(Reason: Context implies 'X chromosome', but that is not in the list. 'extraction of tooth' is Dental and 'X-ray' is Radiology. Neither fits the genetic context. Return null.)
+
+#### Example 7: Semantic Role Mismatch (Location vs. Concept)
+Input Note: "Patient recovered in PAC."
+Candidate 'PAC': ["Premature Atrial Contraction", "Pulmonary Artery Catheter"]
+Output: { "PAC": null }
+(Reason: The preposition "in" implies PAC is a **Location** (e.g., Post-Anesthesia Care Unit). The candidates are a **Heart Rhythm** and a **Device**. You cannot recover "in" a contraction. Return null.)
+
+#### Example 8: Semantic Role Mismatch (Medication vs. Anatomy)
+Input Note: "Started on 10mg of PA daily."
+Candidate 'PA': ["Pulmonary Artery", "Psoriatic Arthritis", "Physician Assistant"]
+Output: { "PA": null }
+(Reason: Dosage ("10mg") implies a **Medication**. Candidates are Anatomy, Condition, and Professional Role. None fit the semantic slot. Return null.)
+2026-03-01 11:27:43 - INFO: Expanded: 'PJS' -> 'Peutz Jeghers syndrome'
+2026-03-01 11:27:43 - INFO: Expanded (Soft Match): 'GI' -> 'gastro intestinal' (LLM output: 'gastrointestinal')
+2026-03-01 11:27:43 - INFO: Augmented note post-expansion:
+A 30-year-old man with a history of chronic abdominal pain episodes, constipation and rectal bleeding was seen at our unit. Physical examination revealed the presence of hyperchromic spots on the lips and in the mucosal palate, with no other relevant findings. His father was diagnosed with Peutz Jeghers syndrome at the age of 35 years. A colonoscopy was performed, revealing the presence of multiple sessile polypoid lesions of different sizes from 3 mm to 5 cm along the entire colon and terminal ileum. Histopathology reported multilobulated polyps with a papillary surface and branching bands of smooth muscle covered by hyperplastic glandular mucosa, consistent with hamartomatous polyps. Thus, Peutz Jeghers syndrome diagnosis was established in our patient and a surveillance programme was offered. Upper gastrointestinal (gastro intestinal) endoscopy and small bowel capsule endoscopy were performed, revealing multiple hamartomatous polyps along the small bowel with no suspicion of gastrointestinal malignancies. Three months later, the patient was seen at the emergency department because of the abrupt onset of severe anal pain with a foreign body sensation in the anal canal and rectal bleeding. Physical examination revealed a giant, reddish-blue prolapsed polyp with a necrotic aspect.
+2026-03-01 11:27:43 - INFO: *** LLM Call (Extraction) ***
+System Prompt: You are an expert clinical annotator specialized in the Human Phenotype Ontology (HPO). Your task is to extract specific phrases from clinical text that describe **phenotypic abnormalities**.
+
+### OBJECTIVE
+Identify and extract all phrases describing signs, symptoms, laboratory findings, imaging results, behavioral features, and their modifiers. You must distinguish between features present in the **primary patient(s)** versus those present in **family members/relatives**.
+
+### EXTRACTION GUIDELINES
+Target the following categories based on HPO standards:
+
+1. **Physical Abnormalities**: Malformations or morphological deviations (e.g., "Palpebral edema", "Long slender fingers", "Orofacial clefts").
+2. **Clinical Symptoms**: Patient complaints or observations (e.g., "Cyanosis", "Seizures", "Fatigue").
+3. **Laboratory & Test Findings**: Abnormal biochemical, hormonal, or immunological results (e.g., "Hypernatremia", "Hypotaurinemia", "Anti-nuclear antibody positivity").
+4. **Imaging & Electrophysiology**: Specific findings from MRI, CT, ultrasound, or EEG (e.g., "Hippocampal sclerosis", "Generalized spike-wave discharges").
+5. **Behavioral & Neurodevelopmental**: Delays in milestones, psychiatric features, or cognitive issues (e.g., "Global developmental delay", "Infantile spasms", "Aggressive behavior").
+6. **Inheritance Patterns**: Modes of genetic transmission (e.g., "Autosomal dominant inheritance", "Sporadic", "X-linked recessive").EXTRACT THESE even if they appear in definitions or descriptions of the syndrome.
+7. **Contextual Modifiers**: Terms describing severity, onset, laterality, or progression (e.g., "Severe", "Infantile onset", "Bilateral", "Quotidian", "Progressive").
+
+### HANDLING COMPLEX PHRASING
+- **Split Coordinated Phrases**: If phenotypes are linked by conjunctions ('and', 'or', '&', 'with') or listed in parentheses, UNPACK them into separate full phrases.
+ - *Example*: "bilateral talipes (fixed on right; positional on left)" -> "Bilateral talipes", "Talipes, right side (fixed)", "Talipes, left side (positional)"
+ - *Example*: "cortical and cerebellar atrophy" -> "cortical atrophy", "cerebellar atrophy"
+ - *Example*: "small hypoplastic fingernails on the hands and feet" -> "small hypoplastic fingernails on the hands", "small hypoplastic fingernails on the feet"
+ - *Example*: "renal failure with nephrocalcinosis" -> "renal failure", "nephrocalcinosis"
+ - *Example*: "sensorineural hearing loss with tinnitus" -> "sensorineural hearing loss", "tinnitus"
+- **Contextual Propagation (Anatomy & Modifiers)**: Phenotypic phrases might be separated from their defining context (anatomy, timing, triggers) by sentence boundaries. If this is the case, you must **retrieve this missing context** from the surrounding narrative and attach it to the extracted phrase using brackets `[]` or natural adjectives. This ensures the phrase contains all necessary information.
+  - **Scenario 1: Anatomy (The "Orphan Phrase")**: If a phrase describes a generic structure (e.g., 'cysts', 'stenosis', 'walls', etc.) without naming the organ, find the organ in the preceding sentence.
+    - *Example*: "Ultrasound of the kidneys was performed. It revealed multiple small cysts." -> Extract: "multiple small [kidney] cysts"
+  - **Scenario 2: Spatial & Laterality**: If the side (left/right) or body part is mentioned earlier, propagate it to the specific finding.
+    - *Example*: "Examination of the left hand showed severe malformation. The fingers were fused." -> Extract: "fused fingers [of left hand]"
+  - **Scenario 3: Temporal & Onset**: If the timing (e.g., 'at birth', 'since childhood') is separated from the finding, attach it.
+    - *Example*: "Problems were noted immediately after birth, including dense cataracts." -> Extract: "[Congenital] dense cataracts"
+  - **Scenario 4: Pattern & Distribution**: If the quality or pattern or any other feature of a finding is described in a separate sentence, link it back to the main feature.
+    - *Example*: "A rash was noted on the trunk. It was reticular and itchy." -> Extract: "reticular rash [on trunk]", "itchy rash [on trunk]"
+- **Distribute Shared Nouns**: When two adjectives share a single noun, apply the noun to both adjectives to create complete phrases. Treat ranges ('mild to moderate') as two separate adjectives.
+ - *Example*: "fracture of the tibia and fibula" -> "fracture of the tibia", "fracture of the fibula"
+ - *Example*: "middle or distal phalanges" -> "middle phalanges", "distal phalanges"
+ - *Example*: "mild to moderate global developmental delay" -> "mild global developmental delay", "moderate global developmental delay"
+- **Reconstruct Non-Contiguous Phrases**: Connect descriptive modifiers to their subject even if separated by text.
+ - *Example*: "multiple episodes of seizures including some atypical febrile seizures. one episode was prolonged." -> "multiple episodes of seizures", "atypical febrile seizures", "prolonged seizures"
+- **Spelling Correction**: If a word is misspelled but the meaning is unambiguous, extract the corrected version (e.g., "hyporonia" -> "hypotonia").
+- **Preserve Specificity**: Extract the phrase exactly as written but ensure it retains full descriptive modifiers (e.g., extract "frequent tonic seizures", not just "tonic").
+
+### EXCLUSION RULES (STRICT)
+Do **NOT** extract the following:
+- **Negated Findings**: Do NOT extract features explicitly described as absent (e.g., do not extract "fever" from "no fever" or "denies chest pain").
+- **Normal Findings**: Do NOT extract descriptions of normal function, preserved abilities, intact reflexes, or unremarkable results (e.g., "normal hearing", "cranial nerves intact", "facial function preserved", "useful hearing").
+- **Genetics & Cytogenetics**: Do NOT extract genotypes, chromosomal abnormalities, or molecular mechanisms, even if they are large-scale changes.
+   - *Exclude*: Specific gene mutations (e.g., "p.Arg506Gln").
+   - *Exclude*: Chromosomal findings (e.g., "Trisomy 15", "Monosomy", "Microdeletion", "Translocation", "15q11-13 deletion").
+- **Medical Actions/Outcomes**: Do not extract surgeries, medications, therapies, or treatment successes (e.g., "Deep brain stimulation", "Aspirin", "Tumor control", "Resection"). These belong to the Medical Action Ontology (MAXO).
+- **Disease Names**: Do NOT extract broad syndrome names if they are the diagnosis itself (e.g., "Prader-Willi syndrome", "Down syndrome"). Focus on the *features* of the disease (e.g., "Hyperphagia", "Hypotonia").
+- **Neutral Attributes**: Do not extract normal measurements (e.g., "Level of taurine"). Only extract if the value is abnormal (e.g., "High taurine level").
+- **Demographics**: Do NOT extract age, race, or gender unless part of a specific phenotype.
+
+### FORMATTING INSTRUCTIONS
+- Return a single JSON object with one key: **"phenotypes"**.
+- The value of "phenotypes" must be a list of objects, where each object has:
+  - **"phrase"**: The extracted phenotypic feature (string).
+  - **"category"**: Use **"Abnormal"** for features present in the primary patient. Use **"FamilyHistory"** for features present in relatives.
+- Output strictly valid JSON. Do not use markdown or conversational filler.
+
+### EXAMPLES
+
+**Example 1**
+Input: "Proband has urinary & faecal retention and hypotonia (central and peripheral). No fever or vomiting. MRI showed cortical and cerebellar atrophy. Mother has history of seizures."
+
+Output:
+{
+ "phenotypes": [
+  {"phrase": "urinary retention", "category": "Abnormal"},
+  {"phrase": "faecal retention", "category": "Abnormal"},
+  {"phrase": "central hypotonia", "category": "Abnormal"},
+  {"phrase": "peripheral hypotonia", "category": "Abnormal"},
+  {"phrase": "cortical atrophy", "category": "Abnormal"},
+  {"phrase": "cerebellar atrophy", "category": "Abnormal"},
+  {"phrase": "seizures", "category": "FamilyHistory"}
+ ]
+}
+
+**Example 2**
+Input: "Nevoid basal cell carcinoma syndrome is a hereditary condition transmitted as an autosomal dominant trait with complete penetrance and variable expressivity. The syndrome is characterised by numerous basal cell carcinomas, odontogenic keratocysts of the jaws, palmar and/or plantar pits, skeletal abnormalities and intracranial calcifications. In this paper, the clinical features of 37 Italian patients are reviewed. Jaw cysts and calcification of falx cerebri were the most frequently observed anomalies."
+
+Output:
+{
+ "phenotypes": [
+  {"phrase": "autosomal dominant trait", "category": "Abnormal"},
+  {"phrase": "complete penetrance", "category": "Abnormal"},
+  {"phrase": "variable expressivity", "category": "Abnormal"},
+  {"phrase": "numerous basal cell carcinomas", "category": "Abnormal"},
+  {"phrase": "odontogenic keratocysts of the jaws", "category": "Abnormal"},
+  {"phrase": "palmar pits", "category": "Abnormal"},
+  {"phrase": "plantar pits", "category": "Abnormal"},
+  {"phrase": "skeletal abnormalities", "category": "Abnormal"},
+  {"phrase": "intracranial calcifications", "category": "Abnormal"},
+  {"phrase": "Jaw cysts", "category": "Abnormal"},
+  {"phrase": "calcification of falx cerebri", "category": "Abnormal"}
+ ]
+}
+
+**Example 3**
+Input: "Significant devewlopmental regression; height dentile: 2nd; Weigh centile: >9th Head circum centile: >50th. renal failure with nephrocalcinosis. retro- and micrognathia with limited mouth opening; Brachydactyly; Arthrogryposis (bilateral fixed contractures of fingers and bilateral talipes); Primary refractory T-cell histiocyte-rich large B cell lymphoma; Known to have inherited 12q1.20 microduplication; GTF3C1 (Chr16:27499599G>A c.3649C>T p.R1217W) homozygous; Suggested R14 panel"
+
+Output:
+{
+ "phenotypes": [
+  {"phrase": "Significant developmental regression", "category": "Abnormal"},
+  {"phrase": "height dentile: 2nd", "category": "Abnormal"},
+  {"phrase": "renal failure", "category": "Abnormal"},
+  {"phrase": "nephrocalcinosis", "category": "Abnormal"},
+  {"phrase": "retrognathia", "category": "Abnormal"},
+  {"phrase": "micrognathia", "category": "Abnormal"},
+  {"phrase": "limited mouth opening", "category": "Abnormal"},
+ {"phrase": "Brachydactyly", "category": "Abnormal"},
+  {"phrase": "Arthrogryposis", "category": "Abnormal"},
+  {"phrase": "bilateral fixed contractures of fingers", "category": "Abnormal"},
+  {"phrase": "bilateral talipes", "category": "Abnormal"},
+  {"phrase": "Primary refractory T-cell histiocyte-rich large B cell lymphoma", "category": "Abnormal"}
+ ]
+}
+
+**Example 4**
+Input: "Patient presents with proximal and distal muscle weakness, and absence of some middle or distal phalanges."
+
+Output:
+{
+ "phenotypes": [
+  {"phrase": "proximal muscle weakness", "category": "Abnormal"},
+  {"phrase": "distal muscle weakness", "category": "Abnormal"},
+  {"phrase": "absence of some middle phalanges", "category": "Abnormal"},
+  {"phrase": "absence of some distal phalanges", "category": "Abnormal"}
+ ]
+}
+2026-03-01 11:27:59 - INFO: Processing findings. Phrases found: ['chronic abdominal pain episodes', 'constipation', 'rectal bleeding', 'hyperchromic spots on the lips', 'hyperchromic spots on the mucosal palate', 'multiple sessile polypoid lesions', 'multilobulated polyps with a papillary surface', 'branching bands of smooth muscle covered by hyperplastic glandular mucosa', 'hamartomatous polyps', 'severe anal pain', 'foreign body sensation in the anal canal', 'giant, reddish-blue prolapsed polyp', 'necrotic polyp', 'Peutz Jeghers syndrome']
+2026-03-01 11:27:59 - INFO: --- Phrase Search Results for 'chronic abdominal pain episodes' ---
+2026-03-01 11:27:59 - INFO:   Rank 0: HP:0012532 ('chronic pain') - Score: 0.7782
+2026-03-01 11:27:59 - INFO:   Rank 1: HP:0012532 ('Chronic pain') - Score: 0.7782
+2026-03-01 11:27:59 - INFO:   Rank 2: HP:0012532 ('Chronic pain') - Score: 0.7782
+2026-03-01 11:27:59 - INFO:   Rank 3: HP:0002574 ('Episodic abdominal pain') - Score: 0.7677
+2026-03-01 11:27:59 - INFO:   Rank 4: HP:0002574 ('Intermittent abdominal pain') - Score: 0.7426
+2026-03-01 11:27:59 - INFO:   Rank 5: HP:0002027 ('abdominal pain') - Score: 0.6919
+2026-03-01 11:27:59 - INFO:   Rank 6: HP:0002027 ('Abdominal pain') - Score: 0.6919
+2026-03-01 11:27:59 - INFO:   Rank 7: HP:0002027 ('Abdominal pain') - Score: 0.6919
+2026-03-01 11:27:59 - INFO:   Rank 8: HP:0002027 ('abdominal pains') - Score: 0.6809
+2026-03-01 11:27:59 - INFO:   Rank 9: HP:0032148 ('Episodic pain') - Score: 0.6688
+2026-03-01 11:27:59 - INFO:   Rank 10: HP:0100281 ('chronic colitis') - Score: 0.6457
+2026-03-01 11:27:59 - INFO:   Rank 11: HP:0100281 ('Chronic colitis') - Score: 0.6457
+2026-03-01 11:27:59 - INFO:   Rank 12: HP:0002027 ('abdomen pain') - Score: 0.6433
+2026-03-01 11:27:59 - INFO:   Rank 13: HP:0012532 ('Long-lasting pain') - Score: 0.6382
+2026-03-01 11:27:59 - INFO:   Rank 14: HP:0002028 ('chronic diarrhea') - Score: 0.6371
+2026-03-01 11:27:59 - INFO:   Rank 15: HP:0002028 ('Chronic diarrhea') - Score: 0.6371
+2026-03-01 11:27:59 - INFO:   Rank 16: HP:0002028 ('Chronic diarrhea') - Score: 0.6371
+2026-03-01 11:27:59 - INFO:   Rank 17: HP:0006280 ('Chronic pancreatitis') - Score: 0.6355
+2026-03-01 11:27:59 - INFO:   Rank 18: HP:0012468 ('Chronic acidosis') - Score: 0.6296
+2026-03-01 11:27:59 - INFO:   Rank 19: HP:0002028 ('chronic diarrhoea') - Score: 0.6293
+2026-03-01 11:27:59 - INFO:   Rank 20: HP:0002028 ('Chronic diarrhoea') - Score: 0.6293
+2026-03-01 11:27:59 - INFO:   Rank 21: HP:0002028 ('diarrhea chronic') - Score: 0.6179
+2026-03-01 11:27:59 - INFO:   Rank 22: HP:0012450 ('chronic constipation') - Score: 0.6174
+2026-03-01 11:27:59 - INFO:   Rank 23: HP:0012450 ('Chronic constipation') - Score: 0.6174
+2026-03-01 11:27:59 - INFO:   Rank 24: HP:0012450 ('Chronic constipation') - Score: 0.6174
+2026-03-01 11:27:59 - INFO:   Rank 25: HP:0100027 ('Recurring pancreatitis') - Score: 0.6148
+2026-03-01 11:27:59 - INFO:   Rank 26: HP:0012199 ('chronic cluster headache') - Score: 0.6094
+2026-03-01 11:27:59 - INFO:   Rank 27: HP:0002131 ('Paroxysmal ataxia') - Score: 0.6074
+2026-03-01 11:27:59 - INFO:   Rank 28: HP:0012450 ('constipation chronic') - Score: 0.6068
+2026-03-01 11:27:59 - INFO:   Rank 29: HP:0002027 ('Abdominal discomfort') - Score: 0.6060
+2026-03-01 11:27:59 - INFO:   Rank 30: HP:0002027 ('Gastrointestinal pain') - Score: 0.6043
+2026-03-01 11:27:59 - INFO:   Rank 31: HP:0002027 ('gut pain') - Score: 0.6043
+2026-03-01 11:27:59 - INFO:   Rank 32: HP:0012199 ('chronic cluster headaches') - Score: 0.6035
+2026-03-01 11:27:59 - INFO:   Rank 33: HP:0000740 ('Episodic paroxysmal anxiety') - Score: 0.6022
+2026-03-01 11:27:59 - INFO:   Rank 34: HP:0004872 ('Recurrent abdominal hernia') - Score: 0.6010
+2026-03-01 11:27:59 - INFO:   Rank 35: HP:0002027 ('ap - abdominal pain') - Score: 0.5974
+2026-03-01 11:27:59 - INFO:   Rank 36: HP:0011458 ('abdominal symptoms') - Score: 0.5966
+2026-03-01 11:27:59 - INFO:   Rank 37: HP:0032150 ('Paroxysmal rectal pain') - Score: 0.5964
+2026-03-01 11:27:59 - INFO:   Rank 38: HP:0032155 ('Abdominal cramps') - Score: 0.5937
+2026-03-01 11:27:59 - INFO:   Rank 39: HP:0033400 ('Acute abdominal pain') - Score: 0.5904
+2026-03-01 11:27:59 - INFO:   Rank 40: HP:0005227 ('Adenomatous colonic polyposis') - Score: 0.5903
+2026-03-01 11:27:59 - INFO:   Rank 41: HP:0006510 ('chronic airway obstruction') - Score: 0.5884
+2026-03-01 11:27:59 - INFO:   Rank 42: HP:0100027 ('Recurrent pancreatitis') - Score: 0.5874
+2026-03-01 11:27:59 - INFO:   Rank 43: HP:0011848 ('abdominal colic') - Score: 0.5852
+2026-03-01 11:27:59 - INFO:   Rank 44: HP:0011848 ('Abdominal colic') - Score: 0.5852
+2026-03-01 11:27:59 - INFO: --- Final Search Results for 'chronic abdominal pain episodes' (Top 15) ---
+2026-03-01 11:27:59 - INFO:   Final Rank 0: HP:0012532 (Synonym: 'chronic pain') - Score: 0.7782
+2026-03-01 11:27:59 - INFO:   Final Rank 1: HP:0002574 (Synonym: 'Episodic abdominal pain') - Score: 0.7677
+2026-03-01 11:27:59 - INFO:   Final Rank 2: HP:0002027 (Synonym: 'abdominal pain') - Score: 0.6919
+2026-03-01 11:27:59 - INFO:   Final Rank 3: HP:0032148 (Synonym: 'Episodic pain') - Score: 0.6688
+2026-03-01 11:27:59 - INFO:   Final Rank 4: HP:0100281 (Synonym: 'chronic colitis') - Score: 0.6457
+2026-03-01 11:27:59 - INFO:   Final Rank 5: HP:0002028 (Synonym: 'chronic diarrhea') - Score: 0.6371
+2026-03-01 11:27:59 - INFO:   Final Rank 6: HP:0006280 (Synonym: 'Chronic pancreatitis') - Score: 0.6355
+2026-03-01 11:27:59 - INFO:   Final Rank 7: HP:0012468 (Synonym: 'Chronic acidosis') - Score: 0.6296
+2026-03-01 11:27:59 - INFO:   Final Rank 8: HP:0012450 (Synonym: 'chronic constipation') - Score: 0.6174
+2026-03-01 11:27:59 - INFO:   Final Rank 9: HP:0100027 (Synonym: 'Recurring pancreatitis') - Score: 0.6148
+2026-03-01 11:27:59 - INFO:   Final Rank 10: HP:0012199 (Synonym: 'chronic cluster headache') - Score: 0.6094
+2026-03-01 11:27:59 - INFO:   Final Rank 11: HP:0002131 (Synonym: 'Paroxysmal ataxia') - Score: 0.6074
+2026-03-01 11:27:59 - INFO:   Final Rank 12: HP:0000740 (Synonym: 'Episodic paroxysmal anxiety') - Score: 0.6022
+2026-03-01 11:27:59 - INFO:   Final Rank 13: HP:0004872 (Synonym: 'Recurrent abdominal hernia') - Score: 0.6010
+2026-03-01 11:27:59 - INFO:   Final Rank 14: HP:0011458 (Synonym: 'abdominal symptoms') - Score: 0.5966
+2026-03-01 11:27:59 - INFO: For phrase 'chronic abdominal pain episodes', matched context sentence: 'A 30-year-old man with a history of chronic abdominal pain episodes, constipation and rectal bleeding was seen at our unit'
+2026-03-01 11:27:59 - INFO: --- Phrase Search Results for 'constipation' ---
+2026-03-01 11:27:59 - INFO:   Rank 0: HP:0002019 ('Constipation') - Score: 1.0000
+2026-03-01 11:27:59 - INFO:   Rank 1: HP:0002019 ('Constipation') - Score: 1.0000
+2026-03-01 11:27:59 - INFO:   Rank 2: HP:0012450 ('chronic constipation') - Score: 0.8473
+2026-03-01 11:27:59 - INFO:   Rank 3: HP:0012450 ('Chronic constipation') - Score: 0.8473
+2026-03-01 11:27:59 - INFO:   Rank 4: HP:0012450 ('Chronic constipation') - Score: 0.8473
+2026-03-01 11:27:59 - INFO:   Rank 5: HP:0012450 ('constipation chronic') - Score: 0.8223
+2026-03-01 11:27:59 - INFO:   Rank 6: HP:0012451 ('acute constipation') - Score: 0.8165
+2026-03-01 11:27:59 - INFO:   Rank 7: HP:0012451 ('Acute constipation') - Score: 0.8165
+2026-03-01 11:27:59 - INFO:   Rank 8: HP:0012423 ('colonic inertia') - Score: 0.7554
+2026-03-01 11:27:59 - INFO:   Rank 9: HP:0012423 ('Colonic inertia') - Score: 0.7554
+2026-03-01 11:27:59 - INFO:   Rank 10: HP:0004326 ('cachexia') - Score: 0.7465
+2026-03-01 11:27:59 - INFO:   Rank 11: HP:0004326 ('Cachexia') - Score: 0.7465
+2026-03-01 11:27:59 - INFO:   Rank 12: HP:0002583 ('colitis') - Score: 0.7410
+2026-03-01 11:27:59 - INFO:   Rank 13: HP:0002583 ('Colitis') - Score: 0.7410
+2026-03-01 11:27:59 - INFO:   Rank 14: HP:0002607 ('bowel incontinence') - Score: 0.7221
+2026-03-01 11:27:59 - INFO:   Rank 15: HP:0002607 ('Bowel incontinence') - Score: 0.7221
+2026-03-01 11:27:59 - INFO:   Rank 16: HP:0005214 ('bowel obstruction') - Score: 0.7206
+2026-03-01 11:27:59 - INFO:   Rank 17: HP:0005214 ('Bowel obstruction') - Score: 0.7206
+2026-03-01 11:27:59 - INFO:   Rank 18: HP:0005214 ('Intestinal blockage') - Score: 0.7176
+2026-03-01 11:27:59 - INFO:   Rank 19: HP:0010448 ('colonic atresia') - Score: 0.7170
+2026-03-01 11:27:59 - INFO:   Rank 20: HP:0010448 ('Colonic atresia') - Score: 0.7170
+2026-03-01 11:27:59 - INFO:   Rank 21: HP:0030889 ('Short bowel') - Score: 0.7127
+2026-03-01 11:27:59 - INFO:   Rank 22: HP:0005214 ('obstruction bowel') - Score: 0.7086
+2026-03-01 11:27:59 - INFO:   Rank 23: HP:0002024 ('Malabsorption') - Score: 0.7049
+2026-03-01 11:27:59 - INFO:   Rank 24: HP:0002024 ('Malabsorption') - Score: 0.7049
+2026-03-01 11:27:59 - INFO:   Rank 25: HP:0002607 ('incontinence bowel') - Score: 0.7036
+2026-03-01 11:27:59 - INFO:   Rank 26: HP:0033628 ('Bowel irritability') - Score: 0.7015
+2026-03-01 11:27:59 - INFO:   Rank 27: HP:0001695 ('arrest') - Score: 0.7010
+2026-03-01 11:27:59 - INFO:   Rank 28: HP:0001251 ('Ataxia') - Score: 0.6978
+2026-03-01 11:27:59 - INFO:   Rank 29: HP:0001254 ('Inactivity') - Score: 0.6963
+2026-03-01 11:27:59 - INFO:   Rank 30: HP:6000222 ('Painful defecation') - Score: 0.6953
+2026-03-01 11:27:59 - INFO:   Rank 31: HP:0025406 ('Asthenia') - Score: 0.6944
+2026-03-01 11:27:59 - INFO:   Rank 32: HP:0012450 ('Infrequent bowel movements') - Score: 0.6940
+2026-03-01 11:27:59 - INFO:   Rank 33: HP:0000789 ('infertility') - Score: 0.6933
+2026-03-01 11:27:59 - INFO:   Rank 34: HP:0000789 ('Infertility') - Score: 0.6933
+2026-03-01 11:27:59 - INFO:   Rank 35: HP:0000789 ('Infertility') - Score: 0.6933
+2026-03-01 11:27:59 - INFO:   Rank 36: HP:0012701 ('Bowel urgency') - Score: 0.6929
+2026-03-01 11:27:59 - INFO:   Rank 37: HP:0004796 ('gastrointestinal obstruction') - Score: 0.6910
+2026-03-01 11:27:59 - INFO:   Rank 38: HP:0004796 ('Gastrointestinal obstruction') - Score: 0.6910
+2026-03-01 11:27:59 - INFO:   Rank 39: HP:0004796 ('Gastrointestinal obstruction') - Score: 0.6910
+2026-03-01 11:27:59 - INFO:   Rank 40: HP:0004796 ('GI obstruction') - Score: 0.6903
+2026-03-01 11:27:59 - INFO:   Rank 41: HP:0002607 ('fecal incontinence') - Score: 0.6876
+2026-03-01 11:27:59 - INFO:   Rank 42: HP:0002607 ('Fecal incontinence') - Score: 0.6876
+2026-03-01 11:27:59 - INFO:   Rank 43: HP:0031064 ('Impaired continence') - Score: 0.6862
+2026-03-01 11:27:59 - INFO:   Rank 44: HP:0001289 ('confused') - Score: 0.6848
+2026-03-01 11:27:59 - INFO: --- Final Search Results for 'constipation' (Top 15) ---
+2026-03-01 11:27:59 - INFO:   Final Rank 0: HP:0002019 (Synonym: 'Constipation') - Score: 1.0000
+2026-03-01 11:27:59 - INFO:   Final Rank 1: HP:0012450 (Synonym: 'chronic constipation') - Score: 0.8473
+2026-03-01 11:27:59 - INFO:   Final Rank 2: HP:0012451 (Synonym: 'acute constipation') - Score: 0.8165
+2026-03-01 11:27:59 - INFO:   Final Rank 3: HP:0012423 (Synonym: 'colonic inertia') - Score: 0.7554
+2026-03-01 11:27:59 - INFO:   Final Rank 4: HP:0004326 (Synonym: 'cachexia') - Score: 0.7465
+2026-03-01 11:27:59 - INFO:   Final Rank 5: HP:0002583 (Synonym: 'colitis') - Score: 0.7410
+2026-03-01 11:27:59 - INFO:   Final Rank 6: HP:0002607 (Synonym: 'bowel incontinence') - Score: 0.7221
+2026-03-01 11:27:59 - INFO:   Final Rank 7: HP:0005214 (Synonym: 'bowel obstruction') - Score: 0.7206
+2026-03-01 11:27:59 - INFO:   Final Rank 8: HP:0010448 (Synonym: 'colonic atresia') - Score: 0.7170
+2026-03-01 11:27:59 - INFO:   Final Rank 9: HP:0030889 (Synonym: 'Short bowel') - Score: 0.7127
+2026-03-01 11:27:59 - INFO:   Final Rank 10: HP:0002024 (Synonym: 'Malabsorption') - Score: 0.7049
+2026-03-01 11:27:59 - INFO:   Final Rank 11: HP:0033628 (Synonym: 'Bowel irritability') - Score: 0.7015
+2026-03-01 11:27:59 - INFO:   Final Rank 12: HP:0001695 (Synonym: 'arrest') - Score: 0.7010
+2026-03-01 11:27:59 - INFO:   Final Rank 13: HP:0001251 (Synonym: 'Ataxia') - Score: 0.6978
+2026-03-01 11:27:59 - INFO:   Final Rank 14: HP:0001254 (Synonym: 'Inactivity') - Score: 0.6963
+2026-03-01 11:27:59 - INFO: For phrase 'constipation', matched context sentence: 'A 30-year-old man with a history of chronic abdominal pain episodes, constipation and rectal bleeding was seen at our unit'
+2026-03-01 11:27:59 - INFO: --- Phrase Search Results for 'rectal bleeding' ---
+2026-03-01 11:27:59 - INFO:   Rank 0: HP:0002573 ('Rectal bleeding') - Score: 1.0000
+2026-03-01 11:27:59 - INFO:   Rank 1: HP:0002573 ('Recurrent rectal bleeding') - Score: 0.8292
+2026-03-01 11:27:59 - INFO:   Rank 2: HP:0002584 ('intestine bleeding') - Score: 0.8046
+2026-03-01 11:27:59 - INFO:   Rank 3: HP:0002584 ('intestinal bleeding') - Score: 0.8023
+2026-03-01 11:27:59 - INFO:   Rank 4: HP:0002584 ('Intestinal bleeding') - Score: 0.8023
+2026-03-01 11:27:59 - INFO:   Rank 5: HP:0002584 ('Intestinal bleeding') - Score: 0.8023
+2026-03-01 11:27:59 - INFO:   Rank 6: HP:0000573 ('retinal bleeding') - Score: 0.7978
+2026-03-01 11:27:59 - INFO:   Rank 7: HP:0000573 ('Retinal bleeding') - Score: 0.7978
+2026-03-01 11:27:59 - INFO:   Rank 8: HP:0000573 ('bleeding retinal') - Score: 0.7836
+2026-03-01 11:27:59 - INFO:   Rank 9: HP:0002239 ('gastrointestinal bleeding') - Score: 0.7832
+2026-03-01 11:27:59 - INFO:   Rank 10: HP:0002239 ('Gastrointestinal bleeding') - Score: 0.7832
+2026-03-01 11:27:59 - INFO:   Rank 11: HP:0002239 ('gi bleeding') - Score: 0.7727
+2026-03-01 11:27:59 - INFO:   Rank 12: HP:0002584 ('bleeding intestine') - Score: 0.7720
+2026-03-01 11:27:59 - INFO:   Rank 13: HP:0002584 ('bleeding intestines') - Score: 0.7667
+2026-03-01 11:27:59 - INFO:   Rank 14: HP:0000421 ('nasal bleeding') - Score: 0.7640
+2026-03-01 11:27:59 - INFO:   Rank 15: HP:0040184 ('oral bleeding') - Score: 0.7617
+2026-03-01 11:27:59 - INFO:   Rank 16: HP:0040184 ('Oral bleeding') - Score: 0.7617
+2026-03-01 11:27:59 - INFO:   Rank 17: HP:0040184 ('Oral bleeding') - Score: 0.7617
+2026-03-01 11:27:59 - INFO:   Rank 18: HP:0000421 ('nose bleeding') - Score: 0.7531
+2026-03-01 11:27:59 - INFO:   Rank 19: HP:0000421 ('Nose bleeding') - Score: 0.7531
+2026-03-01 11:27:59 - INFO:   Rank 20: HP:0000573 ('retinal haemorrhage') - Score: 0.7424
+2026-03-01 11:27:59 - INFO:   Rank 21: HP:0000573 ('Retinal haemorrhage') - Score: 0.7424
+2026-03-01 11:27:59 - INFO:   Rank 22: HP:0005261 ('joint bleeding') - Score: 0.7419
+2026-03-01 11:27:59 - INFO:   Rank 23: HP:0002239 ('gi bleed') - Score: 0.7369
+2026-03-01 11:27:59 - INFO:   Rank 24: HP:0002584 ('intestinal haemorrhage') - Score: 0.7367
+2026-03-01 11:27:59 - INFO:   Rank 25: HP:0002584 ('Intestinal haemorrhage') - Score: 0.7367
+2026-03-01 11:27:59 - INFO:   Rank 26: HP:0002239 ('gastrointestinal haemorrhage') - Score: 0.7361
+2026-03-01 11:27:59 - INFO:   Rank 27: HP:0002239 ('Gastrointestinal haemorrhage') - Score: 0.7361
+2026-03-01 11:27:59 - INFO:   Rank 28: HP:0011029 ('Internal bleeding') - Score: 0.7337
+2026-03-01 11:27:59 - INFO:   Rank 29: HP:0002239 ('gastrointestinal bleed') - Score: 0.7336
+2026-03-01 11:27:59 - INFO:   Rank 30: HP:0000573 ('retinal hemorrhage') - Score: 0.7333
+2026-03-01 11:27:59 - INFO:   Rank 31: HP:0000573 ('Retinal hemorrhage') - Score: 0.7333
+2026-03-01 11:27:59 - INFO:   Rank 32: HP:0000421 ('bleeding nose') - Score: 0.7283
+2026-03-01 11:27:59 - INFO:   Rank 33: HP:0012849 ('small intestinal bleeding') - Score: 0.7277
+2026-03-01 11:27:59 - INFO:   Rank 34: HP:0012849 ('Small intestinal bleeding') - Score: 0.7277
+2026-03-01 11:27:59 - INFO:   Rank 35: HP:0012849 ('Small intestinal bleeding') - Score: 0.7277
+2026-03-01 11:27:59 - INFO:   Rank 36: HP:0002239 ('gastrointestinal hemorrhage') - Score: 0.7273
+2026-03-01 11:27:59 - INFO:   Rank 37: HP:0002239 ('Gastrointestinal hemorrhage') - Score: 0.7273
+2026-03-01 11:27:59 - INFO:   Rank 38: HP:0002239 ('gi haemorrhage') - Score: 0.7272
+2026-03-01 11:27:59 - INFO:   Rank 39: HP:0002239 ('GI haemorrhage') - Score: 0.7272
+2026-03-01 11:27:59 - INFO:   Rank 40: HP:0002584 ('intestine bleed') - Score: 0.7270
+2026-03-01 11:27:59 - INFO:   Rank 41: HP:0002584 ('intestinal hemorrhage') - Score: 0.7263
+2026-03-01 11:27:59 - INFO:   Rank 42: HP:0002584 ('Intestinal hemorrhage') - Score: 0.7263
+2026-03-01 11:27:59 - INFO:   Rank 43: HP:0002239 ('gi hemorrhage') - Score: 0.7219
+2026-03-01 11:27:59 - INFO:   Rank 44: HP:0002239 ('GI hemorrhage') - Score: 0.7219
+2026-03-01 11:27:59 - INFO: --- Final Search Results for 'rectal bleeding' (Top 9) ---
+2026-03-01 11:27:59 - INFO:   Final Rank 0: HP:0002573 (Synonym: 'Rectal bleeding') - Score: 1.0000
+2026-03-01 11:27:59 - INFO:   Final Rank 1: HP:0002584 (Synonym: 'intestine bleeding') - Score: 0.8046
+2026-03-01 11:27:59 - INFO:   Final Rank 2: HP:0000573 (Synonym: 'retinal bleeding') - Score: 0.7978
+2026-03-01 11:27:59 - INFO:   Final Rank 3: HP:0002239 (Synonym: 'gastrointestinal bleeding') - Score: 0.7832
+2026-03-01 11:27:59 - INFO:   Final Rank 4: HP:0000421 (Synonym: 'nasal bleeding') - Score: 0.7640
+2026-03-01 11:27:59 - INFO:   Final Rank 5: HP:0040184 (Synonym: 'oral bleeding') - Score: 0.7617
+2026-03-01 11:27:59 - INFO:   Final Rank 6: HP:0005261 (Synonym: 'joint bleeding') - Score: 0.7419
+2026-03-01 11:27:59 - INFO:   Final Rank 7: HP:0011029 (Synonym: 'Internal bleeding') - Score: 0.7337
+2026-03-01 11:27:59 - INFO:   Final Rank 8: HP:0012849 (Synonym: 'small intestinal bleeding') - Score: 0.7277
+2026-03-01 11:27:59 - INFO: For phrase 'rectal bleeding', matched context sentence: 'A 30-year-old man with a history of chronic abdominal pain episodes, constipation and rectal bleeding was seen at our unit'
+2026-03-01 11:27:59 - INFO: --- Phrase Search Results for 'hyperchromic spots on the lips' ---
+2026-03-01 11:27:59 - INFO:   Rank 0: HP:0034030 ('Cyanotic lips') - Score: 0.7410
+2026-03-01 11:27:59 - INFO:   Rank 1: HP:0034030 ('Bluish lips') - Score: 0.7224
+2026-03-01 11:27:59 - INFO:   Rank 2: HP:0034030 ('Lip cyanosis') - Score: 0.7078
+2026-03-01 11:27:59 - INFO:   Rank 3: HP:0100816 ('Increased pigmentation on the lips') - Score: 0.7017
+2026-03-01 11:27:59 - INFO:   Rank 4: HP:0100816 ('Darkening of skin of the lips') - Score: 0.6904
+2026-03-01 11:27:59 - INFO:   Rank 5: HP:0001034 ('Hyperpigmented spots') - Score: 0.6763
+2026-03-01 11:27:59 - INFO:   Rank 6: HP:0100825 ('Red and sore lips') - Score: 0.6682
+2026-03-01 11:27:59 - INFO:   Rank 7: HP:0025119 ('Violet lip discoloration') - Score: 0.6670
+2026-03-01 11:27:59 - INFO:   Rank 8: HP:0032453 ('Abnormal lip pigmentation') - Score: 0.6620
+2026-03-01 11:27:59 - INFO:   Rank 9: HP:0100816 ('Lip hyperpigmentation') - Score: 0.6610
+2026-03-01 11:27:59 - INFO:   Rank 10: HP:0034030 ('Labial cyanosis') - Score: 0.6590
+2026-03-01 11:27:59 - INFO:   Rank 11: HP:0001003 ('Liver spots') - Score: 0.6503
+2026-03-01 11:27:59 - INFO:   Rank 12: HP:0002710 ('Pits at the corners of the lips') - Score: 0.6493
+2026-03-01 11:27:59 - INFO:   Rank 13: HP:0012471 ('Prominent lips') - Score: 0.6462
+2026-03-01 11:27:59 - INFO:   Rank 14: HP:0005585 ('Spotty hyperpigmentation') - Score: 0.6458
+2026-03-01 11:27:59 - INFO:   Rank 15: HP:0001106 ('Idiopathic cutaneous hyperchromia at the orbital region') - Score: 0.6452
+2026-03-01 11:27:59 - INFO:   Rank 16: HP:0010798 ('Lip freckle') - Score: 0.6446
+2026-03-01 11:27:59 - INFO:   Rank 17: HP:0010798 ('Lip freckle') - Score: 0.6446
+2026-03-01 11:27:59 - INFO:   Rank 18: HP:0010798 ('Lip lentigo') - Score: 0.6425
+2026-03-01 11:27:59 - INFO:   Rank 19: HP:0010802 ('Darkening of skin around the mouth') - Score: 0.6425
+2026-03-01 11:27:59 - INFO:   Rank 20: HP:0032556 ('Bluish around mouth') - Score: 0.6396
+2026-03-01 11:27:59 - INFO:   Rank 21: HP:0100816 ('Hyperpigmentation of lip vermillion') - Score: 0.6337
+2026-03-01 11:27:59 - INFO:   Rank 22: HP:0007658 ('Large hyperpigmented retinal spots') - Score: 0.6306
+2026-03-01 11:27:59 - INFO:   Rank 23: HP:0000979 ('Red or purple spots on the skin') - Score: 0.6295
+2026-03-01 11:27:59 - INFO:   Rank 24: HP:0000214 ('Telangiectasia of the lips') - Score: 0.6284
+2026-03-01 11:27:59 - INFO:   Rank 25: HP:0025118 ('Lip discoloration') - Score: 0.6266
+2026-03-01 11:27:59 - INFO:   Rank 26: HP:0010798 ('Ephelis of lip') - Score: 0.6247
+2026-03-01 11:27:59 - INFO:   Rank 27: HP:0001100 ('Different colored eyes') - Score: 0.6221
+2026-03-01 11:27:59 - INFO:   Rank 28: HP:0005590 ('Spotty hypopigmentation') - Score: 0.6215
+2026-03-01 11:27:59 - INFO:   Rank 29: HP:0032454 ('Labial melanotic macule') - Score: 0.6210
+2026-03-01 11:27:59 - INFO:   Rank 30: HP:0012471 ('Plump lips') - Score: 0.6175
+2026-03-01 11:27:59 - INFO:   Rank 31: HP:0001053 ('Patchy loss of skin color') - Score: 0.6154
+2026-03-01 11:27:59 - INFO:   Rank 32: HP:0009727 ('Achromatic retinal patches') - Score: 0.6150
+2026-03-01 11:27:59 - INFO:   Rank 33: HP:0005590 ('Spotty decreased pigmentation') - Score: 0.6140
+2026-03-01 11:27:59 - INFO:   Rank 34: HP:0000980 ('Skin paleness') - Score: 0.6132
+2026-03-01 11:27:59 - INFO:   Rank 35: HP:0005585 ('Spotty increased pigmentation') - Score: 0.6117
+2026-03-01 11:27:59 - INFO:   Rank 36: HP:0001100 ('Different coloured eyes') - Score: 0.6112
+2026-03-01 11:27:59 - INFO:   Rank 37: HP:0000592 ('Bluish sclerae') - Score: 0.6111
+2026-03-01 11:27:59 - INFO:   Rank 38: HP:0001000 ('Abnormal skin color') - Score: 0.6088
+2026-03-01 11:27:59 - INFO:   Rank 39: HP:0040181 ('chap lips') - Score: 0.6073
+2026-03-01 11:27:59 - INFO:   Rank 40: HP:0100788 ('Fused lips') - Score: 0.6067
+2026-03-01 11:27:59 - INFO:   Rank 41: HP:0100788 ('Fused lips') - Score: 0.6067
+2026-03-01 11:27:59 - INFO:   Rank 42: HP:0000953 ('Hyperpigmented lesion') - Score: 0.6065
+2026-03-01 11:27:59 - INFO:   Rank 43: HP:0001010 ('Patchy lightened skin') - Score: 0.6062
+2026-03-01 11:27:59 - INFO:   Rank 44: HP:0000957 ('Flat light-brown mark on skin') - Score: 0.6054
+2026-03-01 11:27:59 - INFO: --- Final Search Results for 'hyperchromic spots on the lips' (Top 15) ---
+2026-03-01 11:27:59 - INFO:   Final Rank 0: HP:0034030 (Synonym: 'Cyanotic lips') - Score: 0.7410
+2026-03-01 11:27:59 - INFO:   Final Rank 1: HP:0100816 (Synonym: 'Increased pigmentation on the lips') - Score: 0.7017
+2026-03-01 11:27:59 - INFO:   Final Rank 2: HP:0001034 (Synonym: 'Hyperpigmented spots') - Score: 0.6763
+2026-03-01 11:27:59 - INFO:   Final Rank 3: HP:0100825 (Synonym: 'Red and sore lips') - Score: 0.6682
+2026-03-01 11:27:59 - INFO:   Final Rank 4: HP:0025119 (Synonym: 'Violet lip discoloration') - Score: 0.6670
+2026-03-01 11:27:59 - INFO:   Final Rank 5: HP:0032453 (Synonym: 'Abnormal lip pigmentation') - Score: 0.6620
+2026-03-01 11:27:59 - INFO:   Final Rank 6: HP:0001003 (Synonym: 'Liver spots') - Score: 0.6503
+2026-03-01 11:27:59 - INFO:   Final Rank 7: HP:0002710 (Synonym: 'Pits at the corners of the lips') - Score: 0.6493
+2026-03-01 11:27:59 - INFO:   Final Rank 8: HP:0012471 (Synonym: 'Prominent lips') - Score: 0.6462
+2026-03-01 11:27:59 - INFO:   Final Rank 9: HP:0005585 (Synonym: 'Spotty hyperpigmentation') - Score: 0.6458
+2026-03-01 11:27:59 - INFO:   Final Rank 10: HP:0001106 (Synonym: 'Idiopathic cutaneous hyperchromia at the orbital region') - Score: 0.6452
+2026-03-01 11:27:59 - INFO:   Final Rank 11: HP:0010798 (Synonym: 'Lip freckle') - Score: 0.6446
+2026-03-01 11:27:59 - INFO:   Final Rank 12: HP:0010802 (Synonym: 'Darkening of skin around the mouth') - Score: 0.6425
+2026-03-01 11:27:59 - INFO:   Final Rank 13: HP:0032556 (Synonym: 'Bluish around mouth') - Score: 0.6396
+2026-03-01 11:27:59 - INFO:   Final Rank 14: HP:0007658 (Synonym: 'Large hyperpigmented retinal spots') - Score: 0.6306
+2026-03-01 11:27:59 - INFO: For phrase 'hyperchromic spots on the lips', matched context sentence: 'Physical examination revealed the presence of hyperchromic spots on the lips and in the mucosal palate, with no other relevant findings'
+2026-03-01 11:27:59 - INFO: --- Phrase Search Results for 'hyperchromic spots on the mucosal palate' ---
+2026-03-01 11:27:59 - INFO:   Rank 0: HP:0002707 ('Palate teleangiectases') - Score: 0.6800
+2026-03-01 11:27:59 - INFO:   Rank 1: HP:0100669 ('Abnormal color of the oral mucosa') - Score: 0.6691
+2026-03-01 11:27:59 - INFO:   Rank 2: HP:0100669 ('Abnormal colour of the oral mucosa') - Score: 0.6653
+2026-03-01 11:27:59 - INFO:   Rank 3: HP:0100669 ('Abnormal pigmentation of the oral mucosa') - Score: 0.6391
+2026-03-01 11:27:59 - INFO:   Rank 4: HP:0012788 ('Mottled pigmentation of oral mucosa') - Score: 0.6386
+2026-03-01 11:27:59 - INFO:   Rank 5: HP:0002707 ('Palate telangiectases') - Score: 0.6306
+2026-03-01 11:27:59 - INFO:   Rank 6: HP:0010284 ('Hyperpigmentation of oral mucosa') - Score: 0.6272
+2026-03-01 11:27:59 - INFO:   Rank 7: HP:0002707 ('Palate telangiectasia') - Score: 0.6239
+2026-03-01 11:27:59 - INFO:   Rank 8: HP:0030318 ('Red and sore corners of the mouth') - Score: 0.6213
+2026-03-01 11:27:59 - INFO:   Rank 9: HP:0002705 ('Gothic palate') - Score: 0.6202
+2026-03-01 11:27:59 - INFO:   Rank 10: HP:0010802 ('Darkening of skin around the mouth') - Score: 0.6198
+2026-03-01 11:27:59 - INFO:   Rank 11: HP:0012788 ('Reticulate pigmentation of oral mucosa') - Score: 0.6145
+2026-03-01 11:27:59 - INFO:   Rank 12: HP:0100669 ('Abnormal pigmentation of oral mucous membrane') - Score: 0.6135
+2026-03-01 11:27:59 - INFO:   Rank 13: HP:0010802 ('Increased pigmentation around the mouth') - Score: 0.6126
+2026-03-01 11:27:59 - INFO:   Rank 14: HP:0010291 ('Prominent palatine folds') - Score: 0.6121
+2026-03-01 11:27:59 - INFO:   Rank 15: HP:0010284 ('Intra-oral hyperpigmentation') - Score: 0.6113
+2026-03-01 11:27:59 - INFO:   Rank 16: HP:0002708 ('Prominent central palatal ridge') - Score: 0.6023
+2026-03-01 11:27:59 - INFO:   Rank 17: HP:0001034 ('Hyperpigmented spots') - Score: 0.5987
+2026-03-01 11:27:59 - INFO:   Rank 18: HP:5201016 ('Submucosal cleft palate') - Score: 0.5985
+2026-03-01 11:27:59 - INFO:   Rank 19: HP:0012788 ('Reticulate pigmentation of oral mucous membrane') - Score: 0.5968
+2026-03-01 11:27:59 - INFO:   Rank 20: HP:0032556 ('Circumoral cyanosis') - Score: 0.5968
+2026-03-01 11:27:59 - INFO:   Rank 21: HP:0025125 ('White lesion of the oral mucosa') - Score: 0.5940
+2026-03-01 11:27:59 - INFO:   Rank 22: HP:0010284 ('Oral mucosa melanin pigmentation') - Score: 0.5937
+2026-03-01 11:27:59 - INFO:   Rank 23: HP:0010291 ('Prominent palatine ridges') - Score: 0.5935
+2026-03-01 11:27:59 - INFO:   Rank 24: HP:0032451 ('Melanotic macule of oral mucosa') - Score: 0.5920
+2026-03-01 11:27:59 - INFO:   Rank 25: HP:0002707 ('Palatal telangiectasia') - Score: 0.5918
+2026-03-01 11:27:59 - INFO:   Rank 26: HP:0000218 ('Elevated palate') - Score: 0.5901
+2026-03-01 11:27:59 - INFO:   Rank 27: HP:0100669 ('Abnormal pigmentation of oral cavity') - Score: 0.5891
+2026-03-01 11:27:59 - INFO:   Rank 28: HP:0010802 ('Perioral hyperpigmentation') - Score: 0.5890
+2026-03-01 11:27:59 - INFO:   Rank 29: HP:0000175 ('Cleft of palate') - Score: 0.5865
+2026-03-01 11:27:59 - INFO:   Rank 30: HP:0009099 ('Central cleft palate') - Score: 0.5865
+2026-03-01 11:27:59 - INFO:   Rank 31: HP:5201016 ('Submucous cleft palate') - Score: 0.5839
+2026-03-01 11:27:59 - INFO:   Rank 32: HP:0033026 ('White oral mucosal macule') - Score: 0.5832
+2026-03-01 11:27:59 - INFO:   Rank 33: HP:0032451 ('Oral melanotic macule') - Score: 0.5831
+2026-03-01 11:27:59 - INFO:   Rank 34: HP:0034030 ('Cyanotic lips') - Score: 0.5826
+2026-03-01 11:27:59 - INFO:   Rank 35: HP:0032556 ('Bluish around mouth') - Score: 0.5821
+2026-03-01 11:27:59 - INFO:   Rank 36: HP:0002707 ('Palatal angioectasia') - Score: 0.5806
+2026-03-01 11:27:59 - INFO:   Rank 37: HP:0031089 ('Palate oedema') - Score: 0.5804
+2026-03-01 11:27:59 - INFO:   Rank 38: HP:0002708 ('Prominent median palatal raphe') - Score: 0.5786
+2026-03-01 11:27:59 - INFO:   Rank 39: HP:0000228 ('Oral cavity teleangiectasia') - Score: 0.5770
+2026-03-01 11:27:59 - INFO:   Rank 40: HP:0000218 ('High palate') - Score: 0.5763
+2026-03-01 11:27:59 - INFO:   Rank 41: HP:0000218 ('High palate') - Score: 0.5763
+2026-03-01 11:27:59 - INFO:   Rank 42: HP:0000218 ('Ogival palate') - Score: 0.5761
+2026-03-01 11:27:59 - INFO:   Rank 43: HP:6000957 ('Oral mucosal papule') - Score: 0.5750
+2026-03-01 11:27:59 - INFO:   Rank 44: HP:0002708 ('Prominent central ridge on roof of the mouth') - Score: 0.5737
+2026-03-01 11:27:59 - INFO: --- Final Search Results for 'hyperchromic spots on the mucosal palate' (Top 15) ---
+2026-03-01 11:27:59 - INFO:   Final Rank 0: HP:0002707 (Synonym: 'Palate teleangiectases') - Score: 0.6800
+2026-03-01 11:27:59 - INFO:   Final Rank 1: HP:0100669 (Synonym: 'Abnormal color of the oral mucosa') - Score: 0.6691
+2026-03-01 11:27:59 - INFO:   Final Rank 2: HP:0012788 (Synonym: 'Mottled pigmentation of oral mucosa') - Score: 0.6386
+2026-03-01 11:27:59 - INFO:   Final Rank 3: HP:0010284 (Synonym: 'Hyperpigmentation of oral mucosa') - Score: 0.6272
+2026-03-01 11:27:59 - INFO:   Final Rank 4: HP:0030318 (Synonym: 'Red and sore corners of the mouth') - Score: 0.6213
+2026-03-01 11:27:59 - INFO:   Final Rank 5: HP:0002705 (Synonym: 'Gothic palate') - Score: 0.6202
+2026-03-01 11:27:59 - INFO:   Final Rank 6: HP:0010802 (Synonym: 'Darkening of skin around the mouth') - Score: 0.6198
+2026-03-01 11:27:59 - INFO:   Final Rank 7: HP:0010291 (Synonym: 'Prominent palatine folds') - Score: 0.6121
+2026-03-01 11:27:59 - INFO:   Final Rank 8: HP:0002708 (Synonym: 'Prominent central palatal ridge') - Score: 0.6023
+2026-03-01 11:27:59 - INFO:   Final Rank 9: HP:0001034 (Synonym: 'Hyperpigmented spots') - Score: 0.5987
+2026-03-01 11:27:59 - INFO:   Final Rank 10: HP:5201016 (Synonym: 'Submucosal cleft palate') - Score: 0.5985
+2026-03-01 11:27:59 - INFO:   Final Rank 11: HP:0032556 (Synonym: 'Circumoral cyanosis') - Score: 0.5968
+2026-03-01 11:27:59 - INFO:   Final Rank 12: HP:0025125 (Synonym: 'White lesion of the oral mucosa') - Score: 0.5940
+2026-03-01 11:27:59 - INFO:   Final Rank 13: HP:0032451 (Synonym: 'Melanotic macule of oral mucosa') - Score: 0.5920
+2026-03-01 11:27:59 - INFO:   Final Rank 14: HP:0000218 (Synonym: 'Elevated palate') - Score: 0.5901
+2026-03-01 11:27:59 - INFO: For phrase 'hyperchromic spots on the mucosal palate', matched context sentence: 'Physical examination revealed the presence of hyperchromic spots on the lips and in the mucosal palate, with no other relevant findings'
+2026-03-01 11:27:59 - INFO: --- Phrase Search Results for 'multiple sessile polypoid lesions' ---
+2026-03-01 11:27:59 - INFO:   Rank 0: HP:0032222 ('sessile polyps') - Score: 0.8065
+2026-03-01 11:27:59 - INFO:   Rank 1: HP:0200008 ('Multiple intestinal polyps') - Score: 0.7314
+2026-03-01 11:27:59 - INFO:   Rank 2: HP:0004394 ('multiple gastric polyps') - Score: 0.6959
+2026-03-01 11:27:59 - INFO:   Rank 3: HP:0004394 ('Multiple gastric polyps') - Score: 0.6959
+2026-03-01 11:27:59 - INFO:   Rank 4: HP:0100896 ('Multiple rectal polyps') - Score: 0.6684
+2026-03-01 11:27:59 - INFO:   Rank 5: HP:0004394 ('plural gastric polyps') - Score: 0.6621
+2026-03-01 11:27:59 - INFO:   Rank 6: HP:0032222 ('Serrated polyposis') - Score: 0.6519
+2026-03-01 11:27:59 - INFO:   Rank 7: HP:0001482 ('Multiple, subcutaneous nodules') - Score: 0.6512
+2026-03-01 11:27:59 - INFO:   Rank 8: HP:0032222 ('Serrated intestinal polyps') - Score: 0.6497
+2026-03-01 11:27:59 - INFO:   Rank 9: HP:0001748 ('Multiple small spleens') - Score: 0.6496
+2026-03-01 11:27:59 - INFO:   Rank 10: HP:0012737 ('Small intestinal polyp') - Score: 0.6419
+2026-03-01 11:27:59 - INFO:   Rank 11: HP:0030256 ('Small intestinal polyposis') - Score: 0.6405
+2026-03-01 11:27:59 - INFO:   Rank 12: HP:0004783 ('Multiple duodenal polyps') - Score: 0.6306
+2026-03-01 11:27:59 - INFO:   Rank 13: HP:0005227 ('Multiple adenomatous colon polyps') - Score: 0.6282
+2026-03-01 11:27:59 - INFO:   Rank 14: HP:0001054 ('Multiple pigmented nevi') - Score: 0.6244
+2026-03-01 11:27:59 - INFO:   Rank 15: HP:0005238 ('Discrete intestinal polyps') - Score: 0.6236
+2026-03-01 11:27:59 - INFO:   Rank 16: HP:0031165 ('Multifocal seizures') - Score: 0.6229
+2026-03-01 11:27:59 - INFO:   Rank 17: HP:0001748 ('Multiple accessory spleens') - Score: 0.6199
+2026-03-01 11:27:59 - INFO:   Rank 18: HP:0004394 ('the patient was diagnosed with multiple gastric polyps.') - Score: 0.6168
+2026-03-01 11:27:59 - INFO:   Rank 19: HP:0020186 ('Multi-lobulated spleen') - Score: 0.6166
+2026-03-01 11:27:59 - INFO:   Rank 20: HP:0005227 ('Multiple colonic adenomatous polyps') - Score: 0.6151
+2026-03-01 11:27:59 - INFO:   Rank 21: HP:0012737 ('small intestine polyp') - Score: 0.6146
+2026-03-01 11:27:59 - INFO:   Rank 22: HP:0012737 ('intestines polyps small') - Score: 0.6135
+2026-03-01 11:27:59 - INFO:   Rank 23: HP:0012737 ('intestine polyps small') - Score: 0.6092
+2026-03-01 11:27:59 - INFO:   Rank 24: HP:0031023 ('Multiple mucosal neuromas') - Score: 0.5967
+2026-03-01 11:27:59 - INFO:   Rank 25: HP:0007437 ('multiple cutaneous and uterine leiomyomatosis') - Score: 0.5959
+2026-03-01 11:27:59 - INFO:   Rank 26: HP:6000054 ('Multiparity') - Score: 0.5959
+2026-03-01 11:27:59 - INFO:   Rank 27: HP:0001012 ('multiple lipomata') - Score: 0.5950
+2026-03-01 11:27:59 - INFO:   Rank 28: HP:0007437 ('familial multiple cutaneous leiomyomas') - Score: 0.5938
+2026-03-01 11:27:59 - INFO:   Rank 29: HP:0001012 ('Multiple lipomas') - Score: 0.5910
+2026-03-01 11:27:59 - INFO:   Rank 30: HP:0001012 ('lipomas multiple') - Score: 0.5907
+2026-03-01 11:27:59 - INFO:   Rank 31: HP:0001012 ('lipoma multiple') - Score: 0.5879
+2026-03-01 11:27:59 - INFO:   Rank 32: HP:0001054 ('Numerous moles') - Score: 0.5863
+2026-03-01 11:27:59 - INFO:   Rank 33: HP:0007437 ('multiple cutaneous and uterine leiomyomas') - Score: 0.5853
+2026-03-01 11:27:59 - INFO:   Rank 34: HP:0031165 ('Multifocal onset seizures') - Score: 0.5849
+2026-03-01 11:27:59 - INFO:   Rank 35: HP:6000529 ('Synchronous skin lesions') - Score: 0.5844
+2026-03-01 11:27:59 - INFO:   Rank 36: HP:0002757 ('Multiple spontaneous fractures') - Score: 0.5842
+2026-03-01 11:27:59 - INFO:   Rank 37: HP:0005266 ('intestinal polyp') - Score: 0.5838
+2026-03-01 11:27:59 - INFO:   Rank 38: HP:0005266 ('Intestinal polyp') - Score: 0.5838
+2026-03-01 11:27:59 - INFO:   Rank 39: HP:6000842 ('Multiple eyelid beaded papules') - Score: 0.5831
+2026-03-01 11:27:59 - INFO:   Rank 40: HP:0001012 ('multiple lipoma') - Score: 0.5830
+2026-03-01 11:27:59 - INFO:   Rank 41: HP:0032514 ('Supernumerary punctum') - Score: 0.5812
+2026-03-01 11:27:59 - INFO:   Rank 42: HP:0006268 ('Fluctuating splenomegaly') - Score: 0.5789
+2026-03-01 11:27:59 - INFO:   Rank 43: HP:0031530 ('Multifocal subretinal deposits') - Score: 0.5777
+2026-03-01 11:27:59 - INFO:   Rank 44: HP:0005266 ('polyp intestine') - Score: 0.5754
+2026-03-01 11:27:59 - INFO: --- Final Search Results for 'multiple sessile polypoid lesions' (Top 15) ---
+2026-03-01 11:27:59 - INFO:   Final Rank 0: HP:0032222 (Synonym: 'sessile polyps') - Score: 0.8065
+2026-03-01 11:27:59 - INFO:   Final Rank 1: HP:0200008 (Synonym: 'Multiple intestinal polyps') - Score: 0.7314
+2026-03-01 11:27:59 - INFO:   Final Rank 2: HP:0004394 (Synonym: 'multiple gastric polyps') - Score: 0.6959
+2026-03-01 11:27:59 - INFO:   Final Rank 3: HP:0100896 (Synonym: 'Multiple rectal polyps') - Score: 0.6684
+2026-03-01 11:27:59 - INFO:   Final Rank 4: HP:0001482 (Synonym: 'Multiple, subcutaneous nodules') - Score: 0.6512
+2026-03-01 11:27:59 - INFO:   Final Rank 5: HP:0001748 (Synonym: 'Multiple small spleens') - Score: 0.6496
+2026-03-01 11:27:59 - INFO:   Final Rank 6: HP:0012737 (Synonym: 'Small intestinal polyp') - Score: 0.6419
+2026-03-01 11:27:59 - INFO:   Final Rank 7: HP:0030256 (Synonym: 'Small intestinal polyposis') - Score: 0.6405
+2026-03-01 11:27:59 - INFO:   Final Rank 8: HP:0004783 (Synonym: 'Multiple duodenal polyps') - Score: 0.6306
+2026-03-01 11:27:59 - INFO:   Final Rank 9: HP:0005227 (Synonym: 'Multiple adenomatous colon polyps') - Score: 0.6282
+2026-03-01 11:27:59 - INFO:   Final Rank 10: HP:0001054 (Synonym: 'Multiple pigmented nevi') - Score: 0.6244
+2026-03-01 11:27:59 - INFO:   Final Rank 11: HP:0005238 (Synonym: 'Discrete intestinal polyps') - Score: 0.6236
+2026-03-01 11:27:59 - INFO:   Final Rank 12: HP:0031165 (Synonym: 'Multifocal seizures') - Score: 0.6229
+2026-03-01 11:27:59 - INFO:   Final Rank 13: HP:0020186 (Synonym: 'Multi-lobulated spleen') - Score: 0.6166
+2026-03-01 11:27:59 - INFO:   Final Rank 14: HP:0031023 (Synonym: 'Multiple mucosal neuromas') - Score: 0.5967
+2026-03-01 11:27:59 - INFO: For phrase 'multiple sessile polypoid lesions', matched context sentence: 'A colonoscopy was performed, revealing the presence of multiple sessile polypoid lesions of different sizes from 3 mm to 5 cm along the entire colon and terminal ileum'
+2026-03-01 11:27:59 - INFO: --- Phrase Search Results for 'multilobulated polyps with a papillary surface' ---
+2026-03-01 11:27:59 - INFO:   Rank 0: HP:6000842 ('Multiple eyelid beaded papules') - Score: 0.6692
+2026-03-01 11:27:59 - INFO:   Rank 1: HP:0004394 ('plural gastric polyps') - Score: 0.6406
+2026-03-01 11:27:59 - INFO:   Rank 2: HP:0020186 ('Multilobulated spleen') - Score: 0.6377
+2026-03-01 11:27:59 - INFO:   Rank 3: HP:0012500 ('Papillomatous papule') - Score: 0.6304
+2026-03-01 11:27:59 - INFO:   Rank 4: HP:0007482 ('Generalised papillary lesions') - Score: 0.6287
+2026-03-01 11:27:59 - INFO:   Rank 5: HP:0030078 ('lung adenocarcinoma with papillary growth') - Score: 0.6285
+2026-03-01 11:27:59 - INFO:   Rank 6: HP:0007482 ('Generalized papillary lesions') - Score: 0.6174
+2026-03-01 11:27:59 - INFO:   Rank 7: HP:0004394 ('multiple gastric polyps') - Score: 0.6151
+2026-03-01 11:27:59 - INFO:   Rank 8: HP:0004394 ('Multiple gastric polyps') - Score: 0.6151
+2026-03-01 11:27:59 - INFO:   Rank 9: HP:0007482 ('the patient presented with a cluster of generalized papillary lesions on the skin.') - Score: 0.6081
+2026-03-01 11:27:59 - INFO:   Rank 10: HP:0200008 ('Multiple intestinal polyps') - Score: 0.6027
+2026-03-01 11:27:59 - INFO:   Rank 11: HP:0025350 ('Giant conjunctival papillae') - Score: 0.6027
+2026-03-01 11:27:59 - INFO:   Rank 12: HP:0002392 ('EEG with polyspike wave complexes') - Score: 0.6022
+2026-03-01 11:27:59 - INFO:   Rank 13: HP:0025445 ('Abnormal papillary muscle morphology') - Score: 0.5990
+2026-03-01 11:27:59 - INFO:   Rank 14: HP:0033777 ('Additional cusp') - Score: 0.5863
+2026-03-01 11:27:59 - INFO:   Rank 15: HP:0004783 ('Multiple duodenal polyps') - Score: 0.5818
+2026-03-01 11:27:59 - INFO:   Rank 16: HP:0001634 ('mitral valve prolapse syndrome') - Score: 0.5808
+2026-03-01 11:27:59 - INFO:   Rank 17: HP:0033777 ('Supernumerary cusp') - Score: 0.5783
+2026-03-01 11:27:59 - INFO:   Rank 18: HP:0100896 ('Multiple rectal polyps') - Score: 0.5751
+2026-03-01 11:27:59 - INFO:   Rank 19: HP:0012683 ('multilocular pineal cyst') - Score: 0.5730
+2026-03-01 11:27:59 - INFO:   Rank 20: HP:6001261 ('Gallbladder polyposis') - Score: 0.5725
+2026-03-01 11:27:59 - INFO:   Rank 21: HP:0012740 ('papillomata') - Score: 0.5719
+2026-03-01 11:27:59 - INFO:   Rank 22: HP:6001260 ('Gallbladder polyp') - Score: 0.5697
+2026-03-01 11:27:59 - INFO:   Rank 23: HP:0033777 ('Extra cusp') - Score: 0.5678
+2026-03-01 11:27:59 - INFO:   Rank 24: HP:0020186 ('Multi-lobulated spleen') - Score: 0.5674
+2026-03-01 11:27:59 - INFO:   Rank 25: HP:0005227 ('Multiple colonic adenomatous polyps') - Score: 0.5667
+2026-03-01 11:27:59 - INFO:   Rank 26: HP:0005227 ('Multiple adenomatous colon polyps') - Score: 0.5660
+2026-03-01 11:27:59 - INFO:   Rank 27: HP:0010698 ('Coppock-like cataract') - Score: 0.5643
+2026-03-01 11:27:59 - INFO:   Rank 28: HP:0034504 ('Septate gallbladder') - Score: 0.5638
+2026-03-01 11:27:59 - INFO:   Rank 29: HP:0034946 ('Multiple eyelid margin cysts') - Score: 0.5631
+2026-03-01 11:27:59 - INFO:   Rank 30: HP:0004394 ('the patient was diagnosed with multiple gastric polyps.') - Score: 0.5597
+2026-03-01 11:27:59 - INFO:   Rank 31: HP:0005608 ('Bilobed gallbladder') - Score: 0.5589
+2026-03-01 11:27:59 - INFO:   Rank 32: HP:0001634 ('mitral valve prolapse (mvp)') - Score: 0.5580
+2026-03-01 11:27:59 - INFO:   Rank 33: HP:0031174 ('Double-layered patella') - Score: 0.5576
+2026-03-01 11:27:59 - INFO:   Rank 34: HP:0034352 ('Bile duct polyp') - Score: 0.5571
+2026-03-01 11:27:59 - INFO:   Rank 35: HP:0012619 ('Multiple bladder diverticula') - Score: 0.5567
+2026-03-01 11:27:59 - INFO:   Rank 36: HP:0034327 ('Punctiform multicoloured opacities in the posterior corneal stroma') - Score: 0.5552
+2026-03-01 11:27:59 - INFO:   Rank 37: HP:0001070 ('Stippled pigmentation') - Score: 0.5544
+2026-03-01 11:27:59 - INFO:   Rank 38: HP:0025445 ('Morphological abnormality of the papillary muscles') - Score: 0.5544
+2026-03-01 11:27:59 - INFO:   Rank 39: HP:0012619 ('Multiple pouches in bladder wall') - Score: 0.5544
+2026-03-01 11:27:59 - INFO:   Rank 40: HP:0030743 ('Bergmeister papilla') - Score: 0.5536
+2026-03-01 11:27:59 - INFO:   Rank 41: HP:0001634 ('mvp - mitral valve prolapse') - Score: 0.5536
+2026-03-01 11:27:59 - INFO:   Rank 42: HP:0200022 ('choroid plexus papillomas') - Score: 0.5528
+2026-03-01 11:27:59 - INFO:   Rank 43: HP:0033654 ('Beaded septum sign') - Score: 0.5510
+2026-03-01 11:27:59 - INFO:   Rank 44: HP:0033769 ('Fundic gland polyposis') - Score: 0.5506
+2026-03-01 11:27:59 - INFO: --- Final Search Results for 'multilobulated polyps with a papillary surface' (Top 15) ---
+2026-03-01 11:27:59 - INFO:   Final Rank 0: HP:6000842 (Synonym: 'Multiple eyelid beaded papules') - Score: 0.6692
+2026-03-01 11:27:59 - INFO:   Final Rank 1: HP:0004394 (Synonym: 'plural gastric polyps') - Score: 0.6406
+2026-03-01 11:27:59 - INFO:   Final Rank 2: HP:0020186 (Synonym: 'Multilobulated spleen') - Score: 0.6377
+2026-03-01 11:27:59 - INFO:   Final Rank 3: HP:0012500 (Synonym: 'Papillomatous papule') - Score: 0.6304
+2026-03-01 11:27:59 - INFO:   Final Rank 4: HP:0007482 (Synonym: 'Generalised papillary lesions') - Score: 0.6287
+2026-03-01 11:27:59 - INFO:   Final Rank 5: HP:0030078 (Synonym: 'lung adenocarcinoma with papillary growth') - Score: 0.6285
+2026-03-01 11:27:59 - INFO:   Final Rank 6: HP:0200008 (Synonym: 'Multiple intestinal polyps') - Score: 0.6027
+2026-03-01 11:27:59 - INFO:   Final Rank 7: HP:0025350 (Synonym: 'Giant conjunctival papillae') - Score: 0.6027
+2026-03-01 11:27:59 - INFO:   Final Rank 8: HP:0002392 (Synonym: 'EEG with polyspike wave complexes') - Score: 0.6022
+2026-03-01 11:27:59 - INFO:   Final Rank 9: HP:0025445 (Synonym: 'Abnormal papillary muscle morphology') - Score: 0.5990
+2026-03-01 11:27:59 - INFO:   Final Rank 10: HP:0033777 (Synonym: 'Additional cusp') - Score: 0.5863
+2026-03-01 11:27:59 - INFO:   Final Rank 11: HP:0004783 (Synonym: 'Multiple duodenal polyps') - Score: 0.5818
+2026-03-01 11:27:59 - INFO:   Final Rank 12: HP:0001634 (Synonym: 'mitral valve prolapse syndrome') - Score: 0.5808
+2026-03-01 11:27:59 - INFO:   Final Rank 13: HP:0100896 (Synonym: 'Multiple rectal polyps') - Score: 0.5751
+2026-03-01 11:27:59 - INFO:   Final Rank 14: HP:0012683 (Synonym: 'multilocular pineal cyst') - Score: 0.5730
+2026-03-01 11:27:59 - INFO: For phrase 'multilobulated polyps with a papillary surface', matched context sentence: 'Histopathology reported multilobulated polyps with a papillary surface and branching bands of smooth muscle covered by hyperplastic glandular mucosa, consistent with hamartomatous polyps'
+2026-03-01 11:27:59 - INFO: --- Phrase Search Results for 'branching bands of smooth muscle covered by hyperplastic glandular mucosa' ---
+2026-03-01 11:27:59 - INFO:   Rank 0: HP:0030936 ('Abnormal layering of muscularis propria') - Score: 0.6628
+2026-03-01 11:27:59 - INFO:   Rank 1: HP:0005313 ('fibromuscular hyperplasia') - Score: 0.6128
+2026-03-01 11:27:59 - INFO:   Rank 2: HP:0030937 ('Fibrotic muscularis propria') - Score: 0.6121
+2026-03-01 11:27:59 - INFO:   Rank 3: HP:0025149 ('Atrophic muscularis propria') - Score: 0.6081
+2026-03-01 11:27:59 - INFO:   Rank 4: HP:6000099 ('Airway mucosal thickening') - Score: 0.6073
+2026-03-01 11:27:59 - INFO:   Rank 5: HP:6000450 ('Adenomyomatosis of the gallbladder') - Score: 0.6016
+2026-03-01 11:27:59 - INFO:   Rank 6: HP:0030936 ('Muscularis propria malformation') - Score: 0.5981
+2026-03-01 11:27:59 - INFO:   Rank 7: HP:0005313 ('fibromuscular hyperplasia of artery') - Score: 0.5969
+2026-03-01 11:27:59 - INFO:   Rank 8: HP:0000131 ('leiomyomas') - Score: 0.5893
+2026-03-01 11:27:59 - INFO:   Rank 9: HP:0004795 ('Hamartomatous stomach polyps') - Score: 0.5883
+2026-03-01 11:27:59 - INFO:   Rank 10: HP:0003712 ('Hypertrophic muscles') - Score: 0.5850
+2026-03-01 11:27:59 - INFO:   Rank 11: HP:0004390 ('Gastrointestinal hamartomatous polyps') - Score: 0.5832
+2026-03-01 11:27:59 - INFO:   Rank 12: HP:0007620 ('leiomyoma cutis') - Score: 0.5785
+2026-03-01 11:27:59 - INFO:   Rank 13: HP:0000131 ('leiomyoma') - Score: 0.5772
+2026-03-01 11:27:59 - INFO:   Rank 14: HP:0005246 ('hypertrophic gastritis') - Score: 0.5746
+2026-03-01 11:27:59 - INFO:   Rank 15: HP:0005246 ('gastritis hypertrophic') - Score: 0.5740
+2026-03-01 11:27:59 - INFO:   Rank 16: HP:0031025 ('Gastric leiomyosarcoma') - Score: 0.5736
+2026-03-01 11:27:59 - INFO:   Rank 17: HP:0030936 ('Segmental additional circular muscle coat') - Score: 0.5731
+2026-03-01 11:27:59 - INFO:   Rank 18: HP:0030935 ('Abnormal intestinal smooth muscle morphology') - Score: 0.5731
+2026-03-01 11:27:59 - INFO:   Rank 19: HP:0006756 ('Diffuse leiomyomatosis') - Score: 0.5691
+2026-03-01 11:27:59 - INFO:   Rank 20: HP:0011956 ('a lymphoproliferative abnormality of the intestine characterized by numerous visible mucosal nodules measuring up to, and rarely exceeding, 0.5 cm in diameter histologically, hyperplastic lymphoid follicles with large germinal centres are seen in the lamina propria and superficial submucosa. there is enlargement of the mucosal b cell follicles caused by hyperplasia of the follicle centres; surrounded by a normal appearing mantle zone. disease may involve the stomach, the entire small intestine, and the large intestine.') - Score: 0.5691
+2026-03-01 11:27:59 - INFO:   Rank 21: HP:0004795 ('hamartomatous polyp of stomach') - Score: 0.5683
+2026-03-01 11:27:59 - INFO:   Rank 22: HP:0033283 ('Segmentally thickened glomerular basement membrane') - Score: 0.5679
+2026-03-01 11:27:59 - INFO:   Rank 23: HP:0033918 ('Medial hypertrophy within arterioles') - Score: 0.5678
+2026-03-01 11:27:59 - INFO:   Rank 24: HP:0410340 ('Oral mucosa epithelial hyperplasia') - Score: 0.5674
+2026-03-01 11:27:59 - INFO:   Rank 25: HP:0004390 ('Gastrointestinal hamartoma') - Score: 0.5673
+2026-03-01 11:27:59 - INFO:   Rank 26: HP:0005246 ('hypertrophic bulbous gastritis') - Score: 0.5672
+2026-03-01 11:27:59 - INFO:   Rank 27: HP:0034588 ('crypt hyperplasia denotes elongation of the length of the crypts of lieberkuhn, a process that initially precedes villous atrophy. elongation may be caused by expansion of the lamina propria as a result of the proliferation of stromal cells, an influx of inflammatory cells and tissue remodelling.') - Score: 0.5654
+2026-03-01 11:27:59 - INFO:   Rank 28: HP:0410340 ('Focal epithelial hyperplasia of oral mucosa') - Score: 0.5653
+2026-03-01 11:27:59 - INFO:   Rank 29: HP:0100245 ('intestinal desmoid tumors: smooth muscle-derived growths in the gastrointestinal tract') - Score: 0.5643
+2026-03-01 11:27:59 - INFO:   Rank 30: HP:0004390 ('Hamartomatous polyposis') - Score: 0.5640
+2026-03-01 11:27:59 - INFO:   Rank 31: HP:0030034 ('Lamellated/basket-woven thickened glomerular basement membranes') - Score: 0.5633
+2026-03-01 11:27:59 - INFO:   Rank 32: HP:0000212 ('hyperplasia gingival') - Score: 0.5619
+2026-03-01 11:27:59 - INFO:   Rank 33: HP:0004510 ('Hypertrophic pancreatic islets') - Score: 0.5616
+2026-03-01 11:27:59 - INFO:   Rank 34: HP:0031023 ('Multiple mucosal neuromas') - Score: 0.5599
+2026-03-01 11:27:59 - INFO:   Rank 35: HP:0007620 ('Cutaneous leiomyomata') - Score: 0.5591
+2026-03-01 11:27:59 - INFO:   Rank 36: HP:0005246 ('chronic hypertrophic gastritis') - Score: 0.5587
+2026-03-01 11:27:59 - INFO:   Rank 37: HP:0004510 ('pancreatic islets hyperplasia') - Score: 0.5584
+2026-03-01 11:27:59 - INFO:   Rank 38: HP:0100301 ('Muscle fibre tubular aggregates') - Score: 0.5577
+2026-03-01 11:27:59 - INFO:   Rank 39: HP:0000131 ('uterine leiomyomata') - Score: 0.5574
+2026-03-01 11:27:59 - INFO:   Rank 40: HP:0005186 ('Synovial lining hyperplasia') - Score: 0.5574
+2026-03-01 11:27:59 - INFO:   Rank 41: HP:0040298 ('Hyperplasia of the endometrium') - Score: 0.5571
+2026-03-01 11:27:59 - INFO:   Rank 42: HP:0012329 ('Hypertrophic hemangioma') - Score: 0.5559
+2026-03-01 11:27:59 - INFO:   Rank 43: HP:0012899 ('Handgrip myotonia') - Score: 0.5543
+2026-03-01 11:27:59 - INFO:   Rank 44: HP:0005246 ('massive hypertrophic gastritis') - Score: 0.5539
+2026-03-01 11:27:59 - INFO: --- Final Search Results for 'branching bands of smooth muscle covered by hyperplastic glandular mucosa' (Top 15) ---
+2026-03-01 11:27:59 - INFO:   Final Rank 0: HP:0030936 (Synonym: 'Abnormal layering of muscularis propria') - Score: 0.6628
+2026-03-01 11:27:59 - INFO:   Final Rank 1: HP:0005313 (Synonym: 'fibromuscular hyperplasia') - Score: 0.6128
+2026-03-01 11:27:59 - INFO:   Final Rank 2: HP:0030937 (Synonym: 'Fibrotic muscularis propria') - Score: 0.6121
+2026-03-01 11:27:59 - INFO:   Final Rank 3: HP:0025149 (Synonym: 'Atrophic muscularis propria') - Score: 0.6081
+2026-03-01 11:27:59 - INFO:   Final Rank 4: HP:6000099 (Synonym: 'Airway mucosal thickening') - Score: 0.6073
+2026-03-01 11:27:59 - INFO:   Final Rank 5: HP:6000450 (Synonym: 'Adenomyomatosis of the gallbladder') - Score: 0.6016
+2026-03-01 11:27:59 - INFO:   Final Rank 6: HP:0000131 (Synonym: 'leiomyomas') - Score: 0.5893
+2026-03-01 11:27:59 - INFO:   Final Rank 7: HP:0004795 (Synonym: 'Hamartomatous stomach polyps') - Score: 0.5883
+2026-03-01 11:27:59 - INFO:   Final Rank 8: HP:0003712 (Synonym: 'Hypertrophic muscles') - Score: 0.5850
+2026-03-01 11:27:59 - INFO:   Final Rank 9: HP:0004390 (Synonym: 'Gastrointestinal hamartomatous polyps') - Score: 0.5832
+2026-03-01 11:27:59 - INFO:   Final Rank 10: HP:0007620 (Synonym: 'leiomyoma cutis') - Score: 0.5785
+2026-03-01 11:27:59 - INFO:   Final Rank 11: HP:0005246 (Synonym: 'hypertrophic gastritis') - Score: 0.5746
+2026-03-01 11:27:59 - INFO:   Final Rank 12: HP:0031025 (Synonym: 'Gastric leiomyosarcoma') - Score: 0.5736
+2026-03-01 11:27:59 - INFO:   Final Rank 13: HP:0030935 (Synonym: 'Abnormal intestinal smooth muscle morphology') - Score: 0.5731
+2026-03-01 11:27:59 - INFO:   Final Rank 14: HP:0006756 (Synonym: 'Diffuse leiomyomatosis') - Score: 0.5691
+2026-03-01 11:27:59 - INFO: For phrase 'branching bands of smooth muscle covered by hyperplastic glandular mucosa', matched context sentence: 'Histopathology reported multilobulated polyps with a papillary surface and branching bands of smooth muscle covered by hyperplastic glandular mucosa, consistent with hamartomatous polyps'
+2026-03-01 11:27:59 - INFO: --- Phrase Search Results for 'hamartomatous polyps' ---
+2026-03-01 11:27:59 - INFO:   Rank 0: HP:0004390 ('Hamartomatous polyps') - Score: 1.0000
+2026-03-01 11:27:59 - INFO:   Rank 1: HP:0004390 ('hamartomatous polyp') - Score: 0.9881
+2026-03-01 11:27:59 - INFO:   Rank 2: HP:0004390 ('Hamartomatous polyposis') - Score: 0.9125
+2026-03-01 11:27:59 - INFO:   Rank 3: HP:0010566 ('hamartomatous') - Score: 0.8995
+2026-03-01 11:27:59 - INFO:   Rank 4: HP:0010566 ('hamartomas') - Score: 0.8900
+2026-03-01 11:27:59 - INFO:   Rank 5: HP:0010566 ('hamartoma') - Score: 0.8795
+2026-03-01 11:27:59 - INFO:   Rank 6: HP:0010566 ('Hamartoma') - Score: 0.8795
+2026-03-01 11:27:59 - INFO:   Rank 7: HP:0004390 ('Gastrointestinal hamartomatous polyps') - Score: 0.8373
+2026-03-01 11:27:59 - INFO:   Rank 8: HP:0004795 ('hamartomatous polyp of stomach') - Score: 0.8080
+2026-03-01 11:27:59 - INFO:   Rank 9: HP:0031111 ('Skin hamartoma') - Score: 0.8063
+2026-03-01 11:27:59 - INFO:   Rank 10: HP:0031111 ('Cutaneous hamartoma') - Score: 0.8042
+2026-03-01 11:27:59 - INFO:   Rank 11: HP:0004795 ('Hamartomatous stomach polyps') - Score: 0.7988
+2026-03-01 11:27:59 - INFO:   Rank 12: HP:0031111 ('skin hamartoma mass') - Score: 0.7953
+2026-03-01 11:27:59 - INFO:   Rank 13: HP:0032579 ('Vascular hamartoma') - Score: 0.7856
+2026-03-01 11:27:59 - INFO:   Rank 14: HP:0100883 ('Placental hamartoma') - Score: 0.7856
+2026-03-01 11:27:59 - INFO:   Rank 15: HP:6000078 ('Nasal hamartoma') - Score: 0.7717
+2026-03-01 11:27:59 - INFO:   Rank 16: HP:0004390 ('Gastrointestinal hamartoma') - Score: 0.7679
+2026-03-01 11:27:59 - INFO:   Rank 17: HP:0009731 ('Cerebral hamartoma') - Score: 0.7662
+2026-03-01 11:27:59 - INFO:   Rank 18: HP:0034710 ('Pulmonary hamartoma') - Score: 0.7562
+2026-03-01 11:27:59 - INFO:   Rank 19: HP:0002444 ('hypothalamic hamartoma') - Score: 0.7513
+2026-03-01 11:27:59 - INFO:   Rank 20: HP:0002444 ('Hypothalamic hamartoma') - Score: 0.7513
+2026-03-01 11:27:59 - INFO:   Rank 21: HP:0009731 ('Cerebral hamartomata') - Score: 0.7488
+2026-03-01 11:27:59 - INFO:   Rank 22: HP:0009594 ('Retinal hamartoma') - Score: 0.7437
+2026-03-01 11:27:59 - INFO:   Rank 23: HP:0100882 ('Fibrous hamartoma') - Score: 0.7357
+2026-03-01 11:27:59 - INFO:   Rank 24: HP:0010568 ('Hamartoma of the eye') - Score: 0.7339
+2026-03-01 11:27:59 - INFO:   Rank 25: HP:0034831 ('Pancreatic hamartoma') - Score: 0.7303
+2026-03-01 11:27:59 - INFO:   Rank 26: HP:0034793 ('Small intestinal hamartoma') - Score: 0.7240
+2026-03-01 11:27:59 - INFO:   Rank 27: HP:0100780 ('Conjunctival hamartoma') - Score: 0.7125
+2026-03-01 11:27:59 - INFO:   Rank 28: HP:0002444 ('hamartoma of hypothalamus') - Score: 0.7122
+2026-03-01 11:27:59 - INFO:   Rank 29: HP:0005266 ('intestine polyps') - Score: 0.7054
+2026-03-01 11:27:59 - INFO:   Rank 30: HP:0005266 ('intestinal polyps') - Score: 0.7040
+2026-03-01 11:27:59 - INFO:   Rank 31: HP:0005266 ('Intestinal polyps') - Score: 0.7040
+2026-03-01 11:27:59 - INFO:   Rank 32: HP:0100882 ('congenital fibrous hamartoma') - Score: 0.6985
+2026-03-01 11:27:59 - INFO:   Rank 33: HP:0034514 ('Liver hamartoma') - Score: 0.6982
+2026-03-01 11:27:59 - INFO:   Rank 34: HP:0009737 ('Iris hamartomas') - Score: 0.6945
+2026-03-01 11:27:59 - INFO:   Rank 35: HP:0005266 ('intestines polyps') - Score: 0.6944
+2026-03-01 11:27:59 - INFO:   Rank 36: HP:0034843 ('Ureteral hamartoma') - Score: 0.6943
+2026-03-01 11:27:59 - INFO:   Rank 37: HP:0005266 ('intestinal polyp') - Score: 0.6804
+2026-03-01 11:27:59 - INFO:   Rank 38: HP:0005266 ('Intestinal polyp') - Score: 0.6804
+2026-03-01 11:27:59 - INFO:   Rank 39: HP:0012740 ('papillomas') - Score: 0.6765
+2026-03-01 11:27:59 - INFO:   Rank 40: HP:0008696 ('Renal hamartoma') - Score: 0.6730
+2026-03-01 11:27:59 - INFO:   Rank 41: HP:0030510 ('combined hamartoma of retina and retinal pigment epithelium') - Score: 0.6692
+2026-03-01 11:27:59 - INFO:   Rank 42: HP:0025519 ('Biliary hamartoma') - Score: 0.6687
+2026-03-01 11:27:59 - INFO:   Rank 43: HP:0034970 ('Urinary bladder hamartoma') - Score: 0.6684
+2026-03-01 11:27:59 - INFO:   Rank 44: HP:0005266 ('polyp intestine') - Score: 0.6676
+2026-03-01 11:27:59 - INFO: --- Final Search Results for 'hamartomatous polyps' (Top 15) ---
+2026-03-01 11:27:59 - INFO:   Final Rank 0: HP:0004390 (Synonym: 'Hamartomatous polyps') - Score: 1.0000
+2026-03-01 11:27:59 - INFO:   Final Rank 1: HP:0010566 (Synonym: 'hamartomatous') - Score: 0.8995
+2026-03-01 11:27:59 - INFO:   Final Rank 2: HP:0004795 (Synonym: 'hamartomatous polyp of stomach') - Score: 0.8080
+2026-03-01 11:27:59 - INFO:   Final Rank 3: HP:0031111 (Synonym: 'Skin hamartoma') - Score: 0.8063
+2026-03-01 11:27:59 - INFO:   Final Rank 4: HP:0032579 (Synonym: 'Vascular hamartoma') - Score: 0.7856
+2026-03-01 11:27:59 - INFO:   Final Rank 5: HP:0100883 (Synonym: 'Placental hamartoma') - Score: 0.7856
+2026-03-01 11:27:59 - INFO:   Final Rank 6: HP:6000078 (Synonym: 'Nasal hamartoma') - Score: 0.7717
+2026-03-01 11:27:59 - INFO:   Final Rank 7: HP:0009731 (Synonym: 'Cerebral hamartoma') - Score: 0.7662
+2026-03-01 11:27:59 - INFO:   Final Rank 8: HP:0034710 (Synonym: 'Pulmonary hamartoma') - Score: 0.7562
+2026-03-01 11:27:59 - INFO:   Final Rank 9: HP:0002444 (Synonym: 'hypothalamic hamartoma') - Score: 0.7513
+2026-03-01 11:27:59 - INFO:   Final Rank 10: HP:0009594 (Synonym: 'Retinal hamartoma') - Score: 0.7437
+2026-03-01 11:27:59 - INFO:   Final Rank 11: HP:0100882 (Synonym: 'Fibrous hamartoma') - Score: 0.7357
+2026-03-01 11:27:59 - INFO:   Final Rank 12: HP:0010568 (Synonym: 'Hamartoma of the eye') - Score: 0.7339
+2026-03-01 11:27:59 - INFO:   Final Rank 13: HP:0034831 (Synonym: 'Pancreatic hamartoma') - Score: 0.7303
+2026-03-01 11:27:59 - INFO:   Final Rank 14: HP:0034793 (Synonym: 'Small intestinal hamartoma') - Score: 0.7240
+2026-03-01 11:27:59 - INFO: For phrase 'hamartomatous polyps', matched context sentence: 'Histopathology reported multilobulated polyps with a papillary surface and branching bands of smooth muscle covered by hyperplastic glandular mucosa, consistent with hamartomatous polyps'
+2026-03-01 11:27:59 - INFO: --- Phrase Search Results for 'severe anal pain' ---
+2026-03-01 11:27:59 - INFO:   Rank 0: HP:0500005 ('Anal pain') - Score: 0.8584
+2026-03-01 11:27:59 - INFO:   Rank 1: HP:0500005 ('Anal pain') - Score: 0.8584
+2026-03-01 11:27:59 - INFO:   Rank 2: HP:0500005 ('Anorectal pain') - Score: 0.7370
+2026-03-01 11:27:59 - INFO:   Rank 3: HP:0002025 ('pathological anal stenosis') - Score: 0.7255
+2026-03-01 11:27:59 - INFO:   Rank 4: HP:0002025 ('stenosis anal') - Score: 0.7220
+2026-03-01 11:27:59 - INFO:   Rank 5: HP:0002025 ('anal stenosis') - Score: 0.7108
+2026-03-01 11:27:59 - INFO:   Rank 6: HP:0002025 ('Anal stenosis') - Score: 0.7108
+2026-03-01 11:27:59 - INFO:   Rank 7: HP:0002025 ('complex anal stenosis') - Score: 0.7093
+2026-03-01 11:27:59 - INFO:   Rank 8: HP:0002023 ('anal atresia') - Score: 0.6879
+2026-03-01 11:27:59 - INFO:   Rank 9: HP:0002023 ('Anal atresia') - Score: 0.6879
+2026-03-01 11:27:59 - INFO:   Rank 10: HP:0002023 ('Absent anus') - Score: 0.6805
+2026-03-01 11:27:59 - INFO:   Rank 11: HP:0034982 ('Perianal anesthesia') - Score: 0.6778
+2026-03-01 11:27:59 - INFO:   Rank 12: HP:0002025 ('progressive anal stenosis') - Score: 0.6754
+2026-03-01 11:27:59 - INFO:   Rank 13: HP:0002025 ('symptomatic anal stenosis') - Score: 0.6717
+2026-03-01 11:27:59 - INFO:   Rank 14: HP:0002607 ('anal incontinence') - Score: 0.6664
+2026-03-01 11:27:59 - INFO:   Rank 15: HP:0002607 ('Anal incontinence') - Score: 0.6664
+2026-03-01 11:27:59 - INFO:   Rank 16: HP:0032186 ('Anal neoplasm') - Score: 0.6518
+2026-03-01 11:27:59 - INFO:   Rank 17: HP:0002025 ('anal stenosis in adults') - Score: 0.6504
+2026-03-01 11:27:59 - INFO:   Rank 18: HP:0500005 ('Rectal pain') - Score: 0.6485
+2026-03-01 11:27:59 - INFO:   Rank 19: HP:0012828 ('severe') - Score: 0.6480
+2026-03-01 11:27:59 - INFO:   Rank 20: HP:0012828 ('Severe') - Score: 0.6480
+2026-03-01 11:27:59 - INFO:   Rank 21: HP:0012828 ('Severe') - Score: 0.6480
+2026-03-01 11:27:59 - INFO:   Rank 22: HP:0002027 ('gut pain') - Score: 0.6470
+2026-03-01 11:27:59 - INFO:   Rank 23: HP:0000166 ('Severe periodontitis') - Score: 0.6437
+2026-03-01 11:27:59 - INFO:   Rank 24: HP:0012390 ('Anal erosion') - Score: 0.6429
+2026-03-01 11:27:59 - INFO:   Rank 25: HP:0000166 ('Severe pyorrhea') - Score: 0.6410
+2026-03-01 11:27:59 - INFO:   Rank 26: HP:6000018 ('Anal achalasia') - Score: 0.6337
+2026-03-01 11:27:59 - INFO:   Rank 27: HP:0002025 ('post-inflammatory anal stenosis') - Score: 0.6330
+2026-03-01 11:27:59 - INFO:   Rank 28: HP:0002027 ('abdominal pain') - Score: 0.6315
+2026-03-01 11:27:59 - INFO:   Rank 29: HP:0002027 ('Abdominal pain') - Score: 0.6315
+2026-03-01 11:27:59 - INFO:   Rank 30: HP:0002027 ('Abdominal pain') - Score: 0.6315
+2026-03-01 11:27:59 - INFO:   Rank 31: HP:0002025 ('iatrogenic anal stenosis') - Score: 0.6297
+2026-03-01 11:27:59 - INFO:   Rank 32: HP:0012653 ('Acute severe asthma') - Score: 0.6278
+2026-03-01 11:27:59 - INFO:   Rank 33: HP:0002027 ('abdomen pain') - Score: 0.6278
+2026-03-01 11:27:59 - INFO:   Rank 34: HP:0034916 ('Abnormal anus physiology') - Score: 0.6278
+2026-03-01 11:27:59 - INFO:   Rank 35: HP:6000222 ('Painful defecation') - Score: 0.6245
+2026-03-01 11:27:59 - INFO:   Rank 36: HP:0002023 ('atresia ani') - Score: 0.6238
+2026-03-01 11:27:59 - INFO:   Rank 37: HP:0002027 ('ap - abdominal pain') - Score: 0.6230
+2026-03-01 11:27:59 - INFO:   Rank 38: HP:0034917 ('Weak anal sphincter tone') - Score: 0.6222
+2026-03-01 11:27:59 - INFO:   Rank 39: HP:0009789 ('abscesses perianal') - Score: 0.6213
+2026-03-01 11:27:59 - INFO:   Rank 40: HP:0012531 ('pain') - Score: 0.6201
+2026-03-01 11:27:59 - INFO:   Rank 41: HP:0012531 ('Pain') - Score: 0.6201
+2026-03-01 11:27:59 - INFO:   Rank 42: HP:0012531 ('Pain') - Score: 0.6201
+2026-03-01 11:27:59 - INFO:   Rank 43: HP:0012702 ('anal tenesmus') - Score: 0.6181
+2026-03-01 11:27:59 - INFO:   Rank 44: HP:0010447 ('fistula anal') - Score: 0.6178
+2026-03-01 11:27:59 - INFO: --- Final Search Results for 'severe anal pain' (Top 15) ---
+2026-03-01 11:27:59 - INFO:   Final Rank 0: HP:0500005 (Synonym: 'Anal pain') - Score: 0.8584
+2026-03-01 11:27:59 - INFO:   Final Rank 1: HP:0002025 (Synonym: 'pathological anal stenosis') - Score: 0.7255
+2026-03-01 11:27:59 - INFO:   Final Rank 2: HP:0002023 (Synonym: 'anal atresia') - Score: 0.6879
+2026-03-01 11:27:59 - INFO:   Final Rank 3: HP:0034982 (Synonym: 'Perianal anesthesia') - Score: 0.6778
+2026-03-01 11:27:59 - INFO:   Final Rank 4: HP:0002607 (Synonym: 'anal incontinence') - Score: 0.6664
+2026-03-01 11:27:59 - INFO:   Final Rank 5: HP:0032186 (Synonym: 'Anal neoplasm') - Score: 0.6518
+2026-03-01 11:27:59 - INFO:   Final Rank 6: HP:0012828 (Synonym: 'severe') - Score: 0.6480
+2026-03-01 11:27:59 - INFO:   Final Rank 7: HP:0002027 (Synonym: 'gut pain') - Score: 0.6470
+2026-03-01 11:27:59 - INFO:   Final Rank 8: HP:0000166 (Synonym: 'Severe periodontitis') - Score: 0.6437
+2026-03-01 11:27:59 - INFO:   Final Rank 9: HP:0012390 (Synonym: 'Anal erosion') - Score: 0.6429
+2026-03-01 11:27:59 - INFO:   Final Rank 10: HP:6000018 (Synonym: 'Anal achalasia') - Score: 0.6337
+2026-03-01 11:27:59 - INFO:   Final Rank 11: HP:0012653 (Synonym: 'Acute severe asthma') - Score: 0.6278
+2026-03-01 11:27:59 - INFO:   Final Rank 12: HP:0034916 (Synonym: 'Abnormal anus physiology') - Score: 0.6278
+2026-03-01 11:27:59 - INFO:   Final Rank 13: HP:6000222 (Synonym: 'Painful defecation') - Score: 0.6245
+2026-03-01 11:27:59 - INFO:   Final Rank 14: HP:0034917 (Synonym: 'Weak anal sphincter tone') - Score: 0.6222
+2026-03-01 11:27:59 - INFO: For phrase 'severe anal pain', matched context sentence: 'Three months later, the patient was seen at the emergency department because of the abrupt onset of severe anal pain with a foreign body sensation in the anal canal and rectal bleeding'
+2026-03-01 11:27:59 - INFO: --- Phrase Search Results for 'foreign body sensation in the anal canal' ---
+2026-03-01 11:27:59 - INFO:   Rank 0: HP:0034806 ('Vaginal foreign body sensation') - Score: 0.7103
+2026-03-01 11:27:59 - INFO:   Rank 1: HP:0034804 ('Conjunctival foreign body sensation') - Score: 0.6972
+2026-03-01 11:27:59 - INFO:   Rank 2: HP:0034804 ('Foreign body sensation in the eye') - Score: 0.6944
+2026-03-01 11:27:59 - INFO:   Rank 3: HP:0034804 ('Corneal foreign body sensation') - Score: 0.6526
+2026-03-01 11:27:59 - INFO:   Rank 4: HP:0030437 ('Anal canal neoplasm') - Score: 0.6508
+2026-03-01 11:27:59 - INFO:   Rank 5: HP:0030437 ('Anal canal tumor') - Score: 0.6508
+2026-03-01 11:27:59 - INFO:   Rank 6: HP:0030437 ('neoplasm of anal canal') - Score: 0.6458
+2026-03-01 11:27:59 - INFO:   Rank 7: HP:0030437 ('tumor of anal canal') - Score: 0.6454
+2026-03-01 11:27:59 - INFO:   Rank 8: HP:0030437 ('Anal canal tumour') - Score: 0.6397
+2026-03-01 11:27:59 - INFO:   Rank 9: HP:0030437 ('tumour of anal canal') - Score: 0.6321
+2026-03-01 11:27:59 - INFO:   Rank 10: HP:0002025 ('pathological anal stenosis') - Score: 0.6265
+2026-03-01 11:27:59 - INFO:   Rank 11: HP:0032186 ('Anal neoplasm') - Score: 0.6176
+2026-03-01 11:27:59 - INFO:   Rank 12: HP:0010447 ('anal fistula') - Score: 0.6154
+2026-03-01 11:27:59 - INFO:   Rank 13: HP:0010447 ('Anal fistula') - Score: 0.6154
+2026-03-01 11:27:59 - INFO:   Rank 14: HP:0010447 ('anal fistulas') - Score: 0.6116
+2026-03-01 11:27:59 - INFO:   Rank 15: HP:0010447 ('fistula anal') - Score: 0.6092
+2026-03-01 11:27:59 - INFO:   Rank 16: HP:0010447 ('fistula of anus') - Score: 0.6032
+2026-03-01 11:27:59 - INFO:   Rank 17: HP:0002607 ('anal incontinence') - Score: 0.6005
+2026-03-01 11:27:59 - INFO:   Rank 18: HP:0002607 ('Anal incontinence') - Score: 0.6005
+2026-03-01 11:27:59 - INFO:   Rank 19: HP:0500005 ('Anal pain') - Score: 0.5991
+2026-03-01 11:27:59 - INFO:   Rank 20: HP:0500005 ('Anal pain') - Score: 0.5991
+2026-03-01 11:27:59 - INFO:   Rank 21: HP:0033747 ('Abnormal exteroceptive sensation') - Score: 0.5930
+2026-03-01 11:27:59 - INFO:   Rank 22: HP:0010447 ('ano fistula in') - Score: 0.5879
+2026-03-01 11:27:59 - INFO:   Rank 23: HP:0002025 ('symptomatic anal stenosis') - Score: 0.5875
+2026-03-01 11:27:59 - INFO:   Rank 24: HP:0010447 ('fistula-in-ano') - Score: 0.5849
+2026-03-01 11:27:59 - INFO:   Rank 25: HP:0002025 ('stenosis anal') - Score: 0.5825
+2026-03-01 11:27:59 - INFO:   Rank 26: HP:0034982 ('Perianal anesthesia') - Score: 0.5819
+2026-03-01 11:27:59 - INFO:   Rank 27: HP:0010447 ('Fistula in ano') - Score: 0.5810
+2026-03-01 11:27:59 - INFO:   Rank 28: HP:0010447 ('fistula in ano') - Score: 0.5810
+2026-03-01 11:27:59 - INFO:   Rank 29: HP:0005218 ('Perianal fistula') - Score: 0.5803
+2026-03-01 11:27:59 - INFO:   Rank 30: HP:0009789 ('perianal abscess') - Score: 0.5787
+2026-03-01 11:27:59 - INFO:   Rank 31: HP:0009789 ('Perianal abscess') - Score: 0.5787
+2026-03-01 11:27:59 - INFO:   Rank 32: HP:0002023 ('anal atresia') - Score: 0.5778
+2026-03-01 11:27:59 - INFO:   Rank 33: HP:0002023 ('Anal atresia') - Score: 0.5778
+2026-03-01 11:27:59 - INFO:   Rank 34: HP:0033693 ('Phantom odor') - Score: 0.5754
+2026-03-01 11:27:59 - INFO:   Rank 35: HP:5200046 ('Sensory behavioral abnormality') - Score: 0.5746
+2026-03-01 11:27:59 - INFO:   Rank 36: HP:0009789 ('abscesses perianal') - Score: 0.5737
+2026-03-01 11:27:59 - INFO:   Rank 37: HP:0009789 ('abscess perianal') - Score: 0.5723
+2026-03-01 11:27:59 - INFO:   Rank 38: HP:0002025 ('anal stenosis in adults') - Score: 0.5706
+2026-03-01 11:27:59 - INFO:   Rank 39: HP:0033150 ('Anorectal abscess') - Score: 0.5699
+2026-03-01 11:27:59 - INFO:   Rank 40: HP:5200423 ('Abnormal experience of reality') - Score: 0.5693
+2026-03-01 11:27:59 - INFO:   Rank 41: HP:0000372 ('Auditory canal abnormality') - Score: 0.5691
+2026-03-01 11:27:59 - INFO:   Rank 42: HP:0002025 ('anal stenosis') - Score: 0.5682
+2026-03-01 11:27:59 - INFO:   Rank 43: HP:0002025 ('Anal stenosis') - Score: 0.5682
+2026-03-01 11:27:59 - INFO:   Rank 44: HP:0033693 ('Phantom smell') - Score: 0.5675
+2026-03-01 11:27:59 - INFO: --- Final Search Results for 'foreign body sensation in the anal canal' (Top 15) ---
+2026-03-01 11:27:59 - INFO:   Final Rank 0: HP:0034806 (Synonym: 'Vaginal foreign body sensation') - Score: 0.7103
+2026-03-01 11:27:59 - INFO:   Final Rank 1: HP:0034804 (Synonym: 'Conjunctival foreign body sensation') - Score: 0.6972
+2026-03-01 11:27:59 - INFO:   Final Rank 2: HP:0030437 (Synonym: 'Anal canal neoplasm') - Score: 0.6508
+2026-03-01 11:27:59 - INFO:   Final Rank 3: HP:0002025 (Synonym: 'pathological anal stenosis') - Score: 0.6265
+2026-03-01 11:27:59 - INFO:   Final Rank 4: HP:0032186 (Synonym: 'Anal neoplasm') - Score: 0.6176
+2026-03-01 11:27:59 - INFO:   Final Rank 5: HP:0010447 (Synonym: 'anal fistula') - Score: 0.6154
+2026-03-01 11:27:59 - INFO:   Final Rank 6: HP:0002607 (Synonym: 'anal incontinence') - Score: 0.6005
+2026-03-01 11:27:59 - INFO:   Final Rank 7: HP:0500005 (Synonym: 'Anal pain') - Score: 0.5991
+2026-03-01 11:27:59 - INFO:   Final Rank 8: HP:0033747 (Synonym: 'Abnormal exteroceptive sensation') - Score: 0.5930
+2026-03-01 11:27:59 - INFO:   Final Rank 9: HP:0034982 (Synonym: 'Perianal anesthesia') - Score: 0.5819
+2026-03-01 11:27:59 - INFO:   Final Rank 10: HP:0005218 (Synonym: 'Perianal fistula') - Score: 0.5803
+2026-03-01 11:27:59 - INFO:   Final Rank 11: HP:0009789 (Synonym: 'perianal abscess') - Score: 0.5787
+2026-03-01 11:27:59 - INFO:   Final Rank 12: HP:0002023 (Synonym: 'anal atresia') - Score: 0.5778
+2026-03-01 11:27:59 - INFO:   Final Rank 13: HP:0033693 (Synonym: 'Phantom odor') - Score: 0.5754
+2026-03-01 11:27:59 - INFO:   Final Rank 14: HP:5200046 (Synonym: 'Sensory behavioral abnormality') - Score: 0.5746
+2026-03-01 11:27:59 - INFO: For phrase 'foreign body sensation in the anal canal', matched context sentence: 'Three months later, the patient was seen at the emergency department because of the abrupt onset of severe anal pain with a foreign body sensation in the anal canal and rectal bleeding'
+2026-03-01 11:28:00 - INFO: --- Phrase Search Results for 'giant, reddish-blue prolapsed polyp' ---
+2026-03-01 11:28:00 - INFO:   Rank 0: HP:0030350 ('Red-blue papule') - Score: 0.6241
+2026-03-01 11:28:00 - INFO:   Rank 1: HP:0002035 ('rectal mucosa prolapse') - Score: 0.6167
+2026-03-01 11:28:00 - INFO:   Rank 2: HP:0000139 ('uterus prolapsed') - Score: 0.6087
+2026-03-01 11:28:00 - INFO:   Rank 3: HP:0000139 ('prolapse uterus') - Score: 0.6068
+2026-03-01 11:28:00 - INFO:   Rank 4: HP:0002035 ('Rectal prolapsed') - Score: 0.6037
+2026-03-01 11:28:00 - INFO:   Rank 5: HP:6001260 ('Gallbladder polyp') - Score: 0.6021
+2026-03-01 11:28:00 - INFO:   Rank 6: HP:0200008 ('Gastrointestinal polyps') - Score: 0.6020
+2026-03-01 11:28:00 - INFO:   Rank 7: HP:0000139 ('prolapsed uterus') - Score: 0.6008
+2026-03-01 11:28:00 - INFO:   Rank 8: HP:0025350 ('Giant conjunctival papillae') - Score: 0.6006
+2026-03-01 11:28:00 - INFO:   Rank 9: HP:0000139 ('uterus prolapse') - Score: 0.5983
+2026-03-01 11:28:00 - INFO:   Rank 10: HP:0100896 ('rectal polyp') - Score: 0.5964
+2026-03-01 11:28:00 - INFO:   Rank 11: HP:0000139 ('prolapse uterine') - Score: 0.5962
+2026-03-01 11:28:00 - INFO:   Rank 12: HP:0002035 ('rectal prolapse') - Score: 0.5940
+2026-03-01 11:28:00 - INFO:   Rank 13: HP:0002035 ('Rectal prolapse') - Score: 0.5940
+2026-03-01 11:28:00 - INFO:   Rank 14: HP:0002035 ('prolapse rectal') - Score: 0.5930
+2026-03-01 11:28:00 - INFO:   Rank 15: HP:0000139 ('prolapse of uterus') - Score: 0.5926
+2026-03-01 11:28:00 - INFO:   Rank 16: HP:0004394 ('polyp stomach') - Score: 0.5914
+2026-03-01 11:28:00 - INFO:   Rank 17: HP:0000139 ('uterine prolapse') - Score: 0.5908
+2026-03-01 11:28:00 - INFO:   Rank 18: HP:0000139 ('Uterine prolapse') - Score: 0.5908
+2026-03-01 11:28:00 - INFO:   Rank 19: HP:0004394 ('polyp gastric') - Score: 0.5891
+2026-03-01 11:28:00 - INFO:   Rank 20: HP:0100896 ('polyp rectal') - Score: 0.5889
+2026-03-01 11:28:00 - INFO:   Rank 21: HP:0004394 ('gastric polyp') - Score: 0.5886
+2026-03-01 11:28:00 - INFO:   Rank 22: HP:0001312 ('Giant SEPS') - Score: 0.5883
+2026-03-01 11:28:00 - INFO:   Rank 23: HP:0002035 ('prolapse rectum') - Score: 0.5862
+2026-03-01 11:28:00 - INFO:   Rank 24: HP:0010808 ('Lingual prolapse') - Score: 0.5859
+2026-03-01 11:28:00 - INFO:   Rank 25: HP:0002035 ('rp - rectal prolapse') - Score: 0.5855
+2026-03-01 11:28:00 - INFO:   Rank 26: HP:0100583 ('pathological corneal perforation with iris prolapse') - Score: 0.5842
+2026-03-01 11:28:00 - INFO:   Rank 27: HP:0004394 ('stomach polyp') - Score: 0.5827
+2026-03-01 11:28:00 - INFO:   Rank 28: HP:0002035 ('rectum prolapse') - Score: 0.5764
+2026-03-01 11:28:00 - INFO:   Rank 29: HP:0100896 ('rectal polyps') - Score: 0.5764
+2026-03-01 11:28:00 - INFO:   Rank 30: HP:0100896 ('Rectal polyps') - Score: 0.5764
+2026-03-01 11:28:00 - INFO:   Rank 31: HP:0004394 ('plural gastric polyps') - Score: 0.5760
+2026-03-01 11:28:00 - INFO:   Rank 32: HP:0001902 ('giant platelets') - Score: 0.5754
+2026-03-01 11:28:00 - INFO:   Rank 33: HP:0001902 ('Giant platelets') - Score: 0.5754
+2026-03-01 11:28:00 - INFO:   Rank 34: HP:0032041 ('Vocal cord polyp') - Score: 0.5750
+2026-03-01 11:28:00 - INFO:   Rank 35: HP:0100896 ('polyps rectal') - Score: 0.5750
+2026-03-01 11:28:00 - INFO:   Rank 36: HP:0033769 ('Fundic gland polyposis') - Score: 0.5731
+2026-03-01 11:28:00 - INFO:   Rank 37: HP:0004394 ('polyps gastric') - Score: 0.5720
+2026-03-01 11:28:00 - INFO:   Rank 38: HP:0100645 ('Prolapsed bladder') - Score: 0.5717
+2026-03-01 11:28:00 - INFO:   Rank 39: HP:0004394 ('gastric polyps') - Score: 0.5707
+2026-03-01 11:28:00 - INFO:   Rank 40: HP:6001359 ('Cholesterol gallblader polyp') - Score: 0.5704
+2026-03-01 11:28:00 - INFO:   Rank 41: HP:0032222 ('sessile polyps') - Score: 0.5696
+2026-03-01 11:28:00 - INFO:   Rank 42: HP:0004394 ('stomach polyps') - Score: 0.5690
+2026-03-01 11:28:00 - INFO:   Rank 43: HP:0004394 ('polyps stomach') - Score: 0.5673
+2026-03-01 11:28:00 - INFO:   Rank 44: HP:6001261 ('Gallbladder polyposis') - Score: 0.5659
+2026-03-01 11:28:00 - INFO: --- Final Search Results for 'giant, reddish-blue prolapsed polyp' (Top 15) ---
+2026-03-01 11:28:00 - INFO:   Final Rank 0: HP:0030350 (Synonym: 'Red-blue papule') - Score: 0.6241
+2026-03-01 11:28:00 - INFO:   Final Rank 1: HP:0002035 (Synonym: 'rectal mucosa prolapse') - Score: 0.6167
+2026-03-01 11:28:00 - INFO:   Final Rank 2: HP:0000139 (Synonym: 'uterus prolapsed') - Score: 0.6087
+2026-03-01 11:28:00 - INFO:   Final Rank 3: HP:6001260 (Synonym: 'Gallbladder polyp') - Score: 0.6021
+2026-03-01 11:28:00 - INFO:   Final Rank 4: HP:0200008 (Synonym: 'Gastrointestinal polyps') - Score: 0.6020
+2026-03-01 11:28:00 - INFO:   Final Rank 5: HP:0025350 (Synonym: 'Giant conjunctival papillae') - Score: 0.6006
+2026-03-01 11:28:00 - INFO:   Final Rank 6: HP:0100896 (Synonym: 'rectal polyp') - Score: 0.5964
+2026-03-01 11:28:00 - INFO:   Final Rank 7: HP:0004394 (Synonym: 'polyp stomach') - Score: 0.5914
+2026-03-01 11:28:00 - INFO:   Final Rank 8: HP:0001312 (Synonym: 'Giant SEPS') - Score: 0.5883
+2026-03-01 11:28:00 - INFO:   Final Rank 9: HP:0010808 (Synonym: 'Lingual prolapse') - Score: 0.5859
+2026-03-01 11:28:00 - INFO:   Final Rank 10: HP:0100583 (Synonym: 'pathological corneal perforation with iris prolapse') - Score: 0.5842
+2026-03-01 11:28:00 - INFO:   Final Rank 11: HP:0001902 (Synonym: 'giant platelets') - Score: 0.5754
+2026-03-01 11:28:00 - INFO:   Final Rank 12: HP:0032041 (Synonym: 'Vocal cord polyp') - Score: 0.5750
+2026-03-01 11:28:00 - INFO:   Final Rank 13: HP:0033769 (Synonym: 'Fundic gland polyposis') - Score: 0.5731
+2026-03-01 11:28:00 - INFO:   Final Rank 14: HP:0100645 (Synonym: 'Prolapsed bladder') - Score: 0.5717
+2026-03-01 11:28:00 - INFO: For phrase 'giant, reddish-blue prolapsed polyp', matched context sentence: 'Physical examination revealed a giant, reddish-blue prolapsed polyp with a necrotic aspect'
+2026-03-01 11:28:00 - INFO: --- Phrase Search Results for 'necrotic polyp' ---
+2026-03-01 11:28:00 - INFO:   Rank 0: HP:0100582 ('polyp nasal') - Score: 0.7823
+2026-03-01 11:28:00 - INFO:   Rank 1: HP:0100582 ('nasal polyp') - Score: 0.7721
+2026-03-01 11:28:00 - INFO:   Rank 2: HP:0033126 ('Skin necrotic patch') - Score: 0.7563
+2026-03-01 11:28:00 - INFO:   Rank 3: HP:0100582 ('polyps nasal') - Score: 0.7478
+2026-03-01 11:28:00 - INFO:   Rank 4: HP:0100582 ('nasal polyps') - Score: 0.7454
+2026-03-01 11:28:00 - INFO:   Rank 5: HP:0100582 ('Nasal polyps') - Score: 0.7454
+2026-03-01 11:28:00 - INFO:   Rank 6: HP:0100582 ('nose polyp') - Score: 0.7434
+2026-03-01 11:28:00 - INFO:   Rank 7: HP:0100582 ('inflammatory nasal polyps') - Score: 0.7334
+2026-03-01 11:28:00 - INFO:   Rank 8: HP:0100582 ('nasals polyps') - Score: 0.7294
+2026-03-01 11:28:00 - INFO:   Rank 9: HP:0100582 ('nasal polyposis') - Score: 0.7275
+2026-03-01 11:28:00 - INFO:   Rank 10: HP:0100582 ('Nasal polyposis') - Score: 0.7275
+2026-03-01 11:28:00 - INFO:   Rank 11: HP:0100582 ('polyposis nasal') - Score: 0.7251
+2026-03-01 11:28:00 - INFO:   Rank 12: HP:0025198 ('Inflammatory cap polyp') - Score: 0.7216
+2026-03-01 11:28:00 - INFO:   Rank 13: HP:0010885 ('Aseptic necrosis') - Score: 0.7155
+2026-03-01 11:28:00 - INFO:   Rank 14: HP:0100582 ('nose polyps') - Score: 0.7054
+2026-03-01 11:28:00 - INFO:   Rank 15: HP:0100582 ('polyp of nasal cavity') - Score: 0.7014
+2026-03-01 11:28:00 - INFO:   Rank 16: HP:0033126 ('Cutaneous necrosis') - Score: 0.6940
+2026-03-01 11:28:00 - INFO:   Rank 17: HP:0033126 ('Skin necrosis') - Score: 0.6859
+2026-03-01 11:28:00 - INFO:   Rank 18: HP:0033243 ('Pulmonary necrosis') - Score: 0.6836
+2026-03-01 11:28:00 - INFO:   Rank 19: HP:0100582 ('cavity nasal polyps') - Score: 0.6810
+2026-03-01 11:28:00 - INFO:   Rank 20: HP:0100896 ('rectal polyp') - Score: 0.6794
+2026-03-01 11:28:00 - INFO:   Rank 21: HP:0004394 ('gastric polyp') - Score: 0.6770
+2026-03-01 11:28:00 - INFO:   Rank 22: HP:0100582 ('Polyps of nose') - Score: 0.6764
+2026-03-01 11:28:00 - INFO:   Rank 23: HP:0004394 ('polyp gastric') - Score: 0.6694
+2026-03-01 11:28:00 - INFO:   Rank 24: HP:0020052 ('Necrotizing lymph node granuloma') - Score: 0.6692
+2026-03-01 11:28:00 - INFO:   Rank 25: HP:0002789 ('Polypnea') - Score: 0.6686
+2026-03-01 11:28:00 - INFO:   Rank 26: HP:0100896 ('polyp rectal') - Score: 0.6681
+2026-03-01 11:28:00 - INFO:   Rank 27: HP:0100582 ('Polyposis nasi') - Score: 0.6681
+2026-03-01 11:28:00 - INFO:   Rank 28: HP:0005266 ('intestinal polyp') - Score: 0.6676
+2026-03-01 11:28:00 - INFO:   Rank 29: HP:0005266 ('Intestinal polyp') - Score: 0.6676
+2026-03-01 11:28:00 - INFO:   Rank 30: HP:0004394 ('stomach polyp') - Score: 0.6664
+2026-03-01 11:28:00 - INFO:   Rank 31: HP:0005266 ('polyp intestine') - Score: 0.6656
+2026-03-01 11:28:00 - INFO:   Rank 32: HP:0033805 ('Non-necrotizing granuloma') - Score: 0.6654
+2026-03-01 11:28:00 - INFO:   Rank 33: HP:0004394 ('polyp stomach') - Score: 0.6626
+2026-03-01 11:28:00 - INFO:   Rank 34: HP:0005266 ('intestine polyp') - Score: 0.6606
+2026-03-01 11:28:00 - INFO:   Rank 35: HP:0200063 ('Colorectal polyps') - Score: 0.6577
+2026-03-01 11:28:00 - INFO:   Rank 36: HP:0034801 ('Epidermal necrosis') - Score: 0.6528
+2026-03-01 11:28:00 - INFO:   Rank 37: HP:4000149 ('Necrosis in lymph node') - Score: 0.6506
+2026-03-01 11:28:00 - INFO:   Rank 38: HP:0100896 ('rectal polyps') - Score: 0.6481
+2026-03-01 11:28:00 - INFO:   Rank 39: HP:0100896 ('Rectal polyps') - Score: 0.6481
+2026-03-01 11:28:00 - INFO:   Rank 40: HP:0100896 ('polyps rectal') - Score: 0.6474
+2026-03-01 11:28:00 - INFO:   Rank 41: HP:0034987 ('Focal necrotic optic nerve lesion') - Score: 0.6472
+2026-03-01 11:28:00 - INFO:   Rank 42: HP:0005266 ('intestine polyps') - Score: 0.6468
+2026-03-01 11:28:00 - INFO:   Rank 43: HP:0005266 ('bowel polyp') - Score: 0.6457
+2026-03-01 11:28:00 - INFO:   Rank 44: HP:0010885 ('Osteonecrosis') - Score: 0.6444
+2026-03-01 11:28:00 - INFO: --- Final Search Results for 'necrotic polyp' (Top 15) ---
+2026-03-01 11:28:00 - INFO:   Final Rank 0: HP:0100582 (Synonym: 'polyp nasal') - Score: 0.7823
+2026-03-01 11:28:00 - INFO:   Final Rank 1: HP:0033126 (Synonym: 'Skin necrotic patch') - Score: 0.7563
+2026-03-01 11:28:00 - INFO:   Final Rank 2: HP:0025198 (Synonym: 'Inflammatory cap polyp') - Score: 0.7216
+2026-03-01 11:28:00 - INFO:   Final Rank 3: HP:0010885 (Synonym: 'Aseptic necrosis') - Score: 0.7155
+2026-03-01 11:28:00 - INFO:   Final Rank 4: HP:0033243 (Synonym: 'Pulmonary necrosis') - Score: 0.6836
+2026-03-01 11:28:00 - INFO:   Final Rank 5: HP:0100896 (Synonym: 'rectal polyp') - Score: 0.6794
+2026-03-01 11:28:00 - INFO:   Final Rank 6: HP:0004394 (Synonym: 'gastric polyp') - Score: 0.6770
+2026-03-01 11:28:00 - INFO:   Final Rank 7: HP:0020052 (Synonym: 'Necrotizing lymph node granuloma') - Score: 0.6692
+2026-03-01 11:28:00 - INFO:   Final Rank 8: HP:0002789 (Synonym: 'Polypnea') - Score: 0.6686
+2026-03-01 11:28:00 - INFO:   Final Rank 9: HP:0005266 (Synonym: 'intestinal polyp') - Score: 0.6676
+2026-03-01 11:28:00 - INFO:   Final Rank 10: HP:0033805 (Synonym: 'Non-necrotizing granuloma') - Score: 0.6654
+2026-03-01 11:28:00 - INFO:   Final Rank 11: HP:0200063 (Synonym: 'Colorectal polyps') - Score: 0.6577
+2026-03-01 11:28:00 - INFO:   Final Rank 12: HP:0034801 (Synonym: 'Epidermal necrosis') - Score: 0.6528
+2026-03-01 11:28:00 - INFO:   Final Rank 13: HP:4000149 (Synonym: 'Necrosis in lymph node') - Score: 0.6506
+2026-03-01 11:28:00 - INFO:   Final Rank 14: HP:0034987 (Synonym: 'Focal necrotic optic nerve lesion') - Score: 0.6472
+2026-03-01 11:28:00 - INFO: For phrase 'necrotic polyp', matched context sentence: 'Physical examination revealed a giant, reddish-blue prolapsed polyp with a necrotic aspect'
+2026-03-01 11:28:00 - INFO: --- Phrase Search Results for 'Peutz Jeghers syndrome' ---
+2026-03-01 11:28:00 - INFO:   Rank 0: HP:0004390 ('Hamartomatous polyposis') - Score: 0.6517
+2026-03-01 11:28:00 - INFO:   Rank 1: HP:0033769 ('Proximal polyposis of the stomach') - Score: 0.6070
+2026-03-01 11:28:00 - INFO:   Rank 2: HP:0004390 ('Hamartomatous polyps') - Score: 0.5882
+2026-03-01 11:28:00 - INFO:   Rank 3: HP:0200063 ('Colorectal polyposis') - Score: 0.5837
+2026-03-01 11:28:00 - INFO:   Rank 4: HP:0004784 ('Juvenile gastrointestinal polyposis') - Score: 0.5806
+2026-03-01 11:28:00 - INFO:   Rank 5: HP:0004390 ('Gastrointestinal hamartomatous polyps') - Score: 0.5780
+2026-03-01 11:28:00 - INFO:   Rank 6: HP:0004795 ('Hamartomatous stomach polyps') - Score: 0.5756
+2026-03-01 11:28:00 - INFO:   Rank 7: HP:0004390 ('hamartomatous polyp') - Score: 0.5755
+2026-03-01 11:28:00 - INFO:   Rank 8: HP:0200008 ('Intestinal polyposis') - Score: 0.5692
+2026-03-01 11:28:00 - INFO:   Rank 9: HP:0200044 ('porokeratosis 1, multiple types') - Score: 0.5680
+2026-03-01 11:28:00 - INFO:   Rank 10: HP:0033769 ('Gastric polyposis') - Score: 0.5674
+2026-03-01 11:28:00 - INFO:   Rank 11: HP:0200008 ('Multiple intestinal polyps') - Score: 0.5673
+2026-03-01 11:28:00 - INFO:   Rank 12: HP:0004784 ('Juvenile GI polyposis') - Score: 0.5630
+2026-03-01 11:28:00 - INFO:   Rank 13: HP:0004394 ('multiple gastric polyps') - Score: 0.5624
+2026-03-01 11:28:00 - INFO:   Rank 14: HP:0004394 ('Multiple gastric polyps') - Score: 0.5624
+2026-03-01 11:28:00 - INFO:   Rank 15: HP:0025519 ('Von Meyenburg complexes') - Score: 0.5619
+2026-03-01 11:28:00 - INFO:   Rank 16: HP:0032222 ('Serrated polyposis') - Score: 0.5586
+2026-03-01 11:28:00 - INFO:   Rank 17: HP:0004795 ('hamartomatous polyp of stomach') - Score: 0.5576
+2026-03-01 11:28:00 - INFO:   Rank 18: HP:0012183 ('Hyperplastic colonic polyposis') - Score: 0.5556
+2026-03-01 11:28:00 - INFO:   Rank 19: HP:0005246 ('hypertrophic proliferative gastritis') - Score: 0.5552
+2026-03-01 11:28:00 - INFO:   Rank 20: HP:0005246 ('proliferative chronic hypertrophic gastritis') - Score: 0.5539
+2026-03-01 11:28:00 - INFO:   Rank 21: HP:0200008 ('Gastrointestinal polyps') - Score: 0.5513
+2026-03-01 11:28:00 - INFO:   Rank 22: HP:0100896 ('Rectal polyposis') - Score: 0.5512
+2026-03-01 11:28:00 - INFO:   Rank 23: HP:0100896 ('Multiple rectal polyps') - Score: 0.5506
+2026-03-01 11:28:00 - INFO:   Rank 24: HP:0200063 ('Colorectal polyps') - Score: 0.5501
+2026-03-01 11:28:00 - INFO:   Rank 25: HP:0030256 ('Small intestinal polyposis') - Score: 0.5484
+2026-03-01 11:28:00 - INFO:   Rank 26: HP:0005266 ('intestines polyps') - Score: 0.5471
+2026-03-01 11:28:00 - INFO:   Rank 27: HP:0030255 ('Large intestinal polyposis') - Score: 0.5457
+2026-03-01 11:28:00 - INFO:   Rank 28: HP:0004394 ('polyps stomach') - Score: 0.5446
+2026-03-01 11:28:00 - INFO:   Rank 29: HP:0004784 ('the patient presented with juvenile gastrointestinal polyposis, characterized by the presence of numerous juvenile polyps throughout the gastrointestinal tract.') - Score: 0.5422
+2026-03-01 11:28:00 - INFO:   Rank 30: HP:0005246 ('Menetrier disease') - Score: 0.5421
+2026-03-01 11:28:00 - INFO:   Rank 31: HP:0005266 ('polyp intestine') - Score: 0.5415
+2026-03-01 11:28:00 - INFO:   Rank 32: HP:0005266 ('intestine polyps') - Score: 0.5399
+2026-03-01 11:28:00 - INFO:   Rank 33: HP:0004394 ('plural gastric polyps') - Score: 0.5391
+2026-03-01 11:28:00 - INFO:   Rank 34: HP:0004394 ('stomach polyps') - Score: 0.5379
+2026-03-01 11:28:00 - INFO:   Rank 35: HP:0004783 ('duodenal polyposis') - Score: 0.5378
+2026-03-01 11:28:00 - INFO:   Rank 36: HP:0004783 ('Duodenal polyposis') - Score: 0.5378
+2026-03-01 11:28:00 - INFO:   Rank 37: HP:0032165 ('Placental mesenchymal dysplasia') - Score: 0.5362
+2026-03-01 11:28:00 - INFO:   Rank 38: HP:0004394 ('polyp stomach') - Score: 0.5360
+2026-03-01 11:28:00 - INFO:   Rank 39: HP:0004394 ('polyps gastric') - Score: 0.5357
+2026-03-01 11:28:00 - INFO:   Rank 40: HP:0100582 ('polyposis nasal') - Score: 0.5349
+2026-03-01 11:28:00 - INFO:   Rank 41: HP:0004394 ('gastric polyps') - Score: 0.5344
+2026-03-01 11:28:00 - INFO:   Rank 42: HP:0007505 ('Progressive hyperpigmentation') - Score: 0.5344
+2026-03-01 11:28:00 - INFO:   Rank 43: HP:0005266 ('intestinal polyps') - Score: 0.5342
+2026-03-01 11:28:00 - INFO:   Rank 44: HP:0005266 ('Intestinal polyps') - Score: 0.5342
+2026-03-01 11:28:00 - INFO: --- Final Search Results for 'Peutz Jeghers syndrome' (Top 15) ---
+2026-03-01 11:28:00 - INFO:   Final Rank 0: HP:0004390 (Synonym: 'Hamartomatous polyposis') - Score: 0.6517
+2026-03-01 11:28:00 - INFO:   Final Rank 1: HP:0033769 (Synonym: 'Proximal polyposis of the stomach') - Score: 0.6070
+2026-03-01 11:28:00 - INFO:   Final Rank 2: HP:0200063 (Synonym: 'Colorectal polyposis') - Score: 0.5837
+2026-03-01 11:28:00 - INFO:   Final Rank 3: HP:0004784 (Synonym: 'Juvenile gastrointestinal polyposis') - Score: 0.5806
+2026-03-01 11:28:00 - INFO:   Final Rank 4: HP:0004795 (Synonym: 'Hamartomatous stomach polyps') - Score: 0.5756
+2026-03-01 11:28:00 - INFO:   Final Rank 5: HP:0200008 (Synonym: 'Intestinal polyposis') - Score: 0.5692
+2026-03-01 11:28:00 - INFO:   Final Rank 6: HP:0200044 (Synonym: 'porokeratosis 1, multiple types') - Score: 0.5680
+2026-03-01 11:28:00 - INFO:   Final Rank 7: HP:0004394 (Synonym: 'multiple gastric polyps') - Score: 0.5624
+2026-03-01 11:28:00 - INFO:   Final Rank 8: HP:0025519 (Synonym: 'Von Meyenburg complexes') - Score: 0.5619
+2026-03-01 11:28:00 - INFO:   Final Rank 9: HP:0032222 (Synonym: 'Serrated polyposis') - Score: 0.5586
+2026-03-01 11:28:00 - INFO:   Final Rank 10: HP:0012183 (Synonym: 'Hyperplastic colonic polyposis') - Score: 0.5556
+2026-03-01 11:28:00 - INFO:   Final Rank 11: HP:0005246 (Synonym: 'hypertrophic proliferative gastritis') - Score: 0.5552
+2026-03-01 11:28:00 - INFO:   Final Rank 12: HP:0100896 (Synonym: 'Rectal polyposis') - Score: 0.5512
+2026-03-01 11:28:00 - INFO:   Final Rank 13: HP:0030256 (Synonym: 'Small intestinal polyposis') - Score: 0.5484
+2026-03-01 11:28:00 - INFO:   Final Rank 14: HP:0005266 (Synonym: 'intestines polyps') - Score: 0.5471
+2026-03-01 11:28:00 - INFO: For phrase 'Peutz Jeghers syndrome', matched context sentence: 'His father was diagnosed with Peutz Jeghers syndrome at the age of 35 years'
+Processing Log for Patient ID: 4
+============================================================
+2026-03-01 12:49:28 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'chronic abdominal pain episodes'
+2026-03-01 12:49:30 - INFO: Mapping Result: Phrase='chronic abdominal pain episodes' -> HPO='HP:0002574' (Reason: ok)
+2026-03-01 12:49:30 - INFO: Generated HPO Term for index 41: HP:0002574
+Processing Log for Patient ID: 4
+============================================================
+2026-03-01 12:49:30 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'hyperchromic spots on the lips'
+2026-03-01 12:49:33 - INFO: Mapping Result: Phrase='hyperchromic spots on the lips' -> HPO='HP:0100816' (Reason: ok)
+2026-03-01 12:49:33 - INFO: Generated HPO Term for index 44: HP:0100816
+Processing Log for Patient ID: 4
+============================================================
+2026-03-01 12:49:33 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'hyperchromic spots on the mucosal palate'
+2026-03-01 12:49:35 - INFO: Mapping Result: Phrase='hyperchromic spots on the mucosal palate' -> HPO='HP:0010284' (Reason: ok)
+2026-03-01 12:49:35 - INFO: Generated HPO Term for index 45: HP:0010284
+Processing Log for Patient ID: 4
+============================================================
+2026-03-01 12:49:35 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'multiple sessile polypoid lesions'
+2026-03-01 12:49:38 - INFO: Mapping Result: Phrase='multiple sessile polypoid lesions' -> HPO='HP:0200008' (Reason: ok)
+2026-03-01 12:49:38 - INFO: Generated HPO Term for index 46: HP:0200008
+Processing Log for Patient ID: 4
+============================================================
+2026-03-01 12:49:38 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'multilobulated polyps with a papillary surface'
+2026-03-01 12:49:41 - INFO: Mapping Result: Phrase='multilobulated polyps with a papillary surface' -> HPO='HP:0200008' (Reason: ok)
+2026-03-01 12:49:41 - INFO: Generated HPO Term for index 47: HP:0200008
+Processing Log for Patient ID: 4
+============================================================
+2026-03-01 12:49:41 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'branching bands of smooth muscle covered by hyperplastic glandular mucosa'
+2026-03-01 12:49:43 - INFO: Mapping Result: Phrase='branching bands of smooth muscle covered by hyperplastic glandular mucosa' -> HPO='HP:0030936' (Reason: ok)
+2026-03-01 12:49:43 - INFO: Generated HPO Term for index 48: HP:0030936
+Processing Log for Patient ID: 4
+============================================================
+2026-03-01 12:49:43 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'severe anal pain'
+2026-03-01 12:49:46 - INFO: Mapping Result: Phrase='severe anal pain' -> HPO='HP:0500005' (Reason: ok)
+2026-03-01 12:49:46 - INFO: Generated HPO Term for index 50: HP:0500005
+Processing Log for Patient ID: 4
+============================================================
+2026-03-01 12:49:46 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'foreign body sensation in the anal canal'
+2026-03-01 12:49:48 - INFO: Mapping Result: Phrase='foreign body sensation in the anal canal' -> HPO='None' (Reason: no_hpo_found)
+2026-03-01 12:49:48 - INFO: Generated HPO Term for index 51: None
+Processing Log for Patient ID: 4
+============================================================
+2026-03-01 12:49:48 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'giant, reddish-blue prolapsed polyp'
+2026-03-01 12:49:51 - INFO: Mapping Result: Phrase='giant, reddish-blue prolapsed polyp' -> HPO='HP:0002035' (Reason: ok)
+2026-03-01 12:49:51 - INFO: Generated HPO Term for index 52: HP:0002035
+Processing Log for Patient ID: 4
+============================================================
+2026-03-01 12:49:51 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'necrotic polyp'
+2026-03-01 12:49:53 - INFO: Mapping Result: Phrase='necrotic polyp' -> HPO='HP:0025198' (Reason: ok)
+2026-03-01 12:49:53 - INFO: Generated HPO Term for index 53: HP:0025198
+Processing Log for Patient ID: 4
+============================================================
+2026-03-01 12:49:53 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'Peutz Jeghers syndrome'
+2026-03-01 12:49:56 - INFO: Mapping Result: Phrase='Peutz Jeghers syndrome' -> HPO='HP:0004390' (Reason: ok)
+2026-03-01 12:49:56 - INFO: Generated HPO Term for index 54: HP:0004390

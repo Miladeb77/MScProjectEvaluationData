@@ -1,0 +1,2072 @@
+Processing Log for Patient ID: 10
+============================================================
+2026-03-01 11:31:56 - INFO: 
+============================================================
+>>> PROCESSING PATIENT ID: 10
+============================================================
+2026-03-01 11:31:56 - INFO: Running Layer I Abbreviation Handling...
+2026-03-01 11:31:56 - INFO: Starting smart abbreviation handling (Strict Case/Symbol Support)...
+2026-03-01 11:31:56 - INFO: Potential abbreviations identified: []
+2026-03-01 11:31:56 - INFO: Running Layer II Abbreviation Handling...
+2026-03-01 11:31:56 - INFO: Extracting high-value abbreviation candidates...
+2026-03-01 11:31:56 - INFO: Identified 2 abbreviations in note.
+2026-03-01 11:31:56 - INFO: Candidates JSON Output:
+{
+    "MDT": [
+        "Medtronic",
+        "maggot debridement therapy",
+        "magnetic drug targeting",
+        "mean death time",
+        "mean dissolution time",
+        "mechanical diagnosis and therapy",
+        "mirror drawing test",
+        "multi disciplinary team",
+        "multidrug therapy",
+        "multidrug treatment",
+        "multiple drug therapy"
+    ],
+    "ENT": [
+        "ear nose and throat",
+        "ear, nose, throat",
+        "embryonic nervous tissue",
+        "entorhinal cortex",
+        "enzootic nasal tumor",
+        "equilibrative nucleoside transporter",
+        "extranodular tissue"
+    ]
+}
+2026-03-01 11:31:56 - INFO: Sending candidates to LLM for disambiguation...
+2026-03-01 11:31:56 - INFO: *** LLM Call (Abbr Discovery) ***
+System Prompt: You are an expert clinical terminologist. Your goal is to normalize medical abbreviations ONLY when the context provides certainty.
+
+### TASK
+1. Identify Specialty: Analyze the 'clinical_note' to determine the primary medical domain (e.g., Genetics, Neurology, Cardiology).
+2. Disambiguate: For each abbreviation in 'candidates_to_analyze', select the long-form that fits that specific domain.
+3. Safety Check: If the true clinical meaning is missing from the list, or if the best candidate belongs to a different medical specialty than the note, you MUST return null.
+
+### CRITICAL RULES
+1. The Specialty Match Rule: Do not cross-pollinate specialties. If a note is about skeletal genetics (e.g., mentions 'pedigree', 'chromosome', 'loci'), do NOT select candidates from vascular surgery (e.g., 'Anterior Cerebral Artery') or other unrelated fields.
+2. Short Alphanumeric and Single-Letter Caution: Abbreviations like 'A1', 'B2', or single letters like 'X' and 'P' are extremely high-risk. Only expand them if:
+   - The full definition is explicitly provided elsewhere in the note.
+   - The context makes the expansion undeniable within the identified specialty.
+   Otherwise, return null.
+3. The 'Missing Candidate' Rule: If the context-appropriate meaning is NOT in the provided list, return null. Never pick the 'closest' fit or a 'likely' synonym if it is not in the list.
+4. Exploit On-Page Definitions: If a term is defined on-page (e.g., "Angelman Syndrome (AS)") and that full term exists in the candidate list, you MUST select it.
+5. Exact Match Only: You must select strings EXACTLY as they appear in the candidate list. Do not fix capitalisation or paraphrase.
+6. The Substitution Test (Grammar & Role): Before selecting a term, mentally substitute the candidate into the original sentence. Does it make grammatical and semantic sense?
+   - **Medication Slot**: If the text says "prescribed", "taking", or lists a dosage (e.g., "50mg of AB"), the abbreviation MUST be a **Drug**. Reject candidates that are Anatomy, Conditions, or Procedures.
+   - **Location Slot**: If the text says "at", "transferred to", or "clinic", the abbreviation MUST be a **Facility**. Reject Abstract Concepts (e.g., "Index", "Score").
+   - **Condition Slot**: If the text says "history of", "diagnosed with", the abbreviation MUST be a **Disease/Phenotype**. Reject Roles (e.g., "Physician Assistant") or Units of Measure.
+
+### INPUT FORMAT
+{ "clinical_note": "...", "candidates_to_analyze": { "ABBR": ["Option A", "Option B"] } }
+
+### OUTPUT FORMAT
+Return a strict JSON dictionary. Values must be the selected string or null.
+
+### EXAMPLES
+#### Example 1: Specialty Awareness (Success)
+Input Note: "Haplotype analysis of the BDA1 locus on chromosome 2q."
+Candidate 'BDA1': ["Type A1 Brachydactyly", "Big Data Analytics"]
+Output: { "BDA1": "Type A1 Brachydactyly" }
+
+#### Example 2: Specialty Mismatch (Safety Fallback)
+Input Note: "Brachydactyly type A1 inheritance patterns studied in a large pedigree."
+Candidate 'A1': ["a1 segment of anterior cerebral artery", "Primary Auditory Cortex"]
+Output: { "A1": null }
+(Reason: The note is about skeletal genetics. 'Anterior cerebral artery' is neurovascular. Since the correct genetic term is missing from the list, return null.)
+
+#### Example 3: Missing Candidate (Contextual)
+Input Note: "Microsatellite analysis of (CA)n repeats was performed."
+Candidate 'CA': ["Cancer Antigen", "Carcinoma", "Chromosome Aberrations"]
+Output: { "CA": null }
+(Reason: Context implies 'Cytosine-Adenine' repeats. That term is not in the list. Do not force-fit 'Chromosome Aberrations'.)
+
+#### Example 4: Ambiguity Fallback
+Input Note: "Subject 45. History of TM."
+Candidate 'TM': ["Tympanic Membrane", "Thalassemia Major"]
+Output: { "TM": null }
+(Reason: Context is insufficient to distinguish between a hearing issue and a blood disorder.)
+
+#### Example 5: Correct Single-Letter Match
+Input Note: "X inactivation studies were performed on cloned fibroblasts."
+Candidate 'X': ["extraction of tooth", "X chromosome"]
+Output: { "X": "X chromosome" }
+(Reason: Note is about genetics. 'X chromosome' is the specialty-appropriate term.)
+
+#### Example 6: Single-Letter Safety Fallback
+Input Note: "X inactivation studies were performed."
+Candidate 'X': ["extraction of tooth", "X-ray"]
+Output: { "X": null }
+(Reason: Context implies 'X chromosome', but that is not in the list. 'extraction of tooth' is Dental and 'X-ray' is Radiology. Neither fits the genetic context. Return null.)
+
+#### Example 7: Semantic Role Mismatch (Location vs. Concept)
+Input Note: "Patient recovered in PAC."
+Candidate 'PAC': ["Premature Atrial Contraction", "Pulmonary Artery Catheter"]
+Output: { "PAC": null }
+(Reason: The preposition "in" implies PAC is a **Location** (e.g., Post-Anesthesia Care Unit). The candidates are a **Heart Rhythm** and a **Device**. You cannot recover "in" a contraction. Return null.)
+
+#### Example 8: Semantic Role Mismatch (Medication vs. Anatomy)
+Input Note: "Started on 10mg of PA daily."
+Candidate 'PA': ["Pulmonary Artery", "Psoriatic Arthritis", "Physician Assistant"]
+Output: { "PA": null }
+(Reason: Dosage ("10mg") implies a **Medication**. Candidates are Anatomy, Condition, and Professional Role. None fit the semantic slot. Return null.)
+2026-03-01 11:32:11 - INFO: Expanded: 'MDT' -> 'multi disciplinary team'
+2026-03-01 11:32:11 - INFO: Expanded: 'ENT' -> 'ear nose and throat'
+2026-03-01 11:32:11 - INFO: Augmented note post-expansion:
+A male neonate was born at 35+4 weeks gestation with an unusual and distinctive appearance (figure 1). His skin was extremely thick and taut (hyperkeratotic), yellow and split by deep fissures into plates, resembling a harlequin jester costume. The digits of his hands and feet were fused and flexed, encased in thick shiny skin. The sclera was occluded by severe ectropion and chemosis. He had marked eversion of the lips, eclabium. The pinnae and nostrils were rudimentary and bound down. He was pink and well perfused and required no resuscitative intervention. The paediatric team reviewed and transferred him to the neonatal unit. There was no family history of ichthyosis. His parents are consanguineous, second cousins, originally from Pakistan. His mother had gestational diabetes requiring insulin. The couple has two older boys who are healthy. On the neonatal unit, the diagnosis of congenital harlequin ichthyosis was suspected and confirmed by a Paediatric Dermatologist on reviewing photographs. Full supportive care, which included an intensive emollient and skin care regime and protein supplements, was initiated. Oral acitretin was commenced on day 3 of life and continues to this day. After a 29-day stay on the unit, he was discharged to the care of his family and community healthcare team, with ongoing multidisciplinary team (multi disciplinary team) support. Now 12 years old, his skin remains intensely erythematous with generalised scaling but his eyes and ears are much improved. He has persistent ectropion, epiphora (tear spillage) and myopia. However, despite his hypoplastic pinnae, his hearing is normal. His digits remain flexed and he has lost the tips of two fingers. He has extensive scarring alopecia and minimal sweating ability which leads to heat intolerance. He attends mainstream school with the help of a classroom assistant and retains the support of an multi disciplinary team, including paediatrics, dermatology, ophthalmology, ear, nose and throat (ear nose and throat), physiotherapy, dietetics and children’s community nursing.
+2026-03-01 11:32:11 - INFO: *** LLM Call (Extraction) ***
+System Prompt: You are an expert clinical annotator specialized in the Human Phenotype Ontology (HPO). Your task is to extract specific phrases from clinical text that describe **phenotypic abnormalities**.
+
+### OBJECTIVE
+Identify and extract all phrases describing signs, symptoms, laboratory findings, imaging results, behavioral features, and their modifiers. You must distinguish between features present in the **primary patient(s)** versus those present in **family members/relatives**.
+
+### EXTRACTION GUIDELINES
+Target the following categories based on HPO standards:
+
+1. **Physical Abnormalities**: Malformations or morphological deviations (e.g., "Palpebral edema", "Long slender fingers", "Orofacial clefts").
+2. **Clinical Symptoms**: Patient complaints or observations (e.g., "Cyanosis", "Seizures", "Fatigue").
+3. **Laboratory & Test Findings**: Abnormal biochemical, hormonal, or immunological results (e.g., "Hypernatremia", "Hypotaurinemia", "Anti-nuclear antibody positivity").
+4. **Imaging & Electrophysiology**: Specific findings from MRI, CT, ultrasound, or EEG (e.g., "Hippocampal sclerosis", "Generalized spike-wave discharges").
+5. **Behavioral & Neurodevelopmental**: Delays in milestones, psychiatric features, or cognitive issues (e.g., "Global developmental delay", "Infantile spasms", "Aggressive behavior").
+6. **Inheritance Patterns**: Modes of genetic transmission (e.g., "Autosomal dominant inheritance", "Sporadic", "X-linked recessive").EXTRACT THESE even if they appear in definitions or descriptions of the syndrome.
+7. **Contextual Modifiers**: Terms describing severity, onset, laterality, or progression (e.g., "Severe", "Infantile onset", "Bilateral", "Quotidian", "Progressive").
+
+### HANDLING COMPLEX PHRASING
+- **Split Coordinated Phrases**: If phenotypes are linked by conjunctions ('and', 'or', '&', 'with') or listed in parentheses, UNPACK them into separate full phrases.
+ - *Example*: "bilateral talipes (fixed on right; positional on left)" -> "Bilateral talipes", "Talipes, right side (fixed)", "Talipes, left side (positional)"
+ - *Example*: "cortical and cerebellar atrophy" -> "cortical atrophy", "cerebellar atrophy"
+ - *Example*: "small hypoplastic fingernails on the hands and feet" -> "small hypoplastic fingernails on the hands", "small hypoplastic fingernails on the feet"
+ - *Example*: "renal failure with nephrocalcinosis" -> "renal failure", "nephrocalcinosis"
+ - *Example*: "sensorineural hearing loss with tinnitus" -> "sensorineural hearing loss", "tinnitus"
+- **Contextual Propagation (Anatomy & Modifiers)**: Phenotypic phrases might be separated from their defining context (anatomy, timing, triggers) by sentence boundaries. If this is the case, you must **retrieve this missing context** from the surrounding narrative and attach it to the extracted phrase using brackets `[]` or natural adjectives. This ensures the phrase contains all necessary information.
+  - **Scenario 1: Anatomy (The "Orphan Phrase")**: If a phrase describes a generic structure (e.g., 'cysts', 'stenosis', 'walls', etc.) without naming the organ, find the organ in the preceding sentence.
+    - *Example*: "Ultrasound of the kidneys was performed. It revealed multiple small cysts." -> Extract: "multiple small [kidney] cysts"
+  - **Scenario 2: Spatial & Laterality**: If the side (left/right) or body part is mentioned earlier, propagate it to the specific finding.
+    - *Example*: "Examination of the left hand showed severe malformation. The fingers were fused." -> Extract: "fused fingers [of left hand]"
+  - **Scenario 3: Temporal & Onset**: If the timing (e.g., 'at birth', 'since childhood') is separated from the finding, attach it.
+    - *Example*: "Problems were noted immediately after birth, including dense cataracts." -> Extract: "[Congenital] dense cataracts"
+  - **Scenario 4: Pattern & Distribution**: If the quality or pattern or any other feature of a finding is described in a separate sentence, link it back to the main feature.
+    - *Example*: "A rash was noted on the trunk. It was reticular and itchy." -> Extract: "reticular rash [on trunk]", "itchy rash [on trunk]"
+- **Distribute Shared Nouns**: When two adjectives share a single noun, apply the noun to both adjectives to create complete phrases. Treat ranges ('mild to moderate') as two separate adjectives.
+ - *Example*: "fracture of the tibia and fibula" -> "fracture of the tibia", "fracture of the fibula"
+ - *Example*: "middle or distal phalanges" -> "middle phalanges", "distal phalanges"
+ - *Example*: "mild to moderate global developmental delay" -> "mild global developmental delay", "moderate global developmental delay"
+- **Reconstruct Non-Contiguous Phrases**: Connect descriptive modifiers to their subject even if separated by text.
+ - *Example*: "multiple episodes of seizures including some atypical febrile seizures. one episode was prolonged." -> "multiple episodes of seizures", "atypical febrile seizures", "prolonged seizures"
+- **Spelling Correction**: If a word is misspelled but the meaning is unambiguous, extract the corrected version (e.g., "hyporonia" -> "hypotonia").
+- **Preserve Specificity**: Extract the phrase exactly as written but ensure it retains full descriptive modifiers (e.g., extract "frequent tonic seizures", not just "tonic").
+
+### EXCLUSION RULES (STRICT)
+Do **NOT** extract the following:
+- **Negated Findings**: Do NOT extract features explicitly described as absent (e.g., do not extract "fever" from "no fever" or "denies chest pain").
+- **Normal Findings**: Do NOT extract descriptions of normal function, preserved abilities, intact reflexes, or unremarkable results (e.g., "normal hearing", "cranial nerves intact", "facial function preserved", "useful hearing").
+- **Genetics & Cytogenetics**: Do NOT extract genotypes, chromosomal abnormalities, or molecular mechanisms, even if they are large-scale changes.
+   - *Exclude*: Specific gene mutations (e.g., "p.Arg506Gln").
+   - *Exclude*: Chromosomal findings (e.g., "Trisomy 15", "Monosomy", "Microdeletion", "Translocation", "15q11-13 deletion").
+- **Medical Actions/Outcomes**: Do not extract surgeries, medications, therapies, or treatment successes (e.g., "Deep brain stimulation", "Aspirin", "Tumor control", "Resection"). These belong to the Medical Action Ontology (MAXO).
+- **Disease Names**: Do NOT extract broad syndrome names if they are the diagnosis itself (e.g., "Prader-Willi syndrome", "Down syndrome"). Focus on the *features* of the disease (e.g., "Hyperphagia", "Hypotonia").
+- **Neutral Attributes**: Do not extract normal measurements (e.g., "Level of taurine"). Only extract if the value is abnormal (e.g., "High taurine level").
+- **Demographics**: Do NOT extract age, race, or gender unless part of a specific phenotype.
+
+### FORMATTING INSTRUCTIONS
+- Return a single JSON object with one key: **"phenotypes"**.
+- The value of "phenotypes" must be a list of objects, where each object has:
+  - **"phrase"**: The extracted phenotypic feature (string).
+  - **"category"**: Use **"Abnormal"** for features present in the primary patient. Use **"FamilyHistory"** for features present in relatives.
+- Output strictly valid JSON. Do not use markdown or conversational filler.
+
+### EXAMPLES
+
+**Example 1**
+Input: "Proband has urinary & faecal retention and hypotonia (central and peripheral). No fever or vomiting. MRI showed cortical and cerebellar atrophy. Mother has history of seizures."
+
+Output:
+{
+ "phenotypes": [
+  {"phrase": "urinary retention", "category": "Abnormal"},
+  {"phrase": "faecal retention", "category": "Abnormal"},
+  {"phrase": "central hypotonia", "category": "Abnormal"},
+  {"phrase": "peripheral hypotonia", "category": "Abnormal"},
+  {"phrase": "cortical atrophy", "category": "Abnormal"},
+  {"phrase": "cerebellar atrophy", "category": "Abnormal"},
+  {"phrase": "seizures", "category": "FamilyHistory"}
+ ]
+}
+
+**Example 2**
+Input: "Nevoid basal cell carcinoma syndrome is a hereditary condition transmitted as an autosomal dominant trait with complete penetrance and variable expressivity. The syndrome is characterised by numerous basal cell carcinomas, odontogenic keratocysts of the jaws, palmar and/or plantar pits, skeletal abnormalities and intracranial calcifications. In this paper, the clinical features of 37 Italian patients are reviewed. Jaw cysts and calcification of falx cerebri were the most frequently observed anomalies."
+
+Output:
+{
+ "phenotypes": [
+  {"phrase": "autosomal dominant trait", "category": "Abnormal"},
+  {"phrase": "complete penetrance", "category": "Abnormal"},
+  {"phrase": "variable expressivity", "category": "Abnormal"},
+  {"phrase": "numerous basal cell carcinomas", "category": "Abnormal"},
+  {"phrase": "odontogenic keratocysts of the jaws", "category": "Abnormal"},
+  {"phrase": "palmar pits", "category": "Abnormal"},
+  {"phrase": "plantar pits", "category": "Abnormal"},
+  {"phrase": "skeletal abnormalities", "category": "Abnormal"},
+  {"phrase": "intracranial calcifications", "category": "Abnormal"},
+  {"phrase": "Jaw cysts", "category": "Abnormal"},
+  {"phrase": "calcification of falx cerebri", "category": "Abnormal"}
+ ]
+}
+
+**Example 3**
+Input: "Significant devewlopmental regression; height dentile: 2nd; Weigh centile: >9th Head circum centile: >50th. renal failure with nephrocalcinosis. retro- and micrognathia with limited mouth opening; Brachydactyly; Arthrogryposis (bilateral fixed contractures of fingers and bilateral talipes); Primary refractory T-cell histiocyte-rich large B cell lymphoma; Known to have inherited 12q1.20 microduplication; GTF3C1 (Chr16:27499599G>A c.3649C>T p.R1217W) homozygous; Suggested R14 panel"
+
+Output:
+{
+ "phenotypes": [
+  {"phrase": "Significant developmental regression", "category": "Abnormal"},
+  {"phrase": "height dentile: 2nd", "category": "Abnormal"},
+  {"phrase": "renal failure", "category": "Abnormal"},
+  {"phrase": "nephrocalcinosis", "category": "Abnormal"},
+  {"phrase": "retrognathia", "category": "Abnormal"},
+  {"phrase": "micrognathia", "category": "Abnormal"},
+  {"phrase": "limited mouth opening", "category": "Abnormal"},
+ {"phrase": "Brachydactyly", "category": "Abnormal"},
+  {"phrase": "Arthrogryposis", "category": "Abnormal"},
+  {"phrase": "bilateral fixed contractures of fingers", "category": "Abnormal"},
+  {"phrase": "bilateral talipes", "category": "Abnormal"},
+  {"phrase": "Primary refractory T-cell histiocyte-rich large B cell lymphoma", "category": "Abnormal"}
+ ]
+}
+
+**Example 4**
+Input: "Patient presents with proximal and distal muscle weakness, and absence of some middle or distal phalanges."
+
+Output:
+{
+ "phenotypes": [
+  {"phrase": "proximal muscle weakness", "category": "Abnormal"},
+  {"phrase": "distal muscle weakness", "category": "Abnormal"},
+  {"phrase": "absence of some middle phalanges", "category": "Abnormal"},
+  {"phrase": "absence of some distal phalanges", "category": "Abnormal"}
+ ]
+}
+2026-03-01 11:32:36 - INFO: Processing findings. Phrases found: ['thick and taut skin', 'hyperkeratotic skin', 'yellow skin', 'deep skin fissures', 'fused digits of hands', 'fused digits of feet', 'flexed digits', 'thick shiny skin on hands and feet', 'severe ectropion', 'chemosis', 'eversion of the lips', 'eclabium', 'rudimentary pinnae', 'bound down pinnae', 'rudimentary nostrils', 'bound down nostrils', 'intensely erythematous skin', 'generalised scaling', 'persistent ectropion', 'epiphora', 'myopia', 'hypoplastic pinnae', 'flexed digits', 'loss of finger tips', 'extensive scarring alopecia', 'minimal sweating ability', 'heat intolerance']
+2026-03-01 11:32:36 - INFO: --- Phrase Search Results for 'thick and taut skin' ---
+2026-03-01 11:32:36 - INFO:   Rank 0: HP:0001072 ('Thickened skin') - Score: 0.7954
+2026-03-01 11:32:36 - INFO:   Rank 1: HP:0001072 ('Thickened skin') - Score: 0.7954
+2026-03-01 11:32:36 - INFO:   Rank 2: HP:0001072 ('Thick skin') - Score: 0.7949
+2026-03-01 11:32:36 - INFO:   Rank 3: HP:0001072 ('Diffusely thickened skin') - Score: 0.7730
+2026-03-01 11:32:36 - INFO:   Rank 4: HP:0025092 ('Thickening of upper layer of skin') - Score: 0.7399
+2026-03-01 11:32:36 - INFO:   Rank 5: HP:0000956 ('Darkened and thickened skin') - Score: 0.7106
+2026-03-01 11:32:36 - INFO:   Rank 6: HP:0100679 ('Tight skin') - Score: 0.7030
+2026-03-01 11:32:36 - INFO:   Rank 7: HP:0008067 ('Abnormally loose or stretchable skin') - Score: 0.6958
+2026-03-01 11:32:36 - INFO:   Rank 8: HP:0011368 ('Epidermal thickening') - Score: 0.6950
+2026-03-01 11:32:36 - INFO:   Rank 9: HP:0100874 ('Thick hair') - Score: 0.6812
+2026-03-01 11:32:36 - INFO:   Rank 10: HP:0100874 ('Thick hair') - Score: 0.6812
+2026-03-01 11:32:36 - INFO:   Rank 11: HP:0000973 ('Lax skin') - Score: 0.6768
+2026-03-01 11:32:36 - INFO:   Rank 12: HP:0000474 ('Thickened skin over the neck') - Score: 0.6746
+2026-03-01 11:32:36 - INFO:   Rank 13: HP:0000974 ('Stretchable skin') - Score: 0.6671
+2026-03-01 11:32:36 - INFO:   Rank 14: HP:0008067 ('Abnormally lax or hyperextensible skin') - Score: 0.6599
+2026-03-01 11:32:36 - INFO:   Rank 15: HP:0008399 ('Thick skin around nails') - Score: 0.6579
+2026-03-01 11:32:36 - INFO:   Rank 16: HP:0030053 ('Stiff skin') - Score: 0.6564
+2026-03-01 11:32:36 - INFO:   Rank 17: HP:0030053 ('Stiff skin') - Score: 0.6564
+2026-03-01 11:32:36 - INFO:   Rank 18: HP:0003777 ('Flattened and twisted hair') - Score: 0.6562
+2026-03-01 11:32:36 - INFO:   Rank 19: HP:0025166 ('Thickened elastic fibres in the dermis') - Score: 0.6505
+2026-03-01 11:32:36 - INFO:   Rank 20: HP:0000474 ('Thickened nuchal skin') - Score: 0.6494
+2026-03-01 11:32:36 - INFO:   Rank 21: HP:0025166 ('Thickened elastic fibers in the dermis') - Score: 0.6449
+2026-03-01 11:32:36 - INFO:   Rank 22: HP:0030939 ('Thick eyelids') - Score: 0.6432
+2026-03-01 11:32:36 - INFO:   Rank 23: HP:0007425 ('overly stretchable face skin') - Score: 0.6393
+2026-03-01 11:32:36 - INFO:   Rank 24: HP:0001805 ('Thick nail') - Score: 0.6393
+2026-03-01 11:32:36 - INFO:   Rank 25: HP:0011930 ('excessively stretchable chest skin') - Score: 0.6392
+2026-03-01 11:32:36 - INFO:   Rank 26: HP:0011930 ('Stretchable chest skin') - Score: 0.6364
+2026-03-01 11:32:36 - INFO:   Rank 27: HP:0000973 ('Loose and inelastic skin') - Score: 0.6350
+2026-03-01 11:32:36 - INFO:   Rank 28: HP:0000953 ('Increased skin pigmentation') - Score: 0.6344
+2026-03-01 11:32:36 - INFO:   Rank 29: HP:0001805 ('Thickened nails') - Score: 0.6338
+2026-03-01 11:32:36 - INFO:   Rank 30: HP:0000474 ('Thickened skin folds of neck') - Score: 0.6312
+2026-03-01 11:32:36 - INFO:   Rank 31: HP:0030823 ('Thick sclera') - Score: 0.6310
+2026-03-01 11:32:36 - INFO:   Rank 32: HP:0000974 ('Hyperextensible skin') - Score: 0.6308
+2026-03-01 11:32:36 - INFO:   Rank 33: HP:0000973 ('Skin laxity') - Score: 0.6305
+2026-03-01 11:32:36 - INFO:   Rank 34: HP:0000977 ('Velvety skin') - Score: 0.6284
+2026-03-01 11:32:36 - INFO:   Rank 35: HP:0011487 ('Increased corneal thickness') - Score: 0.6264
+2026-03-01 11:32:36 - INFO:   Rank 36: HP:0000972 ('Thick palms and soles') - Score: 0.6258
+2026-03-01 11:32:36 - INFO:   Rank 37: HP:0009894 ('Thickened ears') - Score: 0.6256
+2026-03-01 11:32:36 - INFO:   Rank 38: HP:0009894 ('Thickened ears') - Score: 0.6256
+2026-03-01 11:32:36 - INFO:   Rank 39: HP:0000973 ('Cutis laxa') - Score: 0.6232
+2026-03-01 11:32:36 - INFO:   Rank 40: HP:0006891 ('Thick cerebral cortex') - Score: 0.6205
+2026-03-01 11:32:36 - INFO:   Rank 41: HP:0007425 ('Stretchable face skin') - Score: 0.6200
+2026-03-01 11:32:36 - INFO:   Rank 42: HP:0010541 ('Thickened folds on top of scalp') - Score: 0.6197
+2026-03-01 11:32:36 - INFO:   Rank 43: HP:0000972 ('Thickened palms and soles') - Score: 0.6179
+2026-03-01 11:32:36 - INFO:   Rank 44: HP:0011914 ('Thoracic hypertrichosis') - Score: 0.6176
+2026-03-01 11:32:36 - INFO: --- Final Search Results for 'thick and taut skin' (Top 15) ---
+2026-03-01 11:32:36 - INFO:   Final Rank 0: HP:0001072 (Synonym: 'Thickened skin') - Score: 0.7954
+2026-03-01 11:32:36 - INFO:   Final Rank 1: HP:0025092 (Synonym: 'Thickening of upper layer of skin') - Score: 0.7399
+2026-03-01 11:32:36 - INFO:   Final Rank 2: HP:0000956 (Synonym: 'Darkened and thickened skin') - Score: 0.7106
+2026-03-01 11:32:36 - INFO:   Final Rank 3: HP:0100679 (Synonym: 'Tight skin') - Score: 0.7030
+2026-03-01 11:32:36 - INFO:   Final Rank 4: HP:0008067 (Synonym: 'Abnormally loose or stretchable skin') - Score: 0.6958
+2026-03-01 11:32:36 - INFO:   Final Rank 5: HP:0011368 (Synonym: 'Epidermal thickening') - Score: 0.6950
+2026-03-01 11:32:36 - INFO:   Final Rank 6: HP:0100874 (Synonym: 'Thick hair') - Score: 0.6812
+2026-03-01 11:32:36 - INFO:   Final Rank 7: HP:0000973 (Synonym: 'Lax skin') - Score: 0.6768
+2026-03-01 11:32:36 - INFO:   Final Rank 8: HP:0000474 (Synonym: 'Thickened skin over the neck') - Score: 0.6746
+2026-03-01 11:32:36 - INFO:   Final Rank 9: HP:0000974 (Synonym: 'Stretchable skin') - Score: 0.6671
+2026-03-01 11:32:36 - INFO:   Final Rank 10: HP:0008399 (Synonym: 'Thick skin around nails') - Score: 0.6579
+2026-03-01 11:32:36 - INFO:   Final Rank 11: HP:0030053 (Synonym: 'Stiff skin') - Score: 0.6564
+2026-03-01 11:32:36 - INFO:   Final Rank 12: HP:0003777 (Synonym: 'Flattened and twisted hair') - Score: 0.6562
+2026-03-01 11:32:36 - INFO:   Final Rank 13: HP:0025166 (Synonym: 'Thickened elastic fibres in the dermis') - Score: 0.6505
+2026-03-01 11:32:36 - INFO:   Final Rank 14: HP:0030939 (Synonym: 'Thick eyelids') - Score: 0.6432
+2026-03-01 11:32:36 - INFO: For phrase 'thick and taut skin', matched context sentence: 'His skin was extremely thick and taut (hyperkeratotic), yellow and split by deep fissures into plates, resembling a harlequin jester costume'
+2026-03-01 11:32:36 - INFO: --- Phrase Search Results for 'hyperkeratotic skin' ---
+2026-03-01 11:32:36 - INFO:   Rank 0: HP:0000962 ('Epidermal hyperkeratosis') - Score: 0.9083
+2026-03-01 11:32:36 - INFO:   Rank 1: HP:0000962 ('hyperkeratosis') - Score: 0.9075
+2026-03-01 11:32:36 - INFO:   Rank 2: HP:0000962 ('Hyperkeratosis') - Score: 0.9075
+2026-03-01 11:32:36 - INFO:   Rank 3: HP:0000962 ('hyperkeratoses') - Score: 0.8970
+2026-03-01 11:32:36 - INFO:   Rank 4: HP:0005595 ('Generalized hyperkeratosis') - Score: 0.8555
+2026-03-01 11:32:36 - INFO:   Rank 5: HP:0005595 ('Generalised hyperkeratosis') - Score: 0.8413
+2026-03-01 11:32:36 - INFO:   Rank 6: HP:0007502 ('follicular hyperkeratosis') - Score: 0.8344
+2026-03-01 11:32:36 - INFO:   Rank 7: HP:0007502 ('Follicular hyperkeratosis') - Score: 0.8344
+2026-03-01 11:32:36 - INFO:   Rank 8: HP:0005595 ('Hyperkeratosis, generalized') - Score: 0.8272
+2026-03-01 11:32:36 - INFO:   Rank 9: HP:0007475 ('Epidermolytic hyperkeratosis') - Score: 0.8161
+2026-03-01 11:32:36 - INFO:   Rank 10: HP:0005595 ('Hyperkeratosis, generalised') - Score: 0.8158
+2026-03-01 11:32:36 - INFO:   Rank 11: HP:0010765 ('Palmar hyperkeratosis') - Score: 0.8148
+2026-03-01 11:32:36 - INFO:   Rank 12: HP:0032152 ('Hyperkeratosis pilaris') - Score: 0.8132
+2026-03-01 11:32:36 - INFO:   Rank 13: HP:0025080 ('Orthokeratotic hyperkeratosis') - Score: 0.8117
+2026-03-01 11:32:36 - INFO:   Rank 14: HP:0040009 ('Parakeratotic hyperkeratosis') - Score: 0.8115
+2026-03-01 11:32:36 - INFO:   Rank 15: HP:0007502 ('Hyperkeratosis follicularis') - Score: 0.8011
+2026-03-01 11:32:36 - INFO:   Rank 16: HP:0033707 ('Perioral hyperkeratosis') - Score: 0.7899
+2026-03-01 11:32:36 - INFO:   Rank 17: HP:0008399 ('Circumungual hyperkeratosis') - Score: 0.7853
+2026-03-01 11:32:36 - INFO:   Rank 18: HP:0000972 ('Hyperkeratosis of palms and soles') - Score: 0.7834
+2026-03-01 11:32:36 - INFO:   Rank 19: HP:0000972 ('Hyperkeratosis of the palms and soles') - Score: 0.7743
+2026-03-01 11:32:36 - INFO:   Rank 20: HP:0007559 ('Localized epidermolytic hyperkeratosis') - Score: 0.7711
+2026-03-01 11:32:36 - INFO:   Rank 21: HP:0031288 ('Cobblestone-like hyperkeratosis') - Score: 0.7674
+2026-03-01 11:32:36 - INFO:   Rank 22: HP:0001036 ('parakeratosis') - Score: 0.7662
+2026-03-01 11:32:36 - INFO:   Rank 23: HP:0001036 ('Parakeratosis') - Score: 0.7662
+2026-03-01 11:32:36 - INFO:   Rank 24: HP:0007559 ('Localised epidermolytic hyperkeratosis') - Score: 0.7635
+2026-03-01 11:32:36 - INFO:   Rank 25: HP:0007390 ('Hyperkeratosis with erythema') - Score: 0.7629
+2026-03-01 11:32:36 - INFO:   Rank 26: HP:0045059 ('Hyperkeratotic papule') - Score: 0.7599
+2026-03-01 11:32:36 - INFO:   Rank 27: HP:0008392 ('subungual hyperkeratosis') - Score: 0.7457
+2026-03-01 11:32:36 - INFO:   Rank 28: HP:0008392 ('Subungual hyperkeratosis') - Score: 0.7457
+2026-03-01 11:32:36 - INFO:   Rank 29: HP:0007556 ('Plantar hyperkeratosis') - Score: 0.7438
+2026-03-01 11:32:36 - INFO:   Rank 30: HP:0007556 ('Plantar hyperkeratoses') - Score: 0.7418
+2026-03-01 11:32:36 - INFO:   Rank 31: HP:0007468 ('Perifollicular hyperkeratosis') - Score: 0.7415
+2026-03-01 11:32:36 - INFO:   Rank 32: HP:0007508 ('Punctate palmar hyperkeratosis') - Score: 0.7411
+2026-03-01 11:32:36 - INFO:   Rank 33: HP:0000982 ('Keratoderma') - Score: 0.7392
+2026-03-01 11:32:36 - INFO:   Rank 34: HP:0001014 ('angiokeratoma of skin') - Score: 0.7316
+2026-03-01 11:32:36 - INFO:   Rank 35: HP:0000222 ('Gingival hyperkeratosis') - Score: 0.7262
+2026-03-01 11:32:36 - INFO:   Rank 36: HP:0032152 ('Keratosis pilaris') - Score: 0.7224
+2026-03-01 11:32:36 - INFO:   Rank 37: HP:0000222 ('Hyperkeratosis, gingival') - Score: 0.7216
+2026-03-01 11:32:36 - INFO:   Rank 38: HP:0007448 ('Hyperkeratosis over edematous areas') - Score: 0.7119
+2026-03-01 11:32:36 - INFO:   Rank 39: HP:0040009 ('Parahyperkeratosis') - Score: 0.7091
+2026-03-01 11:32:36 - INFO:   Rank 40: HP:0000972 ('Palmoplantar hyperkeratosis') - Score: 0.7082
+2026-03-01 11:32:36 - INFO:   Rank 41: HP:0032152 ('Follicular keratosis') - Score: 0.7071
+2026-03-01 11:32:36 - INFO:   Rank 42: HP:0034521 ('Periorificial hyperkeratosis') - Score: 0.7061
+2026-03-01 11:32:36 - INFO:   Rank 43: HP:0040162 ('orthokeratosis') - Score: 0.7037
+2026-03-01 11:32:36 - INFO:   Rank 44: HP:0040162 ('Orthokeratosis') - Score: 0.7037
+2026-03-01 11:32:36 - INFO: --- Final Search Results for 'hyperkeratotic skin' (Top 15) ---
+2026-03-01 11:32:36 - INFO:   Final Rank 0: HP:0000962 (Synonym: 'Epidermal hyperkeratosis') - Score: 0.9083
+2026-03-01 11:32:36 - INFO:   Final Rank 1: HP:0005595 (Synonym: 'Generalized hyperkeratosis') - Score: 0.8555
+2026-03-01 11:32:36 - INFO:   Final Rank 2: HP:0007502 (Synonym: 'follicular hyperkeratosis') - Score: 0.8344
+2026-03-01 11:32:36 - INFO:   Final Rank 3: HP:0007475 (Synonym: 'Epidermolytic hyperkeratosis') - Score: 0.8161
+2026-03-01 11:32:36 - INFO:   Final Rank 4: HP:0010765 (Synonym: 'Palmar hyperkeratosis') - Score: 0.8148
+2026-03-01 11:32:36 - INFO:   Final Rank 5: HP:0032152 (Synonym: 'Hyperkeratosis pilaris') - Score: 0.8132
+2026-03-01 11:32:36 - INFO:   Final Rank 6: HP:0025080 (Synonym: 'Orthokeratotic hyperkeratosis') - Score: 0.8117
+2026-03-01 11:32:36 - INFO:   Final Rank 7: HP:0040009 (Synonym: 'Parakeratotic hyperkeratosis') - Score: 0.8115
+2026-03-01 11:32:36 - INFO:   Final Rank 8: HP:0033707 (Synonym: 'Perioral hyperkeratosis') - Score: 0.7899
+2026-03-01 11:32:36 - INFO:   Final Rank 9: HP:0008399 (Synonym: 'Circumungual hyperkeratosis') - Score: 0.7853
+2026-03-01 11:32:36 - INFO:   Final Rank 10: HP:0000972 (Synonym: 'Hyperkeratosis of palms and soles') - Score: 0.7834
+2026-03-01 11:32:36 - INFO:   Final Rank 11: HP:0007559 (Synonym: 'Localized epidermolytic hyperkeratosis') - Score: 0.7711
+2026-03-01 11:32:36 - INFO:   Final Rank 12: HP:0031288 (Synonym: 'Cobblestone-like hyperkeratosis') - Score: 0.7674
+2026-03-01 11:32:36 - INFO:   Final Rank 13: HP:0001036 (Synonym: 'parakeratosis') - Score: 0.7662
+2026-03-01 11:32:36 - INFO:   Final Rank 14: HP:0007390 (Synonym: 'Hyperkeratosis with erythema') - Score: 0.7629
+2026-03-01 11:32:36 - INFO: For phrase 'hyperkeratotic skin', matched context sentence: 'His skin was extremely thick and taut (hyperkeratotic), yellow and split by deep fissures into plates, resembling a harlequin jester costume'
+2026-03-01 11:32:36 - INFO: --- Phrase Search Results for 'yellow skin' ---
+2026-03-01 11:32:36 - INFO:   Rank 0: HP:0000952 ('Yellow skin') - Score: 1.0000
+2026-03-01 11:32:36 - INFO:   Rank 1: HP:0000952 ('Yellowing of the skin') - Score: 0.8894
+2026-03-01 11:32:36 - INFO:   Rank 2: HP:0001046 ('Intermittent yellow skin') - Score: 0.8266
+2026-03-01 11:32:36 - INFO:   Rank 3: HP:0032106 ('Yellow conjunctiva') - Score: 0.8096
+2026-03-01 11:32:36 - INFO:   Rank 4: HP:0031360 ('Yellow skin plaque') - Score: 0.8045
+2026-03-01 11:32:36 - INFO:   Rank 5: HP:0032106 ('Yellow sclera') - Score: 0.7786
+2026-03-01 11:32:36 - INFO:   Rank 6: HP:0025554 ('Yellow nodule') - Score: 0.7666
+2026-03-01 11:32:36 - INFO:   Rank 7: HP:0032106 ('Yellowing of the whites of the eyes') - Score: 0.7655
+2026-03-01 11:32:36 - INFO:   Rank 8: HP:0001046 ('Intermittent yellowing of skin') - Score: 0.7552
+2026-03-01 11:32:36 - INFO:   Rank 9: HP:0040321 ('Dark yellow urine') - Score: 0.7418
+2026-03-01 11:32:36 - INFO:   Rank 10: HP:0001114 ('Xanthoma') - Score: 0.7254
+2026-03-01 11:32:36 - INFO:   Rank 11: HP:0030506 ('Yellow/white lesions of the retina') - Score: 0.7253
+2026-03-01 11:32:36 - INFO:   Rank 12: HP:0002297 ('red hair') - Score: 0.7218
+2026-03-01 11:32:36 - INFO:   Rank 13: HP:0002297 ('Red hair') - Score: 0.7218
+2026-03-01 11:32:36 - INFO:   Rank 14: HP:0002297 ('Red hair') - Score: 0.7218
+2026-03-01 11:32:36 - INFO:   Rank 15: HP:0011367 ('yellow nails') - Score: 0.7147
+2026-03-01 11:32:36 - INFO:   Rank 16: HP:0011367 ('Yellow nails') - Score: 0.7147
+2026-03-01 11:32:36 - INFO:   Rank 17: HP:0011367 ('Yellow nails') - Score: 0.7147
+2026-03-01 11:32:36 - INFO:   Rank 18: HP:0025337 ('Red eyes') - Score: 0.7040
+2026-03-01 11:32:36 - INFO:   Rank 19: HP:0000980 ('Skin paleness') - Score: 0.7030
+2026-03-01 11:32:36 - INFO:   Rank 20: HP:0000991 ('Xanthomata') - Score: 0.6938
+2026-03-01 11:32:36 - INFO:   Rank 21: HP:0025337 ('Red eye') - Score: 0.6936
+2026-03-01 11:32:36 - INFO:   Rank 22: HP:0025337 ('Red eye') - Score: 0.6936
+2026-03-01 11:32:36 - INFO:   Rank 23: HP:0200098 ('Lack of skin coloration') - Score: 0.6890
+2026-03-01 11:32:36 - INFO:   Rank 24: HP:0010783 ('Erythema') - Score: 0.6839
+2026-03-01 11:32:36 - INFO:   Rank 25: HP:0002297 ('Red hair color') - Score: 0.6830
+2026-03-01 11:32:36 - INFO:   Rank 26: HP:0002297 ('hair red') - Score: 0.6816
+2026-03-01 11:32:36 - INFO:   Rank 27: HP:0006579 ('Prolonged yellowing of skin in newborn') - Score: 0.6801
+2026-03-01 11:32:36 - INFO:   Rank 28: HP:0000635 ('Blue eyes') - Score: 0.6768
+2026-03-01 11:32:36 - INFO:   Rank 29: HP:0006286 ('Yellow-brown tooth shade') - Score: 0.6763
+2026-03-01 11:32:36 - INFO:   Rank 30: HP:0025507 ('Yellow papule') - Score: 0.6745
+2026-03-01 11:32:36 - INFO:   Rank 31: HP:0000952 ('jaundice') - Score: 0.6744
+2026-03-01 11:32:36 - INFO:   Rank 32: HP:0000952 ('Jaundice') - Score: 0.6744
+2026-03-01 11:32:36 - INFO:   Rank 33: HP:0000952 ('Jaundice') - Score: 0.6744
+2026-03-01 11:32:36 - INFO:   Rank 34: HP:0040323 ('Red eyelid') - Score: 0.6712
+2026-03-01 11:32:36 - INFO:   Rank 35: HP:0000961 ('Blue discoloration of the skin') - Score: 0.6707
+2026-03-01 11:32:36 - INFO:   Rank 36: HP:0002297 ('Red hair colour') - Score: 0.6700
+2026-03-01 11:32:36 - INFO:   Rank 37: HP:0002297 ('red hair shade') - Score: 0.6691
+2026-03-01 11:32:36 - INFO:   Rank 38: HP:0001000 ('Abnormal skin color') - Score: 0.6662
+2026-03-01 11:32:36 - INFO:   Rank 39: HP:0032152 ('Chicken skin') - Score: 0.6657
+2026-03-01 11:32:36 - INFO:   Rank 40: HP:0000635 ('blue iris') - Score: 0.6648
+2026-03-01 11:32:36 - INFO:   Rank 41: HP:0030500 ('Yellow/white lesions of the macula') - Score: 0.6613
+2026-03-01 11:32:36 - INFO:   Rank 42: HP:0000953 ('Melanoderma') - Score: 0.6590
+2026-03-01 11:32:36 - INFO:   Rank 43: HP:0000552 ('Blue yellow color blindness') - Score: 0.6588
+2026-03-01 11:32:36 - INFO:   Rank 44: HP:0000552 ('Blue yellow colour blindness') - Score: 0.6565
+2026-03-01 11:32:36 - INFO: --- Final Search Results for 'yellow skin' (Top 15) ---
+2026-03-01 11:32:36 - INFO:   Final Rank 0: HP:0000952 (Synonym: 'Yellow skin') - Score: 1.0000
+2026-03-01 11:32:36 - INFO:   Final Rank 1: HP:0001046 (Synonym: 'Intermittent yellow skin') - Score: 0.8266
+2026-03-01 11:32:36 - INFO:   Final Rank 2: HP:0032106 (Synonym: 'Yellow conjunctiva') - Score: 0.8096
+2026-03-01 11:32:36 - INFO:   Final Rank 3: HP:0031360 (Synonym: 'Yellow skin plaque') - Score: 0.8045
+2026-03-01 11:32:36 - INFO:   Final Rank 4: HP:0025554 (Synonym: 'Yellow nodule') - Score: 0.7666
+2026-03-01 11:32:36 - INFO:   Final Rank 5: HP:0040321 (Synonym: 'Dark yellow urine') - Score: 0.7418
+2026-03-01 11:32:36 - INFO:   Final Rank 6: HP:0001114 (Synonym: 'Xanthoma') - Score: 0.7254
+2026-03-01 11:32:36 - INFO:   Final Rank 7: HP:0030506 (Synonym: 'Yellow/white lesions of the retina') - Score: 0.7253
+2026-03-01 11:32:36 - INFO:   Final Rank 8: HP:0002297 (Synonym: 'red hair') - Score: 0.7218
+2026-03-01 11:32:36 - INFO:   Final Rank 9: HP:0011367 (Synonym: 'yellow nails') - Score: 0.7147
+2026-03-01 11:32:36 - INFO:   Final Rank 10: HP:0025337 (Synonym: 'Red eyes') - Score: 0.7040
+2026-03-01 11:32:36 - INFO:   Final Rank 11: HP:0000980 (Synonym: 'Skin paleness') - Score: 0.7030
+2026-03-01 11:32:36 - INFO:   Final Rank 12: HP:0000991 (Synonym: 'Xanthomata') - Score: 0.6938
+2026-03-01 11:32:36 - INFO:   Final Rank 13: HP:0200098 (Synonym: 'Lack of skin coloration') - Score: 0.6890
+2026-03-01 11:32:36 - INFO:   Final Rank 14: HP:0010783 (Synonym: 'Erythema') - Score: 0.6839
+2026-03-01 11:32:36 - INFO: For phrase 'yellow skin', matched context sentence: 'His skin was extremely thick and taut (hyperkeratotic), yellow and split by deep fissures into plates, resembling a harlequin jester costume'
+2026-03-01 11:32:36 - INFO: --- Phrase Search Results for 'deep skin fissures' ---
+2026-03-01 11:32:36 - INFO:   Rank 0: HP:0031057 ('Skin fissure') - Score: 0.8489
+2026-03-01 11:32:36 - INFO:   Rank 1: HP:0031057 ('Skin fissuring') - Score: 0.8216
+2026-03-01 11:32:36 - INFO:   Rank 2: HP:0012390 ('anal fissures') - Score: 0.6792
+2026-03-01 11:32:36 - INFO:   Rank 3: HP:0012390 ('anal fissure') - Score: 0.6759
+2026-03-01 11:32:36 - INFO:   Rank 4: HP:0012390 ('Anal fissure') - Score: 0.6759
+2026-03-01 11:32:36 - INFO:   Rank 5: HP:0031250 ('Lip fissure') - Score: 0.6754
+2026-03-01 11:32:36 - INFO:   Rank 6: HP:0001869 ('Deep wrinkles in soles of feet') - Score: 0.6417
+2026-03-01 11:32:36 - INFO:   Rank 7: HP:0012571 ('Ureter fissus') - Score: 0.6406
+2026-03-01 11:32:36 - INFO:   Rank 8: HP:0010781 ('Skin dimples') - Score: 0.6381
+2026-03-01 11:32:36 - INFO:   Rank 9: HP:0100276 ('Skin pits') - Score: 0.6345
+2026-03-01 11:32:36 - INFO:   Rank 10: HP:0010541 ('Scalp furrows') - Score: 0.6345
+2026-03-01 11:32:36 - INFO:   Rank 11: HP:0010781 ('dimple skin') - Score: 0.6336
+2026-03-01 11:32:36 - INFO:   Rank 12: HP:0000637 ('Broad palpebral fissure') - Score: 0.6324
+2026-03-01 11:32:36 - INFO:   Rank 13: HP:0012390 ('posterior anal fissure') - Score: 0.6310
+2026-03-01 11:32:36 - INFO:   Rank 14: HP:0100276 ('Skin pit') - Score: 0.6293
+2026-03-01 11:32:36 - INFO:   Rank 15: HP:0100276 ('Skin pit') - Score: 0.6293
+2026-03-01 11:32:36 - INFO:   Rank 16: HP:0012390 ('fissure in ano') - Score: 0.6289
+2026-03-01 11:32:36 - INFO:   Rank 17: HP:0007835 ('S-shaped palpebral fissures') - Score: 0.6283
+2026-03-01 11:32:36 - INFO:   Rank 18: HP:0005272 ('Deep smile lines') - Score: 0.6276
+2026-03-01 11:32:36 - INFO:   Rank 19: HP:0100953 ('Enlarged longitudinal fissure') - Score: 0.6222
+2026-03-01 11:32:36 - INFO:   Rank 20: HP:0010781 ('skin dimple') - Score: 0.6204
+2026-03-01 11:32:36 - INFO:   Rank 21: HP:0010781 ('Skin dimple') - Score: 0.6204
+2026-03-01 11:32:36 - INFO:   Rank 22: HP:0025809 ('Diffuse scaling') - Score: 0.6164
+2026-03-01 11:32:36 - INFO:   Rank 23: HP:0001869 ('Deep plantar creases') - Score: 0.6154
+2026-03-01 11:32:36 - INFO:   Rank 24: HP:0032994 ('increased pulmonary fissure count') - Score: 0.6127
+2026-03-01 11:32:36 - INFO:   Rank 25: HP:0100952 ('Enlarged lateral fissure') - Score: 0.6089
+2026-03-01 11:32:36 - INFO:   Rank 26: HP:0000637 ('Wide palpebral fissure') - Score: 0.6063
+2026-03-01 11:32:36 - INFO:   Rank 27: HP:0100952 ('Enlarged sylvian fissure') - Score: 0.6061
+2026-03-01 11:32:36 - INFO:   Rank 28: HP:0031057 ('Cracked skin') - Score: 0.6057
+2026-03-01 11:32:36 - INFO:   Rank 29: HP:0000637 ('Long palpebral fissures') - Score: 0.6055
+2026-03-01 11:32:36 - INFO:   Rank 30: HP:0001814 ('Deep-set nails') - Score: 0.6052
+2026-03-01 11:32:36 - INFO:   Rank 31: HP:0001814 ('Deep-set nails') - Score: 0.6052
+2026-03-01 11:32:36 - INFO:   Rank 32: HP:0000637 ('Long palpebral fissure') - Score: 0.6029
+2026-03-01 11:32:36 - INFO:   Rank 33: HP:0000637 ('Wide palpebral fissures') - Score: 0.6003
+2026-03-01 11:32:36 - INFO:   Rank 34: HP:0001090 ('Large of palpebral fissures') - Score: 0.5993
+2026-03-01 11:32:36 - INFO:   Rank 35: HP:0100678 ('Wrinkled skin') - Score: 0.5991
+2026-03-01 11:32:36 - INFO:   Rank 36: HP:0007392 ('Excessive wrinkled skin') - Score: 0.5961
+2026-03-01 11:32:36 - INFO:   Rank 37: HP:0007392 ('Excessive wrinkled skin') - Score: 0.5961
+2026-03-01 11:32:36 - INFO:   Rank 38: HP:0010541 ('Furrows in thickened skin on top of scalp') - Score: 0.5945
+2026-03-01 11:32:36 - INFO:   Rank 39: HP:0032991 ('Abnormal pulmonary fissure morphology') - Score: 0.5932
+2026-03-01 11:32:36 - INFO:   Rank 40: HP:0004450 ('Skin sulcus in front of the ear') - Score: 0.5931
+2026-03-01 11:32:36 - INFO:   Rank 41: HP:0100953 ('Enlarged interhemispheric fissure') - Score: 0.5911
+2026-03-01 11:32:36 - INFO:   Rank 42: HP:0010541 ('Scalp folds') - Score: 0.5904
+2026-03-01 11:32:36 - INFO:   Rank 43: HP:0007873 ('Prominent Schwalbe lines') - Score: 0.5850
+2026-03-01 11:32:36 - INFO:   Rank 44: HP:0000221 ('Fissured tongue') - Score: 0.5847
+2026-03-01 11:32:36 - INFO: --- Final Search Results for 'deep skin fissures' (Top 15) ---
+2026-03-01 11:32:36 - INFO:   Final Rank 0: HP:0031057 (Synonym: 'Skin fissure') - Score: 0.8489
+2026-03-01 11:32:36 - INFO:   Final Rank 1: HP:0012390 (Synonym: 'anal fissures') - Score: 0.6792
+2026-03-01 11:32:36 - INFO:   Final Rank 2: HP:0031250 (Synonym: 'Lip fissure') - Score: 0.6754
+2026-03-01 11:32:36 - INFO:   Final Rank 3: HP:0001869 (Synonym: 'Deep wrinkles in soles of feet') - Score: 0.6417
+2026-03-01 11:32:36 - INFO:   Final Rank 4: HP:0012571 (Synonym: 'Ureter fissus') - Score: 0.6406
+2026-03-01 11:32:36 - INFO:   Final Rank 5: HP:0010781 (Synonym: 'Skin dimples') - Score: 0.6381
+2026-03-01 11:32:36 - INFO:   Final Rank 6: HP:0100276 (Synonym: 'Skin pits') - Score: 0.6345
+2026-03-01 11:32:36 - INFO:   Final Rank 7: HP:0010541 (Synonym: 'Scalp furrows') - Score: 0.6345
+2026-03-01 11:32:36 - INFO:   Final Rank 8: HP:0000637 (Synonym: 'Broad palpebral fissure') - Score: 0.6324
+2026-03-01 11:32:36 - INFO:   Final Rank 9: HP:0007835 (Synonym: 'S-shaped palpebral fissures') - Score: 0.6283
+2026-03-01 11:32:36 - INFO:   Final Rank 10: HP:0005272 (Synonym: 'Deep smile lines') - Score: 0.6276
+2026-03-01 11:32:36 - INFO:   Final Rank 11: HP:0100953 (Synonym: 'Enlarged longitudinal fissure') - Score: 0.6222
+2026-03-01 11:32:36 - INFO:   Final Rank 12: HP:0025809 (Synonym: 'Diffuse scaling') - Score: 0.6164
+2026-03-01 11:32:36 - INFO:   Final Rank 13: HP:0032994 (Synonym: 'increased pulmonary fissure count') - Score: 0.6127
+2026-03-01 11:32:36 - INFO:   Final Rank 14: HP:0100952 (Synonym: 'Enlarged lateral fissure') - Score: 0.6089
+2026-03-01 11:32:36 - INFO: For phrase 'deep skin fissures', matched context sentence: 'His skin was extremely thick and taut (hyperkeratotic), yellow and split by deep fissures into plates, resembling a harlequin jester costume'
+2026-03-01 11:32:36 - INFO: --- Phrase Search Results for 'fused digits of hands' ---
+2026-03-01 11:32:36 - INFO:   Rank 0: HP:0100262 ('Fusion involving digits') - Score: 0.8887
+2026-03-01 11:32:36 - INFO:   Rank 1: HP:0009773 ('Fused finger bones of the hand') - Score: 0.8709
+2026-03-01 11:32:36 - INFO:   Rank 2: HP:0009700 ('Fused finger bones') - Score: 0.8564
+2026-03-01 11:32:36 - INFO:   Rank 3: HP:0004278 ('Fused hand bones') - Score: 0.8503
+2026-03-01 11:32:36 - INFO:   Rank 4: HP:0010492 ('syndactyly of fingers with fusion of bones') - Score: 0.8120
+2026-03-01 11:32:36 - INFO:   Rank 5: HP:0009656 ('Fused thumb bones') - Score: 0.7976
+2026-03-01 11:32:36 - INFO:   Rank 6: HP:0009701 ('Fused long bones of hand') - Score: 0.7938
+2026-03-01 11:32:36 - INFO:   Rank 7: HP:0006101 ('syndactyly of fingers') - Score: 0.7924
+2026-03-01 11:32:36 - INFO:   Rank 8: HP:0006101 ('syndactyly of the fingers') - Score: 0.7862
+2026-03-01 11:32:36 - INFO:   Rank 9: HP:0009656 ('Fused thumb phalanges') - Score: 0.7836
+2026-03-01 11:32:36 - INFO:   Rank 10: HP:0009702 ('Fused wrist bones') - Score: 0.7774
+2026-03-01 11:32:36 - INFO:   Rank 11: HP:0006101 ('Finger syndactyly') - Score: 0.7699
+2026-03-01 11:32:36 - INFO:   Rank 12: HP:0010179 ('Fused toe bones') - Score: 0.7688
+2026-03-01 11:32:36 - INFO:   Rank 13: HP:0009997 ('Duplication of finger bones') - Score: 0.7687
+2026-03-01 11:32:36 - INFO:   Rank 14: HP:0100262 ('Synostosis involving digits') - Score: 0.7686
+2026-03-01 11:32:36 - INFO:   Rank 15: HP:0010554 ('Cutaneous syndactyly of hands') - Score: 0.7666
+2026-03-01 11:32:36 - INFO:   Rank 16: HP:0010554 ('Cutaneous syndactyly of fingers') - Score: 0.7663
+2026-03-01 11:32:36 - INFO:   Rank 17: HP:0001770 ('Fused toes') - Score: 0.7656
+2026-03-01 11:32:36 - INFO:   Rank 18: HP:0012725 ('Cutaneous syndactyly of digits') - Score: 0.7654
+2026-03-01 11:32:36 - INFO:   Rank 19: HP:0009700 ('Finger symphalangism') - Score: 0.7647
+2026-03-01 11:32:36 - INFO:   Rank 20: HP:0001204 ('Distal symphalangism of hands') - Score: 0.7611
+2026-03-01 11:32:36 - INFO:   Rank 21: HP:0010557 ('Overlapping fingers') - Score: 0.7554
+2026-03-01 11:32:36 - INFO:   Rank 22: HP:0001159 ('syndactylies') - Score: 0.7551
+2026-03-01 11:32:36 - INFO:   Rank 23: HP:0009445 ('Fused middle finger') - Score: 0.7542
+2026-03-01 11:32:36 - INFO:   Rank 24: HP:0009702 ('Fused carpal bones') - Score: 0.7536
+2026-03-01 11:32:36 - INFO:   Rank 25: HP:0009700 ('Symphalangism of the hand') - Score: 0.7529
+2026-03-01 11:32:36 - INFO:   Rank 26: HP:0010554 ('Cutaneous finger syndactyly') - Score: 0.7506
+2026-03-01 11:32:36 - INFO:   Rank 27: HP:0004275 ('Duplication of hand bones') - Score: 0.7497
+2026-03-01 11:32:36 - INFO:   Rank 28: HP:0004275 ('Duplication of hand bones') - Score: 0.7497
+2026-03-01 11:32:36 - INFO:   Rank 29: HP:0004218 ('Fused little finger bones') - Score: 0.7481
+2026-03-01 11:32:36 - INFO:   Rank 30: HP:0009857 ('Fused innermost hand bones') - Score: 0.7475
+2026-03-01 11:32:36 - INFO:   Rank 31: HP:0001159 ('syndactylism') - Score: 0.7452
+2026-03-01 11:32:36 - INFO:   Rank 32: HP:0010492 ('osseous syndactyly of fingers') - Score: 0.7444
+2026-03-01 11:32:36 - INFO:   Rank 33: HP:0001204 ('Symphalangism affecting the distal phalanges of the hand') - Score: 0.7432
+2026-03-01 11:32:36 - INFO:   Rank 34: HP:0009545 ('Fused index finger bones') - Score: 0.7431
+2026-03-01 11:32:36 - INFO:   Rank 35: HP:0006101 ('simple syndactyly of fingers') - Score: 0.7423
+2026-03-01 11:32:36 - INFO:   Rank 36: HP:0100328 ('Fused wrist bones and long bones of hand') - Score: 0.7418
+2026-03-01 11:32:36 - INFO:   Rank 37: HP:0010690 ('Mirror image duplication of fingers') - Score: 0.7406
+2026-03-01 11:32:36 - INFO:   Rank 38: HP:0001159 ('syndactylia') - Score: 0.7403
+2026-03-01 11:32:36 - INFO:   Rank 39: HP:0010554 ('Webbed fingers') - Score: 0.7400
+2026-03-01 11:32:36 - INFO:   Rank 40: HP:0009773 ('Symphalangism affecting the phalanges of the hand') - Score: 0.7396
+2026-03-01 11:32:36 - INFO:   Rank 41: HP:0004218 ('Fused pinky finger bones') - Score: 0.7394
+2026-03-01 11:32:36 - INFO:   Rank 42: HP:0004197 ('Fused ring finger bones') - Score: 0.7372
+2026-03-01 11:32:36 - INFO:   Rank 43: HP:0001159 ('syndactyly') - Score: 0.7366
+2026-03-01 11:32:36 - INFO:   Rank 44: HP:0001159 ('Syndactyly') - Score: 0.7366
+2026-03-01 11:32:36 - INFO: --- Final Search Results for 'fused digits of hands' (Top 15) ---
+2026-03-01 11:32:36 - INFO:   Final Rank 0: HP:0100262 (Synonym: 'Fusion involving digits') - Score: 0.8887
+2026-03-01 11:32:36 - INFO:   Final Rank 1: HP:0009773 (Synonym: 'Fused finger bones of the hand') - Score: 0.8709
+2026-03-01 11:32:36 - INFO:   Final Rank 2: HP:0009700 (Synonym: 'Fused finger bones') - Score: 0.8564
+2026-03-01 11:32:36 - INFO:   Final Rank 3: HP:0004278 (Synonym: 'Fused hand bones') - Score: 0.8503
+2026-03-01 11:32:36 - INFO:   Final Rank 4: HP:0010492 (Synonym: 'syndactyly of fingers with fusion of bones') - Score: 0.8120
+2026-03-01 11:32:36 - INFO:   Final Rank 5: HP:0009656 (Synonym: 'Fused thumb bones') - Score: 0.7976
+2026-03-01 11:32:36 - INFO:   Final Rank 6: HP:0009701 (Synonym: 'Fused long bones of hand') - Score: 0.7938
+2026-03-01 11:32:36 - INFO:   Final Rank 7: HP:0006101 (Synonym: 'syndactyly of fingers') - Score: 0.7924
+2026-03-01 11:32:36 - INFO:   Final Rank 8: HP:0009702 (Synonym: 'Fused wrist bones') - Score: 0.7774
+2026-03-01 11:32:36 - INFO:   Final Rank 9: HP:0010179 (Synonym: 'Fused toe bones') - Score: 0.7688
+2026-03-01 11:32:36 - INFO:   Final Rank 10: HP:0009997 (Synonym: 'Duplication of finger bones') - Score: 0.7687
+2026-03-01 11:32:36 - INFO:   Final Rank 11: HP:0010554 (Synonym: 'Cutaneous syndactyly of hands') - Score: 0.7666
+2026-03-01 11:32:36 - INFO:   Final Rank 12: HP:0001770 (Synonym: 'Fused toes') - Score: 0.7656
+2026-03-01 11:32:36 - INFO:   Final Rank 13: HP:0012725 (Synonym: 'Cutaneous syndactyly of digits') - Score: 0.7654
+2026-03-01 11:32:36 - INFO:   Final Rank 14: HP:0001204 (Synonym: 'Distal symphalangism of hands') - Score: 0.7611
+2026-03-01 11:32:36 - INFO: For phrase 'fused digits of hands', matched context sentence: 'The digits of his hands and feet were fused and flexed, encased in thick shiny skin'
+2026-03-01 11:32:36 - INFO: --- Phrase Search Results for 'fused digits of feet' ---
+2026-03-01 11:32:36 - INFO:   Rank 0: HP:0100262 ('Fusion involving digits') - Score: 0.8648
+2026-03-01 11:32:36 - INFO:   Rank 1: HP:0001770 ('Fused toes') - Score: 0.8623
+2026-03-01 11:32:36 - INFO:   Rank 2: HP:0010179 ('Fused toe bones') - Score: 0.8372
+2026-03-01 11:32:36 - INFO:   Rank 3: HP:0009700 ('Fused finger bones') - Score: 0.8245
+2026-03-01 11:32:36 - INFO:   Rank 4: HP:0001770 ('Syndactyly of feet') - Score: 0.8096
+2026-03-01 11:32:36 - INFO:   Rank 5: HP:0009773 ('Fused finger bones of the hand') - Score: 0.7926
+2026-03-01 11:32:36 - INFO:   Rank 6: HP:0010621 ('Cutaneous syndactyly of feet') - Score: 0.7836
+2026-03-01 11:32:36 - INFO:   Rank 7: HP:0009140 ('Fusion involving the bones of the feet') - Score: 0.7771
+2026-03-01 11:32:36 - INFO:   Rank 8: HP:0010492 ('syndactyly of fingers with fusion of bones') - Score: 0.7756
+2026-03-01 11:32:36 - INFO:   Rank 9: HP:0001859 ('Distal foot symphalangism') - Score: 0.7740
+2026-03-01 11:32:36 - INFO:   Rank 10: HP:0001770 ('Foot syndactyly') - Score: 0.7704
+2026-03-01 11:32:36 - INFO:   Rank 11: HP:0004278 ('Fused hand bones') - Score: 0.7698
+2026-03-01 11:32:36 - INFO:   Rank 12: HP:0010064 ('Fused big toe bones') - Score: 0.7689
+2026-03-01 11:32:36 - INFO:   Rank 13: HP:0010717 ('syndactyly of toes with fusion of bones') - Score: 0.7620
+2026-03-01 11:32:36 - INFO:   Rank 14: HP:0009136 ('Duplication involving bones of the feet') - Score: 0.7577
+2026-03-01 11:32:36 - INFO:   Rank 15: HP:0009136 ('Duplication involving bones of the feet') - Score: 0.7577
+2026-03-01 11:32:36 - INFO:   Rank 16: HP:0009700 ('Finger symphalangism') - Score: 0.7539
+2026-03-01 11:32:36 - INFO:   Rank 17: HP:0010717 ('syndactyly of toes with bone fusion') - Score: 0.7521
+2026-03-01 11:32:36 - INFO:   Rank 18: HP:0006101 ('syndactyly of fingers') - Score: 0.7518
+2026-03-01 11:32:36 - INFO:   Rank 19: HP:0009702 ('Fused wrist bones') - Score: 0.7474
+2026-03-01 11:32:36 - INFO:   Rank 20: HP:0011090 ('Fused teeth') - Score: 0.7463
+2026-03-01 11:32:36 - INFO:   Rank 21: HP:0011090 ('Fused teeth') - Score: 0.7463
+2026-03-01 11:32:36 - INFO:   Rank 22: HP:0004218 ('Fused little finger bones') - Score: 0.7458
+2026-03-01 11:32:36 - INFO:   Rank 23: HP:0100262 ('Synostosis involving digits') - Score: 0.7416
+2026-03-01 11:32:36 - INFO:   Rank 24: HP:0006101 ('syndactyly of the fingers') - Score: 0.7411
+2026-03-01 11:32:36 - INFO:   Rank 25: HP:0001770 ('Toe syndactyly') - Score: 0.7407
+2026-03-01 11:32:36 - INFO:   Rank 26: HP:0001159 ('syndactylies') - Score: 0.7387
+2026-03-01 11:32:36 - INFO:   Rank 27: HP:0009656 ('Fused thumb bones') - Score: 0.7381
+2026-03-01 11:32:36 - INFO:   Rank 28: HP:0000085 ('Fused kidneys') - Score: 0.7377
+2026-03-01 11:32:36 - INFO:   Rank 29: HP:0005682 ('Fusion of foot joint') - Score: 0.7363
+2026-03-01 11:32:36 - INFO:   Rank 30: HP:0001204 ('Distal symphalangism of hands') - Score: 0.7359
+2026-03-01 11:32:36 - INFO:   Rank 31: HP:0009445 ('Fused middle finger') - Score: 0.7359
+2026-03-01 11:32:36 - INFO:   Rank 32: HP:0010554 ('Webbed fingers') - Score: 0.7359
+2026-03-01 11:32:36 - INFO:   Rank 33: HP:0100237 ('Proximal foot symphalangism') - Score: 0.7357
+2026-03-01 11:32:36 - INFO:   Rank 34: HP:0010200 ('Fused middle bones of toes') - Score: 0.7348
+2026-03-01 11:32:36 - INFO:   Rank 35: HP:0100235 ('Fusion involving bones of the toes') - Score: 0.7347
+2026-03-01 11:32:36 - INFO:   Rank 36: HP:0006101 ('Finger syndactyly') - Score: 0.7342
+2026-03-01 11:32:36 - INFO:   Rank 37: HP:0001159 ('Webbed fingers or toes') - Score: 0.7308
+2026-03-01 11:32:36 - INFO:   Rank 38: HP:0001159 ('syndactylism') - Score: 0.7302
+2026-03-01 11:32:36 - INFO:   Rank 39: HP:0001770 ('syndactyly of toes') - Score: 0.7286
+2026-03-01 11:32:36 - INFO:   Rank 40: HP:0001770 ('Syndactyly of toes') - Score: 0.7286
+2026-03-01 11:32:36 - INFO:   Rank 41: HP:0001159 ('syndactylia') - Score: 0.7246
+2026-03-01 11:32:36 - INFO:   Rank 42: HP:0009140 ('Synostosis involving bones of the feet') - Score: 0.7240
+2026-03-01 11:32:36 - INFO:   Rank 43: HP:0009656 ('Fused thumb phalanges') - Score: 0.7237
+2026-03-01 11:32:36 - INFO:   Rank 44: HP:0010713 ('Syndactyly of all toes') - Score: 0.7233
+2026-03-01 11:32:36 - INFO: --- Final Search Results for 'fused digits of feet' (Top 15) ---
+2026-03-01 11:32:36 - INFO:   Final Rank 0: HP:0100262 (Synonym: 'Fusion involving digits') - Score: 0.8648
+2026-03-01 11:32:36 - INFO:   Final Rank 1: HP:0001770 (Synonym: 'Fused toes') - Score: 0.8623
+2026-03-01 11:32:36 - INFO:   Final Rank 2: HP:0010179 (Synonym: 'Fused toe bones') - Score: 0.8372
+2026-03-01 11:32:36 - INFO:   Final Rank 3: HP:0009700 (Synonym: 'Fused finger bones') - Score: 0.8245
+2026-03-01 11:32:36 - INFO:   Final Rank 4: HP:0009773 (Synonym: 'Fused finger bones of the hand') - Score: 0.7926
+2026-03-01 11:32:36 - INFO:   Final Rank 5: HP:0010621 (Synonym: 'Cutaneous syndactyly of feet') - Score: 0.7836
+2026-03-01 11:32:36 - INFO:   Final Rank 6: HP:0009140 (Synonym: 'Fusion involving the bones of the feet') - Score: 0.7771
+2026-03-01 11:32:36 - INFO:   Final Rank 7: HP:0010492 (Synonym: 'syndactyly of fingers with fusion of bones') - Score: 0.7756
+2026-03-01 11:32:36 - INFO:   Final Rank 8: HP:0001859 (Synonym: 'Distal foot symphalangism') - Score: 0.7740
+2026-03-01 11:32:36 - INFO:   Final Rank 9: HP:0004278 (Synonym: 'Fused hand bones') - Score: 0.7698
+2026-03-01 11:32:36 - INFO:   Final Rank 10: HP:0010064 (Synonym: 'Fused big toe bones') - Score: 0.7689
+2026-03-01 11:32:36 - INFO:   Final Rank 11: HP:0010717 (Synonym: 'syndactyly of toes with fusion of bones') - Score: 0.7620
+2026-03-01 11:32:36 - INFO:   Final Rank 12: HP:0009136 (Synonym: 'Duplication involving bones of the feet') - Score: 0.7577
+2026-03-01 11:32:36 - INFO:   Final Rank 13: HP:0006101 (Synonym: 'syndactyly of fingers') - Score: 0.7518
+2026-03-01 11:32:36 - INFO:   Final Rank 14: HP:0009702 (Synonym: 'Fused wrist bones') - Score: 0.7474
+2026-03-01 11:32:36 - INFO: For phrase 'fused digits of feet', matched context sentence: 'The digits of his hands and feet were fused and flexed, encased in thick shiny skin'
+2026-03-01 11:32:36 - INFO: --- Phrase Search Results for 'flexed digits' ---
+2026-03-01 11:32:36 - INFO:   Rank 0: HP:6001241 ('Flexed posturing of finger') - Score: 0.8001
+2026-03-01 11:32:36 - INFO:   Rank 1: HP:0012785 ('Flexion deformity of finger') - Score: 0.7583
+2026-03-01 11:32:36 - INFO:   Rank 2: HP:0001382 ('Flexible joints') - Score: 0.7480
+2026-03-01 11:32:36 - INFO:   Rank 3: HP:0001371 ('contractures flexion') - Score: 0.7449
+2026-03-01 11:32:36 - INFO:   Rank 4: HP:0001371 ('Flexion contractures') - Score: 0.7446
+2026-03-01 11:32:36 - INFO:   Rank 5: HP:0001382 ('Joint hyperflexibility') - Score: 0.7424
+2026-03-01 11:32:36 - INFO:   Rank 6: HP:0001371 ('Flexion contractures of joints') - Score: 0.7404
+2026-03-01 11:32:36 - INFO:   Rank 7: HP:0030044 ('Flexion contracture of digit') - Score: 0.7382
+2026-03-01 11:32:36 - INFO:   Rank 8: HP:0100490 ('Permanent flexion of the finger') - Score: 0.7299
+2026-03-01 11:32:36 - INFO:   Rank 9: HP:0001187 ('Hyperextensible digits') - Score: 0.7291
+2026-03-01 11:32:36 - INFO:   Rank 10: HP:0001371 ('contracture flexion') - Score: 0.7272
+2026-03-01 11:32:36 - INFO:   Rank 11: HP:0001371 ('flexion contracture') - Score: 0.7234
+2026-03-01 11:32:36 - INFO:   Rank 12: HP:0001371 ('Flexion contracture') - Score: 0.7234
+2026-03-01 11:32:36 - INFO:   Rank 13: HP:0001371 ('Flexed joint that cannot be straightened') - Score: 0.7206
+2026-03-01 11:32:36 - INFO:   Rank 14: HP:0001371 ('flexion contracture of joint') - Score: 0.7180
+2026-03-01 11:32:36 - INFO:   Rank 15: HP:0001187 ('Hyperextensible fingers') - Score: 0.7174
+2026-03-01 11:32:36 - INFO:   Rank 16: HP:0001187 ('Hyperextensible finger') - Score: 0.7101
+2026-03-01 11:32:36 - INFO:   Rank 17: HP:0012385 ('Permanent flexion of the finger or toe') - Score: 0.7026
+2026-03-01 11:32:36 - INFO:   Rank 18: HP:0001239 ('Wrist flexion deformity') - Score: 0.7025
+2026-03-01 11:32:36 - INFO:   Rank 19: HP:0005639 ('Hyperextensible hand joints') - Score: 0.6966
+2026-03-01 11:32:36 - INFO:   Rank 20: HP:0025261 ('Stiff finger') - Score: 0.6906
+2026-03-01 11:32:36 - INFO:   Rank 21: HP:0025261 ('Stiff finger') - Score: 0.6906
+2026-03-01 11:32:36 - INFO:   Rank 22: HP:0001382 ('Hyperextensible joints') - Score: 0.6882
+2026-03-01 11:32:36 - INFO:   Rank 23: HP:0012785 ('Flexion contracture of finger') - Score: 0.6864
+2026-03-01 11:32:36 - INFO:   Rank 24: HP:0001187 ('Hyperextensibility of the finger joints') - Score: 0.6792
+2026-03-01 11:32:36 - INFO:   Rank 25: HP:0001187 ('Finger joint hyperextensibility') - Score: 0.6734
+2026-03-01 11:32:36 - INFO:   Rank 26: HP:0006380 ('Knee flexion deformity') - Score: 0.6693
+2026-03-01 11:32:36 - INFO:   Rank 27: HP:0034802 ('Exacerbated by flexion') - Score: 0.6681
+2026-03-01 11:32:36 - INFO:   Rank 28: HP:0005072 ('Hyperextensibility at wrists') - Score: 0.6675
+2026-03-01 11:32:36 - INFO:   Rank 29: HP:0001382 ('Joint hyperextensibility') - Score: 0.6657
+2026-03-01 11:32:36 - INFO:   Rank 30: HP:0005879 ('Congenital finger flexion contractures') - Score: 0.6656
+2026-03-01 11:32:36 - INFO:   Rank 31: HP:0005879 ('Congenital finger contractures') - Score: 0.6635
+2026-03-01 11:32:36 - INFO:   Rank 32: HP:0005876 ('Progressive flexion contractures') - Score: 0.6627
+2026-03-01 11:32:36 - INFO:   Rank 33: HP:0030029 ('Splayed fingers') - Score: 0.6605
+2026-03-01 11:32:36 - INFO:   Rank 34: HP:0030029 ('Splayed fingers') - Score: 0.6605
+2026-03-01 11:32:36 - INFO:   Rank 35: HP:0001239 ('Wrist flexion contracture') - Score: 0.6600
+2026-03-01 11:32:36 - INFO:   Rank 36: HP:0003273 ('Flexion contractures of hips') - Score: 0.6598
+2026-03-01 11:32:36 - INFO:   Rank 37: HP:0006380 ('Flexion contracture of knees') - Score: 0.6581
+2026-03-01 11:32:36 - INFO:   Rank 38: HP:0006380 ('Flexion contractures of knees') - Score: 0.6558
+2026-03-01 11:32:36 - INFO:   Rank 39: HP:0001239 ('flexion contracture - wrist') - Score: 0.6549
+2026-03-01 11:32:36 - INFO:   Rank 40: HP:0001239 ('flexion contracture of wrist') - Score: 0.6549
+2026-03-01 11:32:36 - INFO:   Rank 41: HP:0045086 ('Knee joint over-flexibility') - Score: 0.6507
+2026-03-01 11:32:36 - INFO:   Rank 42: HP:0004095 ('Curved fingers') - Score: 0.6500
+2026-03-01 11:32:36 - INFO:   Rank 43: HP:0004095 ('Curved fingers') - Score: 0.6500
+2026-03-01 11:32:36 - INFO:   Rank 44: HP:0003273 ('Flexion contracture of hips') - Score: 0.6489
+2026-03-01 11:32:36 - INFO: --- Final Search Results for 'flexed digits' (Top 15) ---
+2026-03-01 11:32:36 - INFO:   Final Rank 0: HP:6001241 (Synonym: 'Flexed posturing of finger') - Score: 0.8001
+2026-03-01 11:32:36 - INFO:   Final Rank 1: HP:0012785 (Synonym: 'Flexion deformity of finger') - Score: 0.7583
+2026-03-01 11:32:36 - INFO:   Final Rank 2: HP:0001382 (Synonym: 'Flexible joints') - Score: 0.7480
+2026-03-01 11:32:36 - INFO:   Final Rank 3: HP:0001371 (Synonym: 'contractures flexion') - Score: 0.7449
+2026-03-01 11:32:36 - INFO:   Final Rank 4: HP:0030044 (Synonym: 'Flexion contracture of digit') - Score: 0.7382
+2026-03-01 11:32:36 - INFO:   Final Rank 5: HP:0100490 (Synonym: 'Permanent flexion of the finger') - Score: 0.7299
+2026-03-01 11:32:36 - INFO:   Final Rank 6: HP:0001187 (Synonym: 'Hyperextensible digits') - Score: 0.7291
+2026-03-01 11:32:36 - INFO:   Final Rank 7: HP:0012385 (Synonym: 'Permanent flexion of the finger or toe') - Score: 0.7026
+2026-03-01 11:32:36 - INFO:   Final Rank 8: HP:0001239 (Synonym: 'Wrist flexion deformity') - Score: 0.7025
+2026-03-01 11:32:36 - INFO:   Final Rank 9: HP:0005639 (Synonym: 'Hyperextensible hand joints') - Score: 0.6966
+2026-03-01 11:32:36 - INFO:   Final Rank 10: HP:0025261 (Synonym: 'Stiff finger') - Score: 0.6906
+2026-03-01 11:32:36 - INFO:   Final Rank 11: HP:0006380 (Synonym: 'Knee flexion deformity') - Score: 0.6693
+2026-03-01 11:32:36 - INFO:   Final Rank 12: HP:0034802 (Synonym: 'Exacerbated by flexion') - Score: 0.6681
+2026-03-01 11:32:36 - INFO:   Final Rank 13: HP:0005072 (Synonym: 'Hyperextensibility at wrists') - Score: 0.6675
+2026-03-01 11:32:36 - INFO:   Final Rank 14: HP:0005879 (Synonym: 'Congenital finger flexion contractures') - Score: 0.6656
+2026-03-01 11:32:36 - INFO: For phrase 'flexed digits', matched context sentence: 'The digits of his hands and feet were fused and flexed, encased in thick shiny skin'
+2026-03-01 11:32:36 - INFO: --- Phrase Search Results for 'thick shiny skin on hands and feet' ---
+2026-03-01 11:32:36 - INFO:   Rank 0: HP:0007403 ('Thick skin of soles') - Score: 0.6646
+2026-03-01 11:32:36 - INFO:   Rank 1: HP:0001072 ('Thick skin') - Score: 0.6261
+2026-03-01 11:32:36 - INFO:   Rank 2: HP:0008399 ('Thick skin around nails') - Score: 0.6255
+2026-03-01 11:32:36 - INFO:   Rank 3: HP:0000972 ('Thick palms and soles') - Score: 0.6249
+2026-03-01 11:32:36 - INFO:   Rank 4: HP:0000972 ('Thickening of the outer layer of the skin of the palms and soles') - Score: 0.6219
+2026-03-01 11:32:36 - INFO:   Rank 5: HP:0001805 ('Thick nail') - Score: 0.5917
+2026-03-01 11:32:36 - INFO:   Rank 6: HP:0000982 ('Thickening of palms and soles') - Score: 0.5901
+2026-03-01 11:32:36 - INFO:   Rank 7: HP:0000972 ('Thickened palms and soles') - Score: 0.5761
+2026-03-01 11:32:36 - INFO:   Rank 8: HP:0007517 ('Wrinkled skin of hands and feet') - Score: 0.5722
+2026-03-01 11:32:36 - INFO:   Rank 9: HP:0006413 ('Broad wide portion of shinbone') - Score: 0.5699
+2026-03-01 11:32:36 - INFO:   Rank 10: HP:0012107 ('Thick fibulae') - Score: 0.5686
+2026-03-01 11:32:36 - INFO:   Rank 11: HP:0030900 ('Itchy feet') - Score: 0.5679
+2026-03-01 11:32:36 - INFO:   Rank 12: HP:0005772 ('Absent/small shinbone') - Score: 0.5677
+2026-03-01 11:32:36 - INFO:   Rank 13: HP:0006390 ('Sabre shin') - Score: 0.5650
+2026-03-01 11:32:36 - INFO:   Rank 14: HP:0030900 ('Itchy foot') - Score: 0.5649
+2026-03-01 11:32:36 - INFO:   Rank 15: HP:0011399 ('Sharp shin sign') - Score: 0.5635
+2026-03-01 11:32:36 - INFO:   Rank 16: HP:0010504 ('Increased length of shinbone') - Score: 0.5633
+2026-03-01 11:32:36 - INFO:   Rank 17: HP:0025092 ('Thickening of upper layer of skin') - Score: 0.5621
+2026-03-01 11:32:36 - INFO:   Rank 18: HP:0005890 ('Thick internal surface of the cranial bones') - Score: 0.5602
+2026-03-01 11:32:36 - INFO:   Rank 19: HP:0100874 ('Thick hair') - Score: 0.5590
+2026-03-01 11:32:36 - INFO:   Rank 20: HP:0100874 ('Thick hair') - Score: 0.5590
+2026-03-01 11:32:36 - INFO:   Rank 21: HP:0011231 ('Thick eyelashes') - Score: 0.5588
+2026-03-01 11:32:36 - INFO:   Rank 22: HP:0011367 ('yellow nails') - Score: 0.5586
+2026-03-01 11:32:36 - INFO:   Rank 23: HP:0011367 ('Yellow nails') - Score: 0.5586
+2026-03-01 11:32:36 - INFO:   Rank 24: HP:0011367 ('Yellow nails') - Score: 0.5586
+2026-03-01 11:32:36 - INFO:   Rank 25: HP:0007588 ('Reticulate hyperpigmentation') - Score: 0.5558
+2026-03-01 11:32:36 - INFO:   Rank 26: HP:0012107 ('Thick fibula') - Score: 0.5556
+2026-03-01 11:32:36 - INFO:   Rank 27: HP:6000958 ('Excessive cutis anserina') - Score: 0.5529
+2026-03-01 11:32:36 - INFO:   Rank 28: HP:0025814 ('Patchy granular layer of the skin') - Score: 0.5509
+2026-03-01 11:32:36 - INFO:   Rank 29: HP:0032170 ('Severe varicella zoster infection') - Score: 0.5486
+2026-03-01 11:32:36 - INFO:   Rank 30: HP:0040189 ('Scaly skin') - Score: 0.5482
+2026-03-01 11:32:36 - INFO:   Rank 31: HP:6000705 ('Thickened fibular cortex') - Score: 0.5471
+2026-03-01 11:32:36 - INFO:   Rank 32: HP:0007517 ('Excessive wrinkled skin of palms and soles') - Score: 0.5467
+2026-03-01 11:32:36 - INFO:   Rank 33: HP:0020187 ('Thick pachygyria') - Score: 0.5459
+2026-03-01 11:32:36 - INFO:   Rank 34: HP:0007403 ('Hypertrophy of skin of soles') - Score: 0.5456
+2026-03-01 11:32:36 - INFO:   Rank 35: HP:0031473 ('Fury') - Score: 0.5454
+2026-03-01 11:32:36 - INFO:   Rank 36: HP:0002224 ('wooly hair') - Score: 0.5426
+2026-03-01 11:32:36 - INFO:   Rank 37: HP:0002224 ('Wooly hair') - Score: 0.5426
+2026-03-01 11:32:36 - INFO:   Rank 38: HP:0000956 ('Darkened and thickened skin') - Score: 0.5411
+2026-03-01 11:32:36 - INFO:   Rank 39: HP:0008392 ('subungual hyperkeratosis') - Score: 0.5402
+2026-03-01 11:32:36 - INFO:   Rank 40: HP:0008392 ('Subungual hyperkeratosis') - Score: 0.5402
+2026-03-01 11:32:36 - INFO:   Rank 41: HP:0007586 ('Telangiectases producing 'marbled' skin') - Score: 0.5397
+2026-03-01 11:32:36 - INFO:   Rank 42: HP:0000972 ('Hyperkeratosis of palms and soles') - Score: 0.5393
+2026-03-01 11:32:36 - INFO:   Rank 43: HP:0000956 ('keratosis nigricans') - Score: 0.5387
+2026-03-01 11:32:36 - INFO:   Rank 44: HP:0000956 ('Keratosis nigricans') - Score: 0.5387
+2026-03-01 11:32:36 - INFO: --- Final Search Results for 'thick shiny skin on hands and feet' (Top 15) ---
+2026-03-01 11:32:36 - INFO:   Final Rank 0: HP:0007403 (Synonym: 'Thick skin of soles') - Score: 0.6646
+2026-03-01 11:32:36 - INFO:   Final Rank 1: HP:0001072 (Synonym: 'Thick skin') - Score: 0.6261
+2026-03-01 11:32:36 - INFO:   Final Rank 2: HP:0008399 (Synonym: 'Thick skin around nails') - Score: 0.6255
+2026-03-01 11:32:36 - INFO:   Final Rank 3: HP:0000972 (Synonym: 'Thick palms and soles') - Score: 0.6249
+2026-03-01 11:32:36 - INFO:   Final Rank 4: HP:0001805 (Synonym: 'Thick nail') - Score: 0.5917
+2026-03-01 11:32:36 - INFO:   Final Rank 5: HP:0000982 (Synonym: 'Thickening of palms and soles') - Score: 0.5901
+2026-03-01 11:32:36 - INFO:   Final Rank 6: HP:0007517 (Synonym: 'Wrinkled skin of hands and feet') - Score: 0.5722
+2026-03-01 11:32:36 - INFO:   Final Rank 7: HP:0006413 (Synonym: 'Broad wide portion of shinbone') - Score: 0.5699
+2026-03-01 11:32:36 - INFO:   Final Rank 8: HP:0012107 (Synonym: 'Thick fibulae') - Score: 0.5686
+2026-03-01 11:32:36 - INFO:   Final Rank 9: HP:0030900 (Synonym: 'Itchy feet') - Score: 0.5679
+2026-03-01 11:32:36 - INFO:   Final Rank 10: HP:0005772 (Synonym: 'Absent/small shinbone') - Score: 0.5677
+2026-03-01 11:32:36 - INFO:   Final Rank 11: HP:0006390 (Synonym: 'Sabre shin') - Score: 0.5650
+2026-03-01 11:32:36 - INFO:   Final Rank 12: HP:0011399 (Synonym: 'Sharp shin sign') - Score: 0.5635
+2026-03-01 11:32:36 - INFO:   Final Rank 13: HP:0010504 (Synonym: 'Increased length of shinbone') - Score: 0.5633
+2026-03-01 11:32:36 - INFO:   Final Rank 14: HP:0025092 (Synonym: 'Thickening of upper layer of skin') - Score: 0.5621
+2026-03-01 11:32:36 - INFO: For phrase 'thick shiny skin on hands and feet', matched context sentence: 'The digits of his hands and feet were fused and flexed, encased in thick shiny skin'
+2026-03-01 11:32:36 - INFO: --- Phrase Search Results for 'severe ectropion' ---
+2026-03-01 11:32:36 - INFO:   Rank 0: HP:0000656 ('ectropion') - Score: 0.9110
+2026-03-01 11:32:36 - INFO:   Rank 1: HP:0000656 ('Ectropion') - Score: 0.9110
+2026-03-01 11:32:36 - INFO:   Rank 2: HP:0000656 ('ectropions') - Score: 0.8988
+2026-03-01 11:32:36 - INFO:   Rank 3: HP:0030158 ('Cervical ectropion') - Score: 0.8155
+2026-03-01 11:32:36 - INFO:   Rank 4: HP:0030158 ('cervical ectropion condition') - Score: 0.8089
+2026-03-01 11:32:36 - INFO:   Rank 5: HP:0500069 ('Paralytic ectropion') - Score: 0.7847
+2026-03-01 11:32:36 - INFO:   Rank 6: HP:0025608 ('Cicatricial ectropion') - Score: 0.7608
+2026-03-01 11:32:36 - INFO:   Rank 7: HP:0025358 ('Ectropion uveae') - Score: 0.7591
+2026-03-01 11:32:36 - INFO:   Rank 8: HP:0025358 ('Uveal ectropion') - Score: 0.7580
+2026-03-01 11:32:36 - INFO:   Rank 9: HP:0031724 ('Microtropia') - Score: 0.7450
+2026-03-01 11:32:36 - INFO:   Rank 10: HP:0025586 ('Hypertropia') - Score: 0.7403
+2026-03-01 11:32:36 - INFO:   Rank 11: HP:0007651 ('Ectropion of lower eyelids') - Score: 0.7376
+2026-03-01 11:32:36 - INFO:   Rank 12: HP:0000520 ('Proptosis') - Score: 0.7262
+2026-03-01 11:32:36 - INFO:   Rank 13: HP:0000520 ('Exophthalmos') - Score: 0.7216
+2026-03-01 11:32:36 - INFO:   Rank 14: HP:0025584 ('Hypotropia') - Score: 0.7114
+2026-03-01 11:32:36 - INFO:   Rank 15: HP:0000520 ('Ocular proptosis') - Score: 0.7037
+2026-03-01 11:32:36 - INFO:   Rank 16: HP:0025313 ('manifest exophoria') - Score: 0.7036
+2026-03-01 11:32:36 - INFO:   Rank 17: HP:0000577 ('exotropia') - Score: 0.6942
+2026-03-01 11:32:36 - INFO:   Rank 18: HP:0000577 ('Exotropia') - Score: 0.6942
+2026-03-01 11:32:36 - INFO:   Rank 19: HP:0000508 ('ptosis') - Score: 0.6913
+2026-03-01 11:32:36 - INFO:   Rank 20: HP:0000508 ('Ptosis') - Score: 0.6913
+2026-03-01 11:32:36 - INFO:   Rank 21: HP:0000508 ('Eyelid ptosis') - Score: 0.6912
+2026-03-01 11:32:36 - INFO:   Rank 22: HP:0031782 ('Microtropia without identity') - Score: 0.6902
+2026-03-01 11:32:36 - INFO:   Rank 23: HP:0000520 ('Prominent eyes') - Score: 0.6881
+2026-03-01 11:32:36 - INFO:   Rank 24: HP:0007970 ('congenital ptosis') - Score: 0.6860
+2026-03-01 11:32:36 - INFO:   Rank 25: HP:0007970 ('Congenital ptosis') - Score: 0.6860
+2026-03-01 11:32:36 - INFO:   Rank 26: HP:0000577 ('xt - exotropia') - Score: 0.6841
+2026-03-01 11:32:36 - INFO:   Rank 27: HP:0000656 ('Everted eyelid') - Score: 0.6822
+2026-03-01 11:32:36 - INFO:   Rank 28: HP:0007970 ('eyelid ptosis congenital') - Score: 0.6716
+2026-03-01 11:32:36 - INFO:   Rank 29: HP:0007970 ('ptosis congenital') - Score: 0.6694
+2026-03-01 11:32:36 - INFO:   Rank 30: HP:0000520 ('Prominent globes') - Score: 0.6690
+2026-03-01 11:32:36 - INFO:   Rank 31: HP:0000508 ('Blepharoptosis') - Score: 0.6687
+2026-03-01 11:32:36 - INFO:   Rank 32: HP:0000601 ('hypotelorism') - Score: 0.6628
+2026-03-01 11:32:36 - INFO:   Rank 33: HP:0000601 ('Hypotelorism') - Score: 0.6628
+2026-03-01 11:32:36 - INFO:   Rank 34: HP:0000565 ('esotropia') - Score: 0.6611
+2026-03-01 11:32:36 - INFO:   Rank 35: HP:0000565 ('Esotropia') - Score: 0.6611
+2026-03-01 11:32:36 - INFO:   Rank 36: HP:0000601 ('hypotelorism of orbit') - Score: 0.6609
+2026-03-01 11:32:36 - INFO:   Rank 37: HP:0000656 ('Eyelid turned out') - Score: 0.6604
+2026-03-01 11:32:36 - INFO:   Rank 38: HP:0011003 ('Severe myopia') - Score: 0.6582
+2026-03-01 11:32:36 - INFO:   Rank 39: HP:0032010 ('Basic (constant) exotropia') - Score: 0.6567
+2026-03-01 11:32:36 - INFO:   Rank 40: HP:0000565 ('esotropias') - Score: 0.6556
+2026-03-01 11:32:36 - INFO:   Rank 41: HP:0000508 ('Palpebral ptosis') - Score: 0.6552
+2026-03-01 11:32:36 - INFO:   Rank 42: HP:0000316 ('Excessive orbital separation') - Score: 0.6544
+2026-03-01 11:32:36 - INFO:   Rank 43: HP:0031715 ('Near exotropia') - Score: 0.6542
+2026-03-01 11:32:36 - INFO:   Rank 44: HP:0000577 ('Outward facing eye ball') - Score: 0.6535
+2026-03-01 11:32:36 - INFO: --- Final Search Results for 'severe ectropion' (Top 15) ---
+2026-03-01 11:32:36 - INFO:   Final Rank 0: HP:0000656 (Synonym: 'ectropion') - Score: 0.9110
+2026-03-01 11:32:36 - INFO:   Final Rank 1: HP:0030158 (Synonym: 'Cervical ectropion') - Score: 0.8155
+2026-03-01 11:32:36 - INFO:   Final Rank 2: HP:0500069 (Synonym: 'Paralytic ectropion') - Score: 0.7847
+2026-03-01 11:32:36 - INFO:   Final Rank 3: HP:0025608 (Synonym: 'Cicatricial ectropion') - Score: 0.7608
+2026-03-01 11:32:36 - INFO:   Final Rank 4: HP:0025358 (Synonym: 'Ectropion uveae') - Score: 0.7591
+2026-03-01 11:32:36 - INFO:   Final Rank 5: HP:0031724 (Synonym: 'Microtropia') - Score: 0.7450
+2026-03-01 11:32:36 - INFO:   Final Rank 6: HP:0025586 (Synonym: 'Hypertropia') - Score: 0.7403
+2026-03-01 11:32:36 - INFO:   Final Rank 7: HP:0007651 (Synonym: 'Ectropion of lower eyelids') - Score: 0.7376
+2026-03-01 11:32:36 - INFO:   Final Rank 8: HP:0000520 (Synonym: 'Proptosis') - Score: 0.7262
+2026-03-01 11:32:36 - INFO:   Final Rank 9: HP:0025584 (Synonym: 'Hypotropia') - Score: 0.7114
+2026-03-01 11:32:36 - INFO:   Final Rank 10: HP:0025313 (Synonym: 'manifest exophoria') - Score: 0.7036
+2026-03-01 11:32:36 - INFO:   Final Rank 11: HP:0000577 (Synonym: 'exotropia') - Score: 0.6942
+2026-03-01 11:32:36 - INFO:   Final Rank 12: HP:0000508 (Synonym: 'ptosis') - Score: 0.6913
+2026-03-01 11:32:36 - INFO:   Final Rank 13: HP:0031782 (Synonym: 'Microtropia without identity') - Score: 0.6902
+2026-03-01 11:32:36 - INFO:   Final Rank 14: HP:0007970 (Synonym: 'congenital ptosis') - Score: 0.6860
+2026-03-01 11:32:36 - INFO: For phrase 'severe ectropion', matched context sentence: 'The sclera was occluded by severe ectropion and chemosis'
+2026-03-01 11:32:36 - INFO: --- Phrase Search Results for 'chemosis' ---
+2026-03-01 11:32:36 - INFO:   Rank 0: HP:0012375 ('chemosis') - Score: 1.0000
+2026-03-01 11:32:36 - INFO:   Rank 1: HP:0012375 ('Chemosis') - Score: 1.0000
+2026-03-01 11:32:36 - INFO:   Rank 2: HP:0012375 ('chemosis of conjunctiva') - Score: 0.7553
+2026-03-01 11:32:36 - INFO:   Rank 3: HP:5200064 ('Smell seeking') - Score: 0.6895
+2026-03-01 11:32:36 - INFO:   Rank 4: HP:4000079 ('Sensory seeking') - Score: 0.6638
+2026-03-01 11:32:36 - INFO:   Rank 5: HP:0000458 ('Lost smell') - Score: 0.6627
+2026-03-01 11:32:36 - INFO:   Rank 6: HP:0000458 ('anosmias') - Score: 0.6598
+2026-03-01 11:32:36 - INFO:   Rank 7: HP:0034004 ('Parosmia') - Score: 0.6596
+2026-03-01 11:32:36 - INFO:   Rank 8: HP:5200064 ('Olfactory sensory seeking') - Score: 0.6563
+2026-03-01 11:32:36 - INFO:   Rank 9: HP:5200200 ('Hallucinations of smell') - Score: 0.6545
+2026-03-01 11:32:36 - INFO:   Rank 10: HP:0100845 ('Anaphylaxis') - Score: 0.6469
+2026-03-01 11:32:36 - INFO:   Rank 11: HP:0004408 ('Smell defect') - Score: 0.6467
+2026-03-01 11:32:36 - INFO:   Rank 12: HP:0012533 ('allodynia') - Score: 0.6455
+2026-03-01 11:32:36 - INFO:   Rank 13: HP:0012533 ('Allodynia') - Score: 0.6455
+2026-03-01 11:32:36 - INFO:   Rank 14: HP:0000019 ('hesitancy') - Score: 0.6454
+2026-03-01 11:32:36 - INFO:   Rank 15: HP:6000024 ('Synesthesia') - Score: 0.6398
+2026-03-01 11:32:36 - INFO:   Rank 16: HP:0010871 ('Sensory ataxia') - Score: 0.6397
+2026-03-01 11:32:36 - INFO:   Rank 17: HP:0030221 ('sweet craving') - Score: 0.6383
+2026-03-01 11:32:36 - INFO:   Rank 18: HP:0030221 ('Sweet craving') - Score: 0.6383
+2026-03-01 11:32:36 - INFO:   Rank 19: HP:0030221 ('Sweet craving') - Score: 0.6383
+2026-03-01 11:32:36 - INFO:   Rank 20: HP:0012523 ('Oral aversion') - Score: 0.6368
+2026-03-01 11:32:36 - INFO:   Rank 21: HP:0041092 ('Hypersensitivity') - Score: 0.6363
+2026-03-01 11:32:36 - INFO:   Rank 22: HP:0500001 ('Body odor') - Score: 0.6333
+2026-03-01 11:32:36 - INFO:   Rank 23: HP:0500001 ('Body odor') - Score: 0.6333
+2026-03-01 11:32:36 - INFO:   Rank 24: HP:0033693 ('Phantom smell') - Score: 0.6329
+2026-03-01 11:32:36 - INFO:   Rank 25: HP:5200058 ('Sensory hypersensitivity') - Score: 0.6329
+2026-03-01 11:32:36 - INFO:   Rank 26: HP:5200063 ('Gustatory sensory seeking') - Score: 0.6317
+2026-03-01 11:32:36 - INFO:   Rank 27: HP:0000458 ('Loss of smell') - Score: 0.6311
+2026-03-01 11:32:36 - INFO:   Rank 28: HP:5200061 ('Tactile hypersensitivity') - Score: 0.6297
+2026-03-01 11:32:36 - INFO:   Rank 29: HP:5200221 ('Touch avoidance') - Score: 0.6296
+2026-03-01 11:32:36 - INFO:   Rank 30: HP:0000738 ('hallucinations') - Score: 0.6292
+2026-03-01 11:32:36 - INFO:   Rank 31: HP:0000738 ('Hallucinations') - Score: 0.6292
+2026-03-01 11:32:36 - INFO:   Rank 32: HP:0000738 ('Hallucinations') - Score: 0.6292
+2026-03-01 11:32:36 - INFO:   Rank 33: HP:0100274 ('Gustatory lacrimation') - Score: 0.6284
+2026-03-01 11:32:36 - INFO:   Rank 34: HP:0003401 ('paraesthesia') - Score: 0.6246
+2026-03-01 11:32:36 - INFO:   Rank 35: HP:0033845 ('Sense of doom') - Score: 0.6245
+2026-03-01 11:32:36 - INFO:   Rank 36: HP:0000458 ('anosmia') - Score: 0.6240
+2026-03-01 11:32:36 - INFO:   Rank 37: HP:0000458 ('Anosmia') - Score: 0.6240
+2026-03-01 11:32:36 - INFO:   Rank 38: HP:0002329 ('sleepiness') - Score: 0.6230
+2026-03-01 11:32:36 - INFO:   Rank 39: HP:0002329 ('Sleepiness') - Score: 0.6230
+2026-03-01 11:32:36 - INFO:   Rank 40: HP:0012393 ('Allergy') - Score: 0.6221
+2026-03-01 11:32:36 - INFO:   Rank 41: HP:0012393 ('Allergy') - Score: 0.6221
+2026-03-01 11:32:36 - INFO:   Rank 42: HP:0033847 ('Phantom taste') - Score: 0.6213
+2026-03-01 11:32:36 - INFO:   Rank 43: HP:0011160 ('Taste hallucinations') - Score: 0.6209
+2026-03-01 11:32:36 - INFO:   Rank 44: HP:0010871 ('Afferent ataxia') - Score: 0.6199
+2026-03-01 11:32:36 - INFO: --- Final Search Results for 'chemosis' (Top 15) ---
+2026-03-01 11:32:36 - INFO:   Final Rank 0: HP:0012375 (Synonym: 'chemosis') - Score: 1.0000
+2026-03-01 11:32:36 - INFO:   Final Rank 1: HP:5200064 (Synonym: 'Smell seeking') - Score: 0.6895
+2026-03-01 11:32:36 - INFO:   Final Rank 2: HP:4000079 (Synonym: 'Sensory seeking') - Score: 0.6638
+2026-03-01 11:32:36 - INFO:   Final Rank 3: HP:0000458 (Synonym: 'Lost smell') - Score: 0.6627
+2026-03-01 11:32:36 - INFO:   Final Rank 4: HP:0034004 (Synonym: 'Parosmia') - Score: 0.6596
+2026-03-01 11:32:36 - INFO:   Final Rank 5: HP:5200200 (Synonym: 'Hallucinations of smell') - Score: 0.6545
+2026-03-01 11:32:36 - INFO:   Final Rank 6: HP:0100845 (Synonym: 'Anaphylaxis') - Score: 0.6469
+2026-03-01 11:32:36 - INFO:   Final Rank 7: HP:0004408 (Synonym: 'Smell defect') - Score: 0.6467
+2026-03-01 11:32:36 - INFO:   Final Rank 8: HP:0012533 (Synonym: 'allodynia') - Score: 0.6455
+2026-03-01 11:32:36 - INFO:   Final Rank 9: HP:0000019 (Synonym: 'hesitancy') - Score: 0.6454
+2026-03-01 11:32:36 - INFO:   Final Rank 10: HP:6000024 (Synonym: 'Synesthesia') - Score: 0.6398
+2026-03-01 11:32:36 - INFO:   Final Rank 11: HP:0010871 (Synonym: 'Sensory ataxia') - Score: 0.6397
+2026-03-01 11:32:36 - INFO:   Final Rank 12: HP:0030221 (Synonym: 'sweet craving') - Score: 0.6383
+2026-03-01 11:32:36 - INFO:   Final Rank 13: HP:0012523 (Synonym: 'Oral aversion') - Score: 0.6368
+2026-03-01 11:32:36 - INFO:   Final Rank 14: HP:0041092 (Synonym: 'Hypersensitivity') - Score: 0.6363
+2026-03-01 11:32:36 - INFO: For phrase 'chemosis', matched context sentence: 'The sclera was occluded by severe ectropion and chemosis'
+2026-03-01 11:32:36 - INFO: --- Phrase Search Results for 'eversion of the lips' ---
+2026-03-01 11:32:36 - INFO:   Rank 0: HP:0012472 ('Everted lips') - Score: 0.8674
+2026-03-01 11:32:36 - INFO:   Rank 1: HP:0000232 ('Everted lower lip') - Score: 0.8097
+2026-03-01 11:32:36 - INFO:   Rank 2: HP:0010803 ('Everted upper lip') - Score: 0.8084
+2026-03-01 11:32:36 - INFO:   Rank 3: HP:0007655 ('Eversion of lateral third of lower eyelids') - Score: 0.8013
+2026-03-01 11:32:36 - INFO:   Rank 4: HP:0000232 ('Everted prominent lower lip') - Score: 0.7835
+2026-03-01 11:32:36 - INFO:   Rank 5: HP:0010803 ('Everted prominent upper lip') - Score: 0.7755
+2026-03-01 11:32:36 - INFO:   Rank 6: HP:0010803 ('Everted upper lip vermilion') - Score: 0.7636
+2026-03-01 11:32:36 - INFO:   Rank 7: HP:0007651 ('Everted lower eyelids') - Score: 0.7590
+2026-03-01 11:32:36 - INFO:   Rank 8: HP:0000656 ('Everted eyelid') - Score: 0.7488
+2026-03-01 11:32:36 - INFO:   Rank 9: HP:0000232 ('Everted lower lip vermilion') - Score: 0.7437
+2026-03-01 11:32:36 - INFO:   Rank 10: HP:0012472 ('Outward turned lips') - Score: 0.7349
+2026-03-01 11:32:36 - INFO:   Rank 11: HP:0000232 ('Outward turned lower lip') - Score: 0.6961
+2026-03-01 11:32:36 - INFO:   Rank 12: HP:0010803 ('Outward turned upper lip') - Score: 0.6790
+2026-03-01 11:32:36 - INFO:   Rank 13: HP:0000205 ('Pursed lips') - Score: 0.6757
+2026-03-01 11:32:36 - INFO:   Rank 14: HP:0000205 ('Pursed lips') - Score: 0.6757
+2026-03-01 11:32:36 - INFO:   Rank 15: HP:0000232 ('Drooping lower lip') - Score: 0.6699
+2026-03-01 11:32:36 - INFO:   Rank 16: HP:0010803 ('Drooping upper lip') - Score: 0.6685
+2026-03-01 11:32:36 - INFO:   Rank 17: HP:6001010 ('Inability to protrude lips') - Score: 0.6542
+2026-03-01 11:32:36 - INFO:   Rank 18: HP:0011248 ('Everted antitragus') - Score: 0.6467
+2026-03-01 11:32:36 - INFO:   Rank 19: HP:0012471 ('Prominent lips') - Score: 0.6393
+2026-03-01 11:32:36 - INFO:   Rank 20: HP:0011341 ('Elongation of upper lip') - Score: 0.6373
+2026-03-01 11:32:36 - INFO:   Rank 21: HP:0010804 ('Inverted V-shaped upper lip') - Score: 0.6259
+2026-03-01 11:32:36 - INFO:   Rank 22: HP:0010804 ('Tented upper lip') - Score: 0.6190
+2026-03-01 11:32:36 - INFO:   Rank 23: HP:6001429 ('Foot eversion limited') - Score: 0.6172
+2026-03-01 11:32:36 - INFO:   Rank 24: HP:0000582 ('Upward slanting of the opening between the eyelids') - Score: 0.6171
+2026-03-01 11:32:36 - INFO:   Rank 25: HP:0010805 ('Upturned corners of mouth') - Score: 0.6154
+2026-03-01 11:32:36 - INFO:   Rank 26: HP:0010805 ('Upturned corners of mouth') - Score: 0.6154
+2026-03-01 11:32:36 - INFO:   Rank 27: HP:0000188 ('Vertical deficiency of upper lip') - Score: 0.6126
+2026-03-01 11:32:36 - INFO:   Rank 28: HP:6001429 ('Limited foot eversion') - Score: 0.6108
+2026-03-01 11:32:36 - INFO:   Rank 29: HP:0002714 ('Downturned corners of the mouth') - Score: 0.6096
+2026-03-01 11:32:36 - INFO:   Rank 30: HP:0011094 ('Supraocclusion') - Score: 0.6082
+2026-03-01 11:32:36 - INFO:   Rank 31: HP:0000494 ('Downward slanting of the opening between the eyelids') - Score: 0.6073
+2026-03-01 11:32:36 - INFO:   Rank 32: HP:0002263 ('Cupid bow upper lip') - Score: 0.6056
+2026-03-01 11:32:36 - INFO:   Rank 33: HP:0002714 ('Downturned corners of mouth') - Score: 0.6055
+2026-03-01 11:32:36 - INFO:   Rank 34: HP:0002714 ('Downturned corners of mouth') - Score: 0.6055
+2026-03-01 11:32:36 - INFO:   Rank 35: HP:0011095 ('overjet') - Score: 0.6031
+2026-03-01 11:32:36 - INFO:   Rank 36: HP:0011095 ('Overjet') - Score: 0.6031
+2026-03-01 11:32:36 - INFO:   Rank 37: HP:0000656 ('ectropions') - Score: 0.6029
+2026-03-01 11:32:36 - INFO:   Rank 38: HP:0000656 ('ectropion') - Score: 0.6025
+2026-03-01 11:32:36 - INFO:   Rank 39: HP:0000656 ('Ectropion') - Score: 0.6025
+2026-03-01 11:32:36 - INFO:   Rank 40: HP:0200006 ('Slanting of the opening between the eyelids') - Score: 0.6019
+2026-03-01 11:32:36 - INFO:   Rank 41: HP:0012471 ('Full lips') - Score: 0.6001
+2026-03-01 11:32:36 - INFO:   Rank 42: HP:0009941 ('Tilted mouth') - Score: 0.5999
+2026-03-01 11:32:36 - INFO:   Rank 43: HP:0011095 ('Protrusion of upper teeth in front of lower teeth') - Score: 0.5995
+2026-03-01 11:32:36 - INFO:   Rank 44: HP:0010803 ('Protruding upper lip') - Score: 0.5984
+2026-03-01 11:32:36 - INFO: --- Final Search Results for 'eversion of the lips' (Top 15) ---
+2026-03-01 11:32:36 - INFO:   Final Rank 0: HP:0012472 (Synonym: 'Everted lips') - Score: 0.8674
+2026-03-01 11:32:36 - INFO:   Final Rank 1: HP:0000232 (Synonym: 'Everted lower lip') - Score: 0.8097
+2026-03-01 11:32:36 - INFO:   Final Rank 2: HP:0010803 (Synonym: 'Everted upper lip') - Score: 0.8084
+2026-03-01 11:32:36 - INFO:   Final Rank 3: HP:0007655 (Synonym: 'Eversion of lateral third of lower eyelids') - Score: 0.8013
+2026-03-01 11:32:36 - INFO:   Final Rank 4: HP:0007651 (Synonym: 'Everted lower eyelids') - Score: 0.7590
+2026-03-01 11:32:36 - INFO:   Final Rank 5: HP:0000656 (Synonym: 'Everted eyelid') - Score: 0.7488
+2026-03-01 11:32:36 - INFO:   Final Rank 6: HP:0000205 (Synonym: 'Pursed lips') - Score: 0.6757
+2026-03-01 11:32:36 - INFO:   Final Rank 7: HP:6001010 (Synonym: 'Inability to protrude lips') - Score: 0.6542
+2026-03-01 11:32:36 - INFO:   Final Rank 8: HP:0011248 (Synonym: 'Everted antitragus') - Score: 0.6467
+2026-03-01 11:32:36 - INFO:   Final Rank 9: HP:0012471 (Synonym: 'Prominent lips') - Score: 0.6393
+2026-03-01 11:32:36 - INFO:   Final Rank 10: HP:0011341 (Synonym: 'Elongation of upper lip') - Score: 0.6373
+2026-03-01 11:32:36 - INFO:   Final Rank 11: HP:0010804 (Synonym: 'Inverted V-shaped upper lip') - Score: 0.6259
+2026-03-01 11:32:36 - INFO:   Final Rank 12: HP:6001429 (Synonym: 'Foot eversion limited') - Score: 0.6172
+2026-03-01 11:32:36 - INFO:   Final Rank 13: HP:0000582 (Synonym: 'Upward slanting of the opening between the eyelids') - Score: 0.6171
+2026-03-01 11:32:36 - INFO:   Final Rank 14: HP:0010805 (Synonym: 'Upturned corners of mouth') - Score: 0.6154
+2026-03-01 11:32:36 - INFO: For phrase 'eversion of the lips', matched context sentence: 'He had marked eversion of the lips, eclabium'
+2026-03-01 11:32:36 - INFO: --- Phrase Search Results for 'eclabium' ---
+2026-03-01 11:32:36 - INFO:   Rank 0: HP:0012472 ('Eclabium') - Score: 1.0000
+2026-03-01 11:32:36 - INFO:   Rank 1: HP:0012472 ('Eclabion') - Score: 0.9163
+2026-03-01 11:32:36 - INFO:   Rank 2: HP:0010803 ('Eclabium of upper lip') - Score: 0.6113
+2026-03-01 11:32:36 - INFO:   Rank 3: HP:0000232 ('Eclabium of lower lip') - Score: 0.6015
+2026-03-01 11:32:36 - INFO:   Rank 4: HP:0001259 ('Trance') - Score: 0.5135
+2026-03-01 11:32:36 - INFO:   Rank 5: HP:0030213 ('Emotional Detachment') - Score: 0.5133
+2026-03-01 11:32:36 - INFO:   Rank 6: HP:0000664 ('Unibrow') - Score: 0.5117
+2026-03-01 11:32:36 - INFO:   Rank 7: HP:0004563 ('Eburnation of spinal bone') - Score: 0.5106
+2026-03-01 11:32:36 - INFO:   Rank 8: HP:0011713 ('lbbb') - Score: 0.5072
+2026-03-01 11:32:36 - INFO:   Rank 9: HP:0030143 ('Borborygmi') - Score: 0.5055
+2026-03-01 11:32:36 - INFO:   Rank 10: HP:0100594 ('esophageal body web') - Score: 0.5055
+2026-03-01 11:32:36 - INFO:   Rank 11: HP:0100594 ('oesophageal body web') - Score: 0.5033
+2026-03-01 11:32:36 - INFO:   Rank 12: HP:0011265 ('Bifid earlobe') - Score: 0.5003
+2026-03-01 11:32:36 - INFO:   Rank 13: HP:0010678 ('Enuresis diurna') - Score: 0.4994
+2026-03-01 11:32:36 - INFO:   Rank 14: HP:0020045 ('Esodeviation') - Score: 0.4964
+2026-03-01 11:32:36 - INFO:   Rank 15: HP:0034070 ('AEA') - Score: 0.4960
+2026-03-01 11:32:36 - INFO:   Rank 16: HP:0009907 ('Attached earlobe') - Score: 0.4949
+2026-03-01 11:32:36 - INFO:   Rank 17: HP:0009907 ('Attached earlobe') - Score: 0.4949
+2026-03-01 11:32:36 - INFO:   Rank 18: HP:0025313 ('Exophoria') - Score: 0.4933
+2026-03-01 11:32:36 - INFO:   Rank 19: HP:0000387 ('Absent earlobe') - Score: 0.4933
+2026-03-01 11:32:36 - INFO:   Rank 20: HP:0000387 ('Absent earlobe') - Score: 0.4933
+2026-03-01 11:32:36 - INFO:   Rank 21: HP:0008422 ('anterior wedging') - Score: 0.4925
+2026-03-01 11:32:36 - INFO:   Rank 22: HP:0009907 ('Adherent earlobe') - Score: 0.4920
+2026-03-01 11:32:36 - INFO:   Rank 23: HP:0031721 ('Sensory exotropia') - Score: 0.4916
+2026-03-01 11:32:36 - INFO:   Rank 24: HP:0033367 ('Orthodeoxia') - Score: 0.4913
+2026-03-01 11:32:36 - INFO:   Rank 25: HP:0010607 ('external hordeolum') - Score: 0.4896
+2026-03-01 11:32:36 - INFO:   Rank 26: HP:0034421 ('Ejection click') - Score: 0.4889
+2026-03-01 11:32:36 - INFO:   Rank 27: HP:0100594 ('oesophageal web') - Score: 0.4878
+2026-03-01 11:32:36 - INFO:   Rank 28: HP:0100594 ('esophageal web') - Score: 0.4870
+2026-03-01 11:32:36 - INFO:   Rank 29: HP:0100594 ('Esophageal web') - Score: 0.4870
+2026-03-01 11:32:36 - INFO:   Rank 30: HP:0010523 ('Text blindness') - Score: 0.4856
+2026-03-01 11:32:36 - INFO:   Rank 31: HP:0000577 ('exotropia') - Score: 0.4853
+2026-03-01 11:32:36 - INFO:   Rank 32: HP:0000577 ('Exotropia') - Score: 0.4853
+2026-03-01 11:32:36 - INFO:   Rank 33: HP:0030212 ('Collecting') - Score: 0.4841
+2026-03-01 11:32:36 - INFO:   Rank 34: HP:0031513 ('Luse bodies') - Score: 0.4830
+2026-03-01 11:32:36 - INFO:   Rank 35: HP:0012002 ('Experiential aura') - Score: 0.4828
+2026-03-01 11:32:36 - INFO:   Rank 36: HP:0100594 ('esophagus web') - Score: 0.4825
+2026-03-01 11:32:36 - INFO:   Rank 37: HP:0009102 ('AOB') - Score: 0.4815
+2026-03-01 11:32:36 - INFO:   Rank 38: HP:0003781 ('Hypersalivation') - Score: 0.4807
+2026-03-01 11:32:36 - INFO:   Rank 39: HP:0034840 ('Absence of epidermal lamellar bodies') - Score: 0.4803
+2026-03-01 11:32:36 - INFO:   Rank 40: HP:0010559 ('Vertical clivus') - Score: 0.4798
+2026-03-01 11:32:36 - INFO:   Rank 41: HP:6000593 ('Accessory tarsal bone') - Score: 0.4798
+2026-03-01 11:32:36 - INFO:   Rank 42: HP:0001279 ('syncope') - Score: 0.4790
+2026-03-01 11:32:36 - INFO:   Rank 43: HP:0001279 ('Syncope') - Score: 0.4790
+2026-03-01 11:32:36 - INFO:   Rank 44: HP:0032012 ('Heterotropia') - Score: 0.4790
+2026-03-01 11:32:36 - INFO: --- Final Search Results for 'eclabium' (Top 15) ---
+2026-03-01 11:32:36 - INFO:   Final Rank 0: HP:0012472 (Synonym: 'Eclabium') - Score: 1.0000
+2026-03-01 11:32:36 - INFO:   Final Rank 1: HP:0010803 (Synonym: 'Eclabium of upper lip') - Score: 0.6113
+2026-03-01 11:32:36 - INFO:   Final Rank 2: HP:0000232 (Synonym: 'Eclabium of lower lip') - Score: 0.6015
+2026-03-01 11:32:36 - INFO:   Final Rank 3: HP:0001259 (Synonym: 'Trance') - Score: 0.5135
+2026-03-01 11:32:36 - INFO:   Final Rank 4: HP:0030213 (Synonym: 'Emotional Detachment') - Score: 0.5133
+2026-03-01 11:32:36 - INFO:   Final Rank 5: HP:0000664 (Synonym: 'Unibrow') - Score: 0.5117
+2026-03-01 11:32:36 - INFO:   Final Rank 6: HP:0004563 (Synonym: 'Eburnation of spinal bone') - Score: 0.5106
+2026-03-01 11:32:36 - INFO:   Final Rank 7: HP:0011713 (Synonym: 'lbbb') - Score: 0.5072
+2026-03-01 11:32:36 - INFO:   Final Rank 8: HP:0030143 (Synonym: 'Borborygmi') - Score: 0.5055
+2026-03-01 11:32:36 - INFO:   Final Rank 9: HP:0100594 (Synonym: 'esophageal body web') - Score: 0.5055
+2026-03-01 11:32:36 - INFO:   Final Rank 10: HP:0011265 (Synonym: 'Bifid earlobe') - Score: 0.5003
+2026-03-01 11:32:36 - INFO:   Final Rank 11: HP:0010678 (Synonym: 'Enuresis diurna') - Score: 0.4994
+2026-03-01 11:32:36 - INFO:   Final Rank 12: HP:0020045 (Synonym: 'Esodeviation') - Score: 0.4964
+2026-03-01 11:32:36 - INFO:   Final Rank 13: HP:0034070 (Synonym: 'AEA') - Score: 0.4960
+2026-03-01 11:32:36 - INFO:   Final Rank 14: HP:0009907 (Synonym: 'Attached earlobe') - Score: 0.4949
+2026-03-01 11:32:36 - INFO: For phrase 'eclabium', matched context sentence: 'He had marked eversion of the lips, eclabium'
+2026-03-01 11:32:36 - INFO: --- Phrase Search Results for 'rudimentary pinnae' ---
+2026-03-01 11:32:36 - INFO:   Rank 0: HP:0008551 ('Small pinnae') - Score: 0.8759
+2026-03-01 11:32:36 - INFO:   Rank 1: HP:0000356 ('Malformed pinnae') - Score: 0.8625
+2026-03-01 11:32:36 - INFO:   Rank 2: HP:0000369 ('Low-set pinnae') - Score: 0.8491
+2026-03-01 11:32:36 - INFO:   Rank 3: HP:0008551 ('Hypoplastic pinna') - Score: 0.8213
+2026-03-01 11:32:36 - INFO:   Rank 4: HP:0000356 ('Abnormal pinnae') - Score: 0.8122
+2026-03-01 11:32:36 - INFO:   Rank 5: HP:0000400 ('Large pinnae') - Score: 0.7549
+2026-03-01 11:32:36 - INFO:   Rank 6: HP:0000377 ('Abnormal pinna morphology') - Score: 0.7257
+2026-03-01 11:32:36 - INFO:   Rank 7: HP:0008551 ('Underdeveloped ears') - Score: 0.7207
+2026-03-01 11:32:36 - INFO:   Rank 8: HP:0005103 ('Ossification of pinnae') - Score: 0.7191
+2026-03-01 11:32:36 - INFO:   Rank 9: HP:0008586 ('Underdeveloped cochlea') - Score: 0.7118
+2026-03-01 11:32:36 - INFO:   Rank 10: HP:0009906 ('Absent/underdeveloped ear lobes') - Score: 0.7059
+2026-03-01 11:32:36 - INFO:   Rank 11: HP:0008771 ('Absent/underdeveloped ear') - Score: 0.7052
+2026-03-01 11:32:36 - INFO:   Rank 12: HP:0009906 ('Absent/small ear lobes') - Score: 0.7052
+2026-03-01 11:32:36 - INFO:   Rank 13: HP:0008586 ('Hypoplastic cochlea') - Score: 0.7013
+2026-03-01 11:32:36 - INFO:   Rank 14: HP:0008774 ('Absent/underdeveloped inner ear') - Score: 0.6964
+2026-03-01 11:32:36 - INFO:   Rank 15: HP:0009898 ('Underdeveloped crus of the ear') - Score: 0.6958
+2026-03-01 11:32:36 - INFO:   Rank 16: HP:0010723 ('Cystic lesions of the pinnae') - Score: 0.6904
+2026-03-01 11:32:36 - INFO:   Rank 17: HP:0008771 ('Absent/small ear') - Score: 0.6863
+2026-03-01 11:32:36 - INFO:   Rank 18: HP:0008551 ('Hypoplastic ears') - Score: 0.6858
+2026-03-01 11:32:36 - INFO:   Rank 19: HP:0000387 ('Absent ear lobes') - Score: 0.6829
+2026-03-01 11:32:36 - INFO:   Rank 20: HP:0009892 ('Absent ear') - Score: 0.6827
+2026-03-01 11:32:36 - INFO:   Rank 21: HP:0008774 ('Absent/small inner ear') - Score: 0.6817
+2026-03-01 11:32:36 - INFO:   Rank 22: HP:0020206 ('Simple ear') - Score: 0.6803
+2026-03-01 11:32:36 - INFO:   Rank 23: HP:0008771 ('Aplasia/Hypoplasia of the ear') - Score: 0.6798
+2026-03-01 11:32:36 - INFO:   Rank 24: HP:0008774 ('Aplasia/Hypoplasia of the inner ear') - Score: 0.6758
+2026-03-01 11:32:36 - INFO:   Rank 25: HP:0011395 ('Absent/underdeveloped cochlea') - Score: 0.6748
+2026-03-01 11:32:36 - INFO:   Rank 26: HP:0008772 ('Absent/underdeveloped external ear') - Score: 0.6732
+2026-03-01 11:32:36 - INFO:   Rank 27: HP:0006709 ('Absent/rudimentary nipples') - Score: 0.6708
+2026-03-01 11:32:36 - INFO:   Rank 28: HP:0008569 ('Mini ear') - Score: 0.6687
+2026-03-01 11:32:36 - INFO:   Rank 29: HP:0008551 ('Hypoplasia of the external ear') - Score: 0.6684
+2026-03-01 11:32:36 - INFO:   Rank 30: HP:0008586 ('Hypoplasia of the cochlea') - Score: 0.6624
+2026-03-01 11:32:36 - INFO:   Rank 31: HP:0011252 ('Hidden ear') - Score: 0.6617
+2026-03-01 11:32:36 - INFO:   Rank 32: HP:0011372 ('Aplasia of the inner ear') - Score: 0.6597
+2026-03-01 11:32:36 - INFO:   Rank 33: HP:0011372 ('Absent inner ear') - Score: 0.6596
+2026-03-01 11:32:36 - INFO:   Rank 34: HP:0009892 ('Absent ears') - Score: 0.6591
+2026-03-01 11:32:36 - INFO:   Rank 35: HP:0008772 ('Absent/small external ear') - Score: 0.6583
+2026-03-01 11:32:36 - INFO:   Rank 36: HP:0008697 ('Rudimentary fallopian tubes') - Score: 0.6582
+2026-03-01 11:32:36 - INFO:   Rank 37: HP:0004467 ('Preauricular earpits') - Score: 0.6564
+2026-03-01 11:32:36 - INFO:   Rank 38: HP:0006709 ('Nipples absent or rudimentary') - Score: 0.6557
+2026-03-01 11:32:36 - INFO:   Rank 39: HP:0008551 ('Small ears') - Score: 0.6549
+2026-03-01 11:32:36 - INFO:   Rank 40: HP:0008772 ('Aplasia/Hypoplasia of the external ear') - Score: 0.6540
+2026-03-01 11:32:36 - INFO:   Rank 41: HP:0011395 ('Absent/small cochlea') - Score: 0.6527
+2026-03-01 11:32:36 - INFO:   Rank 42: HP:0000387 ('Lobeless ears') - Score: 0.6502
+2026-03-01 11:32:36 - INFO:   Rank 43: HP:0000013 ('Rudimentary uterus') - Score: 0.6497
+2026-03-01 11:32:36 - INFO:   Rank 44: HP:0009748 ('Prominent ear lobes') - Score: 0.6489
+2026-03-01 11:32:36 - INFO: --- Final Search Results for 'rudimentary pinnae' (Top 15) ---
+2026-03-01 11:32:36 - INFO:   Final Rank 0: HP:0008551 (Synonym: 'Small pinnae') - Score: 0.8759
+2026-03-01 11:32:36 - INFO:   Final Rank 1: HP:0000356 (Synonym: 'Malformed pinnae') - Score: 0.8625
+2026-03-01 11:32:36 - INFO:   Final Rank 2: HP:0000369 (Synonym: 'Low-set pinnae') - Score: 0.8491
+2026-03-01 11:32:36 - INFO:   Final Rank 3: HP:0000400 (Synonym: 'Large pinnae') - Score: 0.7549
+2026-03-01 11:32:36 - INFO:   Final Rank 4: HP:0000377 (Synonym: 'Abnormal pinna morphology') - Score: 0.7257
+2026-03-01 11:32:36 - INFO:   Final Rank 5: HP:0005103 (Synonym: 'Ossification of pinnae') - Score: 0.7191
+2026-03-01 11:32:36 - INFO:   Final Rank 6: HP:0008586 (Synonym: 'Underdeveloped cochlea') - Score: 0.7118
+2026-03-01 11:32:36 - INFO:   Final Rank 7: HP:0009906 (Synonym: 'Absent/underdeveloped ear lobes') - Score: 0.7059
+2026-03-01 11:32:36 - INFO:   Final Rank 8: HP:0008771 (Synonym: 'Absent/underdeveloped ear') - Score: 0.7052
+2026-03-01 11:32:36 - INFO:   Final Rank 9: HP:0008774 (Synonym: 'Absent/underdeveloped inner ear') - Score: 0.6964
+2026-03-01 11:32:36 - INFO:   Final Rank 10: HP:0009898 (Synonym: 'Underdeveloped crus of the ear') - Score: 0.6958
+2026-03-01 11:32:36 - INFO:   Final Rank 11: HP:0010723 (Synonym: 'Cystic lesions of the pinnae') - Score: 0.6904
+2026-03-01 11:32:36 - INFO:   Final Rank 12: HP:0000387 (Synonym: 'Absent ear lobes') - Score: 0.6829
+2026-03-01 11:32:36 - INFO:   Final Rank 13: HP:0009892 (Synonym: 'Absent ear') - Score: 0.6827
+2026-03-01 11:32:36 - INFO:   Final Rank 14: HP:0020206 (Synonym: 'Simple ear') - Score: 0.6803
+2026-03-01 11:32:36 - INFO: For phrase 'rudimentary pinnae', matched context sentence: 'The pinnae and nostrils were rudimentary and bound down'
+2026-03-01 11:32:36 - INFO: --- Phrase Search Results for 'bound down pinnae' ---
+2026-03-01 11:32:36 - INFO:   Rank 0: HP:0000369 ('Low-set pinnae') - Score: 0.7604
+2026-03-01 11:32:36 - INFO:   Rank 1: HP:0008551 ('Small pinnae') - Score: 0.7469
+2026-03-01 11:32:36 - INFO:   Rank 2: HP:0000356 ('Abnormal pinnae') - Score: 0.7219
+2026-03-01 11:32:36 - INFO:   Rank 3: HP:0000356 ('Malformed pinnae') - Score: 0.6873
+2026-03-01 11:32:36 - INFO:   Rank 4: HP:0030430 ('Pinched nerve') - Score: 0.6834
+2026-03-01 11:32:36 - INFO:   Rank 5: HP:0000400 ('Large pinnae') - Score: 0.6711
+2026-03-01 11:32:36 - INFO:   Rank 6: HP:0000446 ('Pinched nasal bridge') - Score: 0.6580
+2026-03-01 11:32:36 - INFO:   Rank 7: HP:0005103 ('Ossification of pinnae') - Score: 0.6537
+2026-03-01 11:32:36 - INFO:   Rank 8: HP:0008551 ('Hypoplastic pinna') - Score: 0.6429
+2026-03-01 11:32:36 - INFO:   Rank 9: HP:0000418 ('Pinched nose') - Score: 0.6410
+2026-03-01 11:32:36 - INFO:   Rank 10: HP:0030022 ('Constricted ear') - Score: 0.6385
+2026-03-01 11:32:36 - INFO:   Rank 11: HP:0100810 ('Pointed ear') - Score: 0.6293
+2026-03-01 11:32:36 - INFO:   Rank 12: HP:0011832 ('Nasal tip, pinched') - Score: 0.6287
+2026-03-01 11:32:36 - INFO:   Rank 13: HP:0000446 ('Pinched bridge of nose') - Score: 0.6281
+2026-03-01 11:32:36 - INFO:   Rank 14: HP:0005945 ('larynx obstruction') - Score: 0.6169
+2026-03-01 11:32:36 - INFO:   Rank 15: HP:0000377 ('Abnormal pinna morphology') - Score: 0.6151
+2026-03-01 11:32:36 - INFO:   Rank 16: HP:0200047 ('Inflammation of cartilage of pinna') - Score: 0.6111
+2026-03-01 11:32:36 - INFO:   Rank 17: HP:0005945 ('obstruction of larynx') - Score: 0.6102
+2026-03-01 11:32:36 - INFO:   Rank 18: HP:0000402 ('ear canal stenosis') - Score: 0.6084
+2026-03-01 11:32:36 - INFO:   Rank 19: HP:0000394 ('lop ear') - Score: 0.6069
+2026-03-01 11:32:36 - INFO:   Rank 20: HP:0000394 ('Lop ear') - Score: 0.6069
+2026-03-01 11:32:36 - INFO:   Rank 21: HP:0010723 ('Cystic lesions of the pinnae') - Score: 0.6043
+2026-03-01 11:32:36 - INFO:   Rank 22: HP:0011832 ('Pinched nasal tip') - Score: 0.6038
+2026-03-01 11:32:36 - INFO:   Rank 23: HP:0005945 ('laryngeal obstruction') - Score: 0.6034
+2026-03-01 11:32:36 - INFO:   Rank 24: HP:0005945 ('Laryngeal obstruction') - Score: 0.6034
+2026-03-01 11:32:36 - INFO:   Rank 25: HP:0000369 ('ears low set') - Score: 0.6021
+2026-03-01 11:32:36 - INFO:   Rank 26: HP:0011832 ('Pinched tip of nose') - Score: 0.6020
+2026-03-01 11:32:36 - INFO:   Rank 27: HP:0012470 ('Eyes fixed downward') - Score: 0.6016
+2026-03-01 11:32:36 - INFO:   Rank 28: HP:0000396 ('Overfolded ears') - Score: 0.6010
+2026-03-01 11:32:36 - INFO:   Rank 29: HP:0000402 ('Narrow ear canal') - Score: 0.5936
+2026-03-01 11:32:36 - INFO:   Rank 30: HP:0008528 ('Long hairs growing from helix of pinna') - Score: 0.5935
+2026-03-01 11:32:36 - INFO:   Rank 31: HP:0200047 ('Chondritis of pinna') - Score: 0.5930
+2026-03-01 11:32:36 - INFO:   Rank 32: HP:0006536 ('Airway obstruction') - Score: 0.5923
+2026-03-01 11:32:36 - INFO:   Rank 33: HP:0001605 ('Laryngeal paralysis') - Score: 0.5905
+2026-03-01 11:32:36 - INFO:   Rank 34: HP:0009907 ('Attached earlobe') - Score: 0.5894
+2026-03-01 11:32:36 - INFO:   Rank 35: HP:0009907 ('Attached earlobe') - Score: 0.5894
+2026-03-01 11:32:36 - INFO:   Rank 36: HP:0011252 ('Buried ear') - Score: 0.5894
+2026-03-01 11:32:36 - INFO:   Rank 37: HP:0000369 ('low set ears') - Score: 0.5883
+2026-03-01 11:32:36 - INFO:   Rank 38: HP:0000369 ('Low set ears') - Score: 0.5883
+2026-03-01 11:32:36 - INFO:   Rank 39: HP:0005103 ('Cartilaginous ossification of pinnae') - Score: 0.5882
+2026-03-01 11:32:36 - INFO:   Rank 40: HP:0011252 ('Hidden ear') - Score: 0.5882
+2026-03-01 11:32:36 - INFO:   Rank 41: HP:0100810 ('Spock ear') - Score: 0.5880
+2026-03-01 11:32:36 - INFO:   Rank 42: HP:0006536 ('Pulmonary obstruction') - Score: 0.5868
+2026-03-01 11:32:36 - INFO:   Rank 43: HP:0032077 ('Meatus stenosis') - Score: 0.5861
+2026-03-01 11:32:36 - INFO:   Rank 44: HP:0000411 ('Prominent ear') - Score: 0.5860
+2026-03-01 11:32:36 - INFO: --- Final Search Results for 'bound down pinnae' (Top 15) ---
+2026-03-01 11:32:36 - INFO:   Final Rank 0: HP:0000369 (Synonym: 'Low-set pinnae') - Score: 0.7604
+2026-03-01 11:32:36 - INFO:   Final Rank 1: HP:0008551 (Synonym: 'Small pinnae') - Score: 0.7469
+2026-03-01 11:32:36 - INFO:   Final Rank 2: HP:0000356 (Synonym: 'Abnormal pinnae') - Score: 0.7219
+2026-03-01 11:32:36 - INFO:   Final Rank 3: HP:0030430 (Synonym: 'Pinched nerve') - Score: 0.6834
+2026-03-01 11:32:36 - INFO:   Final Rank 4: HP:0000400 (Synonym: 'Large pinnae') - Score: 0.6711
+2026-03-01 11:32:36 - INFO:   Final Rank 5: HP:0000446 (Synonym: 'Pinched nasal bridge') - Score: 0.6580
+2026-03-01 11:32:36 - INFO:   Final Rank 6: HP:0005103 (Synonym: 'Ossification of pinnae') - Score: 0.6537
+2026-03-01 11:32:36 - INFO:   Final Rank 7: HP:0000418 (Synonym: 'Pinched nose') - Score: 0.6410
+2026-03-01 11:32:36 - INFO:   Final Rank 8: HP:0030022 (Synonym: 'Constricted ear') - Score: 0.6385
+2026-03-01 11:32:36 - INFO:   Final Rank 9: HP:0100810 (Synonym: 'Pointed ear') - Score: 0.6293
+2026-03-01 11:32:36 - INFO:   Final Rank 10: HP:0011832 (Synonym: 'Nasal tip, pinched') - Score: 0.6287
+2026-03-01 11:32:36 - INFO:   Final Rank 11: HP:0005945 (Synonym: 'larynx obstruction') - Score: 0.6169
+2026-03-01 11:32:36 - INFO:   Final Rank 12: HP:0000377 (Synonym: 'Abnormal pinna morphology') - Score: 0.6151
+2026-03-01 11:32:36 - INFO:   Final Rank 13: HP:0200047 (Synonym: 'Inflammation of cartilage of pinna') - Score: 0.6111
+2026-03-01 11:32:36 - INFO:   Final Rank 14: HP:0000402 (Synonym: 'ear canal stenosis') - Score: 0.6084
+2026-03-01 11:32:36 - INFO: For phrase 'bound down pinnae', matched context sentence: 'The pinnae and nostrils were rudimentary and bound down'
+2026-03-01 11:32:36 - INFO: --- Phrase Search Results for 'rudimentary nostrils' ---
+2026-03-01 11:32:36 - INFO:   Rank 0: HP:0000430 ('Hypoplastic nostrils') - Score: 0.9040
+2026-03-01 11:32:36 - INFO:   Rank 1: HP:0100596 ('Missing nostrils') - Score: 0.8555
+2026-03-01 11:32:36 - INFO:   Rank 2: HP:0009933 ('Small nostrils') - Score: 0.8529
+2026-03-01 11:32:36 - INFO:   Rank 3: HP:0009933 ('Thin nostrils') - Score: 0.8358
+2026-03-01 11:32:36 - INFO:   Rank 4: HP:0000430 ('Underdeveloped tissue around nostril') - Score: 0.8126
+2026-03-01 11:32:36 - INFO:   Rank 5: HP:0009933 ('Narrow nostrils') - Score: 0.8003
+2026-03-01 11:32:36 - INFO:   Rank 6: HP:0005288 ('Malformation of the nostrils') - Score: 0.7842
+2026-03-01 11:32:36 - INFO:   Rank 7: HP:0005288 ('Abnormal nostril morphology') - Score: 0.7755
+2026-03-01 11:32:36 - INFO:   Rank 8: HP:0003191 ('Cleft nostril') - Score: 0.7691
+2026-03-01 11:32:36 - INFO:   Rank 9: HP:0000430 ('Hypoplastic nares') - Score: 0.7681
+2026-03-01 11:32:36 - INFO:   Rank 10: HP:0009934 ('Accessory nostril') - Score: 0.7662
+2026-03-01 11:32:36 - INFO:   Rank 11: HP:0009932 ('Single nostril') - Score: 0.7651
+2026-03-01 11:32:36 - INFO:   Rank 12: HP:0009933 ('Collapsed nostrils') - Score: 0.7581
+2026-03-01 11:32:36 - INFO:   Rank 13: HP:0005288 ('Abnormality of the nostrils') - Score: 0.7555
+2026-03-01 11:32:36 - INFO:   Rank 14: HP:0009932 ('One nostril') - Score: 0.7501
+2026-03-01 11:32:36 - INFO:   Rank 15: HP:0009931 ('Dilated nostril') - Score: 0.7445
+2026-03-01 11:32:36 - INFO:   Rank 16: HP:0009932 ('Mono nostril') - Score: 0.7420
+2026-03-01 11:32:36 - INFO:   Rank 17: HP:0009934 ('Extra nostril') - Score: 0.7418
+2026-03-01 11:32:36 - INFO:   Rank 18: HP:0009933 ('Thin nares') - Score: 0.7326
+2026-03-01 11:32:36 - INFO:   Rank 19: HP:0100596 ('Aplasia/Hypoplasia of the nares') - Score: 0.7315
+2026-03-01 11:32:36 - INFO:   Rank 20: HP:0009931 ('Enlarged nostril') - Score: 0.7306
+2026-03-01 11:32:36 - INFO:   Rank 21: HP:0100596 ('Aplasia of the nares') - Score: 0.7278
+2026-03-01 11:32:36 - INFO:   Rank 22: HP:0100596 ('Absent nares') - Score: 0.7234
+2026-03-01 11:32:36 - INFO:   Rank 23: HP:0009931 ('Broad nostril') - Score: 0.7222
+2026-03-01 11:32:36 - INFO:   Rank 24: HP:0009933 ('Slit-like nostrils') - Score: 0.7168
+2026-03-01 11:32:36 - INFO:   Rank 25: HP:0009931 ('Wide nostril') - Score: 0.7167
+2026-03-01 11:32:36 - INFO:   Rank 26: HP:0009930 ('Asymmetry of nostrils') - Score: 0.7134
+2026-03-01 11:32:36 - INFO:   Rank 27: HP:0005288 ('Deformity of the nostrils') - Score: 0.7123
+2026-03-01 11:32:36 - INFO:   Rank 28: HP:0000463 ('Anteverted nostrils') - Score: 0.7095
+2026-03-01 11:32:36 - INFO:   Rank 29: HP:0009930 ('Uneven nostril shape') - Score: 0.7048
+2026-03-01 11:32:36 - INFO:   Rank 30: HP:0009930 ('Crooked nostrils') - Score: 0.6992
+2026-03-01 11:32:36 - INFO:   Rank 31: HP:0009933 ('Naris, narrow') - Score: 0.6973
+2026-03-01 11:32:36 - INFO:   Rank 32: HP:0009934 ('Accessory nares') - Score: 0.6965
+2026-03-01 11:32:36 - INFO:   Rank 33: HP:0009933 ('Narrow naris') - Score: 0.6959
+2026-03-01 11:32:36 - INFO:   Rank 34: HP:0000430 ('Underdeveloped nasal alae') - Score: 0.6933
+2026-03-01 11:32:36 - INFO:   Rank 35: HP:0005288 ('Abnormal naris morphology') - Score: 0.6916
+2026-03-01 11:32:36 - INFO:   Rank 36: HP:0009932 ('single naris') - Score: 0.6911
+2026-03-01 11:32:36 - INFO:   Rank 37: HP:0009932 ('Single naris') - Score: 0.6911
+2026-03-01 11:32:36 - INFO:   Rank 38: HP:0009934 ('Supernumerary nostrils') - Score: 0.6873
+2026-03-01 11:32:36 - INFO:   Rank 39: HP:0009930 ('Unequal nostril shape') - Score: 0.6854
+2026-03-01 11:32:36 - INFO:   Rank 40: HP:0000454 ('Flared nostrils') - Score: 0.6842
+2026-03-01 11:32:36 - INFO:   Rank 41: HP:0000454 ('Flared nostrils') - Score: 0.6842
+2026-03-01 11:32:36 - INFO:   Rank 42: HP:0009927 ('Underdevelopment of nose') - Score: 0.6836
+2026-03-01 11:32:36 - INFO:   Rank 43: HP:0000418 ('Thin nasal ridge') - Score: 0.6805
+2026-03-01 11:32:36 - INFO:   Rank 44: HP:0009927 ('Failure of development of nose') - Score: 0.6802
+2026-03-01 11:32:36 - INFO: --- Final Search Results for 'rudimentary nostrils' (Top 13) ---
+2026-03-01 11:32:36 - INFO:   Final Rank 0: HP:0000430 (Synonym: 'Hypoplastic nostrils') - Score: 0.9040
+2026-03-01 11:32:36 - INFO:   Final Rank 1: HP:0100596 (Synonym: 'Missing nostrils') - Score: 0.8555
+2026-03-01 11:32:36 - INFO:   Final Rank 2: HP:0009933 (Synonym: 'Small nostrils') - Score: 0.8529
+2026-03-01 11:32:36 - INFO:   Final Rank 3: HP:0005288 (Synonym: 'Malformation of the nostrils') - Score: 0.7842
+2026-03-01 11:32:36 - INFO:   Final Rank 4: HP:0003191 (Synonym: 'Cleft nostril') - Score: 0.7691
+2026-03-01 11:32:36 - INFO:   Final Rank 5: HP:0009934 (Synonym: 'Accessory nostril') - Score: 0.7662
+2026-03-01 11:32:36 - INFO:   Final Rank 6: HP:0009932 (Synonym: 'Single nostril') - Score: 0.7651
+2026-03-01 11:32:36 - INFO:   Final Rank 7: HP:0009931 (Synonym: 'Dilated nostril') - Score: 0.7445
+2026-03-01 11:32:36 - INFO:   Final Rank 8: HP:0009930 (Synonym: 'Asymmetry of nostrils') - Score: 0.7134
+2026-03-01 11:32:36 - INFO:   Final Rank 9: HP:0000463 (Synonym: 'Anteverted nostrils') - Score: 0.7095
+2026-03-01 11:32:36 - INFO:   Final Rank 10: HP:0000454 (Synonym: 'Flared nostrils') - Score: 0.6842
+2026-03-01 11:32:36 - INFO:   Final Rank 11: HP:0009927 (Synonym: 'Underdevelopment of nose') - Score: 0.6836
+2026-03-01 11:32:36 - INFO:   Final Rank 12: HP:0000418 (Synonym: 'Thin nasal ridge') - Score: 0.6805
+2026-03-01 11:32:36 - INFO: For phrase 'rudimentary nostrils', matched context sentence: 'The pinnae and nostrils were rudimentary and bound down'
+2026-03-01 11:32:36 - INFO: --- Phrase Search Results for 'bound down nostrils' ---
+2026-03-01 11:32:36 - INFO:   Rank 0: HP:0100596 ('Missing nostrils') - Score: 0.7917
+2026-03-01 11:32:36 - INFO:   Rank 1: HP:0009933 ('Narrow nostrils') - Score: 0.7786
+2026-03-01 11:32:36 - INFO:   Rank 2: HP:0009933 ('Collapsed nostrils') - Score: 0.7596
+2026-03-01 11:32:36 - INFO:   Rank 3: HP:0000463 ('Anteverted nostrils') - Score: 0.7444
+2026-03-01 11:32:36 - INFO:   Rank 4: HP:0009933 ('Thin nostrils') - Score: 0.7395
+2026-03-01 11:32:36 - INFO:   Rank 5: HP:0000463 ('Upturned nostrils') - Score: 0.7277
+2026-03-01 11:32:36 - INFO:   Rank 6: HP:0000463 ('Nostrils anteverted') - Score: 0.7273
+2026-03-01 11:32:36 - INFO:   Rank 7: HP:0009932 ('Single nostril') - Score: 0.7153
+2026-03-01 11:32:36 - INFO:   Rank 8: HP:0009934 ('Extra nostril') - Score: 0.7130
+2026-03-01 11:32:36 - INFO:   Rank 9: HP:0009933 ('Small nostrils') - Score: 0.7098
+2026-03-01 11:32:36 - INFO:   Rank 10: HP:0009932 ('One nostril') - Score: 0.7094
+2026-03-01 11:32:36 - INFO:   Rank 11: HP:0009933 ('Slit-like nostrils') - Score: 0.7033
+2026-03-01 11:32:36 - INFO:   Rank 12: HP:0000430 ('Hypoplastic nostrils') - Score: 0.6981
+2026-03-01 11:32:36 - INFO:   Rank 13: HP:0003191 ('Cleft nostril') - Score: 0.6952
+2026-03-01 11:32:36 - INFO:   Rank 14: HP:0009930 ('Crooked nostrils') - Score: 0.6940
+2026-03-01 11:32:36 - INFO:   Rank 15: HP:0009932 ('Mono nostril') - Score: 0.6921
+2026-03-01 11:32:36 - INFO:   Rank 16: HP:0009934 ('Accessory nostril') - Score: 0.6894
+2026-03-01 11:32:36 - INFO:   Rank 17: HP:0009931 ('Broad nostril') - Score: 0.6872
+2026-03-01 11:32:36 - INFO:   Rank 18: HP:0000454 ('Flared nostrils') - Score: 0.6834
+2026-03-01 11:32:36 - INFO:   Rank 19: HP:0000454 ('Flared nostrils') - Score: 0.6834
+2026-03-01 11:32:36 - INFO:   Rank 20: HP:0009931 ('Dilated nostril') - Score: 0.6830
+2026-03-01 11:32:36 - INFO:   Rank 21: HP:0001742 ('Blockage of nose') - Score: 0.6803
+2026-03-01 11:32:36 - INFO:   Rank 22: HP:0001742 ('Nasal blockage') - Score: 0.6776
+2026-03-01 11:32:36 - INFO:   Rank 23: HP:0100596 ('Absent nares') - Score: 0.6764
+2026-03-01 11:32:36 - INFO:   Rank 24: HP:0009933 ('Narrow naris') - Score: 0.6695
+2026-03-01 11:32:36 - INFO:   Rank 25: HP:0009933 ('Naris, narrow') - Score: 0.6587
+2026-03-01 11:32:36 - INFO:   Rank 26: HP:0009931 ('Wide nostril') - Score: 0.6527
+2026-03-01 11:32:36 - INFO:   Rank 27: HP:0009930 ('Asymmetry of nostrils') - Score: 0.6513
+2026-03-01 11:32:36 - INFO:   Rank 28: HP:0009932 ('single naris') - Score: 0.6450
+2026-03-01 11:32:36 - INFO:   Rank 29: HP:0009932 ('Single naris') - Score: 0.6450
+2026-03-01 11:32:36 - INFO:   Rank 30: HP:0001742 ('Obstruction of nose') - Score: 0.6428
+2026-03-01 11:32:36 - INFO:   Rank 31: HP:0009931 ('Increased diameter of nostril') - Score: 0.6337
+2026-03-01 11:32:36 - INFO:   Rank 32: HP:0009933 ('Narrow nares') - Score: 0.6329
+2026-03-01 11:32:36 - INFO:   Rank 33: HP:0000430 ('Underdeveloped tissue around nostril') - Score: 0.6304
+2026-03-01 11:32:36 - INFO:   Rank 34: HP:0001742 ('Nasal obstruction') - Score: 0.6301
+2026-03-01 11:32:36 - INFO:   Rank 35: HP:0009931 ('Enlarged nostril') - Score: 0.6300
+2026-03-01 11:32:36 - INFO:   Rank 36: HP:0005288 ('Abnormal nostril morphology') - Score: 0.6299
+2026-03-01 11:32:36 - INFO:   Rank 37: HP:0009933 ('Thin nares') - Score: 0.6298
+2026-03-01 11:32:36 - INFO:   Rank 38: HP:0000463 ('Upturned nares') - Score: 0.6269
+2026-03-01 11:32:36 - INFO:   Rank 39: HP:0005288 ('Abnormality of the nostrils') - Score: 0.6216
+2026-03-01 11:32:36 - INFO:   Rank 40: HP:0009930 ('Uneven nostril shape') - Score: 0.6206
+2026-03-01 11:32:36 - INFO:   Rank 41: HP:0009930 ('Uneven nostril size') - Score: 0.6099
+2026-03-01 11:32:36 - INFO:   Rank 42: HP:0003191 ('Nostril coloboma') - Score: 0.6074
+2026-03-01 11:32:36 - INFO:   Rank 43: HP:0000463 ('Anteverted nares') - Score: 0.6050
+2026-03-01 11:32:36 - INFO:   Rank 44: HP:0005288 ('Malformation of the nostrils') - Score: 0.6050
+2026-03-01 11:32:36 - INFO: --- Final Search Results for 'bound down nostrils' (Top 12) ---
+2026-03-01 11:32:36 - INFO:   Final Rank 0: HP:0100596 (Synonym: 'Missing nostrils') - Score: 0.7917
+2026-03-01 11:32:36 - INFO:   Final Rank 1: HP:0009933 (Synonym: 'Narrow nostrils') - Score: 0.7786
+2026-03-01 11:32:36 - INFO:   Final Rank 2: HP:0000463 (Synonym: 'Anteverted nostrils') - Score: 0.7444
+2026-03-01 11:32:36 - INFO:   Final Rank 3: HP:0009932 (Synonym: 'Single nostril') - Score: 0.7153
+2026-03-01 11:32:36 - INFO:   Final Rank 4: HP:0009934 (Synonym: 'Extra nostril') - Score: 0.7130
+2026-03-01 11:32:36 - INFO:   Final Rank 5: HP:0000430 (Synonym: 'Hypoplastic nostrils') - Score: 0.6981
+2026-03-01 11:32:36 - INFO:   Final Rank 6: HP:0003191 (Synonym: 'Cleft nostril') - Score: 0.6952
+2026-03-01 11:32:36 - INFO:   Final Rank 7: HP:0009930 (Synonym: 'Crooked nostrils') - Score: 0.6940
+2026-03-01 11:32:36 - INFO:   Final Rank 8: HP:0009931 (Synonym: 'Broad nostril') - Score: 0.6872
+2026-03-01 11:32:36 - INFO:   Final Rank 9: HP:0000454 (Synonym: 'Flared nostrils') - Score: 0.6834
+2026-03-01 11:32:36 - INFO:   Final Rank 10: HP:0001742 (Synonym: 'Blockage of nose') - Score: 0.6803
+2026-03-01 11:32:36 - INFO:   Final Rank 11: HP:0005288 (Synonym: 'Abnormal nostril morphology') - Score: 0.6299
+2026-03-01 11:32:36 - INFO: For phrase 'bound down nostrils', matched context sentence: 'The pinnae and nostrils were rudimentary and bound down'
+2026-03-01 11:32:36 - INFO: --- Phrase Search Results for 'intensely erythematous skin' ---
+2026-03-01 11:32:36 - INFO:   Rank 0: HP:0025474 ('Erythematous plaque') - Score: 0.7367
+2026-03-01 11:32:36 - INFO:   Rank 1: HP:0010783 ('Erythema') - Score: 0.7334
+2026-03-01 11:32:36 - INFO:   Rank 2: HP:0025475 ('Erythematous macule') - Score: 0.7156
+2026-03-01 11:32:36 - INFO:   Rank 3: HP:0034418 ('Erythematous oral mucosa') - Score: 0.7085
+2026-03-01 11:32:36 - INFO:   Rank 4: HP:0030350 ('erythematous papules') - Score: 0.6683
+2026-03-01 11:32:36 - INFO:   Rank 5: HP:0002725 ('lupus erythematosis') - Score: 0.6527
+2026-03-01 11:32:36 - INFO:   Rank 6: HP:0001041 ('Facial erythema') - Score: 0.6462
+2026-03-01 11:32:36 - INFO:   Rank 7: HP:0025526 ('Erythematosquamous plaque') - Score: 0.6433
+2026-03-01 11:32:36 - INFO:   Rank 8: HP:0007537 ('Severe photosensitivity') - Score: 0.6411
+2026-03-01 11:32:36 - INFO:   Rank 9: HP:0030350 ('erythematous papule') - Score: 0.6383
+2026-03-01 11:32:36 - INFO:   Rank 10: HP:0030350 ('Erythematous papule') - Score: 0.6383
+2026-03-01 11:32:36 - INFO:   Rank 11: HP:0000988 ('Rash') - Score: 0.6350
+2026-03-01 11:32:36 - INFO:   Rank 12: HP:0010783 ('Redness of skin or mucous membrane') - Score: 0.6346
+2026-03-01 11:32:36 - INFO:   Rank 13: HP:0000988 ('rashes') - Score: 0.6334
+2026-03-01 11:32:36 - INFO:   Rank 14: HP:0001019 ('Generalized erythrodermia') - Score: 0.6294
+2026-03-01 11:32:36 - INFO:   Rank 15: HP:6001012 ('Erythema marginatum') - Score: 0.6267
+2026-03-01 11:32:36 - INFO:   Rank 16: HP:0001019 ('erythrodermatitis') - Score: 0.6262
+2026-03-01 11:32:36 - INFO:   Rank 17: HP:0032379 ('Polymorphous light eruption') - Score: 0.6237
+2026-03-01 11:32:36 - INFO:   Rank 18: HP:0033194 ('Perioral erythema') - Score: 0.6209
+2026-03-01 11:32:36 - INFO:   Rank 19: HP:0033622 ('Migratory erythematous plaque') - Score: 0.6204
+2026-03-01 11:32:36 - INFO:   Rank 20: HP:0040323 ('Erythema of the eyelids') - Score: 0.6179
+2026-03-01 11:32:36 - INFO:   Rank 21: HP:0001019 ('Generalised erythrodermia') - Score: 0.6174
+2026-03-01 11:32:36 - INFO:   Rank 22: HP:0031180 ('Erythema migrans') - Score: 0.6169
+2026-03-01 11:32:36 - INFO:   Rank 23: HP:0040323 ('Erythema of eyelid') - Score: 0.6164
+2026-03-01 11:32:36 - INFO:   Rank 24: HP:0001041 ('Red in the face') - Score: 0.6142
+2026-03-01 11:32:36 - INFO:   Rank 25: HP:0000980 ('Skin paleness') - Score: 0.6117
+2026-03-01 11:32:36 - INFO:   Rank 26: HP:0025337 ('Red eyes') - Score: 0.6115
+2026-03-01 11:32:36 - INFO:   Rank 27: HP:4000054 ('Exanthem') - Score: 0.6082
+2026-03-01 11:32:36 - INFO:   Rank 28: HP:0000988 ('skin rash') - Score: 0.6067
+2026-03-01 11:32:36 - INFO:   Rank 29: HP:0000988 ('Skin rash') - Score: 0.6067
+2026-03-01 11:32:36 - INFO:   Rank 30: HP:0000988 ('Skin rash') - Score: 0.6067
+2026-03-01 11:32:36 - INFO:   Rank 31: HP:0030350 ('papule erythematous') - Score: 0.6054
+2026-03-01 11:32:36 - INFO:   Rank 32: HP:0025526 ('Erythemato-squamous plaque') - Score: 0.6052
+2026-03-01 11:32:36 - INFO:   Rank 33: HP:0001041 ('Red face') - Score: 0.6020
+2026-03-01 11:32:36 - INFO:   Rank 34: HP:0025337 ('Red eye') - Score: 0.6020
+2026-03-01 11:32:36 - INFO:   Rank 35: HP:0025337 ('Red eye') - Score: 0.6020
+2026-03-01 11:32:36 - INFO:   Rank 36: HP:0000952 ('Yellowing of the skin') - Score: 0.5982
+2026-03-01 11:32:36 - INFO:   Rank 37: HP:0000974 ('Hyperelastic skin') - Score: 0.5942
+2026-03-01 11:32:36 - INFO:   Rank 38: HP:0001019 ('Generalized erythroderma') - Score: 0.5933
+2026-03-01 11:32:36 - INFO:   Rank 39: HP:0011497 ('rubeotic iris') - Score: 0.5929
+2026-03-01 11:32:36 - INFO:   Rank 40: HP:0034418 ('Oral mucosa erythema') - Score: 0.5926
+2026-03-01 11:32:36 - INFO:   Rank 41: HP:0200018 ('Red-weak') - Score: 0.5924
+2026-03-01 11:32:36 - INFO:   Rank 42: HP:0000989 ('itchy') - Score: 0.5923
+2026-03-01 11:32:36 - INFO:   Rank 43: HP:0001019 ('Generalised erythroderma') - Score: 0.5918
+2026-03-01 11:32:36 - INFO:   Rank 44: HP:6001092 ('Strong ultraviolet light exposure') - Score: 0.5910
+2026-03-01 11:32:36 - INFO: --- Final Search Results for 'intensely erythematous skin' (Top 15) ---
+2026-03-01 11:32:36 - INFO:   Final Rank 0: HP:0025474 (Synonym: 'Erythematous plaque') - Score: 0.7367
+2026-03-01 11:32:36 - INFO:   Final Rank 1: HP:0010783 (Synonym: 'Erythema') - Score: 0.7334
+2026-03-01 11:32:36 - INFO:   Final Rank 2: HP:0025475 (Synonym: 'Erythematous macule') - Score: 0.7156
+2026-03-01 11:32:36 - INFO:   Final Rank 3: HP:0034418 (Synonym: 'Erythematous oral mucosa') - Score: 0.7085
+2026-03-01 11:32:36 - INFO:   Final Rank 4: HP:0030350 (Synonym: 'erythematous papules') - Score: 0.6683
+2026-03-01 11:32:36 - INFO:   Final Rank 5: HP:0002725 (Synonym: 'lupus erythematosis') - Score: 0.6527
+2026-03-01 11:32:36 - INFO:   Final Rank 6: HP:0001041 (Synonym: 'Facial erythema') - Score: 0.6462
+2026-03-01 11:32:36 - INFO:   Final Rank 7: HP:0025526 (Synonym: 'Erythematosquamous plaque') - Score: 0.6433
+2026-03-01 11:32:36 - INFO:   Final Rank 8: HP:0007537 (Synonym: 'Severe photosensitivity') - Score: 0.6411
+2026-03-01 11:32:36 - INFO:   Final Rank 9: HP:0000988 (Synonym: 'Rash') - Score: 0.6350
+2026-03-01 11:32:36 - INFO:   Final Rank 10: HP:0001019 (Synonym: 'Generalized erythrodermia') - Score: 0.6294
+2026-03-01 11:32:36 - INFO:   Final Rank 11: HP:6001012 (Synonym: 'Erythema marginatum') - Score: 0.6267
+2026-03-01 11:32:36 - INFO:   Final Rank 12: HP:0032379 (Synonym: 'Polymorphous light eruption') - Score: 0.6237
+2026-03-01 11:32:36 - INFO:   Final Rank 13: HP:0033194 (Synonym: 'Perioral erythema') - Score: 0.6209
+2026-03-01 11:32:36 - INFO:   Final Rank 14: HP:0033622 (Synonym: 'Migratory erythematous plaque') - Score: 0.6204
+2026-03-01 11:32:36 - INFO: For phrase 'intensely erythematous skin', matched context sentence: 'Now 12 years old, his skin remains intensely erythematous with generalised scaling but his eyes and ears are much improved'
+2026-03-01 11:32:36 - INFO: --- Phrase Search Results for 'generalised scaling' ---
+2026-03-01 11:32:36 - INFO:   Rank 0: HP:0025809 ('Generalized scaling') - Score: 0.9879
+2026-03-01 11:32:36 - INFO:   Rank 1: HP:0025809 ('Diffuse scaling') - Score: 0.8664
+2026-03-01 11:32:36 - INFO:   Rank 2: HP:0012837 ('generalised') - Score: 0.7864
+2026-03-01 11:32:36 - INFO:   Rank 3: HP:0012837 ('Generalised') - Score: 0.7864
+2026-03-01 11:32:36 - INFO:   Rank 4: HP:0040189 ('skin scaling') - Score: 0.7765
+2026-03-01 11:32:36 - INFO:   Rank 5: HP:0040189 ('scaling skin') - Score: 0.7730
+2026-03-01 11:32:36 - INFO:   Rank 6: HP:0040189 ('Scaling skin') - Score: 0.7730
+2026-03-01 11:32:36 - INFO:   Rank 7: HP:0040189 ('Scaling skin') - Score: 0.7730
+2026-03-01 11:32:36 - INFO:   Rank 8: HP:0012837 ('generalized') - Score: 0.7675
+2026-03-01 11:32:36 - INFO:   Rank 9: HP:0012837 ('Generalized') - Score: 0.7675
+2026-03-01 11:32:36 - INFO:   Rank 10: HP:0040190 ('White scaling skin') - Score: 0.7338
+2026-03-01 11:32:36 - INFO:   Rank 11: HP:0040190 ('White scaling skin') - Score: 0.7338
+2026-03-01 11:32:36 - INFO:   Rank 12: HP:0001548 ('Generalised overgrowth') - Score: 0.7251
+2026-03-01 11:32:36 - INFO:   Rank 13: HP:0025810 ('Serpiginous scaling') - Score: 0.7104
+2026-03-01 11:32:36 - INFO:   Rank 14: HP:0001548 ('Generalized overgrowth') - Score: 0.7066
+2026-03-01 11:32:36 - INFO:   Rank 15: HP:0008940 ('generalised lymphadenopathy') - Score: 0.7028
+2026-03-01 11:32:36 - INFO:   Rank 16: HP:0008940 ('Generalised lymphadenopathy') - Score: 0.7028
+2026-03-01 11:32:36 - INFO:   Rank 17: HP:0002197 ('Generalised seizures') - Score: 0.6964
+2026-03-01 11:32:36 - INFO:   Rank 18: HP:0011354 ('Generalised abnormality of skin') - Score: 0.6900
+2026-03-01 11:32:36 - INFO:   Rank 19: HP:0007430 ('Generalised oedema') - Score: 0.6881
+2026-03-01 11:32:36 - INFO:   Rank 20: HP:0002197 ('Generalized seizures') - Score: 0.6855
+2026-03-01 11:32:36 - INFO:   Rank 21: HP:0007503 ('Generalised ichthyosis') - Score: 0.6843
+2026-03-01 11:32:36 - INFO:   Rank 22: HP:0008940 ('generalized lymphadenopathy') - Score: 0.6815
+2026-03-01 11:32:36 - INFO:   Rank 23: HP:0008940 ('Generalized lymphadenopathy') - Score: 0.6815
+2026-03-01 11:32:36 - INFO:   Rank 24: HP:0025810 ('Double-edged scaling') - Score: 0.6785
+2026-03-01 11:32:36 - INFO:   Rank 25: HP:0001548 ('General overgrowth') - Score: 0.6743
+2026-03-01 11:32:36 - INFO:   Rank 26: HP:0007482 ('Generalised papillary lesions') - Score: 0.6689
+2026-03-01 11:32:36 - INFO:   Rank 27: HP:0011354 ('Generalized abnormality of skin') - Score: 0.6685
+2026-03-01 11:32:36 - INFO:   Rank 28: HP:0011354 ('Generalized abnormality of skin') - Score: 0.6685
+2026-03-01 11:32:36 - INFO:   Rank 29: HP:0007430 ('Generalized edema') - Score: 0.6664
+2026-03-01 11:32:36 - INFO:   Rank 30: HP:0007440 ('Generalised hyperpigmentation') - Score: 0.6660
+2026-03-01 11:32:36 - INFO:   Rank 31: HP:0008940 ('Generalised swelling of lymph nodes') - Score: 0.6651
+2026-03-01 11:32:36 - INFO:   Rank 32: HP:0005789 ('Generalised osteosclerosis') - Score: 0.6642
+2026-03-01 11:32:36 - INFO:   Rank 33: HP:0007503 ('Generalized ichthyosis') - Score: 0.6640
+2026-03-01 11:32:36 - INFO:   Rank 34: HP:0040160 ('Generalised osteoporosis') - Score: 0.6614
+2026-03-01 11:32:36 - INFO:   Rank 35: HP:0003324 ('Generalised weakness') - Score: 0.6605
+2026-03-01 11:32:36 - INFO:   Rank 36: HP:0001072 ('Diffusely thickened skin') - Score: 0.6601
+2026-03-01 11:32:36 - INFO:   Rank 37: HP:0005595 ('Generalised hyperkeratosis') - Score: 0.6590
+2026-03-01 11:32:36 - INFO:   Rank 38: HP:0007430 ('Generalised tissue oedema') - Score: 0.6576
+2026-03-01 11:32:36 - INFO:   Rank 39: HP:0000973 ('Generalised elastolysis') - Score: 0.6567
+2026-03-01 11:32:36 - INFO:   Rank 40: HP:0002283 ('Generalised brain degeneration') - Score: 0.6566
+2026-03-01 11:32:36 - INFO:   Rank 41: HP:0012837 ('general') - Score: 0.6560
+2026-03-01 11:32:36 - INFO:   Rank 42: HP:0002197 ('Generalised onset seizure') - Score: 0.6548
+2026-03-01 11:32:36 - INFO:   Rank 43: HP:0002283 ('Generalised cerebral atrophy') - Score: 0.6524
+2026-03-01 11:32:36 - INFO:   Rank 44: HP:0004955 ('Generalised twisted arteries') - Score: 0.6519
+2026-03-01 11:32:36 - INFO: --- Final Search Results for 'generalised scaling' (Top 15) ---
+2026-03-01 11:32:36 - INFO:   Final Rank 0: HP:0025809 (Synonym: 'Generalized scaling') - Score: 0.9879
+2026-03-01 11:32:36 - INFO:   Final Rank 1: HP:0012837 (Synonym: 'generalised') - Score: 0.7864
+2026-03-01 11:32:36 - INFO:   Final Rank 2: HP:0040189 (Synonym: 'skin scaling') - Score: 0.7765
+2026-03-01 11:32:36 - INFO:   Final Rank 3: HP:0040190 (Synonym: 'White scaling skin') - Score: 0.7338
+2026-03-01 11:32:36 - INFO:   Final Rank 4: HP:0001548 (Synonym: 'Generalised overgrowth') - Score: 0.7251
+2026-03-01 11:32:36 - INFO:   Final Rank 5: HP:0025810 (Synonym: 'Serpiginous scaling') - Score: 0.7104
+2026-03-01 11:32:36 - INFO:   Final Rank 6: HP:0008940 (Synonym: 'generalised lymphadenopathy') - Score: 0.7028
+2026-03-01 11:32:36 - INFO:   Final Rank 7: HP:0002197 (Synonym: 'Generalised seizures') - Score: 0.6964
+2026-03-01 11:32:36 - INFO:   Final Rank 8: HP:0011354 (Synonym: 'Generalised abnormality of skin') - Score: 0.6900
+2026-03-01 11:32:36 - INFO:   Final Rank 9: HP:0007430 (Synonym: 'Generalised oedema') - Score: 0.6881
+2026-03-01 11:32:36 - INFO:   Final Rank 10: HP:0007503 (Synonym: 'Generalised ichthyosis') - Score: 0.6843
+2026-03-01 11:32:36 - INFO:   Final Rank 11: HP:0007482 (Synonym: 'Generalised papillary lesions') - Score: 0.6689
+2026-03-01 11:32:36 - INFO:   Final Rank 12: HP:0007440 (Synonym: 'Generalised hyperpigmentation') - Score: 0.6660
+2026-03-01 11:32:36 - INFO:   Final Rank 13: HP:0005789 (Synonym: 'Generalised osteosclerosis') - Score: 0.6642
+2026-03-01 11:32:36 - INFO:   Final Rank 14: HP:0040160 (Synonym: 'Generalised osteoporosis') - Score: 0.6614
+2026-03-01 11:32:36 - INFO: For phrase 'generalised scaling', matched context sentence: 'Now 12 years old, his skin remains intensely erythematous with generalised scaling but his eyes and ears are much improved'
+2026-03-01 11:32:36 - INFO: --- Phrase Search Results for 'persistent ectropion' ---
+2026-03-01 11:32:36 - INFO:   Rank 0: HP:0000656 ('ectropion') - Score: 0.9039
+2026-03-01 11:32:36 - INFO:   Rank 1: HP:0000656 ('Ectropion') - Score: 0.9039
+2026-03-01 11:32:36 - INFO:   Rank 2: HP:0000656 ('ectropions') - Score: 0.8923
+2026-03-01 11:32:36 - INFO:   Rank 3: HP:0030158 ('Cervical ectropion') - Score: 0.8353
+2026-03-01 11:32:36 - INFO:   Rank 4: HP:0030158 ('cervical ectropion condition') - Score: 0.8240
+2026-03-01 11:32:36 - INFO:   Rank 5: HP:0500069 ('Paralytic ectropion') - Score: 0.8000
+2026-03-01 11:32:36 - INFO:   Rank 6: HP:0025608 ('Cicatricial ectropion') - Score: 0.7928
+2026-03-01 11:32:36 - INFO:   Rank 7: HP:0025358 ('Uveal ectropion') - Score: 0.7820
+2026-03-01 11:32:36 - INFO:   Rank 8: HP:0025358 ('Ectropion uveae') - Score: 0.7748
+2026-03-01 11:32:36 - INFO:   Rank 9: HP:0007651 ('Ectropion of lower eyelids') - Score: 0.7300
+2026-03-01 11:32:36 - INFO:   Rank 10: HP:0000520 ('Proptosis') - Score: 0.7116
+2026-03-01 11:32:36 - INFO:   Rank 11: HP:0000520 ('Ocular proptosis') - Score: 0.7024
+2026-03-01 11:32:36 - INFO:   Rank 12: HP:0000520 ('Exophthalmos') - Score: 0.7023
+2026-03-01 11:32:36 - INFO:   Rank 13: HP:0031713 ('Constant exotropia') - Score: 0.7004
+2026-03-01 11:32:36 - INFO:   Rank 14: HP:0025313 ('manifest exophoria') - Score: 0.6946
+2026-03-01 11:32:36 - INFO:   Rank 15: HP:0025586 ('Hypertropia') - Score: 0.6944
+2026-03-01 11:32:36 - INFO:   Rank 16: HP:0031724 ('Microtropia') - Score: 0.6927
+2026-03-01 11:32:36 - INFO:   Rank 17: HP:0032010 ('Basic (constant) exotropia') - Score: 0.6913
+2026-03-01 11:32:36 - INFO:   Rank 18: HP:0007970 ('congenital ptosis') - Score: 0.6887
+2026-03-01 11:32:36 - INFO:   Rank 19: HP:0007970 ('Congenital ptosis') - Score: 0.6887
+2026-03-01 11:32:36 - INFO:   Rank 20: HP:0031782 ('Microtropia without identity') - Score: 0.6867
+2026-03-01 11:32:36 - INFO:   Rank 21: HP:0000508 ('Blepharoptosis') - Score: 0.6862
+2026-03-01 11:32:36 - INFO:   Rank 22: HP:0007970 ('eyelid ptosis congenital') - Score: 0.6857
+2026-03-01 11:32:36 - INFO:   Rank 23: HP:0000508 ('Eyelid ptosis') - Score: 0.6853
+2026-03-01 11:32:36 - INFO:   Rank 24: HP:0000577 ('exotropia') - Score: 0.6839
+2026-03-01 11:32:36 - INFO:   Rank 25: HP:0000577 ('Exotropia') - Score: 0.6839
+2026-03-01 11:32:36 - INFO:   Rank 26: HP:0032010 ('Basic constant exotropia') - Score: 0.6834
+2026-03-01 11:32:36 - INFO:   Rank 27: HP:0000508 ('ptosis') - Score: 0.6708
+2026-03-01 11:32:36 - INFO:   Rank 28: HP:0000508 ('Ptosis') - Score: 0.6708
+2026-03-01 11:32:36 - INFO:   Rank 29: HP:0000577 ('xt - exotropia') - Score: 0.6689
+2026-03-01 11:32:36 - INFO:   Rank 30: HP:0007970 ('ptosis congenital') - Score: 0.6680
+2026-03-01 11:32:36 - INFO:   Rank 31: HP:0000656 ('Everted eyelid') - Score: 0.6664
+2026-03-01 11:32:36 - INFO:   Rank 32: HP:0031721 ('Secondary exotropia') - Score: 0.6637
+2026-03-01 11:32:36 - INFO:   Rank 33: HP:0025584 ('Hypotropia') - Score: 0.6610
+2026-03-01 11:32:36 - INFO:   Rank 34: HP:0430008 ('Extra eyelid') - Score: 0.6508
+2026-03-01 11:32:36 - INFO:   Rank 35: HP:0031781 ('Microtropia with identity') - Score: 0.6466
+2026-03-01 11:32:36 - INFO:   Rank 36: HP:0000656 ('Eyelid folded out') - Score: 0.6461
+2026-03-01 11:32:36 - INFO:   Rank 37: HP:0000520 ('Prominent globes') - Score: 0.6418
+2026-03-01 11:32:36 - INFO:   Rank 38: HP:0025313 ('intermittent exophoria') - Score: 0.6408
+2026-03-01 11:32:36 - INFO:   Rank 39: HP:0007838 ('Progressive ptosis') - Score: 0.6394
+2026-03-01 11:32:36 - INFO:   Rank 40: HP:0000508 ('Palpebral ptosis') - Score: 0.6384
+2026-03-01 11:32:36 - INFO:   Rank 41: HP:0031718 ('Consecutive exotropia') - Score: 0.6375
+2026-03-01 11:32:36 - INFO:   Rank 42: HP:0000656 ('Eyelid turned out') - Score: 0.6369
+2026-03-01 11:32:36 - INFO:   Rank 43: HP:0000621 ('entropion') - Score: 0.6362
+2026-03-01 11:32:36 - INFO:   Rank 44: HP:0000621 ('Entropion') - Score: 0.6362
+2026-03-01 11:32:36 - INFO: --- Final Search Results for 'persistent ectropion' (Top 15) ---
+2026-03-01 11:32:36 - INFO:   Final Rank 0: HP:0000656 (Synonym: 'ectropion') - Score: 0.9039
+2026-03-01 11:32:36 - INFO:   Final Rank 1: HP:0030158 (Synonym: 'Cervical ectropion') - Score: 0.8353
+2026-03-01 11:32:36 - INFO:   Final Rank 2: HP:0500069 (Synonym: 'Paralytic ectropion') - Score: 0.8000
+2026-03-01 11:32:36 - INFO:   Final Rank 3: HP:0025608 (Synonym: 'Cicatricial ectropion') - Score: 0.7928
+2026-03-01 11:32:36 - INFO:   Final Rank 4: HP:0025358 (Synonym: 'Uveal ectropion') - Score: 0.7820
+2026-03-01 11:32:36 - INFO:   Final Rank 5: HP:0007651 (Synonym: 'Ectropion of lower eyelids') - Score: 0.7300
+2026-03-01 11:32:36 - INFO:   Final Rank 6: HP:0000520 (Synonym: 'Proptosis') - Score: 0.7116
+2026-03-01 11:32:36 - INFO:   Final Rank 7: HP:0031713 (Synonym: 'Constant exotropia') - Score: 0.7004
+2026-03-01 11:32:36 - INFO:   Final Rank 8: HP:0025313 (Synonym: 'manifest exophoria') - Score: 0.6946
+2026-03-01 11:32:36 - INFO:   Final Rank 9: HP:0025586 (Synonym: 'Hypertropia') - Score: 0.6944
+2026-03-01 11:32:36 - INFO:   Final Rank 10: HP:0031724 (Synonym: 'Microtropia') - Score: 0.6927
+2026-03-01 11:32:36 - INFO:   Final Rank 11: HP:0032010 (Synonym: 'Basic (constant) exotropia') - Score: 0.6913
+2026-03-01 11:32:36 - INFO:   Final Rank 12: HP:0007970 (Synonym: 'congenital ptosis') - Score: 0.6887
+2026-03-01 11:32:36 - INFO:   Final Rank 13: HP:0031782 (Synonym: 'Microtropia without identity') - Score: 0.6867
+2026-03-01 11:32:36 - INFO:   Final Rank 14: HP:0000508 (Synonym: 'Blepharoptosis') - Score: 0.6862
+2026-03-01 11:32:36 - INFO: For phrase 'persistent ectropion', matched context sentence: 'He has persistent ectropion, epiphora (tear spillage) and myopia'
+2026-03-01 11:32:37 - INFO: --- Phrase Search Results for 'epiphora' ---
+2026-03-01 11:32:37 - INFO:   Rank 0: HP:0009926 ('epiphora') - Score: 1.0000
+2026-03-01 11:32:37 - INFO:   Rank 1: HP:0009926 ('Epiphora') - Score: 1.0000
+2026-03-01 11:32:37 - INFO:   Rank 2: HP:0034803 ('Bloody epiphora') - Score: 0.8548
+2026-03-01 11:32:37 - INFO:   Rank 3: HP:0025313 ('Exophoria') - Score: 0.7434
+2026-03-01 11:32:37 - INFO:   Rank 4: HP:0000421 ('epistaxis') - Score: 0.7322
+2026-03-01 11:32:37 - INFO:   Rank 5: HP:0000421 ('Epistaxis') - Score: 0.7322
+2026-03-01 11:32:37 - INFO:   Rank 6: HP:0033705 ('Tearfulness') - Score: 0.7290
+2026-03-01 11:32:37 - INFO:   Rank 7: HP:0009926 ('Tearing') - Score: 0.7157
+2026-03-01 11:32:37 - INFO:   Rank 8: HP:0025313 ('manifest exophoria') - Score: 0.6966
+2026-03-01 11:32:37 - INFO:   Rank 9: HP:0000520 ('Exophthalmos') - Score: 0.6963
+2026-03-01 11:32:37 - INFO:   Rank 10: HP:0000522 ('Absent tear secretion') - Score: 0.6914
+2026-03-01 11:32:37 - INFO:   Rank 11: HP:0025313 ('intermittent exophoria') - Score: 0.6885
+2026-03-01 11:32:37 - INFO:   Rank 12: HP:0031417 ('Rhinorrhea') - Score: 0.6843
+2026-03-01 11:32:37 - INFO:   Rank 13: HP:0031731 ('Increased tear production') - Score: 0.6824
+2026-03-01 11:32:37 - INFO:   Rank 14: HP:0002307 ('Sialorrhea') - Score: 0.6813
+2026-03-01 11:32:37 - INFO:   Rank 15: HP:6001229 ('Tear bubbles') - Score: 0.6801
+2026-03-01 11:32:37 - INFO:   Rank 16: HP:0009926 ('Increased tears') - Score: 0.6790
+2026-03-01 11:32:37 - INFO:   Rank 17: HP:0000522 ('Absent lacrimal fluids') - Score: 0.6780
+2026-03-01 11:32:37 - INFO:   Rank 18: HP:0000633 ('Decreased tear secretion') - Score: 0.6766
+2026-03-01 11:32:37 - INFO:   Rank 19: HP:0009926 ('Increased lacrimation') - Score: 0.6759
+2026-03-01 11:32:37 - INFO:   Rank 20: HP:0001128 ('Introversion of eyelashes') - Score: 0.6756
+2026-03-01 11:32:37 - INFO:   Rank 21: HP:0025695 ('Mucus plug') - Score: 0.6714
+2026-03-01 11:32:37 - INFO:   Rank 22: HP:0007734 ('Enlarged tear gland') - Score: 0.6681
+2026-03-01 11:32:37 - INFO:   Rank 23: HP:0031732 ('Increased basal tear production') - Score: 0.6670
+2026-03-01 11:32:37 - INFO:   Rank 24: HP:0009926 ('Watery eyes') - Score: 0.6626
+2026-03-01 11:32:37 - INFO:   Rank 25: HP:0031881 ('Decreased tear drainage') - Score: 0.6626
+2026-03-01 11:32:37 - INFO:   Rank 26: HP:0000656 ('Everted eyelid') - Score: 0.6613
+2026-03-01 11:32:37 - INFO:   Rank 27: HP:0007656 ('Absent tear gland') - Score: 0.6608
+2026-03-01 11:32:37 - INFO:   Rank 28: HP:0033841 ('Ocular itch') - Score: 0.6604
+2026-03-01 11:32:37 - INFO:   Rank 29: HP:0000581 ('blepharophimosis') - Score: 0.6595
+2026-03-01 11:32:37 - INFO:   Rank 30: HP:0000581 ('Blepharophimosis') - Score: 0.6595
+2026-03-01 11:32:37 - INFO:   Rank 31: HP:6001229 ('Tear foam') - Score: 0.6590
+2026-03-01 11:32:37 - INFO:   Rank 32: HP:0033841 ('Ocular pruritus') - Score: 0.6581
+2026-03-01 11:32:37 - INFO:   Rank 33: HP:0030752 ('dacryocele') - Score: 0.6576
+2026-03-01 11:32:37 - INFO:   Rank 34: HP:0030212 ('Collecting') - Score: 0.6557
+2026-03-01 11:32:37 - INFO:   Rank 35: HP:0000643 ('blepharospasm') - Score: 0.6521
+2026-03-01 11:32:37 - INFO:   Rank 36: HP:0000643 ('Blepharospasm') - Score: 0.6521
+2026-03-01 11:32:37 - INFO:   Rank 37: HP:0030947 ('Conjunctival follicles') - Score: 0.6520
+2026-03-01 11:32:37 - INFO:   Rank 38: HP:0031733 ('Reflex tearing') - Score: 0.6519
+2026-03-01 11:32:37 - INFO:   Rank 39: HP:0000509 ('Conjunctivitis') - Score: 0.6504
+2026-03-01 11:32:37 - INFO:   Rank 40: HP:0034803 ('Bloody tears') - Score: 0.6503
+2026-03-01 11:32:37 - INFO:   Rank 41: HP:0031734 ('Lacrimal pump failure') - Score: 0.6490
+2026-03-01 11:32:37 - INFO:   Rank 42: HP:0011885 ('intraocular bleed') - Score: 0.6490
+2026-03-01 11:32:37 - INFO:   Rank 43: HP:0000632 ('Lacrimation abnormality') - Score: 0.6488
+2026-03-01 11:32:37 - INFO:   Rank 44: HP:0000633 ('Decreased lacrimation') - Score: 0.6482
+2026-03-01 11:32:37 - INFO: --- Final Search Results for 'epiphora' (Top 15) ---
+2026-03-01 11:32:37 - INFO:   Final Rank 0: HP:0009926 (Synonym: 'epiphora') - Score: 1.0000
+2026-03-01 11:32:37 - INFO:   Final Rank 1: HP:0034803 (Synonym: 'Bloody epiphora') - Score: 0.8548
+2026-03-01 11:32:37 - INFO:   Final Rank 2: HP:0025313 (Synonym: 'Exophoria') - Score: 0.7434
+2026-03-01 11:32:37 - INFO:   Final Rank 3: HP:0000421 (Synonym: 'epistaxis') - Score: 0.7322
+2026-03-01 11:32:37 - INFO:   Final Rank 4: HP:0033705 (Synonym: 'Tearfulness') - Score: 0.7290
+2026-03-01 11:32:37 - INFO:   Final Rank 5: HP:0000520 (Synonym: 'Exophthalmos') - Score: 0.6963
+2026-03-01 11:32:37 - INFO:   Final Rank 6: HP:0000522 (Synonym: 'Absent tear secretion') - Score: 0.6914
+2026-03-01 11:32:37 - INFO:   Final Rank 7: HP:0031417 (Synonym: 'Rhinorrhea') - Score: 0.6843
+2026-03-01 11:32:37 - INFO:   Final Rank 8: HP:0031731 (Synonym: 'Increased tear production') - Score: 0.6824
+2026-03-01 11:32:37 - INFO:   Final Rank 9: HP:0002307 (Synonym: 'Sialorrhea') - Score: 0.6813
+2026-03-01 11:32:37 - INFO:   Final Rank 10: HP:6001229 (Synonym: 'Tear bubbles') - Score: 0.6801
+2026-03-01 11:32:37 - INFO:   Final Rank 11: HP:0000633 (Synonym: 'Decreased tear secretion') - Score: 0.6766
+2026-03-01 11:32:37 - INFO:   Final Rank 12: HP:0001128 (Synonym: 'Introversion of eyelashes') - Score: 0.6756
+2026-03-01 11:32:37 - INFO:   Final Rank 13: HP:0025695 (Synonym: 'Mucus plug') - Score: 0.6714
+2026-03-01 11:32:37 - INFO:   Final Rank 14: HP:0007734 (Synonym: 'Enlarged tear gland') - Score: 0.6681
+2026-03-01 11:32:37 - INFO: For phrase 'epiphora', matched context sentence: 'He has persistent ectropion, epiphora (tear spillage) and myopia'
+2026-03-01 11:32:37 - INFO: --- Phrase Search Results for 'myopia' ---
+2026-03-01 11:32:37 - INFO:   Rank 0: HP:0000545 ('myopia') - Score: 1.0000
+2026-03-01 11:32:37 - INFO:   Rank 1: HP:0000545 ('Myopia') - Score: 1.0000
+2026-03-01 11:32:37 - INFO:   Rank 2: HP:0000545 ('disorder myopia') - Score: 0.9320
+2026-03-01 11:32:37 - INFO:   Rank 3: HP:0500066 ('Latent myopia') - Score: 0.8757
+2026-03-01 11:32:37 - INFO:   Rank 4: HP:0011003 ('high myopia') - Score: 0.8748
+2026-03-01 11:32:37 - INFO:   Rank 5: HP:0011003 ('High myopia') - Score: 0.8748
+2026-03-01 11:32:37 - INFO:   Rank 6: HP:0031730 ('Axial myopia') - Score: 0.8744
+2026-03-01 11:32:37 - INFO:   Rank 7: HP:0011003 ('Severe myopia') - Score: 0.8718
+2026-03-01 11:32:37 - INFO:   Rank 8: HP:0025573 ('Mild myopia') - Score: 0.8706
+2026-03-01 11:32:37 - INFO:   Rank 9: HP:0031624 ('Moderate myopia') - Score: 0.8134
+2026-03-01 11:32:37 - INFO:   Rank 10: HP:0031624 ('moderate myopia management') - Score: 0.7355
+2026-03-01 11:32:37 - INFO:   Rank 11: HP:0000646 ('amblyopia') - Score: 0.7321
+2026-03-01 11:32:37 - INFO:   Rank 12: HP:0000646 ('Amblyopia') - Score: 0.7321
+2026-03-01 11:32:37 - INFO:   Rank 13: HP:0000540 ('hyperopia') - Score: 0.7284
+2026-03-01 11:32:37 - INFO:   Rank 14: HP:0000540 ('Hyperopia') - Score: 0.7284
+2026-03-01 11:32:37 - INFO:   Rank 15: HP:0000545 ('Near sighted') - Score: 0.7017
+2026-03-01 11:32:37 - INFO:   Rank 16: HP:0500041 ('Myopic astigmatism') - Score: 0.6989
+2026-03-01 11:32:37 - INFO:   Rank 17: HP:0031728 ('Mild hyperopia') - Score: 0.6898
+2026-03-01 11:32:37 - INFO:   Rank 18: HP:0000646 ('amblyopic') - Score: 0.6843
+2026-03-01 11:32:37 - INFO:   Rank 19: HP:0000505 ('sight impaired') - Score: 0.6806
+2026-03-01 11:32:37 - INFO:   Rank 20: HP:0031728 ('Mild hypermetropia') - Score: 0.6805
+2026-03-01 11:32:37 - INFO:   Rank 21: HP:0012803 ('anisometropia') - Score: 0.6759
+2026-03-01 11:32:37 - INFO:   Rank 22: HP:0012803 ('Anisometropia') - Score: 0.6759
+2026-03-01 11:32:37 - INFO:   Rank 23: HP:0000545 ('Near sightedness') - Score: 0.6749
+2026-03-01 11:32:37 - INFO:   Rank 24: HP:0002329 ('sleepiness') - Score: 0.6749
+2026-03-01 11:32:37 - INFO:   Rank 25: HP:0002329 ('Sleepiness') - Score: 0.6749
+2026-03-01 11:32:37 - INFO:   Rank 26: HP:0011003 ('Severely near sighted') - Score: 0.6734
+2026-03-01 11:32:37 - INFO:   Rank 27: HP:0001483 ('Eye pressing') - Score: 0.6727
+2026-03-01 11:32:37 - INFO:   Rank 28: HP:0000483 ('astigmatism') - Score: 0.6726
+2026-03-01 11:32:37 - INFO:   Rank 29: HP:0000483 ('Astigmatism') - Score: 0.6726
+2026-03-01 11:32:37 - INFO:   Rank 30: HP:0000483 ('Astigmatism') - Score: 0.6726
+2026-03-01 11:32:37 - INFO:   Rank 31: HP:0500042 ('Latent hyperopia') - Score: 0.6692
+2026-03-01 11:32:37 - INFO:   Rank 32: HP:0500042 ('Latent hypermetropia') - Score: 0.6677
+2026-03-01 11:32:37 - INFO:   Rank 33: HP:0000545 ('Nearsightedness') - Score: 0.6675
+2026-03-01 11:32:37 - INFO:   Rank 34: HP:0000554 ('uveitis') - Score: 0.6673
+2026-03-01 11:32:37 - INFO:   Rank 35: HP:0000554 ('Uveitis') - Score: 0.6673
+2026-03-01 11:32:37 - INFO:   Rank 36: HP:0000545 ('Close sighted') - Score: 0.6673
+2026-03-01 11:32:37 - INFO:   Rank 37: HP:0031726 ('Incyclotropia') - Score: 0.6671
+2026-03-01 11:32:37 - INFO:   Rank 38: HP:0031727 ('Excyclotropia') - Score: 0.6667
+2026-03-01 11:32:37 - INFO:   Rank 39: HP:0002861 ('Melanoma') - Score: 0.6658
+2026-03-01 11:32:37 - INFO:   Rank 40: HP:0000618 ('blindness') - Score: 0.6652
+2026-03-01 11:32:37 - INFO:   Rank 41: HP:0000618 ('Blindness') - Score: 0.6652
+2026-03-01 11:32:37 - INFO:   Rank 42: HP:0000618 ('Blindness') - Score: 0.6652
+2026-03-01 11:32:37 - INFO:   Rank 43: HP:5200069 ('Spinning') - Score: 0.6651
+2026-03-01 11:32:37 - INFO:   Rank 44: HP:0000565 ('esotropias') - Score: 0.6645
+2026-03-01 11:32:37 - INFO: --- Final Search Results for 'myopia' (Top 15) ---
+2026-03-01 11:32:37 - INFO:   Final Rank 0: HP:0000545 (Synonym: 'myopia') - Score: 1.0000
+2026-03-01 11:32:37 - INFO:   Final Rank 1: HP:0500066 (Synonym: 'Latent myopia') - Score: 0.8757
+2026-03-01 11:32:37 - INFO:   Final Rank 2: HP:0011003 (Synonym: 'high myopia') - Score: 0.8748
+2026-03-01 11:32:37 - INFO:   Final Rank 3: HP:0031730 (Synonym: 'Axial myopia') - Score: 0.8744
+2026-03-01 11:32:37 - INFO:   Final Rank 4: HP:0025573 (Synonym: 'Mild myopia') - Score: 0.8706
+2026-03-01 11:32:37 - INFO:   Final Rank 5: HP:0031624 (Synonym: 'Moderate myopia') - Score: 0.8134
+2026-03-01 11:32:37 - INFO:   Final Rank 6: HP:0000646 (Synonym: 'amblyopia') - Score: 0.7321
+2026-03-01 11:32:37 - INFO:   Final Rank 7: HP:0000540 (Synonym: 'hyperopia') - Score: 0.7284
+2026-03-01 11:32:37 - INFO:   Final Rank 8: HP:0500041 (Synonym: 'Myopic astigmatism') - Score: 0.6989
+2026-03-01 11:32:37 - INFO:   Final Rank 9: HP:0031728 (Synonym: 'Mild hyperopia') - Score: 0.6898
+2026-03-01 11:32:37 - INFO:   Final Rank 10: HP:0000505 (Synonym: 'sight impaired') - Score: 0.6806
+2026-03-01 11:32:37 - INFO:   Final Rank 11: HP:0012803 (Synonym: 'anisometropia') - Score: 0.6759
+2026-03-01 11:32:37 - INFO:   Final Rank 12: HP:0002329 (Synonym: 'sleepiness') - Score: 0.6749
+2026-03-01 11:32:37 - INFO:   Final Rank 13: HP:0001483 (Synonym: 'Eye pressing') - Score: 0.6727
+2026-03-01 11:32:37 - INFO:   Final Rank 14: HP:0000483 (Synonym: 'astigmatism') - Score: 0.6726
+2026-03-01 11:32:37 - INFO: For phrase 'myopia', matched context sentence: 'He has persistent ectropion, epiphora (tear spillage) and myopia'
+2026-03-01 11:32:37 - INFO: --- Phrase Search Results for 'hypoplastic pinnae' ---
+2026-03-01 11:32:37 - INFO:   Rank 0: HP:0008551 ('Hypoplastic pinna') - Score: 0.9329
+2026-03-01 11:32:37 - INFO:   Rank 1: HP:0008551 ('Small pinnae') - Score: 0.8965
+2026-03-01 11:32:37 - INFO:   Rank 2: HP:0000369 ('Low-set pinnae') - Score: 0.8614
+2026-03-01 11:32:37 - INFO:   Rank 3: HP:0000356 ('Malformed pinnae') - Score: 0.8458
+2026-03-01 11:32:37 - INFO:   Rank 4: HP:0008551 ('Hypoplastic ears') - Score: 0.7974
+2026-03-01 11:32:37 - INFO:   Rank 5: HP:0000356 ('Abnormal pinnae') - Score: 0.7944
+2026-03-01 11:32:37 - INFO:   Rank 6: HP:0008586 ('Hypoplastic cochlea') - Score: 0.7814
+2026-03-01 11:32:37 - INFO:   Rank 7: HP:0008551 ('Underdeveloped ears') - Score: 0.7621
+2026-03-01 11:32:37 - INFO:   Rank 8: HP:0000377 ('Abnormal pinna morphology') - Score: 0.7443
+2026-03-01 11:32:37 - INFO:   Rank 9: HP:0000400 ('Large pinnae') - Score: 0.7404
+2026-03-01 11:32:37 - INFO:   Rank 10: HP:0000385 ('Hypoplastic earlobes') - Score: 0.7353
+2026-03-01 11:32:37 - INFO:   Rank 11: HP:0000430 ('Hypoplastic nares') - Score: 0.7332
+2026-03-01 11:32:37 - INFO:   Rank 12: HP:0008586 ('Underdeveloped cochlea') - Score: 0.7304
+2026-03-01 11:32:37 - INFO:   Rank 13: HP:0008551 ('Hypoplasia of the external ear') - Score: 0.7249
+2026-03-01 11:32:37 - INFO:   Rank 14: HP:0009898 ('Underdeveloped crus of the ear') - Score: 0.7190
+2026-03-01 11:32:37 - INFO:   Rank 15: HP:0003022 ('Hypoplastic ulna') - Score: 0.7170
+2026-03-01 11:32:37 - INFO:   Rank 16: HP:0008773 ('Hypoplastic/aplastic middle ear structures') - Score: 0.7154
+2026-03-01 11:32:37 - INFO:   Rank 17: HP:0008771 ('Absent/underdeveloped ear') - Score: 0.7148
+2026-03-01 11:32:37 - INFO:   Rank 18: HP:0000430 ('Hypoplastic nasal wings') - Score: 0.7127
+2026-03-01 11:32:37 - INFO:   Rank 19: HP:0008551 ('Small ears') - Score: 0.7112
+2026-03-01 11:32:37 - INFO:   Rank 20: HP:0008774 ('Absent/underdeveloped inner ear') - Score: 0.7109
+2026-03-01 11:32:37 - INFO:   Rank 21: HP:0009906 ('Absent/small ear lobes') - Score: 0.7097
+2026-03-01 11:32:37 - INFO:   Rank 22: HP:0000609 ('Hypoplastic optic nerves') - Score: 0.7092
+2026-03-01 11:32:37 - INFO:   Rank 23: HP:0008771 ('Absent/small ear') - Score: 0.7068
+2026-03-01 11:32:37 - INFO:   Rank 24: HP:0009906 ('Absent/underdeveloped ear lobes') - Score: 0.7061
+2026-03-01 11:32:37 - INFO:   Rank 25: HP:0008774 ('Absent/small inner ear') - Score: 0.7037
+2026-03-01 11:32:37 - INFO:   Rank 26: HP:0003196 ('Hypoplastic nose') - Score: 0.7032
+2026-03-01 11:32:37 - INFO:   Rank 27: HP:0001792 ('Hypoplastic nail') - Score: 0.7019
+2026-03-01 11:32:37 - INFO:   Rank 28: HP:0001792 ('Hypoplastic nails') - Score: 0.7015
+2026-03-01 11:32:37 - INFO:   Rank 29: HP:0000385 ('Hypoplastic lobules') - Score: 0.7013
+2026-03-01 11:32:37 - INFO:   Rank 30: HP:0008687 ('Hypoplastic prostate') - Score: 0.6997
+2026-03-01 11:32:37 - INFO:   Rank 31: HP:0008586 ('Hypoplasia of the cochlea') - Score: 0.6946
+2026-03-01 11:32:37 - INFO:   Rank 32: HP:0002557 ('Hypoplastic nipples') - Score: 0.6944
+2026-03-01 11:32:37 - INFO:   Rank 33: HP:0008774 ('Aplasia/Hypoplasia of the inner ear') - Score: 0.6941
+2026-03-01 11:32:37 - INFO:   Rank 34: HP:0008771 ('Aplasia/Hypoplasia of the ear') - Score: 0.6937
+2026-03-01 11:32:37 - INFO:   Rank 35: HP:0000369 ('Low set ears') - Score: 0.6915
+2026-03-01 11:32:37 - INFO:   Rank 36: HP:0000369 ('low set ears') - Score: 0.6915
+2026-03-01 11:32:37 - INFO:   Rank 37: HP:0008772 ('Absent/underdeveloped external ear') - Score: 0.6915
+2026-03-01 11:32:37 - INFO:   Rank 38: HP:0008772 ('Absent/small external ear') - Score: 0.6895
+2026-03-01 11:32:37 - INFO:   Rank 39: HP:0005736 ('Hypoplastic tibia') - Score: 0.6887
+2026-03-01 11:32:37 - INFO:   Rank 40: HP:0000369 ('Low-set ears') - Score: 0.6876
+2026-03-01 11:32:37 - INFO:   Rank 41: HP:0000369 ('Low-set ears') - Score: 0.6876
+2026-03-01 11:32:37 - INFO:   Rank 42: HP:0008749 ('Hypoplastic larynx') - Score: 0.6850
+2026-03-01 11:32:37 - INFO:   Rank 43: HP:0003022 ('Underdeveloped ulna') - Score: 0.6841
+2026-03-01 11:32:37 - INFO:   Rank 44: HP:0002089 ('Hypoplastic lungs') - Score: 0.6795
+2026-03-01 11:32:37 - INFO: --- Final Search Results for 'hypoplastic pinnae' (Top 15) ---
+2026-03-01 11:32:37 - INFO:   Final Rank 0: HP:0008551 (Synonym: 'Hypoplastic pinna') - Score: 0.9329
+2026-03-01 11:32:37 - INFO:   Final Rank 1: HP:0000369 (Synonym: 'Low-set pinnae') - Score: 0.8614
+2026-03-01 11:32:37 - INFO:   Final Rank 2: HP:0000356 (Synonym: 'Malformed pinnae') - Score: 0.8458
+2026-03-01 11:32:37 - INFO:   Final Rank 3: HP:0008586 (Synonym: 'Hypoplastic cochlea') - Score: 0.7814
+2026-03-01 11:32:37 - INFO:   Final Rank 4: HP:0000377 (Synonym: 'Abnormal pinna morphology') - Score: 0.7443
+2026-03-01 11:32:37 - INFO:   Final Rank 5: HP:0000400 (Synonym: 'Large pinnae') - Score: 0.7404
+2026-03-01 11:32:37 - INFO:   Final Rank 6: HP:0000385 (Synonym: 'Hypoplastic earlobes') - Score: 0.7353
+2026-03-01 11:32:37 - INFO:   Final Rank 7: HP:0000430 (Synonym: 'Hypoplastic nares') - Score: 0.7332
+2026-03-01 11:32:37 - INFO:   Final Rank 8: HP:0009898 (Synonym: 'Underdeveloped crus of the ear') - Score: 0.7190
+2026-03-01 11:32:37 - INFO:   Final Rank 9: HP:0003022 (Synonym: 'Hypoplastic ulna') - Score: 0.7170
+2026-03-01 11:32:37 - INFO:   Final Rank 10: HP:0008773 (Synonym: 'Hypoplastic/aplastic middle ear structures') - Score: 0.7154
+2026-03-01 11:32:37 - INFO:   Final Rank 11: HP:0008771 (Synonym: 'Absent/underdeveloped ear') - Score: 0.7148
+2026-03-01 11:32:37 - INFO:   Final Rank 12: HP:0008774 (Synonym: 'Absent/underdeveloped inner ear') - Score: 0.7109
+2026-03-01 11:32:37 - INFO:   Final Rank 13: HP:0009906 (Synonym: 'Absent/small ear lobes') - Score: 0.7097
+2026-03-01 11:32:37 - INFO:   Final Rank 14: HP:0000609 (Synonym: 'Hypoplastic optic nerves') - Score: 0.7092
+2026-03-01 11:32:37 - INFO: For phrase 'hypoplastic pinnae', matched context sentence: 'However, despite his hypoplastic pinnae, his hearing is normal'
+2026-03-01 11:32:37 - INFO: --- Phrase Search Results for 'flexed digits' ---
+2026-03-01 11:32:37 - INFO:   Rank 0: HP:6001241 ('Flexed posturing of finger') - Score: 0.8001
+2026-03-01 11:32:37 - INFO:   Rank 1: HP:0012785 ('Flexion deformity of finger') - Score: 0.7583
+2026-03-01 11:32:37 - INFO:   Rank 2: HP:0001382 ('Flexible joints') - Score: 0.7480
+2026-03-01 11:32:37 - INFO:   Rank 3: HP:0001371 ('contractures flexion') - Score: 0.7449
+2026-03-01 11:32:37 - INFO:   Rank 4: HP:0001371 ('Flexion contractures') - Score: 0.7446
+2026-03-01 11:32:37 - INFO:   Rank 5: HP:0001382 ('Joint hyperflexibility') - Score: 0.7424
+2026-03-01 11:32:37 - INFO:   Rank 6: HP:0001371 ('Flexion contractures of joints') - Score: 0.7404
+2026-03-01 11:32:37 - INFO:   Rank 7: HP:0030044 ('Flexion contracture of digit') - Score: 0.7382
+2026-03-01 11:32:37 - INFO:   Rank 8: HP:0100490 ('Permanent flexion of the finger') - Score: 0.7299
+2026-03-01 11:32:37 - INFO:   Rank 9: HP:0001187 ('Hyperextensible digits') - Score: 0.7291
+2026-03-01 11:32:37 - INFO:   Rank 10: HP:0001371 ('contracture flexion') - Score: 0.7272
+2026-03-01 11:32:37 - INFO:   Rank 11: HP:0001371 ('flexion contracture') - Score: 0.7234
+2026-03-01 11:32:37 - INFO:   Rank 12: HP:0001371 ('Flexion contracture') - Score: 0.7234
+2026-03-01 11:32:37 - INFO:   Rank 13: HP:0001371 ('Flexed joint that cannot be straightened') - Score: 0.7206
+2026-03-01 11:32:37 - INFO:   Rank 14: HP:0001371 ('flexion contracture of joint') - Score: 0.7180
+2026-03-01 11:32:37 - INFO:   Rank 15: HP:0001187 ('Hyperextensible fingers') - Score: 0.7174
+2026-03-01 11:32:37 - INFO:   Rank 16: HP:0001187 ('Hyperextensible finger') - Score: 0.7101
+2026-03-01 11:32:37 - INFO:   Rank 17: HP:0012385 ('Permanent flexion of the finger or toe') - Score: 0.7026
+2026-03-01 11:32:37 - INFO:   Rank 18: HP:0001239 ('Wrist flexion deformity') - Score: 0.7025
+2026-03-01 11:32:37 - INFO:   Rank 19: HP:0005639 ('Hyperextensible hand joints') - Score: 0.6966
+2026-03-01 11:32:37 - INFO:   Rank 20: HP:0025261 ('Stiff finger') - Score: 0.6906
+2026-03-01 11:32:37 - INFO:   Rank 21: HP:0025261 ('Stiff finger') - Score: 0.6906
+2026-03-01 11:32:37 - INFO:   Rank 22: HP:0001382 ('Hyperextensible joints') - Score: 0.6882
+2026-03-01 11:32:37 - INFO:   Rank 23: HP:0012785 ('Flexion contracture of finger') - Score: 0.6864
+2026-03-01 11:32:37 - INFO:   Rank 24: HP:0001187 ('Hyperextensibility of the finger joints') - Score: 0.6792
+2026-03-01 11:32:37 - INFO:   Rank 25: HP:0001187 ('Finger joint hyperextensibility') - Score: 0.6734
+2026-03-01 11:32:37 - INFO:   Rank 26: HP:0006380 ('Knee flexion deformity') - Score: 0.6693
+2026-03-01 11:32:37 - INFO:   Rank 27: HP:0034802 ('Exacerbated by flexion') - Score: 0.6681
+2026-03-01 11:32:37 - INFO:   Rank 28: HP:0005072 ('Hyperextensibility at wrists') - Score: 0.6675
+2026-03-01 11:32:37 - INFO:   Rank 29: HP:0001382 ('Joint hyperextensibility') - Score: 0.6657
+2026-03-01 11:32:37 - INFO:   Rank 30: HP:0005879 ('Congenital finger flexion contractures') - Score: 0.6656
+2026-03-01 11:32:37 - INFO:   Rank 31: HP:0005879 ('Congenital finger contractures') - Score: 0.6635
+2026-03-01 11:32:37 - INFO:   Rank 32: HP:0005876 ('Progressive flexion contractures') - Score: 0.6627
+2026-03-01 11:32:37 - INFO:   Rank 33: HP:0030029 ('Splayed fingers') - Score: 0.6605
+2026-03-01 11:32:37 - INFO:   Rank 34: HP:0030029 ('Splayed fingers') - Score: 0.6605
+2026-03-01 11:32:37 - INFO:   Rank 35: HP:0001239 ('Wrist flexion contracture') - Score: 0.6600
+2026-03-01 11:32:37 - INFO:   Rank 36: HP:0003273 ('Flexion contractures of hips') - Score: 0.6598
+2026-03-01 11:32:37 - INFO:   Rank 37: HP:0006380 ('Flexion contracture of knees') - Score: 0.6581
+2026-03-01 11:32:37 - INFO:   Rank 38: HP:0006380 ('Flexion contractures of knees') - Score: 0.6558
+2026-03-01 11:32:37 - INFO:   Rank 39: HP:0001239 ('flexion contracture - wrist') - Score: 0.6549
+2026-03-01 11:32:37 - INFO:   Rank 40: HP:0001239 ('flexion contracture of wrist') - Score: 0.6549
+2026-03-01 11:32:37 - INFO:   Rank 41: HP:0045086 ('Knee joint over-flexibility') - Score: 0.6507
+2026-03-01 11:32:37 - INFO:   Rank 42: HP:0004095 ('Curved fingers') - Score: 0.6500
+2026-03-01 11:32:37 - INFO:   Rank 43: HP:0004095 ('Curved fingers') - Score: 0.6500
+2026-03-01 11:32:37 - INFO:   Rank 44: HP:0003273 ('Flexion contracture of hips') - Score: 0.6489
+2026-03-01 11:32:37 - INFO: --- Final Search Results for 'flexed digits' (Top 15) ---
+2026-03-01 11:32:37 - INFO:   Final Rank 0: HP:6001241 (Synonym: 'Flexed posturing of finger') - Score: 0.8001
+2026-03-01 11:32:37 - INFO:   Final Rank 1: HP:0012785 (Synonym: 'Flexion deformity of finger') - Score: 0.7583
+2026-03-01 11:32:37 - INFO:   Final Rank 2: HP:0001382 (Synonym: 'Flexible joints') - Score: 0.7480
+2026-03-01 11:32:37 - INFO:   Final Rank 3: HP:0001371 (Synonym: 'contractures flexion') - Score: 0.7449
+2026-03-01 11:32:37 - INFO:   Final Rank 4: HP:0030044 (Synonym: 'Flexion contracture of digit') - Score: 0.7382
+2026-03-01 11:32:37 - INFO:   Final Rank 5: HP:0100490 (Synonym: 'Permanent flexion of the finger') - Score: 0.7299
+2026-03-01 11:32:37 - INFO:   Final Rank 6: HP:0001187 (Synonym: 'Hyperextensible digits') - Score: 0.7291
+2026-03-01 11:32:37 - INFO:   Final Rank 7: HP:0012385 (Synonym: 'Permanent flexion of the finger or toe') - Score: 0.7026
+2026-03-01 11:32:37 - INFO:   Final Rank 8: HP:0001239 (Synonym: 'Wrist flexion deformity') - Score: 0.7025
+2026-03-01 11:32:37 - INFO:   Final Rank 9: HP:0005639 (Synonym: 'Hyperextensible hand joints') - Score: 0.6966
+2026-03-01 11:32:37 - INFO:   Final Rank 10: HP:0025261 (Synonym: 'Stiff finger') - Score: 0.6906
+2026-03-01 11:32:37 - INFO:   Final Rank 11: HP:0006380 (Synonym: 'Knee flexion deformity') - Score: 0.6693
+2026-03-01 11:32:37 - INFO:   Final Rank 12: HP:0034802 (Synonym: 'Exacerbated by flexion') - Score: 0.6681
+2026-03-01 11:32:37 - INFO:   Final Rank 13: HP:0005072 (Synonym: 'Hyperextensibility at wrists') - Score: 0.6675
+2026-03-01 11:32:37 - INFO:   Final Rank 14: HP:0005879 (Synonym: 'Congenital finger flexion contractures') - Score: 0.6656
+2026-03-01 11:32:37 - INFO: For phrase 'flexed digits', matched context sentence: 'The digits of his hands and feet were fused and flexed, encased in thick shiny skin'
+2026-03-01 11:32:37 - INFO: --- Phrase Search Results for 'loss of finger tips' ---
+2026-03-01 11:32:37 - INFO:   Rank 0: HP:0005278 ('Aplasia of nasal tip') - Score: 0.7609
+2026-03-01 11:32:37 - INFO:   Rank 1: HP:0010228 ('Absent end part of fingers') - Score: 0.7475
+2026-03-01 11:32:37 - INFO:   Rank 2: HP:0001182 ('Tapered fingertips') - Score: 0.7405
+2026-03-01 11:32:37 - INFO:   Rank 3: HP:0005278 ('Hypoplasia of tip of nose') - Score: 0.7345
+2026-03-01 11:32:37 - INFO:   Rank 4: HP:0005278 ('Deficient nasal tip') - Score: 0.7332
+2026-03-01 11:32:37 - INFO:   Rank 5: HP:0005278 ('Underdevelopment of nasal tip') - Score: 0.7226
+2026-03-01 11:32:37 - INFO:   Rank 6: HP:0009380 ('Absent fingers') - Score: 0.7130
+2026-03-01 11:32:37 - INFO:   Rank 7: HP:0005278 ('Decreased size of nasal tip') - Score: 0.7087
+2026-03-01 11:32:37 - INFO:   Rank 8: HP:0005278 ('Underdevelopment of tip of nose') - Score: 0.7077
+2026-03-01 11:32:37 - INFO:   Rank 9: HP:0001798 ('Absent nails') - Score: 0.7075
+2026-03-01 11:32:37 - INFO:   Rank 10: HP:0009380 ('Finger aplasia') - Score: 0.7021
+2026-03-01 11:32:37 - INFO:   Rank 11: HP:0010228 ('Absent epiphyses of the fingers') - Score: 0.6962
+2026-03-01 11:32:37 - INFO:   Rank 12: HP:0009238 ('Absent little finger') - Score: 0.6936
+2026-03-01 11:32:37 - INFO:   Rank 13: HP:0001182 ('Tapered finger') - Score: 0.6846
+2026-03-01 11:32:37 - INFO:   Rank 14: HP:0001182 ('Tapered finger') - Score: 0.6846
+2026-03-01 11:32:37 - INFO:   Rank 15: HP:0009380 ('Aplasia of the fingers') - Score: 0.6844
+2026-03-01 11:32:37 - INFO:   Rank 16: HP:0005726 ('Thumbs hypoplastic with bulbous tips') - Score: 0.6833
+2026-03-01 11:32:37 - INFO:   Rank 17: HP:0009382 ('Absent end part of little finger bone') - Score: 0.6825
+2026-03-01 11:32:37 - INFO:   Rank 18: HP:0005278 ('Decreased size of tip of nose') - Score: 0.6810
+2026-03-01 11:32:37 - INFO:   Rank 19: HP:0005278 ('Hypoplastic nasal tip') - Score: 0.6806
+2026-03-01 11:32:37 - INFO:   Rank 20: HP:0009238 ('Absent pinkie finger') - Score: 0.6794
+2026-03-01 11:32:37 - INFO:   Rank 21: HP:0011832 ('Thin nasal tip') - Score: 0.6787
+2026-03-01 11:32:37 - INFO:   Rank 22: HP:0009238 ('Absent pinky finger') - Score: 0.6712
+2026-03-01 11:32:37 - INFO:   Rank 23: HP:0001211 ('Abnormal fingertip morphology') - Score: 0.6705
+2026-03-01 11:32:37 - INFO:   Rank 24: HP:0005278 ('Small nasal tip') - Score: 0.6705
+2026-03-01 11:32:37 - INFO:   Rank 25: HP:0001817 ('Absent fingernail') - Score: 0.6700
+2026-03-01 11:32:37 - INFO:   Rank 26: HP:0001817 ('Absent fingernail') - Score: 0.6700
+2026-03-01 11:32:37 - INFO:   Rank 27: HP:0004132 ('Dimpled tip of nose') - Score: 0.6699
+2026-03-01 11:32:37 - INFO:   Rank 28: HP:0011299 ('Partial absence of finger') - Score: 0.6690
+2026-03-01 11:32:37 - INFO:   Rank 29: HP:0011299 ('Partial absence of finger') - Score: 0.6690
+2026-03-01 11:32:37 - INFO:   Rank 30: HP:0011833 ('Low hanging nasal tip') - Score: 0.6683
+2026-03-01 11:32:37 - INFO:   Rank 31: HP:0009382 ('Absent end part of pinkie finger bone') - Score: 0.6669
+2026-03-01 11:32:37 - INFO:   Rank 32: HP:0012386 ('Agenesis of the halluces') - Score: 0.6658
+2026-03-01 11:32:37 - INFO:   Rank 33: HP:0011832 ('Thin tip of nose') - Score: 0.6652
+2026-03-01 11:32:37 - INFO:   Rank 34: HP:0006485 ('Missing front tooth') - Score: 0.6629
+2026-03-01 11:32:37 - INFO:   Rank 35: HP:0000437 ('Depressed nasal tip') - Score: 0.6625
+2026-03-01 11:32:37 - INFO:   Rank 36: HP:0000437 ('Depressed nasal tip') - Score: 0.6625
+2026-03-01 11:32:37 - INFO:   Rank 37: HP:0005278 ('small and hypoplastic nasal tip') - Score: 0.6623
+2026-03-01 11:32:37 - INFO:   Rank 38: HP:0009382 ('Absent end part of pinky finger bone') - Score: 0.6611
+2026-03-01 11:32:37 - INFO:   Rank 39: HP:0006485 ('Absence of front tooth') - Score: 0.6604
+2026-03-01 11:32:37 - INFO:   Rank 40: HP:0001817 ('Aplasia of the fingernail') - Score: 0.6588
+2026-03-01 11:32:37 - INFO:   Rank 41: HP:0005278 ('Hypotrophic tip of nose') - Score: 0.6584
+2026-03-01 11:32:37 - INFO:   Rank 42: HP:0000437 ('Flattened nasal tip') - Score: 0.6576
+2026-03-01 11:32:37 - INFO:   Rank 43: HP:0001817 ('Anonychia of fingernails') - Score: 0.6565
+2026-03-01 11:32:37 - INFO:   Rank 44: HP:0006265 ('Absent/small fingers') - Score: 0.6544
+2026-03-01 11:32:37 - INFO: --- Final Search Results for 'loss of finger tips' (Top 15) ---
+2026-03-01 11:32:37 - INFO:   Final Rank 0: HP:0005278 (Synonym: 'Aplasia of nasal tip') - Score: 0.7609
+2026-03-01 11:32:37 - INFO:   Final Rank 1: HP:0010228 (Synonym: 'Absent end part of fingers') - Score: 0.7475
+2026-03-01 11:32:37 - INFO:   Final Rank 2: HP:0001182 (Synonym: 'Tapered fingertips') - Score: 0.7405
+2026-03-01 11:32:37 - INFO:   Final Rank 3: HP:0009380 (Synonym: 'Absent fingers') - Score: 0.7130
+2026-03-01 11:32:37 - INFO:   Final Rank 4: HP:0001798 (Synonym: 'Absent nails') - Score: 0.7075
+2026-03-01 11:32:37 - INFO:   Final Rank 5: HP:0009238 (Synonym: 'Absent little finger') - Score: 0.6936
+2026-03-01 11:32:37 - INFO:   Final Rank 6: HP:0005726 (Synonym: 'Thumbs hypoplastic with bulbous tips') - Score: 0.6833
+2026-03-01 11:32:37 - INFO:   Final Rank 7: HP:0009382 (Synonym: 'Absent end part of little finger bone') - Score: 0.6825
+2026-03-01 11:32:37 - INFO:   Final Rank 8: HP:0011832 (Synonym: 'Thin nasal tip') - Score: 0.6787
+2026-03-01 11:32:37 - INFO:   Final Rank 9: HP:0001211 (Synonym: 'Abnormal fingertip morphology') - Score: 0.6705
+2026-03-01 11:32:37 - INFO:   Final Rank 10: HP:0001817 (Synonym: 'Absent fingernail') - Score: 0.6700
+2026-03-01 11:32:37 - INFO:   Final Rank 11: HP:0004132 (Synonym: 'Dimpled tip of nose') - Score: 0.6699
+2026-03-01 11:32:37 - INFO:   Final Rank 12: HP:0011299 (Synonym: 'Partial absence of finger') - Score: 0.6690
+2026-03-01 11:32:37 - INFO:   Final Rank 13: HP:0011833 (Synonym: 'Low hanging nasal tip') - Score: 0.6683
+2026-03-01 11:32:37 - INFO:   Final Rank 14: HP:0012386 (Synonym: 'Agenesis of the halluces') - Score: 0.6658
+2026-03-01 11:32:37 - INFO: For phrase 'loss of finger tips', matched context sentence: 'His digits remain flexed and he has lost the tips of two fingers'
+2026-03-01 11:32:37 - INFO: --- Phrase Search Results for 'extensive scarring alopecia' ---
+2026-03-01 11:32:37 - INFO:   Rank 0: HP:0004552 ('Scarring alopecia of scalp') - Score: 0.8144
+2026-03-01 11:32:37 - INFO:   Rank 1: HP:0002289 ('Alopecia, complete') - Score: 0.7890
+2026-03-01 11:32:37 - INFO:   Rank 2: HP:0002232 ('Patchy alopecia') - Score: 0.7741
+2026-03-01 11:32:37 - INFO:   Rank 3: HP:0007418 ('Total alopecia') - Score: 0.7668
+2026-03-01 11:32:37 - INFO:   Rank 4: HP:0007418 ('total alopecia areata') - Score: 0.7601
+2026-03-01 11:32:37 - INFO:   Rank 5: HP:0004529 ('Atrophic, patchy alopecia') - Score: 0.7520
+2026-03-01 11:32:37 - INFO:   Rank 6: HP:0001596 ('Alopecia') - Score: 0.7499
+2026-03-01 11:32:37 - INFO:   Rank 7: HP:0002232 ('Alopecia areata') - Score: 0.7480
+2026-03-01 11:32:37 - INFO:   Rank 8: HP:0007418 ('alopecia totalis') - Score: 0.7425
+2026-03-01 11:32:37 - INFO:   Rank 9: HP:0007418 ('Alopecia totalis') - Score: 0.7425
+2026-03-01 11:32:37 - INFO:   Rank 10: HP:0004552 ('Cicatricial alopecia') - Score: 0.7396
+2026-03-01 11:32:37 - INFO:   Rank 11: HP:0002289 ('Universal alopecia') - Score: 0.7254
+2026-03-01 11:32:37 - INFO:   Rank 12: HP:0001075 ('atrophic scars') - Score: 0.7234
+2026-03-01 11:32:37 - INFO:   Rank 13: HP:0001075 ('Atrophic scars') - Score: 0.7234
+2026-03-01 11:32:37 - INFO:   Rank 14: HP:0002293 ('Alopecia of scalp') - Score: 0.7230
+2026-03-01 11:32:37 - INFO:   Rank 15: HP:0007488 ('Diffuse skin atrophy') - Score: 0.7171
+2026-03-01 11:32:37 - INFO:   Rank 16: HP:0002287 ('Progressive alopecia') - Score: 0.7159
+2026-03-01 11:32:37 - INFO:   Rank 17: HP:0005597 ('Congenital alopecia totalis') - Score: 0.7034
+2026-03-01 11:32:37 - INFO:   Rank 18: HP:0100699 ('scarring skin') - Score: 0.7023
+2026-03-01 11:32:37 - INFO:   Rank 19: HP:0100699 ('skin scarring') - Score: 0.7017
+2026-03-01 11:32:37 - INFO:   Rank 20: HP:0031158 ('Widened atrophic scar') - Score: 0.7007
+2026-03-01 11:32:37 - INFO:   Rank 21: HP:0001075 ('atrophic scar') - Score: 0.6997
+2026-03-01 11:32:37 - INFO:   Rank 22: HP:6001205 ('Central scarring') - Score: 0.6968
+2026-03-01 11:32:37 - INFO:   Rank 23: HP:0002289 ('alopecia universalis') - Score: 0.6927
+2026-03-01 11:32:37 - INFO:   Rank 24: HP:0002289 ('Alopecia universalis') - Score: 0.6927
+2026-03-01 11:32:37 - INFO:   Rank 25: HP:0004334 ('skin atrophy') - Score: 0.6839
+2026-03-01 11:32:37 - INFO:   Rank 26: HP:0004334 ('Skin atrophy') - Score: 0.6839
+2026-03-01 11:32:37 - INFO:   Rank 27: HP:0100699 ('scarring') - Score: 0.6810
+2026-03-01 11:32:37 - INFO:   Rank 28: HP:0100699 ('Scarring') - Score: 0.6810
+2026-03-01 11:32:37 - INFO:   Rank 29: HP:0100699 ('Scarring') - Score: 0.6810
+2026-03-01 11:32:37 - INFO:   Rank 30: HP:0007418 ('alopecia capitis totalis') - Score: 0.6789
+2026-03-01 11:32:37 - INFO:   Rank 31: HP:0004552 ('Hair loss on scalp from scarring condition') - Score: 0.6758
+2026-03-01 11:32:37 - INFO:   Rank 32: HP:0002289 ('universal alopecia areata') - Score: 0.6748
+2026-03-01 11:32:37 - INFO:   Rank 33: HP:0001075 ('Thin, atrophic scars') - Score: 0.6745
+2026-03-01 11:32:37 - INFO:   Rank 34: HP:0000987 ('Atypical scarring of skin') - Score: 0.6690
+2026-03-01 11:32:37 - INFO:   Rank 35: HP:0000987 ('Atypical scarring of skin') - Score: 0.6690
+2026-03-01 11:32:37 - INFO:   Rank 36: HP:0200056 ('Macular scarring') - Score: 0.6685
+2026-03-01 11:32:37 - INFO:   Rank 37: HP:0004334 ('Dermal atrophy') - Score: 0.6655
+2026-03-01 11:32:37 - INFO:   Rank 38: HP:0004334 ('atrophic skin') - Score: 0.6653
+2026-03-01 11:32:37 - INFO:   Rank 39: HP:0004334 ('Atrophic skin') - Score: 0.6653
+2026-03-01 11:32:37 - INFO:   Rank 40: HP:0004334 ('atrophy of skin') - Score: 0.6644
+2026-03-01 11:32:37 - INFO:   Rank 41: HP:0000987 ('Atypical scarring') - Score: 0.6617
+2026-03-01 11:32:37 - INFO:   Rank 42: HP:0007504 ('Diffuse slow skin atrophy') - Score: 0.6600
+2026-03-01 11:32:37 - INFO:   Rank 43: HP:0000559 ('corneal scarring') - Score: 0.6458
+2026-03-01 11:32:37 - INFO:   Rank 44: HP:0000559 ('Corneal scarring') - Score: 0.6458
+2026-03-01 11:32:37 - INFO: --- Final Search Results for 'extensive scarring alopecia' (Top 15) ---
+2026-03-01 11:32:37 - INFO:   Final Rank 0: HP:0004552 (Synonym: 'Scarring alopecia of scalp') - Score: 0.8144
+2026-03-01 11:32:37 - INFO:   Final Rank 1: HP:0002289 (Synonym: 'Alopecia, complete') - Score: 0.7890
+2026-03-01 11:32:37 - INFO:   Final Rank 2: HP:0002232 (Synonym: 'Patchy alopecia') - Score: 0.7741
+2026-03-01 11:32:37 - INFO:   Final Rank 3: HP:0007418 (Synonym: 'Total alopecia') - Score: 0.7668
+2026-03-01 11:32:37 - INFO:   Final Rank 4: HP:0004529 (Synonym: 'Atrophic, patchy alopecia') - Score: 0.7520
+2026-03-01 11:32:37 - INFO:   Final Rank 5: HP:0001596 (Synonym: 'Alopecia') - Score: 0.7499
+2026-03-01 11:32:37 - INFO:   Final Rank 6: HP:0001075 (Synonym: 'atrophic scars') - Score: 0.7234
+2026-03-01 11:32:37 - INFO:   Final Rank 7: HP:0002293 (Synonym: 'Alopecia of scalp') - Score: 0.7230
+2026-03-01 11:32:37 - INFO:   Final Rank 8: HP:0007488 (Synonym: 'Diffuse skin atrophy') - Score: 0.7171
+2026-03-01 11:32:37 - INFO:   Final Rank 9: HP:0002287 (Synonym: 'Progressive alopecia') - Score: 0.7159
+2026-03-01 11:32:37 - INFO:   Final Rank 10: HP:0005597 (Synonym: 'Congenital alopecia totalis') - Score: 0.7034
+2026-03-01 11:32:37 - INFO:   Final Rank 11: HP:0100699 (Synonym: 'scarring skin') - Score: 0.7023
+2026-03-01 11:32:37 - INFO:   Final Rank 12: HP:0031158 (Synonym: 'Widened atrophic scar') - Score: 0.7007
+2026-03-01 11:32:37 - INFO:   Final Rank 13: HP:6001205 (Synonym: 'Central scarring') - Score: 0.6968
+2026-03-01 11:32:37 - INFO:   Final Rank 14: HP:0004334 (Synonym: 'skin atrophy') - Score: 0.6839
+2026-03-01 11:32:37 - INFO: For phrase 'extensive scarring alopecia', matched context sentence: 'He has extensive scarring alopecia and minimal sweating ability which leads to heat intolerance'
+2026-03-01 11:32:37 - INFO: --- Phrase Search Results for 'minimal sweating ability' ---
+2026-03-01 11:32:37 - INFO:   Rank 0: HP:0000966 ('Inadequate sweating') - Score: 0.8680
+2026-03-01 11:32:37 - INFO:   Rank 1: HP:0000966 ('Impaired sweating') - Score: 0.8577
+2026-03-01 11:32:37 - INFO:   Rank 2: HP:0000966 ('Decreased sweating') - Score: 0.8555
+2026-03-01 11:32:37 - INFO:   Rank 3: HP:0000966 ('Sweating, decreased') - Score: 0.8347
+2026-03-01 11:32:37 - INFO:   Rank 4: HP:0000970 ('Lack of sweating') - Score: 0.8323
+2026-03-01 11:32:37 - INFO:   Rank 5: HP:0000966 ('Decreased ability to sweat') - Score: 0.8154
+2026-03-01 11:32:37 - INFO:   Rank 6: HP:0000970 ('Sweating dysfunction') - Score: 0.8143
+2026-03-01 11:32:37 - INFO:   Rank 7: HP:0000975 ('Sweating') - Score: 0.7934
+2026-03-01 11:32:37 - INFO:   Rank 8: HP:0007500 ('Decreased sweat glands') - Score: 0.7872
+2026-03-01 11:32:37 - INFO:   Rank 9: HP:0000975 ('Increased sweating') - Score: 0.7716
+2026-03-01 11:32:37 - INFO:   Rank 10: HP:0001069 ('Sporadic excessive sweating') - Score: 0.7663
+2026-03-01 11:32:37 - INFO:   Rank 11: HP:0007500 ('Decreased sweat pores') - Score: 0.7618
+2026-03-01 11:32:37 - INFO:   Rank 12: HP:0000971 ('Abnormalities of sweating') - Score: 0.7596
+2026-03-01 11:32:37 - INFO:   Rank 13: HP:0000975 ('Excessive sweating') - Score: 0.7567
+2026-03-01 11:32:37 - INFO:   Rank 14: HP:0011136 ('Lack of sweat glands') - Score: 0.7557
+2026-03-01 11:32:37 - INFO:   Rank 15: HP:0007550 ('Lack of sweating or excessive sweating') - Score: 0.7501
+2026-03-01 11:32:37 - INFO:   Rank 16: HP:0007459 ('Generalized inability to sweat') - Score: 0.7500
+2026-03-01 11:32:37 - INFO:   Rank 17: HP:0000975 ('Profuse sweating') - Score: 0.7468
+2026-03-01 11:32:37 - INFO:   Rank 18: HP:0007387 ('Hypoplastic sweat glands') - Score: 0.7447
+2026-03-01 11:32:37 - INFO:   Rank 19: HP:0011135 ('Absent/small sweat glands') - Score: 0.7440
+2026-03-01 11:32:37 - INFO:   Rank 20: HP:0007459 ('Generalised inability to sweat') - Score: 0.7438
+2026-03-01 11:32:37 - INFO:   Rank 21: HP:0007480 ('Decreased sweating due to autonomic dysfunction') - Score: 0.7412
+2026-03-01 11:32:37 - INFO:   Rank 22: HP:0025278 ('Cold-induced sweating') - Score: 0.7345
+2026-03-01 11:32:37 - INFO:   Rank 23: HP:0007387 ('Underdeveloped sweat glands') - Score: 0.7331
+2026-03-01 11:32:37 - INFO:   Rank 24: HP:0011136 ('Absent sweat glands') - Score: 0.7318
+2026-03-01 11:32:37 - INFO:   Rank 25: HP:0000975 ('Sweating, increased') - Score: 0.7292
+2026-03-01 11:32:37 - INFO:   Rank 26: HP:0000966 ('hypohidrosis') - Score: 0.7275
+2026-03-01 11:32:37 - INFO:   Rank 27: HP:0000966 ('Hypohidrosis') - Score: 0.7275
+2026-03-01 11:32:37 - INFO:   Rank 28: HP:0040043 ('Underdeveloped major sweat glands') - Score: 0.7238
+2026-03-01 11:32:37 - INFO:   Rank 29: HP:0007451 ('Ipsilateral lack of facial sweating') - Score: 0.7142
+2026-03-01 11:32:37 - INFO:   Rank 30: HP:0000975 ('Diaphoresis') - Score: 0.7130
+2026-03-01 11:32:37 - INFO:   Rank 31: HP:0000975 ('Sweating profusely') - Score: 0.7111
+2026-03-01 11:32:37 - INFO:   Rank 32: HP:0007500 ('Decreased number of sweat glands') - Score: 0.7097
+2026-03-01 11:32:37 - INFO:   Rank 33: HP:0011136 ('aplasia of sweat gland') - Score: 0.6992
+2026-03-01 11:32:37 - INFO:   Rank 34: HP:0040127 ('Abnormal sweat homeostasis') - Score: 0.6939
+2026-03-01 11:32:37 - INFO:   Rank 35: HP:0000966 ('oligohidrosis') - Score: 0.6914
+2026-03-01 11:32:37 - INFO:   Rank 36: HP:0000966 ('Oligohidrosis') - Score: 0.6914
+2026-03-01 11:32:37 - INFO:   Rank 37: HP:0011135 ('Absent/underdeveloped sweat glands') - Score: 0.6838
+2026-03-01 11:32:37 - INFO:   Rank 38: HP:0000971 ('Sweat gland disease') - Score: 0.6811
+2026-03-01 11:32:37 - INFO:   Rank 39: HP:0011136 ('Aplasia of the sweat glands') - Score: 0.6802
+2026-03-01 11:32:37 - INFO:   Rank 40: HP:0040043 ('Hypoplasia of the eccrine sweat glands') - Score: 0.6774
+2026-03-01 11:32:37 - INFO:   Rank 41: HP:0025277 ('Gustatory sweating') - Score: 0.6748
+2026-03-01 11:32:37 - INFO:   Rank 42: HP:0030166 ('night sweat') - Score: 0.6744
+2026-03-01 11:32:37 - INFO:   Rank 43: HP:0006089 ('Excessive sweating of hands') - Score: 0.6731
+2026-03-01 11:32:37 - INFO:   Rank 44: HP:0040042 ('Absent eccrine sweat glands') - Score: 0.6697
+2026-03-01 11:32:37 - INFO: --- Final Search Results for 'minimal sweating ability' (Top 15) ---
+2026-03-01 11:32:37 - INFO:   Final Rank 0: HP:0000966 (Synonym: 'Inadequate sweating') - Score: 0.8680
+2026-03-01 11:32:37 - INFO:   Final Rank 1: HP:0000970 (Synonym: 'Lack of sweating') - Score: 0.8323
+2026-03-01 11:32:37 - INFO:   Final Rank 2: HP:0000975 (Synonym: 'Sweating') - Score: 0.7934
+2026-03-01 11:32:37 - INFO:   Final Rank 3: HP:0007500 (Synonym: 'Decreased sweat glands') - Score: 0.7872
+2026-03-01 11:32:37 - INFO:   Final Rank 4: HP:0001069 (Synonym: 'Sporadic excessive sweating') - Score: 0.7663
+2026-03-01 11:32:37 - INFO:   Final Rank 5: HP:0000971 (Synonym: 'Abnormalities of sweating') - Score: 0.7596
+2026-03-01 11:32:37 - INFO:   Final Rank 6: HP:0011136 (Synonym: 'Lack of sweat glands') - Score: 0.7557
+2026-03-01 11:32:37 - INFO:   Final Rank 7: HP:0007550 (Synonym: 'Lack of sweating or excessive sweating') - Score: 0.7501
+2026-03-01 11:32:37 - INFO:   Final Rank 8: HP:0007459 (Synonym: 'Generalized inability to sweat') - Score: 0.7500
+2026-03-01 11:32:37 - INFO:   Final Rank 9: HP:0007387 (Synonym: 'Hypoplastic sweat glands') - Score: 0.7447
+2026-03-01 11:32:37 - INFO:   Final Rank 10: HP:0011135 (Synonym: 'Absent/small sweat glands') - Score: 0.7440
+2026-03-01 11:32:37 - INFO:   Final Rank 11: HP:0007480 (Synonym: 'Decreased sweating due to autonomic dysfunction') - Score: 0.7412
+2026-03-01 11:32:37 - INFO:   Final Rank 12: HP:0025278 (Synonym: 'Cold-induced sweating') - Score: 0.7345
+2026-03-01 11:32:37 - INFO:   Final Rank 13: HP:0040043 (Synonym: 'Underdeveloped major sweat glands') - Score: 0.7238
+2026-03-01 11:32:37 - INFO:   Final Rank 14: HP:0007451 (Synonym: 'Ipsilateral lack of facial sweating') - Score: 0.7142
+2026-03-01 11:32:37 - INFO: For phrase 'minimal sweating ability', matched context sentence: 'He has extensive scarring alopecia and minimal sweating ability which leads to heat intolerance'
+2026-03-01 11:32:37 - INFO: --- Phrase Search Results for 'heat intolerance' ---
+2026-03-01 11:32:37 - INFO:   Rank 0: HP:0002046 ('heat intolerance') - Score: 1.0000
+2026-03-01 11:32:37 - INFO:   Rank 1: HP:0002046 ('Heat intolerance') - Score: 1.0000
+2026-03-01 11:32:37 - INFO:   Rank 2: HP:0002046 ('Heat intolerance') - Score: 1.0000
+2026-03-01 11:32:37 - INFO:   Rank 3: HP:0002046 ('heat sensitivity') - Score: 0.9145
+2026-03-01 11:32:37 - INFO:   Rank 4: HP:0002046 ('heat sensitive') - Score: 0.8761
+2026-03-01 11:32:37 - INFO:   Rank 5: HP:0002046 ('sensitive to heat') - Score: 0.8589
+2026-03-01 11:32:37 - INFO:   Rank 6: HP:0002046 ('Intolerance to heat and fevers') - Score: 0.8531
+2026-03-01 11:32:37 - INFO:   Rank 7: HP:0002046 ('intolerant of heat') - Score: 0.8443
+2026-03-01 11:32:37 - INFO:   Rank 8: HP:0025214 ('Heat triggered symptoms') - Score: 0.7955
+2026-03-01 11:32:37 - INFO:   Rank 9: HP:6000855 ('Cold intolerance') - Score: 0.7834
+2026-03-01 11:32:37 - INFO:   Rank 10: HP:0001945 ('Hyperthermia') - Score: 0.7816
+2026-03-01 11:32:37 - INFO:   Rank 11: HP:0010829 ('Impaired thermal sensitivity') - Score: 0.7646
+2026-03-01 11:32:37 - INFO:   Rank 12: HP:0025256 ('Ameliorated by heat') - Score: 0.7527
+2026-03-01 11:32:37 - INFO:   Rank 13: HP:0005968 ('Temperature instability') - Score: 0.7511
+2026-03-01 11:32:37 - INFO:   Rank 14: HP:0005968 ('Temperature instability') - Score: 0.7511
+2026-03-01 11:32:37 - INFO:   Rank 15: HP:0025214 ('Triggered by heat') - Score: 0.7498
+2026-03-01 11:32:37 - INFO:   Rank 16: HP:0025214 ('Triggered by heat') - Score: 0.7498
+2026-03-01 11:32:37 - INFO:   Rank 17: HP:0002046 ('the patient exhibited symptoms of heat intolerance, characterized by an inability to withstand high temperatures, leading to frequent heat exhaustion episodes.') - Score: 0.7478
+2026-03-01 11:32:37 - INFO:   Rank 18: HP:0025256 ('Heat improves condition') - Score: 0.7284
+2026-03-01 11:32:37 - INFO:   Rank 19: HP:0034732 ('Exertional heat stroke') - Score: 0.7245
+2026-03-01 11:32:37 - INFO:   Rank 20: HP:6001076 ('Exacerbated by heat') - Score: 0.7205
+2026-03-01 11:32:37 - INFO:   Rank 21: HP:0025256 ('Heat improves symptom') - Score: 0.7179
+2026-03-01 11:32:37 - INFO:   Rank 22: HP:6000855 ('Cold sensitivity') - Score: 0.7130
+2026-03-01 11:32:37 - INFO:   Rank 23: HP:0005968 ('Body temperature instability') - Score: 0.7124
+2026-03-01 11:32:37 - INFO:   Rank 24: HP:0004370 ('Impaired temperature control') - Score: 0.7101
+2026-03-01 11:32:37 - INFO:   Rank 25: HP:0004370 ('Impaired temperature regulation') - Score: 0.7017
+2026-03-01 11:32:37 - INFO:   Rank 26: HP:0010829 ('Impaired temperature sensation') - Score: 0.6976
+2026-03-01 11:32:37 - INFO:   Rank 27: HP:0010829 ('Impaired temperature sensation') - Score: 0.6976
+2026-03-01 11:32:37 - INFO:   Rank 28: HP:0033850 ('Coldness') - Score: 0.6974
+2026-03-01 11:32:37 - INFO:   Rank 29: HP:0002047 ('Malignant hyperthermia') - Score: 0.6934
+2026-03-01 11:32:37 - INFO:   Rank 30: HP:0003546 ('intolerance exercise') - Score: 0.6852
+2026-03-01 11:32:37 - INFO:   Rank 31: HP:0003546 ('exercise intolerance') - Score: 0.6818
+2026-03-01 11:32:37 - INFO:   Rank 32: HP:0003546 ('Exercise intolerance') - Score: 0.6818
+2026-03-01 11:32:37 - INFO:   Rank 33: HP:0004370 ('Poor temperature control') - Score: 0.6807
+2026-03-01 11:32:37 - INFO:   Rank 34: HP:0004370 ('Inability to control temperature') - Score: 0.6802
+2026-03-01 11:32:37 - INFO:   Rank 35: HP:0002045 ('hypothermia') - Score: 0.6795
+2026-03-01 11:32:37 - INFO:   Rank 36: HP:0002045 ('Hypothermia') - Score: 0.6795
+2026-03-01 11:32:37 - INFO:   Rank 37: HP:0002045 ('Hypothermia') - Score: 0.6795
+2026-03-01 11:32:37 - INFO:   Rank 38: HP:0000737 ('Hot-temper') - Score: 0.6754
+2026-03-01 11:32:37 - INFO:   Rank 39: HP:0001945 ('fever') - Score: 0.6747
+2026-03-01 11:32:37 - INFO:   Rank 40: HP:0001945 ('Fever') - Score: 0.6747
+2026-03-01 11:32:37 - INFO:   Rank 41: HP:0001945 ('Fever') - Score: 0.6747
+2026-03-01 11:32:37 - INFO:   Rank 42: HP:0004370 ('Poor control of temperature') - Score: 0.6712
+2026-03-01 11:32:37 - INFO:   Rank 43: HP:0001945 ('fevered') - Score: 0.6682
+2026-03-01 11:32:37 - INFO:   Rank 44: HP:5200060 ('Loudness intolerance') - Score: 0.6680
+2026-03-01 11:32:37 - INFO: --- Final Search Results for 'heat intolerance' (Top 15) ---
+2026-03-01 11:32:37 - INFO:   Final Rank 0: HP:0002046 (Synonym: 'heat intolerance') - Score: 1.0000
+2026-03-01 11:32:37 - INFO:   Final Rank 1: HP:0025214 (Synonym: 'Heat triggered symptoms') - Score: 0.7955
+2026-03-01 11:32:37 - INFO:   Final Rank 2: HP:6000855 (Synonym: 'Cold intolerance') - Score: 0.7834
+2026-03-01 11:32:37 - INFO:   Final Rank 3: HP:0001945 (Synonym: 'Hyperthermia') - Score: 0.7816
+2026-03-01 11:32:37 - INFO:   Final Rank 4: HP:0010829 (Synonym: 'Impaired thermal sensitivity') - Score: 0.7646
+2026-03-01 11:32:37 - INFO:   Final Rank 5: HP:0025256 (Synonym: 'Ameliorated by heat') - Score: 0.7527
+2026-03-01 11:32:37 - INFO:   Final Rank 6: HP:0005968 (Synonym: 'Temperature instability') - Score: 0.7511
+2026-03-01 11:32:37 - INFO:   Final Rank 7: HP:0034732 (Synonym: 'Exertional heat stroke') - Score: 0.7245
+2026-03-01 11:32:37 - INFO:   Final Rank 8: HP:6001076 (Synonym: 'Exacerbated by heat') - Score: 0.7205
+2026-03-01 11:32:37 - INFO:   Final Rank 9: HP:0004370 (Synonym: 'Impaired temperature control') - Score: 0.7101
+2026-03-01 11:32:37 - INFO:   Final Rank 10: HP:0033850 (Synonym: 'Coldness') - Score: 0.6974
+2026-03-01 11:32:37 - INFO:   Final Rank 11: HP:0002047 (Synonym: 'Malignant hyperthermia') - Score: 0.6934
+2026-03-01 11:32:37 - INFO:   Final Rank 12: HP:0003546 (Synonym: 'intolerance exercise') - Score: 0.6852
+2026-03-01 11:32:37 - INFO:   Final Rank 13: HP:0002045 (Synonym: 'hypothermia') - Score: 0.6795
+2026-03-01 11:32:37 - INFO:   Final Rank 14: HP:0000737 (Synonym: 'Hot-temper') - Score: 0.6754
+2026-03-01 11:32:37 - INFO: For phrase 'heat intolerance', matched context sentence: 'He has extensive scarring alopecia and minimal sweating ability which leads to heat intolerance'
+Processing Log for Patient ID: 10
+============================================================
+2026-03-01 12:52:58 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'thick and taut skin'
+2026-03-01 12:53:01 - INFO: Mapping Result: Phrase='thick and taut skin' -> HPO='HP:0001072' (Reason: ok)
+2026-03-01 12:53:01 - INFO: Generated HPO Term for index 159: HP:0001072
+Processing Log for Patient ID: 10
+============================================================
+2026-03-01 12:53:01 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'hyperkeratotic skin'
+2026-03-01 12:53:04 - INFO: Mapping Result: Phrase='hyperkeratotic skin' -> HPO='HP:0000962' (Reason: ok)
+2026-03-01 12:53:04 - INFO: Generated HPO Term for index 160: HP:0000962
+Processing Log for Patient ID: 10
+============================================================
+2026-03-01 12:53:04 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'deep skin fissures'
+2026-03-01 12:53:06 - INFO: Mapping Result: Phrase='deep skin fissures' -> HPO='HP:0031057' (Reason: ok)
+2026-03-01 12:53:06 - INFO: Generated HPO Term for index 162: HP:0031057
+Processing Log for Patient ID: 10
+============================================================
+2026-03-01 12:53:06 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'fused digits of hands'
+2026-03-01 12:53:09 - INFO: Mapping Result: Phrase='fused digits of hands' -> HPO='HP:0009700' (Reason: ok)
+2026-03-01 12:53:09 - INFO: Generated HPO Term for index 163: HP:0009700
+Processing Log for Patient ID: 10
+============================================================
+2026-03-01 12:53:09 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'fused digits of feet'
+2026-03-01 12:53:12 - INFO: Mapping Result: Phrase='fused digits of feet' -> HPO='HP:0001770' (Reason: ok)
+2026-03-01 12:53:12 - INFO: Generated HPO Term for index 164: HP:0001770
+Processing Log for Patient ID: 10
+============================================================
+2026-03-01 12:53:12 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'flexed digits'
+2026-03-01 12:53:15 - INFO: Mapping Result: Phrase='flexed digits' -> HPO='HP:0030044' (Reason: ok)
+2026-03-01 12:53:15 - INFO: Generated HPO Term for index 165: HP:0030044
+Processing Log for Patient ID: 10
+============================================================
+2026-03-01 12:53:15 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'thick shiny skin on hands and feet'
+2026-03-01 12:53:18 - INFO: Mapping Result: Phrase='thick shiny skin on hands and feet' -> HPO='HP:0000972' (Reason: ok)
+2026-03-01 12:53:18 - INFO: Generated HPO Term for index 166: HP:0000972
+Processing Log for Patient ID: 10
+============================================================
+2026-03-01 12:53:18 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'severe ectropion'
+2026-03-01 12:53:20 - INFO: Mapping Result: Phrase='severe ectropion' -> HPO='HP:0000656' (Reason: ok)
+2026-03-01 12:53:20 - INFO: Generated HPO Term for index 167: HP:0000656
+Processing Log for Patient ID: 10
+============================================================
+2026-03-01 12:53:20 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'eversion of the lips'
+2026-03-01 12:53:23 - INFO: Mapping Result: Phrase='eversion of the lips' -> HPO='HP:0012472' (Reason: ok)
+2026-03-01 12:53:23 - INFO: Generated HPO Term for index 169: HP:0012472
+Processing Log for Patient ID: 10
+============================================================
+2026-03-01 12:53:23 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'rudimentary pinnae'
+2026-03-01 12:53:26 - INFO: Mapping Result: Phrase='rudimentary pinnae' -> HPO='HP:0008551' (Reason: ok)
+2026-03-01 12:53:26 - INFO: Generated HPO Term for index 171: HP:0008551
+Processing Log for Patient ID: 10
+============================================================
+2026-03-01 12:53:26 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'bound down pinnae'
+2026-03-01 12:53:28 - INFO: Mapping Result: Phrase='bound down pinnae' -> HPO='HP:0030022' (Reason: ok)
+2026-03-01 12:53:28 - INFO: Generated HPO Term for index 172: HP:0030022
+Processing Log for Patient ID: 10
+============================================================
+2026-03-01 12:53:28 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'rudimentary nostrils'
+2026-03-01 12:53:31 - INFO: Mapping Result: Phrase='rudimentary nostrils' -> HPO='HP:0000430' (Reason: ok)
+2026-03-01 12:53:31 - INFO: Generated HPO Term for index 173: HP:0000430
+Processing Log for Patient ID: 10
+============================================================
+2026-03-01 12:53:31 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'bound down nostrils'
+2026-03-01 12:53:33 - INFO: Mapping Result: Phrase='bound down nostrils' -> HPO='HP:0009933' (Reason: ok)
+2026-03-01 12:53:33 - INFO: Generated HPO Term for index 174: HP:0009933
+Processing Log for Patient ID: 10
+============================================================
+2026-03-01 12:53:33 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'intensely erythematous skin'
+2026-03-01 12:53:36 - INFO: Mapping Result: Phrase='intensely erythematous skin' -> HPO='HP:0010783' (Reason: ok)
+2026-03-01 12:53:36 - INFO: Generated HPO Term for index 175: HP:0010783
+Processing Log for Patient ID: 10
+============================================================
+2026-03-01 12:53:36 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'generalised scaling'
+2026-03-01 12:53:39 - INFO: Mapping Result: Phrase='generalised scaling' -> HPO='HP:0025809' (Reason: ok)
+2026-03-01 12:53:39 - INFO: Generated HPO Term for index 176: HP:0025809
+Processing Log for Patient ID: 10
+============================================================
+2026-03-01 12:53:39 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'persistent ectropion'
+2026-03-01 12:53:42 - INFO: Mapping Result: Phrase='persistent ectropion' -> HPO='HP:0000656' (Reason: ok)
+2026-03-01 12:53:42 - INFO: Generated HPO Term for index 177: HP:0000656
+Processing Log for Patient ID: 10
+============================================================
+2026-03-01 12:53:42 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'hypoplastic pinnae'
+2026-03-01 12:53:44 - INFO: Mapping Result: Phrase='hypoplastic pinnae' -> HPO='HP:0008551' (Reason: ok)
+2026-03-01 12:53:44 - INFO: Generated HPO Term for index 180: HP:0008551
+Processing Log for Patient ID: 10
+============================================================
+2026-03-01 12:53:44 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'flexed digits'
+2026-03-01 12:53:48 - INFO: Mapping Result: Phrase='flexed digits' -> HPO='HP:0030044' (Reason: ok)
+2026-03-01 12:53:48 - INFO: Generated HPO Term for index 181: HP:0030044
+Processing Log for Patient ID: 10
+============================================================
+2026-03-01 12:53:48 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'loss of finger tips'
+2026-03-01 12:53:50 - INFO: Mapping Result: Phrase='loss of finger tips' -> HPO='HP:0011299' (Reason: ok)
+2026-03-01 12:53:50 - INFO: Generated HPO Term for index 182: HP:0011299
+Processing Log for Patient ID: 10
+============================================================
+2026-03-01 12:53:50 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'extensive scarring alopecia'
+2026-03-01 12:53:52 - INFO: Mapping Result: Phrase='extensive scarring alopecia' -> HPO='HP:0004552' (Reason: ok)
+2026-03-01 12:53:52 - INFO: Generated HPO Term for index 183: HP:0004552
+Processing Log for Patient ID: 10
+============================================================
+2026-03-01 12:53:52 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'minimal sweating ability'
+2026-03-01 12:53:55 - INFO: Mapping Result: Phrase='minimal sweating ability' -> HPO='HP:0000966' (Reason: ok)
+2026-03-01 12:53:55 - INFO: Generated HPO Term for index 184: HP:0000966

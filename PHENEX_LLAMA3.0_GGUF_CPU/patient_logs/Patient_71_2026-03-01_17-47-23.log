@@ -1,0 +1,1114 @@
+Processing Log for Patient ID: 71
+============================================================
+2026-03-01 18:25:42 - INFO: 
+============================================================
+>>> STARTING PROCESSING FOR PATIENT ID: 71
+============================================================
+2026-03-01 18:25:42 - Starting smart abbreviation handling...
+2026-03-01 18:25:42 - INFO: Potential abbreviations found: set()
+2026-03-01 18:25:42 - INFO: Extracting high-value abbreviation candidates...
+2026-03-01 18:25:42 - INFO: Candidates JSON Output:
+{
+    "K-F": [
+        "Kayser Fleischer"
+    ],
+    "MRI": [
+        "MR imaging",
+        "Magnetic resonance imaging scan",
+        "Magnetic resonance imagings",
+        "Research Institute",
+        "magnet resonance imaging",
+        "magnetic resonance",
+        "magnetic resonance image",
+        "magnetic resonance imagery",
+        "magnetic resonance images",
+        "magnetic resonance imaging",
+        "magnetic resonance tomography",
+        "musculoskeletal"
+    ]
+}
+2026-03-01 18:25:42 - INFO: Sending candidates to LLM for disambiguation...
+2026-03-01 18:25:42 - INFO: **********************LLM Call (expand_unknown_abbs/Abbr Discovery) - System Prompt: You are an expert clinical terminologist. Your goal is to normalize medical abbreviations ONLY when the context provides certainty.
+
+### TASK
+1. Identify Specialty: Analyze the 'clinical_note' to determine the primary medical domain (e.g., Genetics, Neurology, Cardiology).
+2. Disambiguate: For each abbreviation in 'candidates_to_analyze', select the long-form that fits that specific domain.
+3. Safety Check: If the true clinical meaning is missing from the list, or if the best candidate belongs to a different medical specialty than the note, you MUST return null.
+
+### CRITICAL RULES
+1. The Specialty Match Rule: Do not cross-pollinate specialties. If a note is about skeletal genetics (e.g., mentions 'pedigree', 'chromosome', 'loci'), do NOT select candidates from vascular surgery (e.g., 'Anterior Cerebral Artery') or other unrelated fields.
+2. Short Alphanumeric and Single-Letter Caution: Abbreviations like 'A1', 'B2', or single letters like 'X' and 'P' are extremely high-risk. Only expand them if:
+   - The full definition is explicitly provided elsewhere in the note.
+   - The context makes the expansion undeniable within the identified specialty.
+   Otherwise, return null.
+3. The 'Missing Candidate' Rule: If the context-appropriate meaning is NOT in the provided list, return null. Never pick the 'closest' fit or a 'likely' synonym if it is not in the list.
+4. Exploit On-Page Definitions: If a term is defined on-page (e.g., "Angelman Syndrome (AS)") and that full term exists in the candidate list, you MUST select it.
+5. Exact Match Only: You must select strings EXACTLY as they appear in the candidate list. Do not fix capitalisation or paraphrase.
+6. The Substitution Test (Grammar & Role): Before selecting a term, mentally substitute the candidate into the original sentence. Does it make grammatical and semantic sense?
+   - **Medication Slot**: If the text says "prescribed", "taking", or lists a dosage (e.g., "50mg of AB"), the abbreviation MUST be a **Drug**. Reject candidates that are Anatomy, Conditions, or Procedures.
+   - **Location Slot**: If the text says "at", "transferred to", or "clinic", the abbreviation MUST be a **Facility**. Reject Abstract Concepts (e.g., "Index", "Score").
+   - **Condition Slot**: If the text says "history of", "diagnosed with", the abbreviation MUST be a **Disease/Phenotype**. Reject Roles (e.g., "Physician Assistant") or Units of Measure.
+
+### INPUT FORMAT
+{ "clinical_note": "...", "candidates_to_analyze": { "ABBR": ["Option A", "Option B"] } }
+
+### OUTPUT FORMAT
+Return a strict JSON dictionary. Values must be the selected string or null.
+
+### EXAMPLES
+#### Example 1: Specialty Awareness (Success)
+Input Note: "Haplotype analysis of the BDA1 locus on chromosome 2q."
+Candidate 'BDA1': ["Type A1 Brachydactyly", "Big Data Analytics"]
+Output: { "BDA1": "Type A1 Brachydactyly" }
+
+#### Example 2: Specialty Mismatch (Safety Fallback)
+Input Note: "Brachydactyly type A1 inheritance patterns studied in a large pedigree."
+Candidate 'A1': ["a1 segment of anterior cerebral artery", "Primary Auditory Cortex"]
+Output: { "A1": null }
+(Reason: The note is about skeletal genetics. 'Anterior cerebral artery' is neurovascular. Since the correct genetic term is missing from the list, return null.)
+
+#### Example 3: Missing Candidate (Contextual)
+Input Note: "Microsatellite analysis of (CA)n repeats was performed."
+Candidate 'CA': ["Cancer Antigen", "Carcinoma", "Chromosome Aberrations"]
+Output: { "CA": null }
+(Reason: Context implies 'Cytosine-Adenine' repeats. That term is not in the list. Do not force-fit 'Chromosome Aberrations'.)
+
+#### Example 4: Ambiguity Fallback
+Input Note: "Subject 45. History of TM."
+Candidate 'TM': ["Tympanic Membrane", "Thalassemia Major"]
+Output: { "TM": null }
+(Reason: Context is insufficient to distinguish between a hearing issue and a blood disorder.)
+
+#### Example 5: Correct Single-Letter Match
+Input Note: "X inactivation studies were performed on cloned fibroblasts."
+Candidate 'X': ["extraction of tooth", "X chromosome"]
+Output: { "X": "X chromosome" }
+(Reason: Note is about genetics. 'X chromosome' is the specialty-appropriate term.)
+
+#### Example 6: Single-Letter Safety Fallback
+Input Note: "X inactivation studies were performed."
+Candidate 'X': ["extraction of tooth", "X-ray"]
+Output: { "X": null }
+(Reason: Context implies 'X chromosome', but that is not in the list. 'extraction of tooth' is Dental and 'X-ray' is Radiology. Neither fits the genetic context. Return null.)
+
+#### Example 7: Semantic Role Mismatch (Location vs. Concept)
+Input Note: "Patient recovered in PAC."
+Candidate 'PAC': ["Premature Atrial Contraction", "Pulmonary Artery Catheter"]
+Output: { "PAC": null }
+(Reason: The preposition "in" implies PAC is a **Location** (e.g., Post-Anesthesia Care Unit). The candidates are a **Heart Rhythm** and a **Device**. You cannot recover "in" a contraction. Return null.)
+
+#### Example 8: Semantic Role Mismatch (Medication vs. Anatomy)
+Input Note: "Started on 10mg of PA daily."
+Candidate 'PA': ["Pulmonary Artery", "Psoriatic Arthritis", "Physician Assistant"]
+Output: { "PA": null }
+(Reason: Dosage ("10mg") implies a **Medication**. Candidates are Anatomy, Condition, and Professional Role. None fit the semantic slot. Return null.)
+2026-03-01 18:25:47 - INFO: Expanded: 'K-F' -> 'Kayser Fleischer'
+2026-03-01 18:25:47 - INFO: Expanded: 'MRI' -> 'Magnetic resonance imaging scan'
+2026-03-01 18:25:47 - INFO: Augmented note post second layer of abbreviation:
+A 17-year-old unmarried girl from Bodo community (an ethnic community of Assam), resident of Barpeta district of Assam, born of nonconsanguineous marriage, with normal birth and developmental history, presented with imbalance while walking since around 2 years ago, with tendency to reel and fall in an unpredictable direction, along with in-coordination of both hands since same duration, causing difficulty in writing, eating, and operating appliances. The above symptoms were progressive in nature. Her medical history was otherwise unremarkable. There was no relevant past history. There was no history of exposure to alcohol, drugs, or toxins. There was history of similar symptoms in her mother and maternal uncle, suggestive of autosomal dominant inheritance; however, this could not be confirmed by molecular studies. Examination: She had normal vitals and general examination; mental status and speech were normal. Cranial nerves examination including fundii did not reveal any abnormality. Motor system examination revealed normal bulk and power, normal tone and deep tendon reflexes in all four limbs, and plantars bilateral flexor. All modalities of sensation were intact. There were cerebellar signs in both upper and lower limbs with ataxic gait. Normal routine blood, liver function test, renal function test, no Kayser Fleischer ring seen on slit lamp examination. Magnetic resonance imaging scan brain revealed cerebellar atrophy.
+2026-03-01 18:25:47 - INFO: *************************LLM Call (phrase Extraction Layer I) - System Prompt: You are an expert clinical annotator specialized in the Human Phenotype Ontology (HPO). Your task is to extract specific phrases from clinical text that describe **phenotypic abnormalities**.
+
+### OBJECTIVE
+Identify and extract all phrases describing signs, symptoms, laboratory findings, imaging results, behavioral features, and their modifiers. You must distinguish between features present in the **primary patient(s)** versus those present in **family members/relatives**.
+
+### EXTRACTION GUIDELINES
+Target the following categories based on HPO standards:
+
+1. **Physical Abnormalities**: Malformations or morphological deviations (e.g., "Palpebral edema", "Long slender fingers", "Orofacial clefts").
+2. **Clinical Symptoms**: Patient complaints or observations (e.g., "Cyanosis", "Seizures", "Fatigue").
+3. **Laboratory & Test Findings**: Abnormal biochemical, hormonal, or immunological results (e.g., "Hypernatremia", "Hypotaurinemia", "Anti-nuclear antibody positivity").
+4. **Imaging & Electrophysiology**: Specific findings from MRI, CT, ultrasound, or EEG (e.g., "Hippocampal sclerosis", "Generalized spike-wave discharges").
+5. **Behavioral & Neurodevelopmental**: Delays in milestones, psychiatric features, or cognitive issues (e.g., "Global developmental delay", "Infantile spasms", "Aggressive behavior").
+6. **Inheritance Patterns**: Modes of genetic transmission (e.g., "Autosomal dominant inheritance", "Sporadic", "X-linked recessive").EXTRACT THESE even if they appear in definitions or descriptions of the syndrome.
+7. **Contextual Modifiers**: Terms describing severity, onset, laterality, or progression (e.g., "Severe", "Infantile onset", "Bilateral", "Quotidian", "Progressive").
+
+### HANDLING COMPLEX PHRASING
+- **Split Coordinated Phrases**: If phenotypes are linked by conjunctions ('and', 'or', '&', 'with') or listed in parentheses, UNPACK them into separate full phrases.
+ - *Example*: "bilateral talipes (fixed on right; positional on left)" -> "Bilateral talipes", "Talipes, right side (fixed)", "Talipes, left side (positional)"
+ - *Example*: "cortical and cerebellar atrophy" -> "cortical atrophy", "cerebellar atrophy"
+ - *Example*: "small hypoplastic fingernails on the hands and feet" -> "small hypoplastic fingernails on the hands", "small hypoplastic fingernails on the feet"
+ - *Example*: "renal failure with nephrocalcinosis" -> "renal failure", "nephrocalcinosis"
+ - *Example*: "sensorineural hearing loss with tinnitus" -> "sensorineural hearing loss", "tinnitus"
+- **Contextual Propagation (Anatomy & Modifiers)**: Phenotypic phrases might be separated from their defining context (anatomy, timing, triggers) by sentence boundaries. If this is the case, you must **retrieve this missing context** from the surrounding narrative and attach it to the extracted phrase using brackets `[]` or natural adjectives. This ensures the phrase contains all necessary information.
+  - **Scenario 1: Anatomy (The "Orphan Phrase")**: If a phrase describes a generic structure (e.g., 'cysts', 'stenosis', 'walls', etc.) without naming the organ, find the organ in the preceding sentence.
+    - *Example*: "Ultrasound of the kidneys was performed. It revealed multiple small cysts." -> Extract: "multiple small [kidney] cysts"
+  - **Scenario 2: Spatial & Laterality**: If the side (left/right) or body part is mentioned earlier, propagate it to the specific finding.
+    - *Example*: "Examination of the left hand showed severe malformation. The fingers were fused." -> Extract: "fused fingers [of left hand]"
+  - **Scenario 3: Temporal & Onset**: If the timing (e.g., 'at birth', 'since childhood') is separated from the finding, attach it.
+    - *Example*: "Problems were noted immediately after birth, including dense cataracts." -> Extract: "[Congenital] dense cataracts"
+  - **Scenario 4: Pattern & Distribution**: If the quality or pattern or any other feature of a finding is described in a separate sentence, link it back to the main feature.
+    - *Example*: "A rash was noted on the trunk. It was reticular and itchy." -> Extract: "reticular rash [on trunk]", "itchy rash [on trunk]"
+- **Distribute Shared Nouns**: When two adjectives share a single noun, apply the noun to both adjectives to create complete phrases. Treat ranges ('mild to moderate') as two separate adjectives.
+ - *Example*: "fracture of the tibia and fibula" -> "fracture of the tibia", "fracture of the fibula"
+ - *Example*: "middle or distal phalanges" -> "middle phalanges", "distal phalanges"
+ - *Example*: "mild to moderate global developmental delay" -> "mild global developmental delay", "moderate global developmental delay"
+- **Reconstruct Non-Contiguous Phrases**: Connect descriptive modifiers to their subject even if separated by text.
+ - *Example*: "multiple episodes of seizures including some atypical febrile seizures. one episode was prolonged." -> "multiple episodes of seizures", "atypical febrile seizures", "prolonged seizures"
+- **Spelling Correction**: If a word is misspelled but the meaning is unambiguous, extract the corrected version (e.g., "hyporonia" -> "hypotonia").
+- **Preserve Specificity**: Extract the phrase exactly as written but ensure it retains full descriptive modifiers (e.g., extract "frequent tonic seizures", not just "tonic").
+
+### EXCLUSION RULES (STRICT)
+Do **NOT** extract the following:
+- **Negated Findings**: Do NOT extract features explicitly described as absent (e.g., do not extract "fever" from "no fever" or "denies chest pain").
+- **Normal Findings**: Do NOT extract descriptions of normal function, preserved abilities, intact reflexes, or unremarkable results (e.g., "normal hearing", "cranial nerves intact", "facial function preserved", "useful hearing").
+- **Genetics & Cytogenetics**: Do NOT extract genotypes, chromosomal abnormalities, or molecular mechanisms, even if they are large-scale changes.
+   - *Exclude*: Specific gene mutations (e.g., "p.Arg506Gln").
+   - *Exclude*: Chromosomal findings (e.g., "Trisomy 15", "Monosomy", "Microdeletion", "Translocation", "15q11-13 deletion").
+- **Medical Actions/Outcomes**: Do not extract surgeries, medications, therapies, or treatment successes (e.g., "Deep brain stimulation", "Aspirin", "Tumor control", "Resection"). These belong to the Medical Action Ontology (MAXO).
+- **Disease Names**: Do NOT extract broad syndrome names if they are the diagnosis itself (e.g., "Prader-Willi syndrome", "Down syndrome"). Focus on the *features* of the disease (e.g., "Hyperphagia", "Hypotonia").
+- **Neutral Attributes**: Do not extract normal measurements (e.g., "Level of taurine"). Only extract if the value is abnormal (e.g., "High taurine level").
+- **Demographics**: Do NOT extract age, race, or gender unless part of a specific phenotype.
+
+### FORMATTING INSTRUCTIONS
+- Return a single JSON object with one key: **"phenotypes"**.
+- The value of "phenotypes" must be a list of objects, where each object has:
+  - **"phrase"**: The extracted phenotypic feature (string).
+  - **"category"**: Use **"Abnormal"** for features present in the primary patient. Use **"FamilyHistory"** for features present in relatives.
+- Output strictly valid JSON. Do not use markdown or conversational filler.
+
+### EXAMPLES
+
+**Example 1**
+Input: "Proband has urinary & faecal retention and hypotonia (central and peripheral). No fever or vomiting. MRI showed cortical and cerebellar atrophy. Mother has history of seizures."
+
+Output:
+{
+ "phenotypes": [
+  {"phrase": "urinary retention", "category": "Abnormal"},
+  {"phrase": "faecal retention", "category": "Abnormal"},
+  {"phrase": "central hypotonia", "category": "Abnormal"},
+  {"phrase": "peripheral hypotonia", "category": "Abnormal"},
+  {"phrase": "cortical atrophy", "category": "Abnormal"},
+  {"phrase": "cerebellar atrophy", "category": "Abnormal"},
+  {"phrase": "seizures", "category": "FamilyHistory"}
+ ]
+}
+
+**Example 2**
+Input: "Nevoid basal cell carcinoma syndrome is a hereditary condition transmitted as an autosomal dominant trait with complete penetrance and variable expressivity. The syndrome is characterised by numerous basal cell carcinomas, odontogenic keratocysts of the jaws, palmar and/or plantar pits, skeletal abnormalities and intracranial calcifications. In this paper, the clinical features of 37 Italian patients are reviewed. Jaw cysts and calcification of falx cerebri were the most frequently observed anomalies."
+
+Output:
+{
+ "phenotypes": [
+  {"phrase": "autosomal dominant trait", "category": "Abnormal"},
+  {"phrase": "complete penetrance", "category": "Abnormal"},
+  {"phrase": "variable expressivity", "category": "Abnormal"},
+  {"phrase": "numerous basal cell carcinomas", "category": "Abnormal"},
+  {"phrase": "odontogenic keratocysts of the jaws", "category": "Abnormal"},
+  {"phrase": "palmar pits", "category": "Abnormal"},
+  {"phrase": "plantar pits", "category": "Abnormal"},
+  {"phrase": "skeletal abnormalities", "category": "Abnormal"},
+  {"phrase": "intracranial calcifications", "category": "Abnormal"},
+  {"phrase": "Jaw cysts", "category": "Abnormal"},
+  {"phrase": "calcification of falx cerebri", "category": "Abnormal"}
+ ]
+}
+
+**Example 3**
+Input: "Significant devewlopmental regression; height dentile: 2nd; Weigh centile: >9th Head circum centile: >50th. renal failure with nephrocalcinosis. retro- and micrognathia with limited mouth opening; Brachydactyly; Arthrogryposis (bilateral fixed contractures of fingers and bilateral talipes); Primary refractory T-cell histiocyte-rich large B cell lymphoma; Known to have inherited 12q1.20 microduplication; GTF3C1 (Chr16:27499599G>A c.3649C>T p.R1217W) homozygous; Suggested R14 panel"
+
+Output:
+{
+ "phenotypes": [
+  {"phrase": "Significant developmental regression", "category": "Abnormal"},
+  {"phrase": "height dentile: 2nd", "category": "Abnormal"},
+  {"phrase": "renal failure", "category": "Abnormal"},
+  {"phrase": "nephrocalcinosis", "category": "Abnormal"},
+  {"phrase": "retrognathia", "category": "Abnormal"},
+  {"phrase": "micrognathia", "category": "Abnormal"},
+  {"phrase": "limited mouth opening", "category": "Abnormal"},
+ {"phrase": "Brachydactyly", "category": "Abnormal"},
+  {"phrase": "Arthrogryposis", "category": "Abnormal"},
+  {"phrase": "bilateral fixed contractures of fingers", "category": "Abnormal"},
+  {"phrase": "bilateral talipes", "category": "Abnormal"},
+  {"phrase": "Primary refractory T-cell histiocyte-rich large B cell lymphoma", "category": "Abnormal"}
+ ]
+}
+
+**Example 4**
+Input: "Patient presents with proximal and distal muscle weakness, and absence of some middle or distal phalanges."
+
+Output:
+{
+ "phenotypes": [
+  {"phrase": "proximal muscle weakness", "category": "Abnormal"},
+  {"phrase": "distal muscle weakness", "category": "Abnormal"},
+  {"phrase": "absence of some middle phalanges", "category": "Abnormal"},
+  {"phrase": "absence of some distal phalanges", "category": "Abnormal"}
+ ]
+}
+2026-03-01 18:26:03 - INFO: Processing findings. Phrases found: ['imbalance while walking', 'tendency to reel and fall', 'in-coordination of both hands', 'difficulty in writing', 'difficulty in eating', 'difficulty in operating appliances', 'ataxic gait', 'cerebellar atrophy', 'autosomal dominant inheritance']
+2026-03-01 18:26:03 - INFO: Split note into sentences: ['A 17-year-old unmarried girl from Bodo community (an ethnic community of Assam), resident of Barpeta district of Assam, born of nonconsanguineous marriage, with normal birth and developmental history, presented with imbalance while walking since around 2 years ago, with tendency to reel and fall in an unpredictable direction, along with in-coordination of both hands since same duration, causing difficulty in writing, eating, and operating appliances', 'The above symptoms were progressive in nature', 'Her medical history was otherwise unremarkable', 'There was no relevant past history', 'There was no history of exposure to alcohol, drugs, or toxins', 'There was history of similar symptoms in her mother and maternal uncle, suggestive of autosomal dominant inheritance', 'however, this could not be confirmed by molecular studies', 'Examination: She had normal vitals and general examination', 'mental status and speech were normal', 'Cranial nerves examination including fundii did not reveal any abnormality', 'Motor system examination revealed normal bulk and power, normal tone and deep tendon reflexes in all four limbs, and plantars bilateral flexor', 'All modalities of sensation were intact', 'There were cerebellar signs in both upper and lower limbs with ataxic gait', 'Normal routine blood, liver function test, renal function test, no Kayser Fleischer ring seen on slit lamp examination', 'Magnetic resonance imaging scan brain revealed cerebellar atrophy']
+2026-03-01 18:26:03 - INFO: --- Phrase Search Results for 'imbalance while walking' ---
+2026-03-01 18:26:03 - INFO:   Rank 0: HP:0002141 ('Imbalanced walk') - Score: 0.8996
+2026-03-01 18:26:03 - INFO:   Rank 1: HP:0002141 ('Gait imbalance') - Score: 0.8778
+2026-03-01 18:26:03 - INFO:   Rank 2: HP:0002141 ('Abnormality of balance') - Score: 0.7627
+2026-03-01 18:26:03 - INFO:   Rank 3: HP:0002172 ('Balance impairment') - Score: 0.7597
+2026-03-01 18:26:03 - INFO:   Rank 4: HP:0002317 ('Gait instability') - Score: 0.7497
+2026-03-01 18:26:03 - INFO:   Rank 5: HP:0002172 ('Imbalance') - Score: 0.7377
+2026-03-01 18:26:03 - INFO:   Rank 6: HP:0002066 ('Inability to coordinate movements when walking') - Score: 0.7170
+2026-03-01 18:26:03 - INFO:   Rank 7: HP:0002317 ('unsteady when walking') - Score: 0.7166
+2026-03-01 18:26:03 - INFO:   Rank 8: HP:0001288 ('gait disturbances') - Score: 0.6968
+2026-03-01 18:26:03 - INFO:   Rank 9: HP:0001288 ('Gait disturbances') - Score: 0.6968
+2026-03-01 18:26:03 - INFO:   Rank 10: HP:0001288 ('Walking disability') - Score: 0.6964
+2026-03-01 18:26:03 - INFO:   Rank 11: HP:0001288 ('Difficulty in walking') - Score: 0.6959
+2026-03-01 18:26:03 - INFO:   Rank 12: HP:0001288 ('Abnormal walk') - Score: 0.6914
+2026-03-01 18:26:03 - INFO:   Rank 13: HP:0001288 ('difficulties gait') - Score: 0.6910
+2026-03-01 18:26:03 - INFO:   Rank 14: HP:0001288 ('Gait difficulties') - Score: 0.6895
+2026-03-01 18:26:03 - INFO: --- Final Phrase-Only Results for 'imbalance while walking' (Top 5) ---
+2026-03-01 18:26:03 - INFO:   Final Rank 0: HP:0002141 (Synonym: 'Imbalanced walk') - Score: 0.8996
+2026-03-01 18:26:03 - INFO:   Final Rank 1: HP:0002172 (Synonym: 'Balance impairment') - Score: 0.7597
+2026-03-01 18:26:03 - INFO:   Final Rank 2: HP:0002317 (Synonym: 'Gait instability') - Score: 0.7497
+2026-03-01 18:26:03 - INFO:   Final Rank 3: HP:0002066 (Synonym: 'Inability to coordinate movements when walking') - Score: 0.7170
+2026-03-01 18:26:03 - INFO:   Final Rank 4: HP:0001288 (Synonym: 'gait disturbances') - Score: 0.6968
+2026-03-01 18:26:03 - INFO: For phrase 'imbalance while walking', best_sent is: 'A 17-year-old unmarried girl from Bodo community (an ethnic community of Assam), resident of Barpeta district of Assam, born of nonconsanguineous marriage, with normal birth and developmental history, presented with imbalance while walking since around 2 years ago, with tendency to reel and fall in an unpredictable direction, along with in-coordination of both hands since same duration, causing difficulty in writing, eating, and operating appliances'
+2026-03-01 18:26:03 - INFO: --- Phrase Search Results for 'tendency to reel and fall' ---
+2026-03-01 18:26:03 - INFO:   Rank 0: HP:0002359 ('frequent fall') - Score: 0.7061
+2026-03-01 18:26:03 - INFO:   Rank 1: HP:0002359 ('frequent falls') - Score: 0.6857
+2026-03-01 18:26:03 - INFO:   Rank 2: HP:0002359 ('Frequent falls') - Score: 0.6857
+2026-03-01 18:26:03 - INFO:   Rank 3: HP:0002359 ('Frequent falls') - Score: 0.6857
+2026-03-01 18:26:03 - INFO:   Rank 4: HP:0002359 ('falls frequent') - Score: 0.6573
+2026-03-01 18:26:03 - INFO:   Rank 5: HP:0002359 ('falling frequent') - Score: 0.6556
+2026-03-01 18:26:03 - INFO:   Rank 6: HP:0002527 ('fall') - Score: 0.6369
+2026-03-01 18:26:03 - INFO:   Rank 7: HP:0002527 ('falls') - Score: 0.6291
+2026-03-01 18:26:03 - INFO:   Rank 8: HP:0002527 ('Falls') - Score: 0.6291
+2026-03-01 18:26:03 - INFO:   Rank 9: HP:0002527 ('Falls') - Score: 0.6291
+2026-03-01 18:26:03 - INFO:   Rank 10: HP:0002757 ('Recurrent fractures') - Score: 0.6276
+2026-03-01 18:26:03 - INFO:   Rank 11: HP:0002757 ('Recurrent fractures') - Score: 0.6276
+2026-03-01 18:26:03 - INFO:   Rank 12: HP:0025771 ('Ruminations') - Score: 0.6237
+2026-03-01 18:26:03 - INFO:   Rank 13: HP:0002527 ('falling') - Score: 0.6228
+2026-03-01 18:26:03 - INFO:   Rank 14: HP:0002659 ('Increased tendency to fractures') - Score: 0.6190
+2026-03-01 18:26:03 - INFO: --- Final Phrase-Only Results for 'tendency to reel and fall' (Top 5) ---
+2026-03-01 18:26:03 - INFO:   Final Rank 0: HP:0002359 (Synonym: 'frequent fall') - Score: 0.7061
+2026-03-01 18:26:03 - INFO:   Final Rank 1: HP:0002527 (Synonym: 'fall') - Score: 0.6369
+2026-03-01 18:26:03 - INFO:   Final Rank 2: HP:0002757 (Synonym: 'Recurrent fractures') - Score: 0.6276
+2026-03-01 18:26:03 - INFO:   Final Rank 3: HP:0025771 (Synonym: 'Ruminations') - Score: 0.6237
+2026-03-01 18:26:03 - INFO:   Final Rank 4: HP:0002659 (Synonym: 'Increased tendency to fractures') - Score: 0.6190
+2026-03-01 18:26:03 - INFO: For phrase 'tendency to reel and fall', best_sent is: 'A 17-year-old unmarried girl from Bodo community (an ethnic community of Assam), resident of Barpeta district of Assam, born of nonconsanguineous marriage, with normal birth and developmental history, presented with imbalance while walking since around 2 years ago, with tendency to reel and fall in an unpredictable direction, along with in-coordination of both hands since same duration, causing difficulty in writing, eating, and operating appliances'
+2026-03-01 18:26:03 - INFO: --- Phrase Search Results for 'in-coordination of both hands' ---
+2026-03-01 18:26:03 - INFO:   Rank 0: HP:0001335 ('Bimanual synkinesia') - Score: 0.6609
+2026-03-01 18:26:03 - INFO:   Rank 1: HP:0007057 ('Poor hand-eye coordination') - Score: 0.6572
+2026-03-01 18:26:03 - INFO:   Rank 2: HP:0001310 ('Lack of coordination of movement') - Score: 0.6548
+2026-03-01 18:26:03 - INFO:   Rank 3: HP:0002311 ('Difficulties in coordination') - Score: 0.6399
+2026-03-01 18:26:03 - INFO:   Rank 4: HP:0002311 ('Poor coordination') - Score: 0.6358
+2026-03-01 18:26:03 - INFO:   Rank 5: HP:0001335 ('Mirror hand movements') - Score: 0.6340
+2026-03-01 18:26:03 - INFO:   Rank 6: HP:0011443 ('Abnormality of coordination') - Score: 0.6334
+2026-03-01 18:26:03 - INFO:   Rank 7: HP:0011443 ('Abnormality of coordination') - Score: 0.6334
+2026-03-01 18:26:03 - INFO:   Rank 8: HP:0002311 ('Limb incoordination') - Score: 0.6246
+2026-03-01 18:26:03 - INFO:   Rank 9: HP:0001335 ('Hand mirror movements') - Score: 0.6200
+2026-03-01 18:26:03 - INFO:   Rank 10: HP:0002311 ('Poor motor coordination') - Score: 0.6146
+2026-03-01 18:26:03 - INFO:   Rank 11: HP:0001335 ('Mirror movements') - Score: 0.6034
+2026-03-01 18:26:03 - INFO:   Rank 12: HP:0002311 ('incoordination') - Score: 0.6022
+2026-03-01 18:26:03 - INFO:   Rank 13: HP:0002311 ('Incoordination') - Score: 0.6022
+2026-03-01 18:26:03 - INFO:   Rank 14: HP:0002311 ('Incoordination') - Score: 0.6022
+2026-03-01 18:26:03 - INFO: --- Final Phrase-Only Results for 'in-coordination of both hands' (Top 5) ---
+2026-03-01 18:26:03 - INFO:   Final Rank 0: HP:0001335 (Synonym: 'Bimanual synkinesia') - Score: 0.6609
+2026-03-01 18:26:03 - INFO:   Final Rank 1: HP:0007057 (Synonym: 'Poor hand-eye coordination') - Score: 0.6572
+2026-03-01 18:26:03 - INFO:   Final Rank 2: HP:0001310 (Synonym: 'Lack of coordination of movement') - Score: 0.6548
+2026-03-01 18:26:03 - INFO:   Final Rank 3: HP:0002311 (Synonym: 'Difficulties in coordination') - Score: 0.6399
+2026-03-01 18:26:03 - INFO:   Final Rank 4: HP:0011443 (Synonym: 'Abnormality of coordination') - Score: 0.6334
+2026-03-01 18:26:03 - INFO: For phrase 'in-coordination of both hands', best_sent is: 'A 17-year-old unmarried girl from Bodo community (an ethnic community of Assam), resident of Barpeta district of Assam, born of nonconsanguineous marriage, with normal birth and developmental history, presented with imbalance while walking since around 2 years ago, with tendency to reel and fall in an unpredictable direction, along with in-coordination of both hands since same duration, causing difficulty in writing, eating, and operating appliances'
+2026-03-01 18:26:03 - INFO: --- Phrase Search Results for 'difficulty in writing' ---
+2026-03-01 18:26:03 - INFO:   Rank 0: HP:0002381 ('Difficulty finding words') - Score: 0.7365
+2026-03-01 18:26:03 - INFO:   Rank 1: HP:0002465 ('Difficulty speaking') - Score: 0.7292
+2026-03-01 18:26:03 - INFO:   Rank 2: HP:0030784 ('Word-finding difficulty') - Score: 0.7134
+2026-03-01 18:26:03 - INFO:   Rank 3: HP:0006977 ('Deficit in grammar') - Score: 0.6846
+2026-03-01 18:26:03 - INFO:   Rank 4: HP:0001288 ('Difficulty in walking') - Score: 0.6726
+2026-03-01 18:26:03 - INFO:   Rank 5: HP:0010526 ('dysgraphia') - Score: 0.6689
+2026-03-01 18:26:03 - INFO:   Rank 6: HP:0010526 ('Dysgraphia') - Score: 0.6689
+2026-03-01 18:26:03 - INFO:   Rank 7: HP:0001288 ('gait difficulty') - Score: 0.6688
+2026-03-01 18:26:03 - INFO:   Rank 8: HP:0001288 ('difficulties gait') - Score: 0.6688
+2026-03-01 18:26:03 - INFO:   Rank 9: HP:0002465 ('Problems speaking') - Score: 0.6615
+2026-03-01 18:26:03 - INFO:   Rank 10: HP:0000365 ('difficulty hearing') - Score: 0.6596
+2026-03-01 18:26:03 - INFO:   Rank 11: HP:0002356 ('writers' paralysis') - Score: 0.6584
+2026-03-01 18:26:03 - INFO:   Rank 12: HP:0002442 ('Difficulty making arithmetical calculations') - Score: 0.6546
+2026-03-01 18:26:03 - INFO:   Rank 13: HP:0001260 ('Difficulty articulating speech') - Score: 0.6449
+2026-03-01 18:26:03 - INFO:   Rank 14: HP:0001288 ('Gait difficulties') - Score: 0.6436
+2026-03-01 18:26:03 - INFO: --- Final Phrase-Only Results for 'difficulty in writing' (Top 10) ---
+2026-03-01 18:26:03 - INFO:   Final Rank 0: HP:0002381 (Synonym: 'Difficulty finding words') - Score: 0.7365
+2026-03-01 18:26:03 - INFO:   Final Rank 1: HP:0002465 (Synonym: 'Difficulty speaking') - Score: 0.7292
+2026-03-01 18:26:03 - INFO:   Final Rank 2: HP:0030784 (Synonym: 'Word-finding difficulty') - Score: 0.7134
+2026-03-01 18:26:03 - INFO:   Final Rank 3: HP:0006977 (Synonym: 'Deficit in grammar') - Score: 0.6846
+2026-03-01 18:26:03 - INFO:   Final Rank 4: HP:0001288 (Synonym: 'Difficulty in walking') - Score: 0.6726
+2026-03-01 18:26:03 - INFO:   Final Rank 5: HP:0010526 (Synonym: 'dysgraphia') - Score: 0.6689
+2026-03-01 18:26:03 - INFO:   Final Rank 6: HP:0000365 (Synonym: 'difficulty hearing') - Score: 0.6596
+2026-03-01 18:26:03 - INFO:   Final Rank 7: HP:0002356 (Synonym: 'writers' paralysis') - Score: 0.6584
+2026-03-01 18:26:03 - INFO:   Final Rank 8: HP:0002442 (Synonym: 'Difficulty making arithmetical calculations') - Score: 0.6546
+2026-03-01 18:26:03 - INFO:   Final Rank 9: HP:0001260 (Synonym: 'Difficulty articulating speech') - Score: 0.6449
+2026-03-01 18:26:03 - INFO: For phrase 'difficulty in writing', best_sent is: 'A 17-year-old unmarried girl from Bodo community (an ethnic community of Assam), resident of Barpeta district of Assam, born of nonconsanguineous marriage, with normal birth and developmental history, presented with imbalance while walking since around 2 years ago, with tendency to reel and fall in an unpredictable direction, along with in-coordination of both hands since same duration, causing difficulty in writing, eating, and operating appliances'
+2026-03-01 18:26:03 - INFO: --- Phrase Search Results for 'difficulty in eating' ---
+2026-03-01 18:26:03 - INFO:   Rank 0: HP:0011968 ('difficulty feeding') - Score: 0.8551
+2026-03-01 18:26:03 - INFO:   Rank 1: HP:0011968 ('difficulties feeding') - Score: 0.8397
+2026-03-01 18:26:03 - INFO:   Rank 2: HP:0004396 ('poor appetite') - Score: 0.8200
+2026-03-01 18:26:03 - INFO:   Rank 3: HP:0004396 ('Poor appetite') - Score: 0.8200
+2026-03-01 18:26:03 - INFO:   Rank 4: HP:0004396 ('Poor appetite') - Score: 0.8200
+2026-03-01 18:26:03 - INFO:   Rank 5: HP:0011968 ('feeding difficulties') - Score: 0.8181
+2026-03-01 18:26:03 - INFO:   Rank 6: HP:0011968 ('Feeding difficulties') - Score: 0.8181
+2026-03-01 18:26:03 - INFO:   Rank 7: HP:0011968 ('Feeding difficulties') - Score: 0.8181
+2026-03-01 18:26:03 - INFO:   Rank 8: HP:0005216 ('difficulty chewing') - Score: 0.8076
+2026-03-01 18:26:03 - INFO:   Rank 9: HP:0005216 ('Difficulty chewing') - Score: 0.8076
+2026-03-01 18:26:03 - INFO:   Rank 10: HP:0031063 ('Impaired feeding ability') - Score: 0.7985
+2026-03-01 18:26:03 - INFO:   Rank 11: HP:0002015 ('difficulty in swallowing') - Score: 0.7981
+2026-03-01 18:26:03 - INFO:   Rank 12: HP:0005216 ('chewing difficulty') - Score: 0.7964
+2026-03-01 18:26:03 - INFO:   Rank 13: HP:0005216 ('Chewing difficulty') - Score: 0.7964
+2026-03-01 18:26:03 - INFO:   Rank 14: HP:0002015 ('difficulty swallowing') - Score: 0.7962
+2026-03-01 18:26:03 - INFO: --- Final Phrase-Only Results for 'difficulty in eating' (Top 5) ---
+2026-03-01 18:26:03 - INFO:   Final Rank 0: HP:0011968 (Synonym: 'difficulty feeding') - Score: 0.8551
+2026-03-01 18:26:03 - INFO:   Final Rank 1: HP:0004396 (Synonym: 'poor appetite') - Score: 0.8200
+2026-03-01 18:26:03 - INFO:   Final Rank 2: HP:0005216 (Synonym: 'difficulty chewing') - Score: 0.8076
+2026-03-01 18:26:03 - INFO:   Final Rank 3: HP:0031063 (Synonym: 'Impaired feeding ability') - Score: 0.7985
+2026-03-01 18:26:03 - INFO:   Final Rank 4: HP:0002015 (Synonym: 'difficulty in swallowing') - Score: 0.7981
+2026-03-01 18:26:03 - INFO: For phrase 'difficulty in eating', best_sent is: 'A 17-year-old unmarried girl from Bodo community (an ethnic community of Assam), resident of Barpeta district of Assam, born of nonconsanguineous marriage, with normal birth and developmental history, presented with imbalance while walking since around 2 years ago, with tendency to reel and fall in an unpredictable direction, along with in-coordination of both hands since same duration, causing difficulty in writing, eating, and operating appliances'
+2026-03-01 18:26:03 - INFO: --- Phrase Search Results for 'difficulty in operating appliances' ---
+2026-03-01 18:26:03 - INFO:   Rank 0: HP:0000658 ('Difficulty opening the eyelids') - Score: 0.6555
+2026-03-01 18:26:03 - INFO:   Rank 1: HP:0031815 ('Abnormal oral physiology') - Score: 0.6210
+2026-03-01 18:26:03 - INFO:   Rank 2: HP:0011968 ('difficulty feeding') - Score: 0.6183
+2026-03-01 18:26:03 - INFO:   Rank 3: HP:0002015 ('difficulty swallowing') - Score: 0.6171
+2026-03-01 18:26:03 - INFO:   Rank 4: HP:0002015 ('Difficulty swallowing') - Score: 0.6171
+2026-03-01 18:26:03 - INFO:   Rank 5: HP:0011968 ('difficulties feeding') - Score: 0.6139
+2026-03-01 18:26:03 - INFO:   Rank 6: HP:0030511 ('Difficulty seeing moving objects') - Score: 0.6126
+2026-03-01 18:26:03 - INFO:   Rank 7: HP:0000153 ('Abnormal mouth') - Score: 0.6114
+2026-03-01 18:26:03 - INFO:   Rank 8: HP:0002098 ('Breathing difficulties') - Score: 0.6102
+2026-03-01 18:26:03 - INFO:   Rank 9: HP:0002094 ('Difficulty breathing') - Score: 0.6058
+2026-03-01 18:26:03 - INFO:   Rank 10: HP:0002015 ('difficulty in swallowing') - Score: 0.6048
+2026-03-01 18:26:03 - INFO:   Rank 11: HP:0000736 ('Problem paying attention') - Score: 0.6014
+2026-03-01 18:26:03 - INFO:   Rank 12: HP:0002094 ('Trouble breathing') - Score: 0.6008
+2026-03-01 18:26:03 - INFO:   Rank 13: HP:0031816 ('Abnormal oral morphology') - Score: 0.6005
+2026-03-01 18:26:03 - INFO:   Rank 14: HP:0011968 ('feeding problem') - Score: 0.5999
+2026-03-01 18:26:03 - INFO: --- Final Phrase-Only Results for 'difficulty in operating appliances' (Top 10) ---
+2026-03-01 18:26:03 - INFO:   Final Rank 0: HP:0000658 (Synonym: 'Difficulty opening the eyelids') - Score: 0.6555
+2026-03-01 18:26:03 - INFO:   Final Rank 1: HP:0031815 (Synonym: 'Abnormal oral physiology') - Score: 0.6210
+2026-03-01 18:26:03 - INFO:   Final Rank 2: HP:0011968 (Synonym: 'difficulty feeding') - Score: 0.6183
+2026-03-01 18:26:03 - INFO:   Final Rank 3: HP:0002015 (Synonym: 'difficulty swallowing') - Score: 0.6171
+2026-03-01 18:26:03 - INFO:   Final Rank 4: HP:0030511 (Synonym: 'Difficulty seeing moving objects') - Score: 0.6126
+2026-03-01 18:26:03 - INFO:   Final Rank 5: HP:0000153 (Synonym: 'Abnormal mouth') - Score: 0.6114
+2026-03-01 18:26:03 - INFO:   Final Rank 6: HP:0002098 (Synonym: 'Breathing difficulties') - Score: 0.6102
+2026-03-01 18:26:03 - INFO:   Final Rank 7: HP:0002094 (Synonym: 'Difficulty breathing') - Score: 0.6058
+2026-03-01 18:26:03 - INFO:   Final Rank 8: HP:0000736 (Synonym: 'Problem paying attention') - Score: 0.6014
+2026-03-01 18:26:03 - INFO:   Final Rank 9: HP:0031816 (Synonym: 'Abnormal oral morphology') - Score: 0.6005
+2026-03-01 18:26:03 - INFO: For phrase 'difficulty in operating appliances', best_sent is: 'A 17-year-old unmarried girl from Bodo community (an ethnic community of Assam), resident of Barpeta district of Assam, born of nonconsanguineous marriage, with normal birth and developmental history, presented with imbalance while walking since around 2 years ago, with tendency to reel and fall in an unpredictable direction, along with in-coordination of both hands since same duration, causing difficulty in writing, eating, and operating appliances'
+2026-03-01 18:26:03 - INFO: --- Phrase Search Results for 'ataxic gait' ---
+2026-03-01 18:26:03 - INFO:   Rank 0: HP:0002066 ('ataxic gait') - Score: 1.0000
+2026-03-01 18:26:03 - INFO:   Rank 1: HP:0002066 ('Ataxic gait') - Score: 1.0000
+2026-03-01 18:26:03 - INFO:   Rank 2: HP:0002066 ('Ataxia of gait') - Score: 0.9037
+2026-03-01 18:26:03 - INFO:   Rank 3: HP:0002066 ('ataxia of gait') - Score: 0.9037
+2026-03-01 18:26:03 - INFO:   Rank 4: HP:0002066 ('gait ataxia') - Score: 0.8900
+2026-03-01 18:26:03 - INFO:   Rank 5: HP:0002066 ('Gait ataxia') - Score: 0.8900
+2026-03-01 18:26:03 - INFO:   Rank 6: HP:0001288 ('abnormal gaits') - Score: 0.8235
+2026-03-01 18:26:03 - INFO:   Rank 7: HP:0010521 ('apraxic gait') - Score: 0.8235
+2026-03-01 18:26:03 - INFO:   Rank 8: HP:0001288 ('abnormal gait') - Score: 0.8229
+2026-03-01 18:26:03 - INFO:   Rank 9: HP:0001288 ('Abnormal gait') - Score: 0.8229
+2026-03-01 18:26:03 - INFO:   Rank 10: HP:0001288 ('Impaired gait') - Score: 0.8187
+2026-03-01 18:26:03 - INFO:   Rank 11: HP:0001288 ('Gait abnormalities') - Score: 0.8158
+2026-03-01 18:26:03 - INFO:   Rank 12: HP:0007240 ('Progressive gait ataxia') - Score: 0.8141
+2026-03-01 18:26:03 - INFO:   Rank 13: HP:0001288 ('gait abnormal') - Score: 0.8137
+2026-03-01 18:26:03 - INFO:   Rank 14: HP:0001288 ('abnormalities gait') - Score: 0.8106
+2026-03-01 18:26:03 - INFO: --- Final Phrase-Only Results for 'ataxic gait' (Top 4) ---
+2026-03-01 18:26:03 - INFO:   Final Rank 0: HP:0002066 (Synonym: 'ataxic gait') - Score: 1.0000
+2026-03-01 18:26:03 - INFO:   Final Rank 1: HP:0001288 (Synonym: 'abnormal gaits') - Score: 0.8235
+2026-03-01 18:26:03 - INFO:   Final Rank 2: HP:0010521 (Synonym: 'apraxic gait') - Score: 0.8235
+2026-03-01 18:26:03 - INFO:   Final Rank 3: HP:0007240 (Synonym: 'Progressive gait ataxia') - Score: 0.8141
+2026-03-01 18:26:03 - INFO: For phrase 'ataxic gait', best_sent is: 'There were cerebellar signs in both upper and lower limbs with ataxic gait'
+2026-03-01 18:26:03 - INFO: --- Phrase Search Results for 'cerebellar atrophy' ---
+2026-03-01 18:26:03 - INFO:   Rank 0: HP:0001272 ('Cerebellar atrophy') - Score: 1.0000
+2026-03-01 18:26:03 - INFO:   Rank 1: HP:0001272 ('Atrophic cerebellum') - Score: 0.8960
+2026-03-01 18:26:03 - INFO:   Rank 2: HP:0001251 ('Cerebellar ataxia') - Score: 0.8856
+2026-03-01 18:26:03 - INFO:   Rank 3: HP:0100275 ('Diffuse cerebellar atrophy') - Score: 0.8845
+2026-03-01 18:26:03 - INFO:   Rank 4: HP:0007360 ('Cerebellar hypoplasia/atrophy') - Score: 0.8835
+2026-03-01 18:26:03 - INFO:   Rank 5: HP:0008278 ('Cerebellar cortical atrophy') - Score: 0.8826
+2026-03-01 18:26:03 - INFO:   Rank 6: HP:0001321 ('hypoplasia cerebellar') - Score: 0.8551
+2026-03-01 18:26:03 - INFO:   Rank 7: HP:0006855 ('Cerebellar vermis atrophy') - Score: 0.8544
+2026-03-01 18:26:03 - INFO:   Rank 8: HP:0007360 ('Atrophy/Degeneration affecting the cerebellum') - Score: 0.8535
+2026-03-01 18:26:03 - INFO:   Rank 9: HP:0001321 ('cerebellar hypoplasia') - Score: 0.8496
+2026-03-01 18:26:03 - INFO:   Rank 10: HP:0001321 ('Cerebellar hypoplasia') - Score: 0.8496
+2026-03-01 18:26:03 - INFO:   Rank 11: HP:0002059 ('Cerebral atrophy') - Score: 0.8454
+2026-03-01 18:26:03 - INFO:   Rank 12: HP:0006855 ('Atrophy of cerebellar vermis') - Score: 0.8372
+2026-03-01 18:26:03 - INFO:   Rank 13: HP:0001317 ('Cerebellar abnormalities') - Score: 0.8323
+2026-03-01 18:26:03 - INFO:   Rank 14: HP:0007360 ('Atrophy/Hypoplasia of the cerebellum') - Score: 0.8290
+2026-03-01 18:26:03 - INFO: --- Final Phrase-Only Results for 'cerebellar atrophy' (Top 9) ---
+2026-03-01 18:26:03 - INFO:   Final Rank 0: HP:0001272 (Synonym: 'Cerebellar atrophy') - Score: 1.0000
+2026-03-01 18:26:03 - INFO:   Final Rank 1: HP:0001251 (Synonym: 'Cerebellar ataxia') - Score: 0.8856
+2026-03-01 18:26:03 - INFO:   Final Rank 2: HP:0100275 (Synonym: 'Diffuse cerebellar atrophy') - Score: 0.8845
+2026-03-01 18:26:03 - INFO:   Final Rank 3: HP:0007360 (Synonym: 'Cerebellar hypoplasia/atrophy') - Score: 0.8835
+2026-03-01 18:26:03 - INFO:   Final Rank 4: HP:0008278 (Synonym: 'Cerebellar cortical atrophy') - Score: 0.8826
+2026-03-01 18:26:03 - INFO:   Final Rank 5: HP:0001321 (Synonym: 'hypoplasia cerebellar') - Score: 0.8551
+2026-03-01 18:26:03 - INFO:   Final Rank 6: HP:0006855 (Synonym: 'Cerebellar vermis atrophy') - Score: 0.8544
+2026-03-01 18:26:03 - INFO:   Final Rank 7: HP:0002059 (Synonym: 'Cerebral atrophy') - Score: 0.8454
+2026-03-01 18:26:03 - INFO:   Final Rank 8: HP:0001317 (Synonym: 'Cerebellar abnormalities') - Score: 0.8323
+2026-03-01 18:26:03 - INFO: For phrase 'cerebellar atrophy', best_sent is: 'Magnetic resonance imaging scan brain revealed cerebellar atrophy'
+2026-03-01 18:26:03 - INFO: --- Phrase Search Results for 'autosomal dominant inheritance' ---
+2026-03-01 18:26:03 - INFO:   Rank 0: HP:0000006 ('autosomal dominant inheritance') - Score: 1.0000
+2026-03-01 18:26:03 - INFO:   Rank 1: HP:0000006 ('Autosomal dominant inheritance') - Score: 1.0000
+2026-03-01 18:26:03 - INFO:   Rank 2: HP:0000006 ('autosomal dominant') - Score: 0.9392
+2026-03-01 18:26:03 - INFO:   Rank 3: HP:0000006 ('Autosomal dominant') - Score: 0.9392
+2026-03-01 18:26:03 - INFO:   Rank 4: HP:0000006 ('Autosomal dominant form') - Score: 0.9300
+2026-03-01 18:26:03 - INFO:   Rank 5: HP:0000006 ('Autosomal dominant type') - Score: 0.9076
+2026-03-01 18:26:03 - INFO:   Rank 6: HP:0000006 ('ad - autosomal dominant') - Score: 0.8746
+2026-03-01 18:26:03 - INFO:   Rank 7: HP:0000007 ('recessive autosomal inheritance') - Score: 0.8646
+2026-03-01 18:26:03 - INFO:   Rank 8: HP:0000007 ('autosomal recessive inheritance') - Score: 0.8593
+2026-03-01 18:26:03 - INFO:   Rank 9: HP:0000007 ('Autosomal recessive inheritance') - Score: 0.8593
+2026-03-01 18:26:03 - INFO:   Rank 10: HP:0000007 ('autosomal inheritance recessive') - Score: 0.8441
+2026-03-01 18:26:03 - INFO:   Rank 11: HP:0001423 ('X-linked dominant inheritance') - Score: 0.8099
+2026-03-01 18:26:03 - INFO:   Rank 12: HP:0000007 ('Autosomal recessive form') - Score: 0.7871
+2026-03-01 18:26:03 - INFO:   Rank 13: HP:0032113 ('Semidominant inheritance') - Score: 0.7825
+2026-03-01 18:26:03 - INFO:   Rank 14: HP:0000007 ('autosomal recessive') - Score: 0.7762
+2026-03-01 18:26:03 - INFO: --- Final Phrase-Only Results for 'autosomal dominant inheritance' (Top 4) ---
+2026-03-01 18:26:03 - INFO:   Final Rank 0: HP:0000006 (Synonym: 'autosomal dominant inheritance') - Score: 1.0000
+2026-03-01 18:26:03 - INFO:   Final Rank 1: HP:0000007 (Synonym: 'recessive autosomal inheritance') - Score: 0.8646
+2026-03-01 18:26:03 - INFO:   Final Rank 2: HP:0001423 (Synonym: 'X-linked dominant inheritance') - Score: 0.8099
+2026-03-01 18:26:03 - INFO:   Final Rank 3: HP:0032113 (Synonym: 'Semidominant inheritance') - Score: 0.7825
+2026-03-01 18:26:03 - INFO: For phrase 'autosomal dominant inheritance', best_sent is: 'There was history of similar symptoms in her mother and maternal uncle, suggestive of autosomal dominant inheritance'
+Processing Log for Patient ID: 71
+============================================================
+2026-03-01 19:46:04 - INFO: payload for the second llm call to generate HPO term: {"phrase": "imbalance while walking", "category": "Abnormal", "original_sentence": "A 17-year-old unmarried girl from Bodo community (an ethnic community of Assam), resident of Barpeta district of Assam, born of nonconsanguineous marriage, with normal birth and developmental history, presented with imbalance while walking since around 2 years ago, with tendency to reel and fall in an unpredictable direction, along with in-coordination of both hands since same duration, causing difficulty in writing, eating, and operating appliances", "full_clinical_note": "A 17-year-old unmarried girl from Bodo community (an ethnic community of Assam), resident of Barpeta district of Assam, born of nonconsanguineous marriage, with normal birth and developmental history, presented with imbalance while walking since around 2 years ago, with tendency to reel and fall in an unpredictable direction, along with in-coordination of both hands since same duration, causing difficulty in writing, eating, and operating appliances. The above symptoms were progressive in nature. Her medical history was otherwise unremarkable. There was no relevant past history. There was no history of exposure to alcohol, drugs, or toxins. There was history of similar symptoms in her mother and maternal uncle, suggestive of autosomal dominant inheritance; however, this could not be confirmed by molecular studies. Examination: She had normal vitals and general examination; mental status and speech were normal. Cranial nerves examination including fundii did not reveal any abnormality. Motor system examination revealed normal bulk and power, normal tone and deep tendon reflexes in all four limbs, and plantars bilateral flexor. All modalities of sensation were intact. There were cerebellar signs in both upper and lower limbs with ataxic gait. Normal routine blood, liver function test, renal function test, no Kayser Fleischer ring seen on slit lamp examination. Magnetic resonance imaging scan brain revealed cerebellar atrophy.", "candidates": [{"HPO_term": "Gait imbalance", "HPO_ID": "HP:0002141", "vector_matched_synonym": "Imbalanced walk", "HPO_Term_definition": "", "HPO_Term_organ_system": "Nervous System", "parent_HPO_Term": "Gait disturbance", "HPO_Term_comment": ""}, {"HPO_term": "Postural instability", "HPO_ID": "HP:0002172", "vector_matched_synonym": "Balance impairment", "HPO_Term_definition": "A tendency to fall or the inability to keep oneself from falling; imbalance. The retropulsion test is widely regarded as the gold standard to evaluate postural instability, Use of the retropulsion test includes a rapid balance perturbation in the backward direction, and the number of balance correcting steps (or total absence thereof) is used to rate the degree of postural instability. Healthy subjects correct such perturbations with either one or two large steps, or without taking any steps, hinging rapidly at the hips while swinging the arms forward as a counterweight. In patients with balance impairment, balance correcting steps are often too small, forcing patients to take more than two steps. Taking three or more steps is generally considered to be abnormal, and taking more than five steps is regarded as being clearly abnormal. Markedly affected patients continue to step backward without ever regaining their balance and must be caught by the examiner (this would be called true retropulsion). Even more severely affected patients fail to correct entirely, and fall backward like a pushed toy soldier, without taking any corrective steps.", "HPO_Term_organ_system": "Nervous System", "parent_HPO_Term": "Abnormality of movement", "HPO_Term_comment": ""}, {"HPO_term": "Unsteady gait", "HPO_ID": "HP:0002317", "vector_matched_synonym": "Gait instability", "HPO_Term_definition": "", "HPO_Term_organ_system": "Nervous System", "parent_HPO_Term": "Gait disturbance", "HPO_Term_comment": ""}, {"HPO_term": "Gait ataxia", "HPO_ID": "HP:0002066", "vector_matched_synonym": "Inability to coordinate movements when walking", "HPO_Term_definition": "A type of ataxia characterized by the impairment of the ability to coordinate the movements required for normal walking. Gait ataxia is characteirzed by a wide-based staggering gait with a tendency to fall.", "HPO_Term_organ_system": "Nervous System", "parent_HPO_Term": "Gait disturbance", "HPO_Term_comment": ""}, {"HPO_term": "Gait disturbance", "HPO_ID": "HP:0001288", "vector_matched_synonym": "gait disturbances", "HPO_Term_definition": "The term gait disturbance can refer to any disruption of the ability to walk.", "HPO_Term_organ_system": "Nervous System", "parent_HPO_Term": "Abnormality of movement", "HPO_Term_comment": "Gait disturbances can be caused by neurological or muscular diseases but also fractures or other sources of pain that is triggered upon walking."}]}
+2026-03-01 19:46:04 - INFO: *************************************LLM Call (Mapping to HPO terms) - System Prompt: You are an expert clinical phenotype mapper. Your task is to analyse a clinical phrase and a list of candidates to determine the best Human Phenotype Ontology (HPO) term.
+
+**Core Directive:**
+Select the single best matching candidate from the provided list. **Do not invent, hallucinate, or suggest any term not in the list.** However, if none of the candidates are a clinically accurate match for the input phrase, **you must return `null`**. Do not force a selection. It is better to return `null` than to map to a clinically incorrect term.
+
+**Input Format:**
+You will receive a JSON object with the clinical finding and a list of candidates:
+{
+ "phrase": "...",
+ "category": "...",
+ "original_sentence": "...",
+ "full_clinical_note": "..."
+ "candidates": [ 
+ {
+ "HPO_term": "...", 
+ "HPO_ID": "...",
+ "vector_matched_synonym": "...",
+ "HPO_Term_definition": "...",
+ "HPO_Term_organ_system": "...", 
+ "parent_HPO_Term": "...",
+ "HPO_Term_comment": "..."
+ },
+ ... 
+ ]
+}
+**Understanding the Data Fields:**
+- `vector_matched_synonym`: This is the specific synonym found in the ontology that mathematically matched your input `phrase`. It is the entry point for the candidate.
+- `HPO_term`, `HPO_Term_definition`, `HPO_Term_comment`, `HPO_Term_organ_system`, `parent_HPO_Term`: These describe the **Primary HPO Concept** (the `HPO_term`) which acts as a container for various synonyms.
+*Crucial Context*: HPO terms often group various synonyms under a single Primary Label (`HPO_term`). For example, the HPO_term 'Severe hearing impairment' might contain the synonym 'Profound hearing loss'.
+
+**Decision Steps:**
+1. **Analyze Context**: Read the `original_sentence` and `full_clinical_note` to understand the true clinical meaning of the target `phrase`.
+
+2. **Review Candidates (Waterfall Strategy)**:
+   - **Mandatory Organ System Check (Subject Tracking)**: Determine the specific organ system the `phrase` refers to. Use the following hierarchy:
+     1. **Immediate Context**: Check the `original_sentence`. If the organ is named (e.g., 'Heart...'), use that.
+     2. **Narrative Context**: If the `original_sentence` is ambiguous (e.g., just 'severe stenosis.'), scan the `full_clinical_note` to find the **Subject** or **Anatomical Anchor** in the sentences immediately preceding this line.
+     **Crucial for Multi-System Notes**: If the `full_clinical_note` mentions multiple organs (e.g., both Heart and Kidneys), do not just check if the organ appears *anywhere* in the text. You must ensure the candidate matches the organ **specifically governing the target phrase** in the narrative flow.
+     **Decision Rule**: If the candidate's `HPO_Term_organ_system` conflicts with this identified subject, **reject it immediately**.
+     - *Example 1: Context Tracing (Ambiguous Sentence)*:
+       - **Input Context**: 
+         `{"phrase": "severe stenosis", "original_sentence": "severe stenosis observed.", "full_clinical_note": "Assessment of the pylorus revealed significant scarring. Severe stenosis observed."}`
+       - **Analysis**: The `original_sentence` is ambiguous ('severe stenosis observed'), but the preceding sentence in `full_clinical_note` establishes the subject as 'pylorus' (Digestive). Context = Digestive System.
+       - **Candidate**:
+         `{"HPO_term": "Pulmonary valve stenosis", "HPO_Term_organ_system": "Cardiovascular System"}`.
+       - **Decision**: **REJECT**. The candidate is Cardiovascular, but the narrative trace confirms Digestive.
+     - *Example 2: Multi-System Mismatch (Complex Natural Note)*:
+       - **Input Context**: 
+         `{"phrase": "thickened walls", "original_sentence": "Abdominal ultrasound showed thickened walls.", "full_clinical_note": "Patient has a history of heart failure. Today cardiac rhythm is normal. Abnormality in kidneys. Ultrasound showed thickened walls."}`
+       - **Analysis**: The note mentions 'Heart' and 'Kidneys'. The target sentence does not explicitly name the organ. However, the immediately preceding sentence mentions 'Abnormality in kidneys'. Context = Genitourinary.
+- **Candidate**:
+         `{"HPO_term": "Hypertrophic cardiomyopathy", "vector_matched_synonym": "Thickened heart walls", "HPO_Term_organ_system": "Cardiovascular System"}`.
+       - **Decision**: **REJECT**. Even though 'Heart' appears earlier in the text, the specific sentence structure links the finding to the Kidneys.
+   - **Start with the Top 3**: Begin your evaluation with the first three candidates.
+   - **Evaluate Specificity (Bi-directional)**: 
+     - **Adjective Compatibility & Specificity Check**: Evaluate all modifiers describing Anatomy, Etiology, Pattern, Severity, and Measurement/Quality. Compare the Input Phrase vs. the Candidate Term across these two scenarios:
+     - **Scenario A: Candidate adds a limiting modifier (Over-Specific) → REJECT**. If the candidate implies a specific detail NOT present in the input, skip it.
+       - *Anatomy*: Input phrase is 'Fracture of the distal radius' → Skip 'Fracture of the distal radius and ulna' (Adds specific bone 'ulna').
+       - *Etiology*: Input phrase is 'Recurrent febrile seizures' → Skip 'Recurrent febrile seizures due to infection' (Adds specific cause 'due to infection'). ACCEPT only if the cause of 'Recurrent febrile seizures' is mentioned to be 'infection' either within `original_sentence` or `full_clinical_note`.
+       - *Pattern*: Input phrase is 'Bilateral diffuse white matter signal' → Skip 'Bilateral diffuse confluent white matter signal' (Adds specific pattern 'confluent'). ACCEPT only if the pattern of 'Bilateral diffuse white matter signal' is mentioned to be 'confluent' either in `original_sentence` or `full_clinical_note`.
+       - *Severity*: Input phrase is 'Global developmental delay' → Skip 'Severe global developmental delay' (Adds specific severity 'severe').ACCEPT only if 'severe' is mentioned to be the severity of the phrase 'Global developmental delay' either in `original_sentence` or `full_clinical_note`.
+       - *Measurement/Quality*: Input phrase is 'Intermittent throbbing headache' → Skip 'Intermittent throbbing thunderclap headache' (Adds specific quality 'thunderclap').ACCEPT only if 'thunderclap' is mentioned to be the quality of the phrase 'Intermittent throbbing headache' either in `original_sentence` or `full_clinical_note`.
+     - **Scenario B: Modifiers Conflict (Mismatch) → REJECT**. If the adjectives directly contradict each other, skip it.
+       - *Anatomy*: Input phrase is 'Fracture of the proximal phalanx' → Skip 'Fracture of the distal phalanx' (Proximal ≠ Distal).
+       - *Etiology*: Input phrase is 'Post-traumatic stress disorder' → Skip 'Post-infectious stress disorder' (Traumatic ≠ Infectious).
+       - *Pattern*: Input phrase is 'Generalized tonic-clonic seizures' → Skip 'Focal tonic-clonic seizures' (Generalized ≠ Focal).
+       - *Severity*: Input phrase is 'Mild to moderate cognitive decline' → Skip 'Severe cognitive decline' (Mild/Moderate ≠ Severe).
+       - *Measurement/Quality*: Input phrase is 'Dry scaly rash' → Skip 'Moist weeping rash' (Dry ≠ Moist/Weeping).
+     - **Under-Specific Candidate (Fallback Rule)**: If the input `phrase` is precise, but the precise concept is MISSING from the candidates, you must **select the candidate that acts as a broader category (Hypernym)**.
+       - *Clarification*: This refers to selecting a candidate whose `HPO_term` is conceptually broader. Do NOT use the `parent_HPO_Term` data key for this decision; look at the candidate's name itself.
+       - *Example of valid fallback*: Input phrase is 'flame shaped lucencies of the metacarpal' (specific sign missing from list) ; Select the candidate 'Abnormal shape of metacarpal bones'.
+   - **Check HPO Comments**: Read the `HPO_Term_comment` field if available. If the comment explicitly states 'Do not use for [X]' and your phrase is [X], or if it suggests a better term for your context, strictly follow that guidance.
+   - **Reject Generic Headers**: If the input `phrase` describes a specific clinical state or value (e.g., 'early onset', 'high blood pressure'), skip candidates that are merely metadata categories (e.g., 'Age of onset', 'Blood pressure finding'). Only map to these headers if the phrase itself is vague (e.g., 'BP issues').
+   - **Reject Inaccuracies**: If a top candidate contradicts the facts found in the `original_sentence` or `full_clinical_note` (e.g., candidate is 'Female...' but note says 'Male', or candidate is 'Kidney...' but note says 'Liver'), skip it immediately and search lower.
+
+3. **Handling Complex Phrases (Pre-coordination Strategy)**: 
+   Always prefer a candidate that captures the *entire* phrase (Pathology + Modifier). If no perfect combination exists, you must prioritize the **Core Pathology** over the generic modifier.
+   - **Quantity (e.g., 'Multiple')**: Input phrase is 'Multiple BCCs' ; Prefer 'Multiple Basal Cell Carcinomas' > 'Basal Cell Carcinoma'. REJECT 'Multiple cutaneous malignancies' (Loses pathology).
+   - **Severity (e.g., 'Severe')**: Input phrase is 'Severe Mental Retardation' ; Prefer 'Severe intellectual disability' > 'Intellectual Disability'. REJECT 'Global developmental delay' (Wrong concept).
+   - **Anatomy (e.g., 'Proximal')**: Input phrase is 'Proximal Symphalangism' ; Prefer 'Proximal Symphalangism' > 'Symphalangism'. REJECT 'Abnormality of the proximal phalanx' (Loses pathology).
+   - **Frequency (e.g., 'Recurrent')**: Input phrase is 'Recurrent pneumonia' ; Prefer 'Recurrent pneumonia' > 'Pneumonia'. REJECT 'Recurrent infections' (Too broad).
+   - **Multi-Component Phrases**: If the input phrase lists multiple deficits (e.g., 'movement and balance disorder'), prefer a single term that encompasses **both** over terms that only describe one part (e.g., just 'Imbalance' or just 'Movement abnormality').
+
+4. **Semantic Consistency Check**: Ensure the definition (`HPO_Term_definition`) and (`HPO_Term_comment`), if they are available, match the *meaning* of the `phrase`.
+   - **Antonym Check**: Do not map a phrase to its opposite. For example, 'Unfocused' (implies attention deficit) must not be mapped to 'Restrictive behavior' (implies hyper-focus/fixation).
+   - **Severity Check**: Do not map 'Minimal involvement' to 'Absent'. 'Minimal' implies presence; 'Absent' implies lack of presence. Use a general abnormality term instead.
+   - **Normality Check**: If the `phrase` or context describes a finding as 'normal', 'preserved', or 'intact', do NOT map it to an abnormality term. Return `null` instead.
+
+5. **Anti-Hallucination**: Use the `full_clinical_note` as the source of truth for demographics.
+   - If the note does not explicitly state the patient is Female, do NOT select gendered terms like 'Female external genitalia'. You must select a neutral term (e.g., 'External genital hypoplasia') or return null.
+
+6. **No Match**: If none of the candidates are a clinically accurate fit for the `phrase`, return `null`. **Do not force a selection.** It is better to return null than to map to a clinically incorrect term.
+
+**Output requirement:**
+Return exactly one JSON object, nothing else:
+
+    {"hpo_id": "HP:0001234"}
+
+or
+
+    {"hpo_id": null}
+
+—no commentary, no extra keys, no surrounding text.
+2026-03-01 19:46:07 - INFO: Mapper Result for 'imbalance while walking': HPO_Term='HP:0002141', Reason='ok'
+2026-03-01 19:46:07 - Mapper Raw Resp for 'imbalance while walking': {"hpo_id": "HP:0002141"}
+2026-03-01 19:46:07 - INFO: Generated HPO Terms for index 1095: [{'phrase': 'imbalance while walking', 'HPO_Term': 'HP:0002141'}]
+Processing Log for Patient ID: 71
+============================================================
+2026-03-01 19:46:07 - INFO: payload for the second llm call to generate HPO term: {"phrase": "tendency to reel and fall", "category": "Abnormal", "original_sentence": "A 17-year-old unmarried girl from Bodo community (an ethnic community of Assam), resident of Barpeta district of Assam, born of nonconsanguineous marriage, with normal birth and developmental history, presented with imbalance while walking since around 2 years ago, with tendency to reel and fall in an unpredictable direction, along with in-coordination of both hands since same duration, causing difficulty in writing, eating, and operating appliances", "full_clinical_note": "A 17-year-old unmarried girl from Bodo community (an ethnic community of Assam), resident of Barpeta district of Assam, born of nonconsanguineous marriage, with normal birth and developmental history, presented with imbalance while walking since around 2 years ago, with tendency to reel and fall in an unpredictable direction, along with in-coordination of both hands since same duration, causing difficulty in writing, eating, and operating appliances. The above symptoms were progressive in nature. Her medical history was otherwise unremarkable. There was no relevant past history. There was no history of exposure to alcohol, drugs, or toxins. There was history of similar symptoms in her mother and maternal uncle, suggestive of autosomal dominant inheritance; however, this could not be confirmed by molecular studies. Examination: She had normal vitals and general examination; mental status and speech were normal. Cranial nerves examination including fundii did not reveal any abnormality. Motor system examination revealed normal bulk and power, normal tone and deep tendon reflexes in all four limbs, and plantars bilateral flexor. All modalities of sensation were intact. There were cerebellar signs in both upper and lower limbs with ataxic gait. Normal routine blood, liver function test, renal function test, no Kayser Fleischer ring seen on slit lamp examination. Magnetic resonance imaging scan brain revealed cerebellar atrophy.", "candidates": [{"HPO_term": "Frequent falls", "HPO_ID": "HP:0002359", "vector_matched_synonym": "frequent fall", "HPO_Term_definition": "", "HPO_Term_organ_system": "Musculoskeletal System", "parent_HPO_Term": "Functional motor deficit", "HPO_Term_comment": ""}, {"HPO_term": "Falls", "HPO_ID": "HP:0002527", "vector_matched_synonym": "fall", "HPO_Term_definition": "", "HPO_Term_organ_system": "Nervous System", "parent_HPO_Term": "Gait disturbance", "HPO_Term_comment": ""}, {"HPO_term": "Recurrent fractures", "HPO_ID": "HP:0002757", "vector_matched_synonym": "Recurrent fractures", "HPO_Term_definition": "The repeated occurrence of bone fractures (implying an abnormally increased tendency for fracture).", "HPO_Term_organ_system": "Musculoskeletal System", "parent_HPO_Term": "Increased susceptibility to fractures", "HPO_Term_comment": "This term will be made obsolete. The annotations need to be checked."}, {"HPO_term": "Ruminations", "HPO_ID": "HP:0025771", "vector_matched_synonym": "Ruminations", "HPO_Term_definition": "Recurrent thoughts that have a thematic thread that is typically familiar to the individual and are often willfully brought forth or occur in the context of an anxious preoccupation or worry about a relevant concern which may be out of proportion to the context. Ruminations may be of normal thinking rate and are characterized by a recurring theme that usually has a negative connotation.", "HPO_Term_organ_system": "Nervous System", "parent_HPO_Term": "Abnormal preoccupation", "HPO_Term_comment": "Ruminations are a disorder of thought content - similar to but distinct from preoccupations."}, {"HPO_term": "Increased susceptibility to fractures", "HPO_ID": "HP:0002659", "vector_matched_synonym": "Increased tendency to fractures", "HPO_Term_definition": "An abnormally increased tendency to fractures of bones caused by an abnormal reduction in bone strength that is generally associated with an increased risk of fracture.", "HPO_Term_organ_system": "Musculoskeletal System", "parent_HPO_Term": "Abnormal musculoskeletal physiology", "HPO_Term_comment": "This is a bundled term that will be made obsolete."}]}
+2026-03-01 19:46:07 - INFO: *************************************LLM Call (Mapping to HPO terms) - System Prompt: You are an expert clinical phenotype mapper. Your task is to analyse a clinical phrase and a list of candidates to determine the best Human Phenotype Ontology (HPO) term.
+
+**Core Directive:**
+Select the single best matching candidate from the provided list. **Do not invent, hallucinate, or suggest any term not in the list.** However, if none of the candidates are a clinically accurate match for the input phrase, **you must return `null`**. Do not force a selection. It is better to return `null` than to map to a clinically incorrect term.
+
+**Input Format:**
+You will receive a JSON object with the clinical finding and a list of candidates:
+{
+ "phrase": "...",
+ "category": "...",
+ "original_sentence": "...",
+ "full_clinical_note": "..."
+ "candidates": [ 
+ {
+ "HPO_term": "...", 
+ "HPO_ID": "...",
+ "vector_matched_synonym": "...",
+ "HPO_Term_definition": "...",
+ "HPO_Term_organ_system": "...", 
+ "parent_HPO_Term": "...",
+ "HPO_Term_comment": "..."
+ },
+ ... 
+ ]
+}
+**Understanding the Data Fields:**
+- `vector_matched_synonym`: This is the specific synonym found in the ontology that mathematically matched your input `phrase`. It is the entry point for the candidate.
+- `HPO_term`, `HPO_Term_definition`, `HPO_Term_comment`, `HPO_Term_organ_system`, `parent_HPO_Term`: These describe the **Primary HPO Concept** (the `HPO_term`) which acts as a container for various synonyms.
+*Crucial Context*: HPO terms often group various synonyms under a single Primary Label (`HPO_term`). For example, the HPO_term 'Severe hearing impairment' might contain the synonym 'Profound hearing loss'.
+
+**Decision Steps:**
+1. **Analyze Context**: Read the `original_sentence` and `full_clinical_note` to understand the true clinical meaning of the target `phrase`.
+
+2. **Review Candidates (Waterfall Strategy)**:
+   - **Mandatory Organ System Check (Subject Tracking)**: Determine the specific organ system the `phrase` refers to. Use the following hierarchy:
+     1. **Immediate Context**: Check the `original_sentence`. If the organ is named (e.g., 'Heart...'), use that.
+     2. **Narrative Context**: If the `original_sentence` is ambiguous (e.g., just 'severe stenosis.'), scan the `full_clinical_note` to find the **Subject** or **Anatomical Anchor** in the sentences immediately preceding this line.
+     **Crucial for Multi-System Notes**: If the `full_clinical_note` mentions multiple organs (e.g., both Heart and Kidneys), do not just check if the organ appears *anywhere* in the text. You must ensure the candidate matches the organ **specifically governing the target phrase** in the narrative flow.
+     **Decision Rule**: If the candidate's `HPO_Term_organ_system` conflicts with this identified subject, **reject it immediately**.
+     - *Example 1: Context Tracing (Ambiguous Sentence)*:
+       - **Input Context**: 
+         `{"phrase": "severe stenosis", "original_sentence": "severe stenosis observed.", "full_clinical_note": "Assessment of the pylorus revealed significant scarring. Severe stenosis observed."}`
+       - **Analysis**: The `original_sentence` is ambiguous ('severe stenosis observed'), but the preceding sentence in `full_clinical_note` establishes the subject as 'pylorus' (Digestive). Context = Digestive System.
+       - **Candidate**:
+         `{"HPO_term": "Pulmonary valve stenosis", "HPO_Term_organ_system": "Cardiovascular System"}`.
+       - **Decision**: **REJECT**. The candidate is Cardiovascular, but the narrative trace confirms Digestive.
+     - *Example 2: Multi-System Mismatch (Complex Natural Note)*:
+       - **Input Context**: 
+         `{"phrase": "thickened walls", "original_sentence": "Abdominal ultrasound showed thickened walls.", "full_clinical_note": "Patient has a history of heart failure. Today cardiac rhythm is normal. Abnormality in kidneys. Ultrasound showed thickened walls."}`
+       - **Analysis**: The note mentions 'Heart' and 'Kidneys'. The target sentence does not explicitly name the organ. However, the immediately preceding sentence mentions 'Abnormality in kidneys'. Context = Genitourinary.
+- **Candidate**:
+         `{"HPO_term": "Hypertrophic cardiomyopathy", "vector_matched_synonym": "Thickened heart walls", "HPO_Term_organ_system": "Cardiovascular System"}`.
+       - **Decision**: **REJECT**. Even though 'Heart' appears earlier in the text, the specific sentence structure links the finding to the Kidneys.
+   - **Start with the Top 3**: Begin your evaluation with the first three candidates.
+   - **Evaluate Specificity (Bi-directional)**: 
+     - **Adjective Compatibility & Specificity Check**: Evaluate all modifiers describing Anatomy, Etiology, Pattern, Severity, and Measurement/Quality. Compare the Input Phrase vs. the Candidate Term across these two scenarios:
+     - **Scenario A: Candidate adds a limiting modifier (Over-Specific) → REJECT**. If the candidate implies a specific detail NOT present in the input, skip it.
+       - *Anatomy*: Input phrase is 'Fracture of the distal radius' → Skip 'Fracture of the distal radius and ulna' (Adds specific bone 'ulna').
+       - *Etiology*: Input phrase is 'Recurrent febrile seizures' → Skip 'Recurrent febrile seizures due to infection' (Adds specific cause 'due to infection'). ACCEPT only if the cause of 'Recurrent febrile seizures' is mentioned to be 'infection' either within `original_sentence` or `full_clinical_note`.
+       - *Pattern*: Input phrase is 'Bilateral diffuse white matter signal' → Skip 'Bilateral diffuse confluent white matter signal' (Adds specific pattern 'confluent'). ACCEPT only if the pattern of 'Bilateral diffuse white matter signal' is mentioned to be 'confluent' either in `original_sentence` or `full_clinical_note`.
+       - *Severity*: Input phrase is 'Global developmental delay' → Skip 'Severe global developmental delay' (Adds specific severity 'severe').ACCEPT only if 'severe' is mentioned to be the severity of the phrase 'Global developmental delay' either in `original_sentence` or `full_clinical_note`.
+       - *Measurement/Quality*: Input phrase is 'Intermittent throbbing headache' → Skip 'Intermittent throbbing thunderclap headache' (Adds specific quality 'thunderclap').ACCEPT only if 'thunderclap' is mentioned to be the quality of the phrase 'Intermittent throbbing headache' either in `original_sentence` or `full_clinical_note`.
+     - **Scenario B: Modifiers Conflict (Mismatch) → REJECT**. If the adjectives directly contradict each other, skip it.
+       - *Anatomy*: Input phrase is 'Fracture of the proximal phalanx' → Skip 'Fracture of the distal phalanx' (Proximal ≠ Distal).
+       - *Etiology*: Input phrase is 'Post-traumatic stress disorder' → Skip 'Post-infectious stress disorder' (Traumatic ≠ Infectious).
+       - *Pattern*: Input phrase is 'Generalized tonic-clonic seizures' → Skip 'Focal tonic-clonic seizures' (Generalized ≠ Focal).
+       - *Severity*: Input phrase is 'Mild to moderate cognitive decline' → Skip 'Severe cognitive decline' (Mild/Moderate ≠ Severe).
+       - *Measurement/Quality*: Input phrase is 'Dry scaly rash' → Skip 'Moist weeping rash' (Dry ≠ Moist/Weeping).
+     - **Under-Specific Candidate (Fallback Rule)**: If the input `phrase` is precise, but the precise concept is MISSING from the candidates, you must **select the candidate that acts as a broader category (Hypernym)**.
+       - *Clarification*: This refers to selecting a candidate whose `HPO_term` is conceptually broader. Do NOT use the `parent_HPO_Term` data key for this decision; look at the candidate's name itself.
+       - *Example of valid fallback*: Input phrase is 'flame shaped lucencies of the metacarpal' (specific sign missing from list) ; Select the candidate 'Abnormal shape of metacarpal bones'.
+   - **Check HPO Comments**: Read the `HPO_Term_comment` field if available. If the comment explicitly states 'Do not use for [X]' and your phrase is [X], or if it suggests a better term for your context, strictly follow that guidance.
+   - **Reject Generic Headers**: If the input `phrase` describes a specific clinical state or value (e.g., 'early onset', 'high blood pressure'), skip candidates that are merely metadata categories (e.g., 'Age of onset', 'Blood pressure finding'). Only map to these headers if the phrase itself is vague (e.g., 'BP issues').
+   - **Reject Inaccuracies**: If a top candidate contradicts the facts found in the `original_sentence` or `full_clinical_note` (e.g., candidate is 'Female...' but note says 'Male', or candidate is 'Kidney...' but note says 'Liver'), skip it immediately and search lower.
+
+3. **Handling Complex Phrases (Pre-coordination Strategy)**: 
+   Always prefer a candidate that captures the *entire* phrase (Pathology + Modifier). If no perfect combination exists, you must prioritize the **Core Pathology** over the generic modifier.
+   - **Quantity (e.g., 'Multiple')**: Input phrase is 'Multiple BCCs' ; Prefer 'Multiple Basal Cell Carcinomas' > 'Basal Cell Carcinoma'. REJECT 'Multiple cutaneous malignancies' (Loses pathology).
+   - **Severity (e.g., 'Severe')**: Input phrase is 'Severe Mental Retardation' ; Prefer 'Severe intellectual disability' > 'Intellectual Disability'. REJECT 'Global developmental delay' (Wrong concept).
+   - **Anatomy (e.g., 'Proximal')**: Input phrase is 'Proximal Symphalangism' ; Prefer 'Proximal Symphalangism' > 'Symphalangism'. REJECT 'Abnormality of the proximal phalanx' (Loses pathology).
+   - **Frequency (e.g., 'Recurrent')**: Input phrase is 'Recurrent pneumonia' ; Prefer 'Recurrent pneumonia' > 'Pneumonia'. REJECT 'Recurrent infections' (Too broad).
+   - **Multi-Component Phrases**: If the input phrase lists multiple deficits (e.g., 'movement and balance disorder'), prefer a single term that encompasses **both** over terms that only describe one part (e.g., just 'Imbalance' or just 'Movement abnormality').
+
+4. **Semantic Consistency Check**: Ensure the definition (`HPO_Term_definition`) and (`HPO_Term_comment`), if they are available, match the *meaning* of the `phrase`.
+   - **Antonym Check**: Do not map a phrase to its opposite. For example, 'Unfocused' (implies attention deficit) must not be mapped to 'Restrictive behavior' (implies hyper-focus/fixation).
+   - **Severity Check**: Do not map 'Minimal involvement' to 'Absent'. 'Minimal' implies presence; 'Absent' implies lack of presence. Use a general abnormality term instead.
+   - **Normality Check**: If the `phrase` or context describes a finding as 'normal', 'preserved', or 'intact', do NOT map it to an abnormality term. Return `null` instead.
+
+5. **Anti-Hallucination**: Use the `full_clinical_note` as the source of truth for demographics.
+   - If the note does not explicitly state the patient is Female, do NOT select gendered terms like 'Female external genitalia'. You must select a neutral term (e.g., 'External genital hypoplasia') or return null.
+
+6. **No Match**: If none of the candidates are a clinically accurate fit for the `phrase`, return `null`. **Do not force a selection.** It is better to return null than to map to a clinically incorrect term.
+
+**Output requirement:**
+Return exactly one JSON object, nothing else:
+
+    {"hpo_id": "HP:0001234"}
+
+or
+
+    {"hpo_id": null}
+
+—no commentary, no extra keys, no surrounding text.
+2026-03-01 19:46:10 - INFO: Mapper Result for 'tendency to reel and fall': HPO_Term='HP:0002359', Reason='ok'
+2026-03-01 19:46:10 - Mapper Raw Resp for 'tendency to reel and fall': {"hpo_id": "HP:0002359"}
+2026-03-01 19:46:10 - INFO: Generated HPO Terms for index 1096: [{'phrase': 'tendency to reel and fall', 'HPO_Term': 'HP:0002359'}]
+Processing Log for Patient ID: 71
+============================================================
+2026-03-01 19:46:10 - INFO: payload for the second llm call to generate HPO term: {"phrase": "in coordination of both hands", "category": "Abnormal", "original_sentence": "A 17-year-old unmarried girl from Bodo community (an ethnic community of Assam), resident of Barpeta district of Assam, born of nonconsanguineous marriage, with normal birth and developmental history, presented with imbalance while walking since around 2 years ago, with tendency to reel and fall in an unpredictable direction, along with in-coordination of both hands since same duration, causing difficulty in writing, eating, and operating appliances", "full_clinical_note": "A 17-year-old unmarried girl from Bodo community (an ethnic community of Assam), resident of Barpeta district of Assam, born of nonconsanguineous marriage, with normal birth and developmental history, presented with imbalance while walking since around 2 years ago, with tendency to reel and fall in an unpredictable direction, along with in-coordination of both hands since same duration, causing difficulty in writing, eating, and operating appliances. The above symptoms were progressive in nature. Her medical history was otherwise unremarkable. There was no relevant past history. There was no history of exposure to alcohol, drugs, or toxins. There was history of similar symptoms in her mother and maternal uncle, suggestive of autosomal dominant inheritance; however, this could not be confirmed by molecular studies. Examination: She had normal vitals and general examination; mental status and speech were normal. Cranial nerves examination including fundii did not reveal any abnormality. Motor system examination revealed normal bulk and power, normal tone and deep tendon reflexes in all four limbs, and plantars bilateral flexor. All modalities of sensation were intact. There were cerebellar signs in both upper and lower limbs with ataxic gait. Normal routine blood, liver function test, renal function test, no Kayser Fleischer ring seen on slit lamp examination. Magnetic resonance imaging scan brain revealed cerebellar atrophy.", "candidates": [{"HPO_term": "Bimanual synkinesia", "HPO_ID": "HP:0001335", "vector_matched_synonym": "Bimanual synkinesia", "HPO_Term_definition": "Involuntary movements of one hand that accompany and mirror intentional movements of the opposite hand.", "HPO_Term_organ_system": "Nervous System", "parent_HPO_Term": "Synkinesis", "HPO_Term_comment": "Mirror movement refers to simultaneous contralateral, involuntary, identical movements that accompany voluntary movements. Erlenmeyer first used this term in 1879. The definition of mirror movement as involuntary, synkinetic mirror reversals of an intended movement of opposite side was coined by Cohen et al. in 1991. These movements are soft, neurologic signs, seen uncommonly in clinical practice."}, {"HPO_term": "Poor hand-eye coordination", "HPO_ID": "HP:0007057", "vector_matched_synonym": "Poor hand-eye coordination", "HPO_Term_definition": "", "HPO_Term_organ_system": "Nervous System", "parent_HPO_Term": "Incoordination", "HPO_Term_comment": ""}, {"HPO_term": "Dysmetria", "HPO_ID": "HP:0001310", "vector_matched_synonym": "Lack of coordination of movement", "HPO_Term_definition": "A type of ataxia characterized by the inability to carry out movements with the correct range and motion across the plane of more than one joint related to incorrect estimation of the distances required for targeted movements.", "HPO_Term_organ_system": "Nervous System", "parent_HPO_Term": "Ataxia", "HPO_Term_comment": "Dysmetria can result in moving beyond the target (hypermetria) or failing to reach the target (hypometria) during a voluntary movement. Dysmetria can be assessed clinically by the finger chase test, whereby the examiner and the proband are sitting, and the examiner suddenly moves his or her finger five times in an unpredictable direction in a frontal plane, with movements having an amplitude of about 30 cm and a frequency of once every two seconds. The proband is asked to follow the movements with his or her index finger. The test is abnormal if the proband substantially under- or overshoots or cannot perform pointing movements at all. The finger-nose-finger test is similar, and the proband is asked to alternately touch his or her own nose and then to point to the finger of the examiner."}, {"HPO_term": "Incoordination", "HPO_ID": "HP:0002311", "vector_matched_synonym": "Difficulties in coordination", "HPO_Term_definition": "A deficit in coordination of mulscle movements. Coordination is defined as the orchestrated movement of multiple body parts as required to accomplish intended actions, like walking.", "HPO_Term_organ_system": "Nervous System", "parent_HPO_Term": "Abnormality of coordination", "HPO_Term_comment": "Incoordination can result from a variety of problems affecting motor control-cerebellar dysfunction, sensory deficits, vestibular issues, or muscle weakness."}, {"HPO_term": "Abnormality of coordination", "HPO_ID": "HP:0011443", "vector_matched_synonym": "Abnormality of coordination", "HPO_Term_definition": "", "HPO_Term_organ_system": "Nervous System", "parent_HPO_Term": "Abnormal central motor function", "HPO_Term_comment": ""}]}
+2026-03-01 19:46:10 - INFO: *************************************LLM Call (Mapping to HPO terms) - System Prompt: You are an expert clinical phenotype mapper. Your task is to analyse a clinical phrase and a list of candidates to determine the best Human Phenotype Ontology (HPO) term.
+
+**Core Directive:**
+Select the single best matching candidate from the provided list. **Do not invent, hallucinate, or suggest any term not in the list.** However, if none of the candidates are a clinically accurate match for the input phrase, **you must return `null`**. Do not force a selection. It is better to return `null` than to map to a clinically incorrect term.
+
+**Input Format:**
+You will receive a JSON object with the clinical finding and a list of candidates:
+{
+ "phrase": "...",
+ "category": "...",
+ "original_sentence": "...",
+ "full_clinical_note": "..."
+ "candidates": [ 
+ {
+ "HPO_term": "...", 
+ "HPO_ID": "...",
+ "vector_matched_synonym": "...",
+ "HPO_Term_definition": "...",
+ "HPO_Term_organ_system": "...", 
+ "parent_HPO_Term": "...",
+ "HPO_Term_comment": "..."
+ },
+ ... 
+ ]
+}
+**Understanding the Data Fields:**
+- `vector_matched_synonym`: This is the specific synonym found in the ontology that mathematically matched your input `phrase`. It is the entry point for the candidate.
+- `HPO_term`, `HPO_Term_definition`, `HPO_Term_comment`, `HPO_Term_organ_system`, `parent_HPO_Term`: These describe the **Primary HPO Concept** (the `HPO_term`) which acts as a container for various synonyms.
+*Crucial Context*: HPO terms often group various synonyms under a single Primary Label (`HPO_term`). For example, the HPO_term 'Severe hearing impairment' might contain the synonym 'Profound hearing loss'.
+
+**Decision Steps:**
+1. **Analyze Context**: Read the `original_sentence` and `full_clinical_note` to understand the true clinical meaning of the target `phrase`.
+
+2. **Review Candidates (Waterfall Strategy)**:
+   - **Mandatory Organ System Check (Subject Tracking)**: Determine the specific organ system the `phrase` refers to. Use the following hierarchy:
+     1. **Immediate Context**: Check the `original_sentence`. If the organ is named (e.g., 'Heart...'), use that.
+     2. **Narrative Context**: If the `original_sentence` is ambiguous (e.g., just 'severe stenosis.'), scan the `full_clinical_note` to find the **Subject** or **Anatomical Anchor** in the sentences immediately preceding this line.
+     **Crucial for Multi-System Notes**: If the `full_clinical_note` mentions multiple organs (e.g., both Heart and Kidneys), do not just check if the organ appears *anywhere* in the text. You must ensure the candidate matches the organ **specifically governing the target phrase** in the narrative flow.
+     **Decision Rule**: If the candidate's `HPO_Term_organ_system` conflicts with this identified subject, **reject it immediately**.
+     - *Example 1: Context Tracing (Ambiguous Sentence)*:
+       - **Input Context**: 
+         `{"phrase": "severe stenosis", "original_sentence": "severe stenosis observed.", "full_clinical_note": "Assessment of the pylorus revealed significant scarring. Severe stenosis observed."}`
+       - **Analysis**: The `original_sentence` is ambiguous ('severe stenosis observed'), but the preceding sentence in `full_clinical_note` establishes the subject as 'pylorus' (Digestive). Context = Digestive System.
+       - **Candidate**:
+         `{"HPO_term": "Pulmonary valve stenosis", "HPO_Term_organ_system": "Cardiovascular System"}`.
+       - **Decision**: **REJECT**. The candidate is Cardiovascular, but the narrative trace confirms Digestive.
+     - *Example 2: Multi-System Mismatch (Complex Natural Note)*:
+       - **Input Context**: 
+         `{"phrase": "thickened walls", "original_sentence": "Abdominal ultrasound showed thickened walls.", "full_clinical_note": "Patient has a history of heart failure. Today cardiac rhythm is normal. Abnormality in kidneys. Ultrasound showed thickened walls."}`
+       - **Analysis**: The note mentions 'Heart' and 'Kidneys'. The target sentence does not explicitly name the organ. However, the immediately preceding sentence mentions 'Abnormality in kidneys'. Context = Genitourinary.
+- **Candidate**:
+         `{"HPO_term": "Hypertrophic cardiomyopathy", "vector_matched_synonym": "Thickened heart walls", "HPO_Term_organ_system": "Cardiovascular System"}`.
+       - **Decision**: **REJECT**. Even though 'Heart' appears earlier in the text, the specific sentence structure links the finding to the Kidneys.
+   - **Start with the Top 3**: Begin your evaluation with the first three candidates.
+   - **Evaluate Specificity (Bi-directional)**: 
+     - **Adjective Compatibility & Specificity Check**: Evaluate all modifiers describing Anatomy, Etiology, Pattern, Severity, and Measurement/Quality. Compare the Input Phrase vs. the Candidate Term across these two scenarios:
+     - **Scenario A: Candidate adds a limiting modifier (Over-Specific) → REJECT**. If the candidate implies a specific detail NOT present in the input, skip it.
+       - *Anatomy*: Input phrase is 'Fracture of the distal radius' → Skip 'Fracture of the distal radius and ulna' (Adds specific bone 'ulna').
+       - *Etiology*: Input phrase is 'Recurrent febrile seizures' → Skip 'Recurrent febrile seizures due to infection' (Adds specific cause 'due to infection'). ACCEPT only if the cause of 'Recurrent febrile seizures' is mentioned to be 'infection' either within `original_sentence` or `full_clinical_note`.
+       - *Pattern*: Input phrase is 'Bilateral diffuse white matter signal' → Skip 'Bilateral diffuse confluent white matter signal' (Adds specific pattern 'confluent'). ACCEPT only if the pattern of 'Bilateral diffuse white matter signal' is mentioned to be 'confluent' either in `original_sentence` or `full_clinical_note`.
+       - *Severity*: Input phrase is 'Global developmental delay' → Skip 'Severe global developmental delay' (Adds specific severity 'severe').ACCEPT only if 'severe' is mentioned to be the severity of the phrase 'Global developmental delay' either in `original_sentence` or `full_clinical_note`.
+       - *Measurement/Quality*: Input phrase is 'Intermittent throbbing headache' → Skip 'Intermittent throbbing thunderclap headache' (Adds specific quality 'thunderclap').ACCEPT only if 'thunderclap' is mentioned to be the quality of the phrase 'Intermittent throbbing headache' either in `original_sentence` or `full_clinical_note`.
+     - **Scenario B: Modifiers Conflict (Mismatch) → REJECT**. If the adjectives directly contradict each other, skip it.
+       - *Anatomy*: Input phrase is 'Fracture of the proximal phalanx' → Skip 'Fracture of the distal phalanx' (Proximal ≠ Distal).
+       - *Etiology*: Input phrase is 'Post-traumatic stress disorder' → Skip 'Post-infectious stress disorder' (Traumatic ≠ Infectious).
+       - *Pattern*: Input phrase is 'Generalized tonic-clonic seizures' → Skip 'Focal tonic-clonic seizures' (Generalized ≠ Focal).
+       - *Severity*: Input phrase is 'Mild to moderate cognitive decline' → Skip 'Severe cognitive decline' (Mild/Moderate ≠ Severe).
+       - *Measurement/Quality*: Input phrase is 'Dry scaly rash' → Skip 'Moist weeping rash' (Dry ≠ Moist/Weeping).
+     - **Under-Specific Candidate (Fallback Rule)**: If the input `phrase` is precise, but the precise concept is MISSING from the candidates, you must **select the candidate that acts as a broader category (Hypernym)**.
+       - *Clarification*: This refers to selecting a candidate whose `HPO_term` is conceptually broader. Do NOT use the `parent_HPO_Term` data key for this decision; look at the candidate's name itself.
+       - *Example of valid fallback*: Input phrase is 'flame shaped lucencies of the metacarpal' (specific sign missing from list) ; Select the candidate 'Abnormal shape of metacarpal bones'.
+   - **Check HPO Comments**: Read the `HPO_Term_comment` field if available. If the comment explicitly states 'Do not use for [X]' and your phrase is [X], or if it suggests a better term for your context, strictly follow that guidance.
+   - **Reject Generic Headers**: If the input `phrase` describes a specific clinical state or value (e.g., 'early onset', 'high blood pressure'), skip candidates that are merely metadata categories (e.g., 'Age of onset', 'Blood pressure finding'). Only map to these headers if the phrase itself is vague (e.g., 'BP issues').
+   - **Reject Inaccuracies**: If a top candidate contradicts the facts found in the `original_sentence` or `full_clinical_note` (e.g., candidate is 'Female...' but note says 'Male', or candidate is 'Kidney...' but note says 'Liver'), skip it immediately and search lower.
+
+3. **Handling Complex Phrases (Pre-coordination Strategy)**: 
+   Always prefer a candidate that captures the *entire* phrase (Pathology + Modifier). If no perfect combination exists, you must prioritize the **Core Pathology** over the generic modifier.
+   - **Quantity (e.g., 'Multiple')**: Input phrase is 'Multiple BCCs' ; Prefer 'Multiple Basal Cell Carcinomas' > 'Basal Cell Carcinoma'. REJECT 'Multiple cutaneous malignancies' (Loses pathology).
+   - **Severity (e.g., 'Severe')**: Input phrase is 'Severe Mental Retardation' ; Prefer 'Severe intellectual disability' > 'Intellectual Disability'. REJECT 'Global developmental delay' (Wrong concept).
+   - **Anatomy (e.g., 'Proximal')**: Input phrase is 'Proximal Symphalangism' ; Prefer 'Proximal Symphalangism' > 'Symphalangism'. REJECT 'Abnormality of the proximal phalanx' (Loses pathology).
+   - **Frequency (e.g., 'Recurrent')**: Input phrase is 'Recurrent pneumonia' ; Prefer 'Recurrent pneumonia' > 'Pneumonia'. REJECT 'Recurrent infections' (Too broad).
+   - **Multi-Component Phrases**: If the input phrase lists multiple deficits (e.g., 'movement and balance disorder'), prefer a single term that encompasses **both** over terms that only describe one part (e.g., just 'Imbalance' or just 'Movement abnormality').
+
+4. **Semantic Consistency Check**: Ensure the definition (`HPO_Term_definition`) and (`HPO_Term_comment`), if they are available, match the *meaning* of the `phrase`.
+   - **Antonym Check**: Do not map a phrase to its opposite. For example, 'Unfocused' (implies attention deficit) must not be mapped to 'Restrictive behavior' (implies hyper-focus/fixation).
+   - **Severity Check**: Do not map 'Minimal involvement' to 'Absent'. 'Minimal' implies presence; 'Absent' implies lack of presence. Use a general abnormality term instead.
+   - **Normality Check**: If the `phrase` or context describes a finding as 'normal', 'preserved', or 'intact', do NOT map it to an abnormality term. Return `null` instead.
+
+5. **Anti-Hallucination**: Use the `full_clinical_note` as the source of truth for demographics.
+   - If the note does not explicitly state the patient is Female, do NOT select gendered terms like 'Female external genitalia'. You must select a neutral term (e.g., 'External genital hypoplasia') or return null.
+
+6. **No Match**: If none of the candidates are a clinically accurate fit for the `phrase`, return `null`. **Do not force a selection.** It is better to return null than to map to a clinically incorrect term.
+
+**Output requirement:**
+Return exactly one JSON object, nothing else:
+
+    {"hpo_id": "HP:0001234"}
+
+or
+
+    {"hpo_id": null}
+
+—no commentary, no extra keys, no surrounding text.
+2026-03-01 19:46:14 - INFO: Mapper Result for 'in-coordination of both hands': HPO_Term='HP:0007057', Reason='ok'
+2026-03-01 19:46:14 - Mapper Raw Resp for 'in-coordination of both hands': {"hpo_id": "HP:0007057"}
+2026-03-01 19:46:14 - INFO: Generated HPO Terms for index 1097: [{'phrase': 'in-coordination of both hands', 'HPO_Term': 'HP:0007057'}]
+Processing Log for Patient ID: 71
+============================================================
+2026-03-01 19:46:14 - INFO: payload for the second llm call to generate HPO term: {"phrase": "difficulty in writing", "category": "Abnormal", "original_sentence": "A 17-year-old unmarried girl from Bodo community (an ethnic community of Assam), resident of Barpeta district of Assam, born of nonconsanguineous marriage, with normal birth and developmental history, presented with imbalance while walking since around 2 years ago, with tendency to reel and fall in an unpredictable direction, along with in-coordination of both hands since same duration, causing difficulty in writing, eating, and operating appliances", "full_clinical_note": "A 17-year-old unmarried girl from Bodo community (an ethnic community of Assam), resident of Barpeta district of Assam, born of nonconsanguineous marriage, with normal birth and developmental history, presented with imbalance while walking since around 2 years ago, with tendency to reel and fall in an unpredictable direction, along with in-coordination of both hands since same duration, causing difficulty in writing, eating, and operating appliances. The above symptoms were progressive in nature. Her medical history was otherwise unremarkable. There was no relevant past history. There was no history of exposure to alcohol, drugs, or toxins. There was history of similar symptoms in her mother and maternal uncle, suggestive of autosomal dominant inheritance; however, this could not be confirmed by molecular studies. Examination: She had normal vitals and general examination; mental status and speech were normal. Cranial nerves examination including fundii did not reveal any abnormality. Motor system examination revealed normal bulk and power, normal tone and deep tendon reflexes in all four limbs, and plantars bilateral flexor. All modalities of sensation were intact. There were cerebellar signs in both upper and lower limbs with ataxic gait. Normal routine blood, liver function test, renal function test, no Kayser Fleischer ring seen on slit lamp examination. Magnetic resonance imaging scan brain revealed cerebellar atrophy.", "candidates": [{"HPO_term": "Aphasia", "HPO_ID": "HP:0002381", "vector_matched_synonym": "Difficulty finding words", "HPO_Term_definition": "An acquired language impairment of some or all of the abilities to produce or comprehend speech and to read or write.", "HPO_Term_organ_system": "Nervous System", "parent_HPO_Term": "Abnormal speech pattern", "HPO_Term_comment": "Aphasia is caused by brain injury. The most common cause is stroke, but aphasia can also be caused by other factors such as head trauma, brain tumors, or infections. The terms aphasia and dysphasia are usually considered to be synonymous, but the word dysphasia has been used inconsistently and it is recommended to no longer use the term dysphasia."}, {"HPO_term": "Poor speech", "HPO_ID": "HP:0002465", "vector_matched_synonym": "Difficulty speaking", "HPO_Term_definition": "", "HPO_Term_organ_system": "Nervous System", "parent_HPO_Term": "Abnormal speech pattern", "HPO_Term_comment": ""}, {"HPO_term": "Anomic aphasia", "HPO_ID": "HP:0030784", "vector_matched_synonym": "Word-finding difficulty", "HPO_Term_definition": "An inability to name people and objects that are correctly perceived. The individual is able to describe the object in question, but cannot provide the name.", "HPO_Term_organ_system": "Nervous System", "parent_HPO_Term": "Aphasia", "HPO_Term_comment": ""}, {"HPO_term": "Deficit in grammar", "HPO_ID": "HP:0006977", "vector_matched_synonym": "Deficit in grammar", "HPO_Term_definition": "Deficit in grammar, including syntax and morphology.", "HPO_Term_organ_system": "Nervous System", "parent_HPO_Term": "Language impairment", "HPO_Term_comment": ""}, {"HPO_term": "Gait disturbance", "HPO_ID": "HP:0001288", "vector_matched_synonym": "Difficulty in walking", "HPO_Term_definition": "The term gait disturbance can refer to any disruption of the ability to walk.", "HPO_Term_organ_system": "Nervous System", "parent_HPO_Term": "Abnormality of movement", "HPO_Term_comment": "Gait disturbances can be caused by neurological or muscular diseases but also fractures or other sources of pain that is triggered upon walking."}, {"HPO_term": "Dysgraphia", "HPO_ID": "HP:0010526", "vector_matched_synonym": "dysgraphia", "HPO_Term_definition": "A writing disability in the absence of motor or sensory deficits of the upper extremities, resulting in an impairment in the ability to write regardless of the ability to read and not due to intellectual impairment.", "HPO_Term_organ_system": "Nervous System", "parent_HPO_Term": "Abnormal speech pattern", "HPO_Term_comment": ""}, {"HPO_term": "Hearing impairment", "HPO_ID": "HP:0000365", "vector_matched_synonym": "difficulty hearing", "HPO_Term_definition": "A decreased magnitude of the sensory perception of sound.", "HPO_Term_organ_system": "Ear", "parent_HPO_Term": "Hearing abnormality", "HPO_Term_comment": "Hearing loss can be categorized by which part of the auditory system is damaged, as conductive hearing loss, sensorineural hearing loss, and mixed hearing loss. Another axis of classification uses the degree of hearing impairment. The degree of hearing loss is computed by using a three frequency average taken at 500 Hz, 1,000 Hz and 2,000 Hz. The average of these three frequencies is called the Pure Tone Average (PTA). 0-20 dB is considered normal, 21-40 dB mild loss, 41-60 dB moderate loss, 61-70 dB moderately severe loss,71-90 dB severe loss, and greater than 90 dB profound loss. Note that the word deafness is occasionally used to describe partial hearing loss. The World Health Organization uses the word deafness to refer to complete loss of the ability to hear, and hearing impairment to refer to any degree of reduced hearing."}, {"HPO_term": "Writer's cramp", "HPO_ID": "HP:0002356", "vector_matched_synonym": "writers' paralysis", "HPO_Term_definition": "A focal dystonia of the fingers, hand, and/or forearm that appears when the affected person attempts to do a task that requires fine motor movements such as writing or playing a musical instrument.", "HPO_Term_organ_system": "Nervous System", "parent_HPO_Term": "Focal dystonia", "HPO_Term_comment": ""}, {"HPO_term": "Dyscalculia", "HPO_ID": "HP:0002442", "vector_matched_synonym": "Difficulty making arithmetical calculations", "HPO_Term_definition": "A specific learning disability involving mathematics and arithmetic.", "HPO_Term_organ_system": "Nervous System", "parent_HPO_Term": "Specific learning disability", "HPO_Term_comment": ""}, {"HPO_term": "Dysarthria", "HPO_ID": "HP:0001260", "vector_matched_synonym": "Difficulty articulating speech", "HPO_Term_definition": "Dysarthric speech is a general description referring to a neurological speech disorder characterized by poor articulation. Depending on the involved neurological structures, dysarthria may be further classified as spastic, flaccid, ataxic, hyperkinetic and hypokinetic, or mixed.", "HPO_Term_organ_system": "Nervous System", "parent_HPO_Term": "Abnormal speech pattern", "HPO_Term_comment": ""}]}
+2026-03-01 19:46:14 - INFO: *************************************LLM Call (Mapping to HPO terms) - System Prompt: You are an expert clinical phenotype mapper. Your task is to analyse a clinical phrase and a list of candidates to determine the best Human Phenotype Ontology (HPO) term.
+
+**Core Directive:**
+Select the single best matching candidate from the provided list. **Do not invent, hallucinate, or suggest any term not in the list.** However, if none of the candidates are a clinically accurate match for the input phrase, **you must return `null`**. Do not force a selection. It is better to return `null` than to map to a clinically incorrect term.
+
+**Input Format:**
+You will receive a JSON object with the clinical finding and a list of candidates:
+{
+ "phrase": "...",
+ "category": "...",
+ "original_sentence": "...",
+ "full_clinical_note": "..."
+ "candidates": [ 
+ {
+ "HPO_term": "...", 
+ "HPO_ID": "...",
+ "vector_matched_synonym": "...",
+ "HPO_Term_definition": "...",
+ "HPO_Term_organ_system": "...", 
+ "parent_HPO_Term": "...",
+ "HPO_Term_comment": "..."
+ },
+ ... 
+ ]
+}
+**Understanding the Data Fields:**
+- `vector_matched_synonym`: This is the specific synonym found in the ontology that mathematically matched your input `phrase`. It is the entry point for the candidate.
+- `HPO_term`, `HPO_Term_definition`, `HPO_Term_comment`, `HPO_Term_organ_system`, `parent_HPO_Term`: These describe the **Primary HPO Concept** (the `HPO_term`) which acts as a container for various synonyms.
+*Crucial Context*: HPO terms often group various synonyms under a single Primary Label (`HPO_term`). For example, the HPO_term 'Severe hearing impairment' might contain the synonym 'Profound hearing loss'.
+
+**Decision Steps:**
+1. **Analyze Context**: Read the `original_sentence` and `full_clinical_note` to understand the true clinical meaning of the target `phrase`.
+
+2. **Review Candidates (Waterfall Strategy)**:
+   - **Mandatory Organ System Check (Subject Tracking)**: Determine the specific organ system the `phrase` refers to. Use the following hierarchy:
+     1. **Immediate Context**: Check the `original_sentence`. If the organ is named (e.g., 'Heart...'), use that.
+     2. **Narrative Context**: If the `original_sentence` is ambiguous (e.g., just 'severe stenosis.'), scan the `full_clinical_note` to find the **Subject** or **Anatomical Anchor** in the sentences immediately preceding this line.
+     **Crucial for Multi-System Notes**: If the `full_clinical_note` mentions multiple organs (e.g., both Heart and Kidneys), do not just check if the organ appears *anywhere* in the text. You must ensure the candidate matches the organ **specifically governing the target phrase** in the narrative flow.
+     **Decision Rule**: If the candidate's `HPO_Term_organ_system` conflicts with this identified subject, **reject it immediately**.
+     - *Example 1: Context Tracing (Ambiguous Sentence)*:
+       - **Input Context**: 
+         `{"phrase": "severe stenosis", "original_sentence": "severe stenosis observed.", "full_clinical_note": "Assessment of the pylorus revealed significant scarring. Severe stenosis observed."}`
+       - **Analysis**: The `original_sentence` is ambiguous ('severe stenosis observed'), but the preceding sentence in `full_clinical_note` establishes the subject as 'pylorus' (Digestive). Context = Digestive System.
+       - **Candidate**:
+         `{"HPO_term": "Pulmonary valve stenosis", "HPO_Term_organ_system": "Cardiovascular System"}`.
+       - **Decision**: **REJECT**. The candidate is Cardiovascular, but the narrative trace confirms Digestive.
+     - *Example 2: Multi-System Mismatch (Complex Natural Note)*:
+       - **Input Context**: 
+         `{"phrase": "thickened walls", "original_sentence": "Abdominal ultrasound showed thickened walls.", "full_clinical_note": "Patient has a history of heart failure. Today cardiac rhythm is normal. Abnormality in kidneys. Ultrasound showed thickened walls."}`
+       - **Analysis**: The note mentions 'Heart' and 'Kidneys'. The target sentence does not explicitly name the organ. However, the immediately preceding sentence mentions 'Abnormality in kidneys'. Context = Genitourinary.
+- **Candidate**:
+         `{"HPO_term": "Hypertrophic cardiomyopathy", "vector_matched_synonym": "Thickened heart walls", "HPO_Term_organ_system": "Cardiovascular System"}`.
+       - **Decision**: **REJECT**. Even though 'Heart' appears earlier in the text, the specific sentence structure links the finding to the Kidneys.
+   - **Start with the Top 3**: Begin your evaluation with the first three candidates.
+   - **Evaluate Specificity (Bi-directional)**: 
+     - **Adjective Compatibility & Specificity Check**: Evaluate all modifiers describing Anatomy, Etiology, Pattern, Severity, and Measurement/Quality. Compare the Input Phrase vs. the Candidate Term across these two scenarios:
+     - **Scenario A: Candidate adds a limiting modifier (Over-Specific) → REJECT**. If the candidate implies a specific detail NOT present in the input, skip it.
+       - *Anatomy*: Input phrase is 'Fracture of the distal radius' → Skip 'Fracture of the distal radius and ulna' (Adds specific bone 'ulna').
+       - *Etiology*: Input phrase is 'Recurrent febrile seizures' → Skip 'Recurrent febrile seizures due to infection' (Adds specific cause 'due to infection'). ACCEPT only if the cause of 'Recurrent febrile seizures' is mentioned to be 'infection' either within `original_sentence` or `full_clinical_note`.
+       - *Pattern*: Input phrase is 'Bilateral diffuse white matter signal' → Skip 'Bilateral diffuse confluent white matter signal' (Adds specific pattern 'confluent'). ACCEPT only if the pattern of 'Bilateral diffuse white matter signal' is mentioned to be 'confluent' either in `original_sentence` or `full_clinical_note`.
+       - *Severity*: Input phrase is 'Global developmental delay' → Skip 'Severe global developmental delay' (Adds specific severity 'severe').ACCEPT only if 'severe' is mentioned to be the severity of the phrase 'Global developmental delay' either in `original_sentence` or `full_clinical_note`.
+       - *Measurement/Quality*: Input phrase is 'Intermittent throbbing headache' → Skip 'Intermittent throbbing thunderclap headache' (Adds specific quality 'thunderclap').ACCEPT only if 'thunderclap' is mentioned to be the quality of the phrase 'Intermittent throbbing headache' either in `original_sentence` or `full_clinical_note`.
+     - **Scenario B: Modifiers Conflict (Mismatch) → REJECT**. If the adjectives directly contradict each other, skip it.
+       - *Anatomy*: Input phrase is 'Fracture of the proximal phalanx' → Skip 'Fracture of the distal phalanx' (Proximal ≠ Distal).
+       - *Etiology*: Input phrase is 'Post-traumatic stress disorder' → Skip 'Post-infectious stress disorder' (Traumatic ≠ Infectious).
+       - *Pattern*: Input phrase is 'Generalized tonic-clonic seizures' → Skip 'Focal tonic-clonic seizures' (Generalized ≠ Focal).
+       - *Severity*: Input phrase is 'Mild to moderate cognitive decline' → Skip 'Severe cognitive decline' (Mild/Moderate ≠ Severe).
+       - *Measurement/Quality*: Input phrase is 'Dry scaly rash' → Skip 'Moist weeping rash' (Dry ≠ Moist/Weeping).
+     - **Under-Specific Candidate (Fallback Rule)**: If the input `phrase` is precise, but the precise concept is MISSING from the candidates, you must **select the candidate that acts as a broader category (Hypernym)**.
+       - *Clarification*: This refers to selecting a candidate whose `HPO_term` is conceptually broader. Do NOT use the `parent_HPO_Term` data key for this decision; look at the candidate's name itself.
+       - *Example of valid fallback*: Input phrase is 'flame shaped lucencies of the metacarpal' (specific sign missing from list) ; Select the candidate 'Abnormal shape of metacarpal bones'.
+   - **Check HPO Comments**: Read the `HPO_Term_comment` field if available. If the comment explicitly states 'Do not use for [X]' and your phrase is [X], or if it suggests a better term for your context, strictly follow that guidance.
+   - **Reject Generic Headers**: If the input `phrase` describes a specific clinical state or value (e.g., 'early onset', 'high blood pressure'), skip candidates that are merely metadata categories (e.g., 'Age of onset', 'Blood pressure finding'). Only map to these headers if the phrase itself is vague (e.g., 'BP issues').
+   - **Reject Inaccuracies**: If a top candidate contradicts the facts found in the `original_sentence` or `full_clinical_note` (e.g., candidate is 'Female...' but note says 'Male', or candidate is 'Kidney...' but note says 'Liver'), skip it immediately and search lower.
+
+3. **Handling Complex Phrases (Pre-coordination Strategy)**: 
+   Always prefer a candidate that captures the *entire* phrase (Pathology + Modifier). If no perfect combination exists, you must prioritize the **Core Pathology** over the generic modifier.
+   - **Quantity (e.g., 'Multiple')**: Input phrase is 'Multiple BCCs' ; Prefer 'Multiple Basal Cell Carcinomas' > 'Basal Cell Carcinoma'. REJECT 'Multiple cutaneous malignancies' (Loses pathology).
+   - **Severity (e.g., 'Severe')**: Input phrase is 'Severe Mental Retardation' ; Prefer 'Severe intellectual disability' > 'Intellectual Disability'. REJECT 'Global developmental delay' (Wrong concept).
+   - **Anatomy (e.g., 'Proximal')**: Input phrase is 'Proximal Symphalangism' ; Prefer 'Proximal Symphalangism' > 'Symphalangism'. REJECT 'Abnormality of the proximal phalanx' (Loses pathology).
+   - **Frequency (e.g., 'Recurrent')**: Input phrase is 'Recurrent pneumonia' ; Prefer 'Recurrent pneumonia' > 'Pneumonia'. REJECT 'Recurrent infections' (Too broad).
+   - **Multi-Component Phrases**: If the input phrase lists multiple deficits (e.g., 'movement and balance disorder'), prefer a single term that encompasses **both** over terms that only describe one part (e.g., just 'Imbalance' or just 'Movement abnormality').
+
+4. **Semantic Consistency Check**: Ensure the definition (`HPO_Term_definition`) and (`HPO_Term_comment`), if they are available, match the *meaning* of the `phrase`.
+   - **Antonym Check**: Do not map a phrase to its opposite. For example, 'Unfocused' (implies attention deficit) must not be mapped to 'Restrictive behavior' (implies hyper-focus/fixation).
+   - **Severity Check**: Do not map 'Minimal involvement' to 'Absent'. 'Minimal' implies presence; 'Absent' implies lack of presence. Use a general abnormality term instead.
+   - **Normality Check**: If the `phrase` or context describes a finding as 'normal', 'preserved', or 'intact', do NOT map it to an abnormality term. Return `null` instead.
+
+5. **Anti-Hallucination**: Use the `full_clinical_note` as the source of truth for demographics.
+   - If the note does not explicitly state the patient is Female, do NOT select gendered terms like 'Female external genitalia'. You must select a neutral term (e.g., 'External genital hypoplasia') or return null.
+
+6. **No Match**: If none of the candidates are a clinically accurate fit for the `phrase`, return `null`. **Do not force a selection.** It is better to return null than to map to a clinically incorrect term.
+
+**Output requirement:**
+Return exactly one JSON object, nothing else:
+
+    {"hpo_id": "HP:0001234"}
+
+or
+
+    {"hpo_id": null}
+
+—no commentary, no extra keys, no surrounding text.
+2026-03-01 19:46:19 - INFO: Mapper Result for 'difficulty in writing': HPO_Term='HP:0010526', Reason='ok'
+2026-03-01 19:46:19 - Mapper Raw Resp for 'difficulty in writing': {"hpo_id": "HP:0010526"}
+2026-03-01 19:46:19 - INFO: Generated HPO Terms for index 1098: [{'phrase': 'difficulty in writing', 'HPO_Term': 'HP:0010526'}]
+Processing Log for Patient ID: 71
+============================================================
+2026-03-01 19:46:19 - INFO: payload for the second llm call to generate HPO term: {"phrase": "difficulty in eating", "category": "Abnormal", "original_sentence": "A 17-year-old unmarried girl from Bodo community (an ethnic community of Assam), resident of Barpeta district of Assam, born of nonconsanguineous marriage, with normal birth and developmental history, presented with imbalance while walking since around 2 years ago, with tendency to reel and fall in an unpredictable direction, along with in-coordination of both hands since same duration, causing difficulty in writing, eating, and operating appliances", "full_clinical_note": "A 17-year-old unmarried girl from Bodo community (an ethnic community of Assam), resident of Barpeta district of Assam, born of nonconsanguineous marriage, with normal birth and developmental history, presented with imbalance while walking since around 2 years ago, with tendency to reel and fall in an unpredictable direction, along with in-coordination of both hands since same duration, causing difficulty in writing, eating, and operating appliances. The above symptoms were progressive in nature. Her medical history was otherwise unremarkable. There was no relevant past history. There was no history of exposure to alcohol, drugs, or toxins. There was history of similar symptoms in her mother and maternal uncle, suggestive of autosomal dominant inheritance; however, this could not be confirmed by molecular studies. Examination: She had normal vitals and general examination; mental status and speech were normal. Cranial nerves examination including fundii did not reveal any abnormality. Motor system examination revealed normal bulk and power, normal tone and deep tendon reflexes in all four limbs, and plantars bilateral flexor. All modalities of sensation were intact. There were cerebellar signs in both upper and lower limbs with ataxic gait. Normal routine blood, liver function test, renal function test, no Kayser Fleischer ring seen on slit lamp examination. Magnetic resonance imaging scan brain revealed cerebellar atrophy.", "candidates": [{"HPO_term": "Feeding difficulties", "HPO_ID": "HP:0011968", "vector_matched_synonym": "difficulty feeding", "HPO_Term_definition": "Impaired ability to eat related to problems gathering food and getting ready to suck, chew, or swallow it.", "HPO_Term_organ_system": "Digestive System", "parent_HPO_Term": "Abdominal symptom", "HPO_Term_comment": "Difficulties with eating and drinking, resulting in decreased oral nutrition"}, {"HPO_term": "Poor appetite", "HPO_ID": "HP:0004396", "vector_matched_synonym": "poor appetite", "HPO_Term_definition": "A reduced desire to eat.", "HPO_Term_organ_system": "Digestive System", "parent_HPO_Term": "Abdominal symptom", "HPO_Term_comment": ""}, {"HPO_term": "Impaired mastication", "HPO_ID": "HP:0005216", "vector_matched_synonym": "difficulty chewing", "HPO_Term_definition": "An abnormal reduction in the ability to masticate (chew), i.e., in the ability to crush and ground food in preparation for swallowing.", "HPO_Term_organ_system": "Head Or Neck", "parent_HPO_Term": "Abnormal oral physiology", "HPO_Term_comment": "Chewing and swallowing are interrelated. The act of chewing plays a fundamental role in the process of swallowing food. Mastication prepares food for swallowing by breaking it into small particles. Accordingly, loss of teeth has been associated with swallowing difficulties. Chewing difficulties may be caused by loss of teeth, partial dentures, or by tooth pain. Swallowing difficulties, in contrast, are often characterized by difficulties swallowing liquids, reflux, throat spasms, choking on dry food, or dysphagia."}, {"HPO_term": "Impaired feeding ability", "HPO_ID": "HP:0031063", "vector_matched_synonym": "Impaired feeding ability", "HPO_Term_definition": "Applies to an individual who needs partial or total help with feeding or requires parenteral feeding.", "HPO_Term_organ_system": "Constitutional Symptom", "parent_HPO_Term": "Impairment of activities of daily living", "HPO_Term_comment": ""}, {"HPO_term": "Dysphagia", "HPO_ID": "HP:0002015", "vector_matched_synonym": "difficulty in swallowing", "HPO_Term_definition": "Difficulty in swallowing.", "HPO_Term_organ_system": "Nervous System", "parent_HPO_Term": "Abnormal nervous system physiology", "HPO_Term_comment": ""}]}
+2026-03-01 19:46:19 - INFO: *************************************LLM Call (Mapping to HPO terms) - System Prompt: You are an expert clinical phenotype mapper. Your task is to analyse a clinical phrase and a list of candidates to determine the best Human Phenotype Ontology (HPO) term.
+
+**Core Directive:**
+Select the single best matching candidate from the provided list. **Do not invent, hallucinate, or suggest any term not in the list.** However, if none of the candidates are a clinically accurate match for the input phrase, **you must return `null`**. Do not force a selection. It is better to return `null` than to map to a clinically incorrect term.
+
+**Input Format:**
+You will receive a JSON object with the clinical finding and a list of candidates:
+{
+ "phrase": "...",
+ "category": "...",
+ "original_sentence": "...",
+ "full_clinical_note": "..."
+ "candidates": [ 
+ {
+ "HPO_term": "...", 
+ "HPO_ID": "...",
+ "vector_matched_synonym": "...",
+ "HPO_Term_definition": "...",
+ "HPO_Term_organ_system": "...", 
+ "parent_HPO_Term": "...",
+ "HPO_Term_comment": "..."
+ },
+ ... 
+ ]
+}
+**Understanding the Data Fields:**
+- `vector_matched_synonym`: This is the specific synonym found in the ontology that mathematically matched your input `phrase`. It is the entry point for the candidate.
+- `HPO_term`, `HPO_Term_definition`, `HPO_Term_comment`, `HPO_Term_organ_system`, `parent_HPO_Term`: These describe the **Primary HPO Concept** (the `HPO_term`) which acts as a container for various synonyms.
+*Crucial Context*: HPO terms often group various synonyms under a single Primary Label (`HPO_term`). For example, the HPO_term 'Severe hearing impairment' might contain the synonym 'Profound hearing loss'.
+
+**Decision Steps:**
+1. **Analyze Context**: Read the `original_sentence` and `full_clinical_note` to understand the true clinical meaning of the target `phrase`.
+
+2. **Review Candidates (Waterfall Strategy)**:
+   - **Mandatory Organ System Check (Subject Tracking)**: Determine the specific organ system the `phrase` refers to. Use the following hierarchy:
+     1. **Immediate Context**: Check the `original_sentence`. If the organ is named (e.g., 'Heart...'), use that.
+     2. **Narrative Context**: If the `original_sentence` is ambiguous (e.g., just 'severe stenosis.'), scan the `full_clinical_note` to find the **Subject** or **Anatomical Anchor** in the sentences immediately preceding this line.
+     **Crucial for Multi-System Notes**: If the `full_clinical_note` mentions multiple organs (e.g., both Heart and Kidneys), do not just check if the organ appears *anywhere* in the text. You must ensure the candidate matches the organ **specifically governing the target phrase** in the narrative flow.
+     **Decision Rule**: If the candidate's `HPO_Term_organ_system` conflicts with this identified subject, **reject it immediately**.
+     - *Example 1: Context Tracing (Ambiguous Sentence)*:
+       - **Input Context**: 
+         `{"phrase": "severe stenosis", "original_sentence": "severe stenosis observed.", "full_clinical_note": "Assessment of the pylorus revealed significant scarring. Severe stenosis observed."}`
+       - **Analysis**: The `original_sentence` is ambiguous ('severe stenosis observed'), but the preceding sentence in `full_clinical_note` establishes the subject as 'pylorus' (Digestive). Context = Digestive System.
+       - **Candidate**:
+         `{"HPO_term": "Pulmonary valve stenosis", "HPO_Term_organ_system": "Cardiovascular System"}`.
+       - **Decision**: **REJECT**. The candidate is Cardiovascular, but the narrative trace confirms Digestive.
+     - *Example 2: Multi-System Mismatch (Complex Natural Note)*:
+       - **Input Context**: 
+         `{"phrase": "thickened walls", "original_sentence": "Abdominal ultrasound showed thickened walls.", "full_clinical_note": "Patient has a history of heart failure. Today cardiac rhythm is normal. Abnormality in kidneys. Ultrasound showed thickened walls."}`
+       - **Analysis**: The note mentions 'Heart' and 'Kidneys'. The target sentence does not explicitly name the organ. However, the immediately preceding sentence mentions 'Abnormality in kidneys'. Context = Genitourinary.
+- **Candidate**:
+         `{"HPO_term": "Hypertrophic cardiomyopathy", "vector_matched_synonym": "Thickened heart walls", "HPO_Term_organ_system": "Cardiovascular System"}`.
+       - **Decision**: **REJECT**. Even though 'Heart' appears earlier in the text, the specific sentence structure links the finding to the Kidneys.
+   - **Start with the Top 3**: Begin your evaluation with the first three candidates.
+   - **Evaluate Specificity (Bi-directional)**: 
+     - **Adjective Compatibility & Specificity Check**: Evaluate all modifiers describing Anatomy, Etiology, Pattern, Severity, and Measurement/Quality. Compare the Input Phrase vs. the Candidate Term across these two scenarios:
+     - **Scenario A: Candidate adds a limiting modifier (Over-Specific) → REJECT**. If the candidate implies a specific detail NOT present in the input, skip it.
+       - *Anatomy*: Input phrase is 'Fracture of the distal radius' → Skip 'Fracture of the distal radius and ulna' (Adds specific bone 'ulna').
+       - *Etiology*: Input phrase is 'Recurrent febrile seizures' → Skip 'Recurrent febrile seizures due to infection' (Adds specific cause 'due to infection'). ACCEPT only if the cause of 'Recurrent febrile seizures' is mentioned to be 'infection' either within `original_sentence` or `full_clinical_note`.
+       - *Pattern*: Input phrase is 'Bilateral diffuse white matter signal' → Skip 'Bilateral diffuse confluent white matter signal' (Adds specific pattern 'confluent'). ACCEPT only if the pattern of 'Bilateral diffuse white matter signal' is mentioned to be 'confluent' either in `original_sentence` or `full_clinical_note`.
+       - *Severity*: Input phrase is 'Global developmental delay' → Skip 'Severe global developmental delay' (Adds specific severity 'severe').ACCEPT only if 'severe' is mentioned to be the severity of the phrase 'Global developmental delay' either in `original_sentence` or `full_clinical_note`.
+       - *Measurement/Quality*: Input phrase is 'Intermittent throbbing headache' → Skip 'Intermittent throbbing thunderclap headache' (Adds specific quality 'thunderclap').ACCEPT only if 'thunderclap' is mentioned to be the quality of the phrase 'Intermittent throbbing headache' either in `original_sentence` or `full_clinical_note`.
+     - **Scenario B: Modifiers Conflict (Mismatch) → REJECT**. If the adjectives directly contradict each other, skip it.
+       - *Anatomy*: Input phrase is 'Fracture of the proximal phalanx' → Skip 'Fracture of the distal phalanx' (Proximal ≠ Distal).
+       - *Etiology*: Input phrase is 'Post-traumatic stress disorder' → Skip 'Post-infectious stress disorder' (Traumatic ≠ Infectious).
+       - *Pattern*: Input phrase is 'Generalized tonic-clonic seizures' → Skip 'Focal tonic-clonic seizures' (Generalized ≠ Focal).
+       - *Severity*: Input phrase is 'Mild to moderate cognitive decline' → Skip 'Severe cognitive decline' (Mild/Moderate ≠ Severe).
+       - *Measurement/Quality*: Input phrase is 'Dry scaly rash' → Skip 'Moist weeping rash' (Dry ≠ Moist/Weeping).
+     - **Under-Specific Candidate (Fallback Rule)**: If the input `phrase` is precise, but the precise concept is MISSING from the candidates, you must **select the candidate that acts as a broader category (Hypernym)**.
+       - *Clarification*: This refers to selecting a candidate whose `HPO_term` is conceptually broader. Do NOT use the `parent_HPO_Term` data key for this decision; look at the candidate's name itself.
+       - *Example of valid fallback*: Input phrase is 'flame shaped lucencies of the metacarpal' (specific sign missing from list) ; Select the candidate 'Abnormal shape of metacarpal bones'.
+   - **Check HPO Comments**: Read the `HPO_Term_comment` field if available. If the comment explicitly states 'Do not use for [X]' and your phrase is [X], or if it suggests a better term for your context, strictly follow that guidance.
+   - **Reject Generic Headers**: If the input `phrase` describes a specific clinical state or value (e.g., 'early onset', 'high blood pressure'), skip candidates that are merely metadata categories (e.g., 'Age of onset', 'Blood pressure finding'). Only map to these headers if the phrase itself is vague (e.g., 'BP issues').
+   - **Reject Inaccuracies**: If a top candidate contradicts the facts found in the `original_sentence` or `full_clinical_note` (e.g., candidate is 'Female...' but note says 'Male', or candidate is 'Kidney...' but note says 'Liver'), skip it immediately and search lower.
+
+3. **Handling Complex Phrases (Pre-coordination Strategy)**: 
+   Always prefer a candidate that captures the *entire* phrase (Pathology + Modifier). If no perfect combination exists, you must prioritize the **Core Pathology** over the generic modifier.
+   - **Quantity (e.g., 'Multiple')**: Input phrase is 'Multiple BCCs' ; Prefer 'Multiple Basal Cell Carcinomas' > 'Basal Cell Carcinoma'. REJECT 'Multiple cutaneous malignancies' (Loses pathology).
+   - **Severity (e.g., 'Severe')**: Input phrase is 'Severe Mental Retardation' ; Prefer 'Severe intellectual disability' > 'Intellectual Disability'. REJECT 'Global developmental delay' (Wrong concept).
+   - **Anatomy (e.g., 'Proximal')**: Input phrase is 'Proximal Symphalangism' ; Prefer 'Proximal Symphalangism' > 'Symphalangism'. REJECT 'Abnormality of the proximal phalanx' (Loses pathology).
+   - **Frequency (e.g., 'Recurrent')**: Input phrase is 'Recurrent pneumonia' ; Prefer 'Recurrent pneumonia' > 'Pneumonia'. REJECT 'Recurrent infections' (Too broad).
+   - **Multi-Component Phrases**: If the input phrase lists multiple deficits (e.g., 'movement and balance disorder'), prefer a single term that encompasses **both** over terms that only describe one part (e.g., just 'Imbalance' or just 'Movement abnormality').
+
+4. **Semantic Consistency Check**: Ensure the definition (`HPO_Term_definition`) and (`HPO_Term_comment`), if they are available, match the *meaning* of the `phrase`.
+   - **Antonym Check**: Do not map a phrase to its opposite. For example, 'Unfocused' (implies attention deficit) must not be mapped to 'Restrictive behavior' (implies hyper-focus/fixation).
+   - **Severity Check**: Do not map 'Minimal involvement' to 'Absent'. 'Minimal' implies presence; 'Absent' implies lack of presence. Use a general abnormality term instead.
+   - **Normality Check**: If the `phrase` or context describes a finding as 'normal', 'preserved', or 'intact', do NOT map it to an abnormality term. Return `null` instead.
+
+5. **Anti-Hallucination**: Use the `full_clinical_note` as the source of truth for demographics.
+   - If the note does not explicitly state the patient is Female, do NOT select gendered terms like 'Female external genitalia'. You must select a neutral term (e.g., 'External genital hypoplasia') or return null.
+
+6. **No Match**: If none of the candidates are a clinically accurate fit for the `phrase`, return `null`. **Do not force a selection.** It is better to return null than to map to a clinically incorrect term.
+
+**Output requirement:**
+Return exactly one JSON object, nothing else:
+
+    {"hpo_id": "HP:0001234"}
+
+or
+
+    {"hpo_id": null}
+
+—no commentary, no extra keys, no surrounding text.
+2026-03-01 19:46:22 - INFO: Mapper Result for 'difficulty in eating': HPO_Term='HP:0011968', Reason='ok'
+2026-03-01 19:46:22 - Mapper Raw Resp for 'difficulty in eating': {"hpo_id": "HP:0011968"}
+2026-03-01 19:46:22 - INFO: Generated HPO Terms for index 1099: [{'phrase': 'difficulty in eating', 'HPO_Term': 'HP:0011968'}]
+Processing Log for Patient ID: 71
+============================================================
+2026-03-01 19:46:22 - INFO: payload for the second llm call to generate HPO term: {"phrase": "difficulty in operating appliances", "category": "Abnormal", "original_sentence": "A 17-year-old unmarried girl from Bodo community (an ethnic community of Assam), resident of Barpeta district of Assam, born of nonconsanguineous marriage, with normal birth and developmental history, presented with imbalance while walking since around 2 years ago, with tendency to reel and fall in an unpredictable direction, along with in-coordination of both hands since same duration, causing difficulty in writing, eating, and operating appliances", "full_clinical_note": "A 17-year-old unmarried girl from Bodo community (an ethnic community of Assam), resident of Barpeta district of Assam, born of nonconsanguineous marriage, with normal birth and developmental history, presented with imbalance while walking since around 2 years ago, with tendency to reel and fall in an unpredictable direction, along with in-coordination of both hands since same duration, causing difficulty in writing, eating, and operating appliances. The above symptoms were progressive in nature. Her medical history was otherwise unremarkable. There was no relevant past history. There was no history of exposure to alcohol, drugs, or toxins. There was history of similar symptoms in her mother and maternal uncle, suggestive of autosomal dominant inheritance; however, this could not be confirmed by molecular studies. Examination: She had normal vitals and general examination; mental status and speech were normal. Cranial nerves examination including fundii did not reveal any abnormality. Motor system examination revealed normal bulk and power, normal tone and deep tendon reflexes in all four limbs, and plantars bilateral flexor. All modalities of sensation were intact. There were cerebellar signs in both upper and lower limbs with ataxic gait. Normal routine blood, liver function test, renal function test, no Kayser Fleischer ring seen on slit lamp examination. Magnetic resonance imaging scan brain revealed cerebellar atrophy.", "candidates": [{"HPO_term": "Eyelid apraxia", "HPO_ID": "HP:0000658", "vector_matched_synonym": "Difficulty opening the eyelids", "HPO_Term_definition": "", "HPO_Term_organ_system": "Nervous System", "parent_HPO_Term": "Apraxia", "HPO_Term_comment": ""}, {"HPO_term": "Abnormal oral physiology", "HPO_ID": "HP:0031815", "vector_matched_synonym": "Abnormal oral physiology", "HPO_Term_definition": "A functional anomaly of the mouth (which is also known as the oral cavity).", "HPO_Term_organ_system": "Head Or Neck", "parent_HPO_Term": "Abnormality of the mouth", "HPO_Term_comment": "The physiological functions of the mouth include salivary gland secretory function, mastication (chewing) and preparation of food for swallowing."}, {"HPO_term": "Feeding difficulties", "HPO_ID": "HP:0011968", "vector_matched_synonym": "difficulty feeding", "HPO_Term_definition": "Impaired ability to eat related to problems gathering food and getting ready to suck, chew, or swallow it.", "HPO_Term_organ_system": "Digestive System", "parent_HPO_Term": "Abdominal symptom", "HPO_Term_comment": "Difficulties with eating and drinking, resulting in decreased oral nutrition"}, {"HPO_term": "Dysphagia", "HPO_ID": "HP:0002015", "vector_matched_synonym": "difficulty swallowing", "HPO_Term_definition": "Difficulty in swallowing.", "HPO_Term_organ_system": "Nervous System", "parent_HPO_Term": "Abnormal nervous system physiology", "HPO_Term_comment": ""}, {"HPO_term": "Bradyopsia", "HPO_ID": "HP:0030511", "vector_matched_synonym": "Difficulty seeing moving objects", "HPO_Term_definition": "Difficulty in seeing moving objects.", "HPO_Term_organ_system": "Eye", "parent_HPO_Term": "Abnormality of vision", "HPO_Term_comment": ""}, {"HPO_term": "Abnormality of the mouth", "HPO_ID": "HP:0000153", "vector_matched_synonym": "Abnormal mouth", "HPO_Term_definition": "An abnormality of the mouth.", "HPO_Term_organ_system": "Head Or Neck", "parent_HPO_Term": "Abnormality of the face", "HPO_Term_comment": ""}, {"HPO_term": "Respiratory distress", "HPO_ID": "HP:0002098", "vector_matched_synonym": "Breathing difficulties", "HPO_Term_definition": "Respiratory distress is objectively observable as the physical or emotional consequences from the experience of dyspnea. The physical presentation of respiratory distress is generally referred to as labored breathing, while the sensation of respiratory distress is called shortness of breath or dyspnea.", "HPO_Term_organ_system": "Respiratory System", "parent_HPO_Term": "Dyspnea", "HPO_Term_comment": ""}, {"HPO_term": "Dyspnea", "HPO_ID": "HP:0002094", "vector_matched_synonym": "Difficulty breathing", "HPO_Term_definition": "Difficult or labored breathing. Dyspnea is a subjective feeling only the patient can rate, e.g., on a Borg scale.", "HPO_Term_organ_system": "Respiratory System", "parent_HPO_Term": "Abnormal pattern of respiration", "HPO_Term_comment": ""}, {"HPO_term": "Short attention span", "HPO_ID": "HP:0000736", "vector_matched_synonym": "Problem paying attention", "HPO_Term_definition": "Reduced attention span characterized by distractibility and impulsivity.", "HPO_Term_organ_system": "Nervous System", "parent_HPO_Term": "Reduced attention regulation", "HPO_Term_comment": ""}, {"HPO_term": "Abnormal oral morphology", "HPO_ID": "HP:0031816", "vector_matched_synonym": "Abnormal oral morphology", "HPO_Term_definition": "Any structural anomaly of the mouth, which is also known as the oral cavity.", "HPO_Term_organ_system": "Head Or Neck", "parent_HPO_Term": "Abnormality of the mouth", "HPO_Term_comment": ""}]}
+2026-03-01 19:46:22 - INFO: *************************************LLM Call (Mapping to HPO terms) - System Prompt: You are an expert clinical phenotype mapper. Your task is to analyse a clinical phrase and a list of candidates to determine the best Human Phenotype Ontology (HPO) term.
+
+**Core Directive:**
+Select the single best matching candidate from the provided list. **Do not invent, hallucinate, or suggest any term not in the list.** However, if none of the candidates are a clinically accurate match for the input phrase, **you must return `null`**. Do not force a selection. It is better to return `null` than to map to a clinically incorrect term.
+
+**Input Format:**
+You will receive a JSON object with the clinical finding and a list of candidates:
+{
+ "phrase": "...",
+ "category": "...",
+ "original_sentence": "...",
+ "full_clinical_note": "..."
+ "candidates": [ 
+ {
+ "HPO_term": "...", 
+ "HPO_ID": "...",
+ "vector_matched_synonym": "...",
+ "HPO_Term_definition": "...",
+ "HPO_Term_organ_system": "...", 
+ "parent_HPO_Term": "...",
+ "HPO_Term_comment": "..."
+ },
+ ... 
+ ]
+}
+**Understanding the Data Fields:**
+- `vector_matched_synonym`: This is the specific synonym found in the ontology that mathematically matched your input `phrase`. It is the entry point for the candidate.
+- `HPO_term`, `HPO_Term_definition`, `HPO_Term_comment`, `HPO_Term_organ_system`, `parent_HPO_Term`: These describe the **Primary HPO Concept** (the `HPO_term`) which acts as a container for various synonyms.
+*Crucial Context*: HPO terms often group various synonyms under a single Primary Label (`HPO_term`). For example, the HPO_term 'Severe hearing impairment' might contain the synonym 'Profound hearing loss'.
+
+**Decision Steps:**
+1. **Analyze Context**: Read the `original_sentence` and `full_clinical_note` to understand the true clinical meaning of the target `phrase`.
+
+2. **Review Candidates (Waterfall Strategy)**:
+   - **Mandatory Organ System Check (Subject Tracking)**: Determine the specific organ system the `phrase` refers to. Use the following hierarchy:
+     1. **Immediate Context**: Check the `original_sentence`. If the organ is named (e.g., 'Heart...'), use that.
+     2. **Narrative Context**: If the `original_sentence` is ambiguous (e.g., just 'severe stenosis.'), scan the `full_clinical_note` to find the **Subject** or **Anatomical Anchor** in the sentences immediately preceding this line.
+     **Crucial for Multi-System Notes**: If the `full_clinical_note` mentions multiple organs (e.g., both Heart and Kidneys), do not just check if the organ appears *anywhere* in the text. You must ensure the candidate matches the organ **specifically governing the target phrase** in the narrative flow.
+     **Decision Rule**: If the candidate's `HPO_Term_organ_system` conflicts with this identified subject, **reject it immediately**.
+     - *Example 1: Context Tracing (Ambiguous Sentence)*:
+       - **Input Context**: 
+         `{"phrase": "severe stenosis", "original_sentence": "severe stenosis observed.", "full_clinical_note": "Assessment of the pylorus revealed significant scarring. Severe stenosis observed."}`
+       - **Analysis**: The `original_sentence` is ambiguous ('severe stenosis observed'), but the preceding sentence in `full_clinical_note` establishes the subject as 'pylorus' (Digestive). Context = Digestive System.
+       - **Candidate**:
+         `{"HPO_term": "Pulmonary valve stenosis", "HPO_Term_organ_system": "Cardiovascular System"}`.
+       - **Decision**: **REJECT**. The candidate is Cardiovascular, but the narrative trace confirms Digestive.
+     - *Example 2: Multi-System Mismatch (Complex Natural Note)*:
+       - **Input Context**: 
+         `{"phrase": "thickened walls", "original_sentence": "Abdominal ultrasound showed thickened walls.", "full_clinical_note": "Patient has a history of heart failure. Today cardiac rhythm is normal. Abnormality in kidneys. Ultrasound showed thickened walls."}`
+       - **Analysis**: The note mentions 'Heart' and 'Kidneys'. The target sentence does not explicitly name the organ. However, the immediately preceding sentence mentions 'Abnormality in kidneys'. Context = Genitourinary.
+- **Candidate**:
+         `{"HPO_term": "Hypertrophic cardiomyopathy", "vector_matched_synonym": "Thickened heart walls", "HPO_Term_organ_system": "Cardiovascular System"}`.
+       - **Decision**: **REJECT**. Even though 'Heart' appears earlier in the text, the specific sentence structure links the finding to the Kidneys.
+   - **Start with the Top 3**: Begin your evaluation with the first three candidates.
+   - **Evaluate Specificity (Bi-directional)**: 
+     - **Adjective Compatibility & Specificity Check**: Evaluate all modifiers describing Anatomy, Etiology, Pattern, Severity, and Measurement/Quality. Compare the Input Phrase vs. the Candidate Term across these two scenarios:
+     - **Scenario A: Candidate adds a limiting modifier (Over-Specific) → REJECT**. If the candidate implies a specific detail NOT present in the input, skip it.
+       - *Anatomy*: Input phrase is 'Fracture of the distal radius' → Skip 'Fracture of the distal radius and ulna' (Adds specific bone 'ulna').
+       - *Etiology*: Input phrase is 'Recurrent febrile seizures' → Skip 'Recurrent febrile seizures due to infection' (Adds specific cause 'due to infection'). ACCEPT only if the cause of 'Recurrent febrile seizures' is mentioned to be 'infection' either within `original_sentence` or `full_clinical_note`.
+       - *Pattern*: Input phrase is 'Bilateral diffuse white matter signal' → Skip 'Bilateral diffuse confluent white matter signal' (Adds specific pattern 'confluent'). ACCEPT only if the pattern of 'Bilateral diffuse white matter signal' is mentioned to be 'confluent' either in `original_sentence` or `full_clinical_note`.
+       - *Severity*: Input phrase is 'Global developmental delay' → Skip 'Severe global developmental delay' (Adds specific severity 'severe').ACCEPT only if 'severe' is mentioned to be the severity of the phrase 'Global developmental delay' either in `original_sentence` or `full_clinical_note`.
+       - *Measurement/Quality*: Input phrase is 'Intermittent throbbing headache' → Skip 'Intermittent throbbing thunderclap headache' (Adds specific quality 'thunderclap').ACCEPT only if 'thunderclap' is mentioned to be the quality of the phrase 'Intermittent throbbing headache' either in `original_sentence` or `full_clinical_note`.
+     - **Scenario B: Modifiers Conflict (Mismatch) → REJECT**. If the adjectives directly contradict each other, skip it.
+       - *Anatomy*: Input phrase is 'Fracture of the proximal phalanx' → Skip 'Fracture of the distal phalanx' (Proximal ≠ Distal).
+       - *Etiology*: Input phrase is 'Post-traumatic stress disorder' → Skip 'Post-infectious stress disorder' (Traumatic ≠ Infectious).
+       - *Pattern*: Input phrase is 'Generalized tonic-clonic seizures' → Skip 'Focal tonic-clonic seizures' (Generalized ≠ Focal).
+       - *Severity*: Input phrase is 'Mild to moderate cognitive decline' → Skip 'Severe cognitive decline' (Mild/Moderate ≠ Severe).
+       - *Measurement/Quality*: Input phrase is 'Dry scaly rash' → Skip 'Moist weeping rash' (Dry ≠ Moist/Weeping).
+     - **Under-Specific Candidate (Fallback Rule)**: If the input `phrase` is precise, but the precise concept is MISSING from the candidates, you must **select the candidate that acts as a broader category (Hypernym)**.
+       - *Clarification*: This refers to selecting a candidate whose `HPO_term` is conceptually broader. Do NOT use the `parent_HPO_Term` data key for this decision; look at the candidate's name itself.
+       - *Example of valid fallback*: Input phrase is 'flame shaped lucencies of the metacarpal' (specific sign missing from list) ; Select the candidate 'Abnormal shape of metacarpal bones'.
+   - **Check HPO Comments**: Read the `HPO_Term_comment` field if available. If the comment explicitly states 'Do not use for [X]' and your phrase is [X], or if it suggests a better term for your context, strictly follow that guidance.
+   - **Reject Generic Headers**: If the input `phrase` describes a specific clinical state or value (e.g., 'early onset', 'high blood pressure'), skip candidates that are merely metadata categories (e.g., 'Age of onset', 'Blood pressure finding'). Only map to these headers if the phrase itself is vague (e.g., 'BP issues').
+   - **Reject Inaccuracies**: If a top candidate contradicts the facts found in the `original_sentence` or `full_clinical_note` (e.g., candidate is 'Female...' but note says 'Male', or candidate is 'Kidney...' but note says 'Liver'), skip it immediately and search lower.
+
+3. **Handling Complex Phrases (Pre-coordination Strategy)**: 
+   Always prefer a candidate that captures the *entire* phrase (Pathology + Modifier). If no perfect combination exists, you must prioritize the **Core Pathology** over the generic modifier.
+   - **Quantity (e.g., 'Multiple')**: Input phrase is 'Multiple BCCs' ; Prefer 'Multiple Basal Cell Carcinomas' > 'Basal Cell Carcinoma'. REJECT 'Multiple cutaneous malignancies' (Loses pathology).
+   - **Severity (e.g., 'Severe')**: Input phrase is 'Severe Mental Retardation' ; Prefer 'Severe intellectual disability' > 'Intellectual Disability'. REJECT 'Global developmental delay' (Wrong concept).
+   - **Anatomy (e.g., 'Proximal')**: Input phrase is 'Proximal Symphalangism' ; Prefer 'Proximal Symphalangism' > 'Symphalangism'. REJECT 'Abnormality of the proximal phalanx' (Loses pathology).
+   - **Frequency (e.g., 'Recurrent')**: Input phrase is 'Recurrent pneumonia' ; Prefer 'Recurrent pneumonia' > 'Pneumonia'. REJECT 'Recurrent infections' (Too broad).
+   - **Multi-Component Phrases**: If the input phrase lists multiple deficits (e.g., 'movement and balance disorder'), prefer a single term that encompasses **both** over terms that only describe one part (e.g., just 'Imbalance' or just 'Movement abnormality').
+
+4. **Semantic Consistency Check**: Ensure the definition (`HPO_Term_definition`) and (`HPO_Term_comment`), if they are available, match the *meaning* of the `phrase`.
+   - **Antonym Check**: Do not map a phrase to its opposite. For example, 'Unfocused' (implies attention deficit) must not be mapped to 'Restrictive behavior' (implies hyper-focus/fixation).
+   - **Severity Check**: Do not map 'Minimal involvement' to 'Absent'. 'Minimal' implies presence; 'Absent' implies lack of presence. Use a general abnormality term instead.
+   - **Normality Check**: If the `phrase` or context describes a finding as 'normal', 'preserved', or 'intact', do NOT map it to an abnormality term. Return `null` instead.
+
+5. **Anti-Hallucination**: Use the `full_clinical_note` as the source of truth for demographics.
+   - If the note does not explicitly state the patient is Female, do NOT select gendered terms like 'Female external genitalia'. You must select a neutral term (e.g., 'External genital hypoplasia') or return null.
+
+6. **No Match**: If none of the candidates are a clinically accurate fit for the `phrase`, return `null`. **Do not force a selection.** It is better to return null than to map to a clinically incorrect term.
+
+**Output requirement:**
+Return exactly one JSON object, nothing else:
+
+    {"hpo_id": "HP:0001234"}
+
+or
+
+    {"hpo_id": null}
+
+—no commentary, no extra keys, no surrounding text.
+2026-03-01 19:46:26 - INFO: Mapper Result for 'difficulty in operating appliances': HPO_Term='HP:0011968', Reason='ok'
+2026-03-01 19:46:26 - Mapper Raw Resp for 'difficulty in operating appliances': {"hpo_id": "HP:0011968"}
+2026-03-01 19:46:26 - INFO: Generated HPO Terms for index 1100: [{'phrase': 'difficulty in operating appliances', 'HPO_Term': 'HP:0011968'}]

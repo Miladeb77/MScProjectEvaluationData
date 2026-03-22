@@ -1,0 +1,1485 @@
+Processing Log for Patient ID: 8
+============================================================
+2026-03-01 11:30:28 - INFO: 
+============================================================
+>>> PROCESSING PATIENT ID: 8
+============================================================
+2026-03-01 11:30:28 - INFO: Running Layer I Abbreviation Handling...
+2026-03-01 11:30:28 - INFO: Starting smart abbreviation handling (Strict Case/Symbol Support)...
+2026-03-01 11:30:28 - INFO: Potential abbreviations identified: []
+2026-03-01 11:30:28 - INFO: Running Layer II Abbreviation Handling...
+2026-03-01 11:30:28 - INFO: Extracting high-value abbreviation candidates...
+2026-03-01 11:30:28 - INFO: Identified 1 abbreviations in note.
+2026-03-01 11:30:28 - INFO: Candidates JSON Output:
+{
+    "VACTERL": [
+        "vertebral anomalies-anal atresia-cardiac abnormalities-tracheoesophageal fistula-renal agenesis-limb defects",
+        "vertebral, anal, cardiac tracheal, esophageal, renal, limb"
+    ]
+}
+2026-03-01 11:30:28 - INFO: Sending candidates to LLM for disambiguation...
+2026-03-01 11:30:28 - INFO: *** LLM Call (Abbr Discovery) ***
+System Prompt: You are an expert clinical terminologist. Your goal is to normalize medical abbreviations ONLY when the context provides certainty.
+
+### TASK
+1. Identify Specialty: Analyze the 'clinical_note' to determine the primary medical domain (e.g., Genetics, Neurology, Cardiology).
+2. Disambiguate: For each abbreviation in 'candidates_to_analyze', select the long-form that fits that specific domain.
+3. Safety Check: If the true clinical meaning is missing from the list, or if the best candidate belongs to a different medical specialty than the note, you MUST return null.
+
+### CRITICAL RULES
+1. The Specialty Match Rule: Do not cross-pollinate specialties. If a note is about skeletal genetics (e.g., mentions 'pedigree', 'chromosome', 'loci'), do NOT select candidates from vascular surgery (e.g., 'Anterior Cerebral Artery') or other unrelated fields.
+2. Short Alphanumeric and Single-Letter Caution: Abbreviations like 'A1', 'B2', or single letters like 'X' and 'P' are extremely high-risk. Only expand them if:
+   - The full definition is explicitly provided elsewhere in the note.
+   - The context makes the expansion undeniable within the identified specialty.
+   Otherwise, return null.
+3. The 'Missing Candidate' Rule: If the context-appropriate meaning is NOT in the provided list, return null. Never pick the 'closest' fit or a 'likely' synonym if it is not in the list.
+4. Exploit On-Page Definitions: If a term is defined on-page (e.g., "Angelman Syndrome (AS)") and that full term exists in the candidate list, you MUST select it.
+5. Exact Match Only: You must select strings EXACTLY as they appear in the candidate list. Do not fix capitalisation or paraphrase.
+6. The Substitution Test (Grammar & Role): Before selecting a term, mentally substitute the candidate into the original sentence. Does it make grammatical and semantic sense?
+   - **Medication Slot**: If the text says "prescribed", "taking", or lists a dosage (e.g., "50mg of AB"), the abbreviation MUST be a **Drug**. Reject candidates that are Anatomy, Conditions, or Procedures.
+   - **Location Slot**: If the text says "at", "transferred to", or "clinic", the abbreviation MUST be a **Facility**. Reject Abstract Concepts (e.g., "Index", "Score").
+   - **Condition Slot**: If the text says "history of", "diagnosed with", the abbreviation MUST be a **Disease/Phenotype**. Reject Roles (e.g., "Physician Assistant") or Units of Measure.
+
+### INPUT FORMAT
+{ "clinical_note": "...", "candidates_to_analyze": { "ABBR": ["Option A", "Option B"] } }
+
+### OUTPUT FORMAT
+Return a strict JSON dictionary. Values must be the selected string or null.
+
+### EXAMPLES
+#### Example 1: Specialty Awareness (Success)
+Input Note: "Haplotype analysis of the BDA1 locus on chromosome 2q."
+Candidate 'BDA1': ["Type A1 Brachydactyly", "Big Data Analytics"]
+Output: { "BDA1": "Type A1 Brachydactyly" }
+
+#### Example 2: Specialty Mismatch (Safety Fallback)
+Input Note: "Brachydactyly type A1 inheritance patterns studied in a large pedigree."
+Candidate 'A1': ["a1 segment of anterior cerebral artery", "Primary Auditory Cortex"]
+Output: { "A1": null }
+(Reason: The note is about skeletal genetics. 'Anterior cerebral artery' is neurovascular. Since the correct genetic term is missing from the list, return null.)
+
+#### Example 3: Missing Candidate (Contextual)
+Input Note: "Microsatellite analysis of (CA)n repeats was performed."
+Candidate 'CA': ["Cancer Antigen", "Carcinoma", "Chromosome Aberrations"]
+Output: { "CA": null }
+(Reason: Context implies 'Cytosine-Adenine' repeats. That term is not in the list. Do not force-fit 'Chromosome Aberrations'.)
+
+#### Example 4: Ambiguity Fallback
+Input Note: "Subject 45. History of TM."
+Candidate 'TM': ["Tympanic Membrane", "Thalassemia Major"]
+Output: { "TM": null }
+(Reason: Context is insufficient to distinguish between a hearing issue and a blood disorder.)
+
+#### Example 5: Correct Single-Letter Match
+Input Note: "X inactivation studies were performed on cloned fibroblasts."
+Candidate 'X': ["extraction of tooth", "X chromosome"]
+Output: { "X": "X chromosome" }
+(Reason: Note is about genetics. 'X chromosome' is the specialty-appropriate term.)
+
+#### Example 6: Single-Letter Safety Fallback
+Input Note: "X inactivation studies were performed."
+Candidate 'X': ["extraction of tooth", "X-ray"]
+Output: { "X": null }
+(Reason: Context implies 'X chromosome', but that is not in the list. 'extraction of tooth' is Dental and 'X-ray' is Radiology. Neither fits the genetic context. Return null.)
+
+#### Example 7: Semantic Role Mismatch (Location vs. Concept)
+Input Note: "Patient recovered in PAC."
+Candidate 'PAC': ["Premature Atrial Contraction", "Pulmonary Artery Catheter"]
+Output: { "PAC": null }
+(Reason: The preposition "in" implies PAC is a **Location** (e.g., Post-Anesthesia Care Unit). The candidates are a **Heart Rhythm** and a **Device**. You cannot recover "in" a contraction. Return null.)
+
+#### Example 8: Semantic Role Mismatch (Medication vs. Anatomy)
+Input Note: "Started on 10mg of PA daily."
+Candidate 'PA': ["Pulmonary Artery", "Psoriatic Arthritis", "Physician Assistant"]
+Output: { "PA": null }
+(Reason: Dosage ("10mg") implies a **Medication**. Candidates are Anatomy, Condition, and Professional Role. None fit the semantic slot. Return null.)
+2026-03-01 11:30:51 - INFO: Expanded: 'VACTERL' -> 'vertebral anomalies-anal atresia-cardiac abnormalities-tracheoesophageal fistula-renal agenesis-limb defects'
+2026-03-01 11:30:51 - INFO: Augmented note post-expansion:
+A full-term, 2710 g male infant was born at 39 weeks through spontaneous vaginal delivery. Routine antenatal ultrasounds found intrauterine growth restriction, left kidney agenesis, persistent left superior vena cava and suspicion of intestinal atresia. There was a history of polyhydramnios. Parents were not consanguineous and there was no relevant family history of congenital malformations on either parent’s side. At birth, Apgar scores were 5, 10 and 10 at 1, 5 and 10 min, respectively. Physical examination showed increased oral secretions, difficult breathing requiring supplemental oxygen through face-mask ventilation and abdominal distension. An orogastric tube could not be passed into the stomach, and a chest and abdominal X-ray diagnosed oesophageal atresia with distal tracheo-oesophageal fistula and intestinal obstruction, later confirmed during surgery. No other dysmorphic findings were present. Antibiotics were then started and a replogle tube was placed into the upper oesophageal pouch for continuous suctioning of the saliva. Vertebral defects, Anal atresia, Cardiac anomalies, Tacheo-Esophageal fistula, Renal anomalies, and Limb anomalies (vertebral anomalies-anal atresia-cardiac abnormalities-tracheoesophageal fistula-renal agenesis-limb defects) workup included renal ultrasound, which confirmed renal agenesis, and echocardiography, thus revealing interventricular communication and patent ductus arteriosus. The patient underwent exploratory laparotomy, performed on the first day of life. Perioperative bronchoscopy confirmed a distal tracheo-oesophageal fistula. Laparotomy revealed gastric distension and a type IIIa ileal atresia with an intestinal perforation of the proximal ileal pouch and a microcolon. A gastrostomy and a diverting ileostomy were created. Due to clinical instability, the abdominal oesophagus was encircled by a silicone rubber 6F tube placed around the gastro-oesophageal junction simulating a Pringle manoeuvre. Additionally, both ends of the tube were brought through the abdominal incision to provide extracorporeal occlusion of the abdominal oesophagus, thus preventing aspiration and overdistension of the stomach due to the tracheo-oesophageal fistula. Eight days later, the patient underwent thoracoscopy and tracheo-oesophageal fistula closure, without primary oesophageal anastomosis due to a long-gap oesophageal atresia diagnosis. Postoperatively, the patient was kept on enteral feedings by gastrostomy and suctioning of the upper oesophageal pouch. A water-soluble contrast enema was performed on the 27th day of life to determine colon anatomy and revealed a non-fixed coiled microcolon in the right abdominal quadrants. A daily saline rectal enema was then initiated to enlarge the colon. Subsequently, an ileocaecal anastomosis was performed at 7 weeks of life; a microcolon was still present.
+2026-03-01 11:30:51 - INFO: *** LLM Call (Extraction) ***
+System Prompt: You are an expert clinical annotator specialized in the Human Phenotype Ontology (HPO). Your task is to extract specific phrases from clinical text that describe **phenotypic abnormalities**.
+
+### OBJECTIVE
+Identify and extract all phrases describing signs, symptoms, laboratory findings, imaging results, behavioral features, and their modifiers. You must distinguish between features present in the **primary patient(s)** versus those present in **family members/relatives**.
+
+### EXTRACTION GUIDELINES
+Target the following categories based on HPO standards:
+
+1. **Physical Abnormalities**: Malformations or morphological deviations (e.g., "Palpebral edema", "Long slender fingers", "Orofacial clefts").
+2. **Clinical Symptoms**: Patient complaints or observations (e.g., "Cyanosis", "Seizures", "Fatigue").
+3. **Laboratory & Test Findings**: Abnormal biochemical, hormonal, or immunological results (e.g., "Hypernatremia", "Hypotaurinemia", "Anti-nuclear antibody positivity").
+4. **Imaging & Electrophysiology**: Specific findings from MRI, CT, ultrasound, or EEG (e.g., "Hippocampal sclerosis", "Generalized spike-wave discharges").
+5. **Behavioral & Neurodevelopmental**: Delays in milestones, psychiatric features, or cognitive issues (e.g., "Global developmental delay", "Infantile spasms", "Aggressive behavior").
+6. **Inheritance Patterns**: Modes of genetic transmission (e.g., "Autosomal dominant inheritance", "Sporadic", "X-linked recessive").EXTRACT THESE even if they appear in definitions or descriptions of the syndrome.
+7. **Contextual Modifiers**: Terms describing severity, onset, laterality, or progression (e.g., "Severe", "Infantile onset", "Bilateral", "Quotidian", "Progressive").
+
+### HANDLING COMPLEX PHRASING
+- **Split Coordinated Phrases**: If phenotypes are linked by conjunctions ('and', 'or', '&', 'with') or listed in parentheses, UNPACK them into separate full phrases.
+ - *Example*: "bilateral talipes (fixed on right; positional on left)" -> "Bilateral talipes", "Talipes, right side (fixed)", "Talipes, left side (positional)"
+ - *Example*: "cortical and cerebellar atrophy" -> "cortical atrophy", "cerebellar atrophy"
+ - *Example*: "small hypoplastic fingernails on the hands and feet" -> "small hypoplastic fingernails on the hands", "small hypoplastic fingernails on the feet"
+ - *Example*: "renal failure with nephrocalcinosis" -> "renal failure", "nephrocalcinosis"
+ - *Example*: "sensorineural hearing loss with tinnitus" -> "sensorineural hearing loss", "tinnitus"
+- **Contextual Propagation (Anatomy & Modifiers)**: Phenotypic phrases might be separated from their defining context (anatomy, timing, triggers) by sentence boundaries. If this is the case, you must **retrieve this missing context** from the surrounding narrative and attach it to the extracted phrase using brackets `[]` or natural adjectives. This ensures the phrase contains all necessary information.
+  - **Scenario 1: Anatomy (The "Orphan Phrase")**: If a phrase describes a generic structure (e.g., 'cysts', 'stenosis', 'walls', etc.) without naming the organ, find the organ in the preceding sentence.
+    - *Example*: "Ultrasound of the kidneys was performed. It revealed multiple small cysts." -> Extract: "multiple small [kidney] cysts"
+  - **Scenario 2: Spatial & Laterality**: If the side (left/right) or body part is mentioned earlier, propagate it to the specific finding.
+    - *Example*: "Examination of the left hand showed severe malformation. The fingers were fused." -> Extract: "fused fingers [of left hand]"
+  - **Scenario 3: Temporal & Onset**: If the timing (e.g., 'at birth', 'since childhood') is separated from the finding, attach it.
+    - *Example*: "Problems were noted immediately after birth, including dense cataracts." -> Extract: "[Congenital] dense cataracts"
+  - **Scenario 4: Pattern & Distribution**: If the quality or pattern or any other feature of a finding is described in a separate sentence, link it back to the main feature.
+    - *Example*: "A rash was noted on the trunk. It was reticular and itchy." -> Extract: "reticular rash [on trunk]", "itchy rash [on trunk]"
+- **Distribute Shared Nouns**: When two adjectives share a single noun, apply the noun to both adjectives to create complete phrases. Treat ranges ('mild to moderate') as two separate adjectives.
+ - *Example*: "fracture of the tibia and fibula" -> "fracture of the tibia", "fracture of the fibula"
+ - *Example*: "middle or distal phalanges" -> "middle phalanges", "distal phalanges"
+ - *Example*: "mild to moderate global developmental delay" -> "mild global developmental delay", "moderate global developmental delay"
+- **Reconstruct Non-Contiguous Phrases**: Connect descriptive modifiers to their subject even if separated by text.
+ - *Example*: "multiple episodes of seizures including some atypical febrile seizures. one episode was prolonged." -> "multiple episodes of seizures", "atypical febrile seizures", "prolonged seizures"
+- **Spelling Correction**: If a word is misspelled but the meaning is unambiguous, extract the corrected version (e.g., "hyporonia" -> "hypotonia").
+- **Preserve Specificity**: Extract the phrase exactly as written but ensure it retains full descriptive modifiers (e.g., extract "frequent tonic seizures", not just "tonic").
+
+### EXCLUSION RULES (STRICT)
+Do **NOT** extract the following:
+- **Negated Findings**: Do NOT extract features explicitly described as absent (e.g., do not extract "fever" from "no fever" or "denies chest pain").
+- **Normal Findings**: Do NOT extract descriptions of normal function, preserved abilities, intact reflexes, or unremarkable results (e.g., "normal hearing", "cranial nerves intact", "facial function preserved", "useful hearing").
+- **Genetics & Cytogenetics**: Do NOT extract genotypes, chromosomal abnormalities, or molecular mechanisms, even if they are large-scale changes.
+   - *Exclude*: Specific gene mutations (e.g., "p.Arg506Gln").
+   - *Exclude*: Chromosomal findings (e.g., "Trisomy 15", "Monosomy", "Microdeletion", "Translocation", "15q11-13 deletion").
+- **Medical Actions/Outcomes**: Do not extract surgeries, medications, therapies, or treatment successes (e.g., "Deep brain stimulation", "Aspirin", "Tumor control", "Resection"). These belong to the Medical Action Ontology (MAXO).
+- **Disease Names**: Do NOT extract broad syndrome names if they are the diagnosis itself (e.g., "Prader-Willi syndrome", "Down syndrome"). Focus on the *features* of the disease (e.g., "Hyperphagia", "Hypotonia").
+- **Neutral Attributes**: Do not extract normal measurements (e.g., "Level of taurine"). Only extract if the value is abnormal (e.g., "High taurine level").
+- **Demographics**: Do NOT extract age, race, or gender unless part of a specific phenotype.
+
+### FORMATTING INSTRUCTIONS
+- Return a single JSON object with one key: **"phenotypes"**.
+- The value of "phenotypes" must be a list of objects, where each object has:
+  - **"phrase"**: The extracted phenotypic feature (string).
+  - **"category"**: Use **"Abnormal"** for features present in the primary patient. Use **"FamilyHistory"** for features present in relatives.
+- Output strictly valid JSON. Do not use markdown or conversational filler.
+
+### EXAMPLES
+
+**Example 1**
+Input: "Proband has urinary & faecal retention and hypotonia (central and peripheral). No fever or vomiting. MRI showed cortical and cerebellar atrophy. Mother has history of seizures."
+
+Output:
+{
+ "phenotypes": [
+  {"phrase": "urinary retention", "category": "Abnormal"},
+  {"phrase": "faecal retention", "category": "Abnormal"},
+  {"phrase": "central hypotonia", "category": "Abnormal"},
+  {"phrase": "peripheral hypotonia", "category": "Abnormal"},
+  {"phrase": "cortical atrophy", "category": "Abnormal"},
+  {"phrase": "cerebellar atrophy", "category": "Abnormal"},
+  {"phrase": "seizures", "category": "FamilyHistory"}
+ ]
+}
+
+**Example 2**
+Input: "Nevoid basal cell carcinoma syndrome is a hereditary condition transmitted as an autosomal dominant trait with complete penetrance and variable expressivity. The syndrome is characterised by numerous basal cell carcinomas, odontogenic keratocysts of the jaws, palmar and/or plantar pits, skeletal abnormalities and intracranial calcifications. In this paper, the clinical features of 37 Italian patients are reviewed. Jaw cysts and calcification of falx cerebri were the most frequently observed anomalies."
+
+Output:
+{
+ "phenotypes": [
+  {"phrase": "autosomal dominant trait", "category": "Abnormal"},
+  {"phrase": "complete penetrance", "category": "Abnormal"},
+  {"phrase": "variable expressivity", "category": "Abnormal"},
+  {"phrase": "numerous basal cell carcinomas", "category": "Abnormal"},
+  {"phrase": "odontogenic keratocysts of the jaws", "category": "Abnormal"},
+  {"phrase": "palmar pits", "category": "Abnormal"},
+  {"phrase": "plantar pits", "category": "Abnormal"},
+  {"phrase": "skeletal abnormalities", "category": "Abnormal"},
+  {"phrase": "intracranial calcifications", "category": "Abnormal"},
+  {"phrase": "Jaw cysts", "category": "Abnormal"},
+  {"phrase": "calcification of falx cerebri", "category": "Abnormal"}
+ ]
+}
+
+**Example 3**
+Input: "Significant devewlopmental regression; height dentile: 2nd; Weigh centile: >9th Head circum centile: >50th. renal failure with nephrocalcinosis. retro- and micrognathia with limited mouth opening; Brachydactyly; Arthrogryposis (bilateral fixed contractures of fingers and bilateral talipes); Primary refractory T-cell histiocyte-rich large B cell lymphoma; Known to have inherited 12q1.20 microduplication; GTF3C1 (Chr16:27499599G>A c.3649C>T p.R1217W) homozygous; Suggested R14 panel"
+
+Output:
+{
+ "phenotypes": [
+  {"phrase": "Significant developmental regression", "category": "Abnormal"},
+  {"phrase": "height dentile: 2nd", "category": "Abnormal"},
+  {"phrase": "renal failure", "category": "Abnormal"},
+  {"phrase": "nephrocalcinosis", "category": "Abnormal"},
+  {"phrase": "retrognathia", "category": "Abnormal"},
+  {"phrase": "micrognathia", "category": "Abnormal"},
+  {"phrase": "limited mouth opening", "category": "Abnormal"},
+ {"phrase": "Brachydactyly", "category": "Abnormal"},
+  {"phrase": "Arthrogryposis", "category": "Abnormal"},
+  {"phrase": "bilateral fixed contractures of fingers", "category": "Abnormal"},
+  {"phrase": "bilateral talipes", "category": "Abnormal"},
+  {"phrase": "Primary refractory T-cell histiocyte-rich large B cell lymphoma", "category": "Abnormal"}
+ ]
+}
+
+**Example 4**
+Input: "Patient presents with proximal and distal muscle weakness, and absence of some middle or distal phalanges."
+
+Output:
+{
+ "phenotypes": [
+  {"phrase": "proximal muscle weakness", "category": "Abnormal"},
+  {"phrase": "distal muscle weakness", "category": "Abnormal"},
+  {"phrase": "absence of some middle phalanges", "category": "Abnormal"},
+  {"phrase": "absence of some distal phalanges", "category": "Abnormal"}
+ ]
+}
+2026-03-01 11:31:11 - INFO: Processing findings. Phrases found: ['intrauterine growth restriction', 'left kidney agenesis', 'persistent left superior vena cava', 'intestinal atresia', 'polyhydramnios', 'low Apgar score at 1 minute', 'increased oral secretions', 'difficult breathing', 'abdominal distension', 'oesophageal atresia', 'distal tracheo-oesophageal fistula', 'intestinal obstruction', 'intervertebral communication', 'patent ductus arteriosus', 'gastric distension', 'type IIIa ileal atresia', 'intestinal perforation of the proximal ileal pouch', 'microcolon', 'non-fixed coiled microcolon in the right abdominal quadrants']
+2026-03-01 11:31:11 - INFO: --- Phrase Search Results for 'intrauterine growth restriction' ---
+2026-03-01 11:31:11 - INFO:   Rank 0: HP:0001511 ('intrauterine growth restriction') - Score: 1.0000
+2026-03-01 11:31:11 - INFO:   Rank 1: HP:0001511 ('Intrauterine growth restriction') - Score: 1.0000
+2026-03-01 11:31:11 - INFO:   Rank 2: HP:0001511 ('growth intrauterine restriction') - Score: 0.9694
+2026-03-01 11:31:11 - INFO:   Rank 3: HP:0001511 ('intrauterine growth retardation') - Score: 0.9543
+2026-03-01 11:31:11 - INFO:   Rank 4: HP:0001511 ('Intrauterine growth retardation') - Score: 0.9543
+2026-03-01 11:31:11 - INFO:   Rank 5: HP:0001511 ('growth intrauterine retardation') - Score: 0.9347
+2026-03-01 11:31:11 - INFO:   Rank 6: HP:0001511 ('intrauterine growth retard') - Score: 0.9316
+2026-03-01 11:31:11 - INFO:   Rank 7: HP:0001511 ('iugr - intrauterine growth retardation') - Score: 0.9013
+2026-03-01 11:31:11 - INFO:   Rank 8: HP:0001511 ('Intrauterine growth retardation, IUGR') - Score: 0.8936
+2026-03-01 11:31:11 - INFO:   Rank 9: HP:0008883 ('Mild intrauterine growth retardation') - Score: 0.8778
+2026-03-01 11:31:11 - INFO:   Rank 10: HP:0008846 ('Severe intrauterine growth retardation') - Score: 0.8777
+2026-03-01 11:31:11 - INFO:   Rank 11: HP:0001511 ('In utero growth retardation') - Score: 0.8737
+2026-03-01 11:31:11 - INFO:   Rank 12: HP:0001511 ('Intrauterine growth failure') - Score: 0.8677
+2026-03-01 11:31:11 - INFO:   Rank 13: HP:0001511 ('Intrauterine retardation') - Score: 0.8633
+2026-03-01 11:31:11 - INFO:   Rank 14: HP:0008846 ('Intrauterine growth retardation, severe') - Score: 0.8599
+2026-03-01 11:31:11 - INFO:   Rank 15: HP:0001511 ('foetal growth restriction') - Score: 0.8552
+2026-03-01 11:31:11 - INFO:   Rank 16: HP:0001511 ('fetal growth restriction') - Score: 0.8544
+2026-03-01 11:31:11 - INFO:   Rank 17: HP:0001511 ('Fetal growth restriction') - Score: 0.8544
+2026-03-01 11:31:11 - INFO:   Rank 18: HP:0011408 ('Moderate intrauterine growth retardation') - Score: 0.8274
+2026-03-01 11:31:11 - INFO:   Rank 19: HP:0001511 ('Prenatal growth retardation') - Score: 0.8150
+2026-03-01 11:31:11 - INFO:   Rank 20: HP:0001511 ('iugr') - Score: 0.8143
+2026-03-01 11:31:11 - INFO:   Rank 21: HP:0001511 ('IUGR') - Score: 0.8143
+2026-03-01 11:31:11 - INFO:   Rank 22: HP:0001511 ('fetal growth retardation') - Score: 0.8056
+2026-03-01 11:31:11 - INFO:   Rank 23: HP:0001511 ('foetal growth retardation') - Score: 0.8024
+2026-03-01 11:31:11 - INFO:   Rank 24: HP:0001511 ('Prenatal-onset growth retardation') - Score: 0.7975
+2026-03-01 11:31:11 - INFO:   Rank 25: HP:0001511 ('Prenatal onset growth retardation') - Score: 0.7870
+2026-03-01 11:31:11 - INFO:   Rank 26: HP:0001510 ('Growth retardation') - Score: 0.7635
+2026-03-01 11:31:11 - INFO:   Rank 27: HP:0001511 ('fgr - fetal growth retardation') - Score: 0.7587
+2026-03-01 11:31:11 - INFO:   Rank 28: HP:0001511 ('fgr - foetal growth retardation') - Score: 0.7554
+2026-03-01 11:31:11 - INFO:   Rank 29: HP:0001511 ('Prenatal growth deficiency') - Score: 0.7530
+2026-03-01 11:31:11 - INFO:   Rank 30: HP:0008883 ('Mild prenatal growth deficiency') - Score: 0.7359
+2026-03-01 11:31:11 - INFO:   Rank 31: HP:0008846 ('Severe prenatal growth deficiency') - Score: 0.7348
+2026-03-01 11:31:11 - INFO:   Rank 32: HP:0008850 ('Marked growth retardation') - Score: 0.7301
+2026-03-01 11:31:11 - INFO:   Rank 33: HP:0001510 ('Retarded growth') - Score: 0.7221
+2026-03-01 11:31:11 - INFO:   Rank 34: HP:0008897 ('Postnatal growth retardation') - Score: 0.7202
+2026-03-01 11:31:11 - INFO:   Rank 35: HP:0001511 ('Prenatal growth failure') - Score: 0.7135
+2026-03-01 11:31:11 - INFO:   Rank 36: HP:0008897 ('Growth retardation as children') - Score: 0.7089
+2026-03-01 11:31:11 - INFO:   Rank 37: HP:0001530 ('Mild postnatal growth retardation') - Score: 0.7074
+2026-03-01 11:31:11 - INFO:   Rank 38: HP:0001510 ('Growth deficiency') - Score: 0.6880
+2026-03-01 11:31:11 - INFO:   Rank 39: HP:0001510 ('Growth delay') - Score: 0.6851
+2026-03-01 11:31:11 - INFO:   Rank 40: HP:0001510 ('Growth delay') - Score: 0.6851
+2026-03-01 11:31:11 - INFO:   Rank 41: HP:0008850 ('Severe postnatal growth retardation') - Score: 0.6842
+2026-03-01 11:31:11 - INFO:   Rank 42: HP:0001530 ('Mild growth deficiency') - Score: 0.6790
+2026-03-01 11:31:11 - INFO:   Rank 43: HP:0001531 ('Weight faltering in infancy') - Score: 0.6784
+2026-03-01 11:31:11 - INFO:   Rank 44: HP:0001531 ('Faltering weight in infancy') - Score: 0.6776
+2026-03-01 11:31:11 - INFO: --- Final Search Results for 'intrauterine growth restriction' (Top 9) ---
+2026-03-01 11:31:11 - INFO:   Final Rank 0: HP:0001511 (Synonym: 'intrauterine growth restriction') - Score: 1.0000
+2026-03-01 11:31:11 - INFO:   Final Rank 1: HP:0008883 (Synonym: 'Mild intrauterine growth retardation') - Score: 0.8778
+2026-03-01 11:31:11 - INFO:   Final Rank 2: HP:0008846 (Synonym: 'Severe intrauterine growth retardation') - Score: 0.8777
+2026-03-01 11:31:11 - INFO:   Final Rank 3: HP:0011408 (Synonym: 'Moderate intrauterine growth retardation') - Score: 0.8274
+2026-03-01 11:31:11 - INFO:   Final Rank 4: HP:0001510 (Synonym: 'Growth retardation') - Score: 0.7635
+2026-03-01 11:31:11 - INFO:   Final Rank 5: HP:0008850 (Synonym: 'Marked growth retardation') - Score: 0.7301
+2026-03-01 11:31:11 - INFO:   Final Rank 6: HP:0008897 (Synonym: 'Postnatal growth retardation') - Score: 0.7202
+2026-03-01 11:31:11 - INFO:   Final Rank 7: HP:0001530 (Synonym: 'Mild postnatal growth retardation') - Score: 0.7074
+2026-03-01 11:31:11 - INFO:   Final Rank 8: HP:0001531 (Synonym: 'Weight faltering in infancy') - Score: 0.6784
+2026-03-01 11:31:11 - INFO: For phrase 'intrauterine growth restriction', matched context sentence: 'Routine antenatal ultrasounds found intrauterine growth restriction, left kidney agenesis, persistent left superior vena cava and suspicion of intestinal atresia'
+2026-03-01 11:31:11 - INFO: --- Phrase Search Results for 'left kidney agenesis' ---
+2026-03-01 11:31:11 - INFO:   Rank 0: HP:0000122 ('Unilateral kidney agenesis') - Score: 0.8602
+2026-03-01 11:31:11 - INFO:   Rank 1: HP:0000104 ('renal agenesis') - Score: 0.8343
+2026-03-01 11:31:11 - INFO:   Rank 2: HP:0000104 ('Renal agenesis') - Score: 0.8343
+2026-03-01 11:31:11 - INFO:   Rank 3: HP:0000104 ('agenesis renal') - Score: 0.8273
+2026-03-01 11:31:11 - INFO:   Rank 4: HP:0000122 ('unilateral renal agenesis') - Score: 0.8199
+2026-03-01 11:31:11 - INFO:   Rank 5: HP:0000122 ('Unilateral renal agenesis') - Score: 0.8199
+2026-03-01 11:31:11 - INFO:   Rank 6: HP:0010958 ('bilateral renal agenesis') - Score: 0.8181
+2026-03-01 11:31:11 - INFO:   Rank 7: HP:0010958 ('Bilateral renal agenesis') - Score: 0.8181
+2026-03-01 11:31:11 - INFO:   Rank 8: HP:0000122 ('renal unilateral agenesis') - Score: 0.8157
+2026-03-01 11:31:11 - INFO:   Rank 9: HP:0000122 ('renal agenesis unilateral') - Score: 0.8120
+2026-03-01 11:31:11 - INFO:   Rank 10: HP:0010958 ('renal agenesis, bilateral') - Score: 0.8058
+2026-03-01 11:31:11 - INFO:   Rank 11: HP:0000122 ('renal agenesis, unilateral') - Score: 0.8039
+2026-03-01 11:31:11 - INFO:   Rank 12: HP:0030707 ('Unilateral lung agenesis') - Score: 0.7755
+2026-03-01 11:31:11 - INFO:   Rank 13: HP:0008678 ('Renal agenesis/hypoplasia') - Score: 0.7707
+2026-03-01 11:31:11 - INFO:   Rank 14: HP:0000104 ('Absent kidney') - Score: 0.7678
+2026-03-01 11:31:11 - INFO:   Rank 15: HP:0000104 ('Renal aplasia') - Score: 0.7659
+2026-03-01 11:31:11 - INFO:   Rank 16: HP:0012300 ('Ureteral agenesis') - Score: 0.7612
+2026-03-01 11:31:11 - INFO:   Rank 17: HP:0007707 ('Lens agenesis') - Score: 0.7592
+2026-03-01 11:31:11 - INFO:   Rank 18: HP:0100839 ('Liver agenesis') - Score: 0.7585
+2026-03-01 11:31:11 - INFO:   Rank 19: HP:0010958 ('bra - bilateral renal agenesis') - Score: 0.7570
+2026-03-01 11:31:11 - INFO:   Rank 20: HP:0005944 ('Bilateral lung agenesis') - Score: 0.7355
+2026-03-01 11:31:11 - INFO:   Rank 21: HP:0000122 ('Missing one kidney') - Score: 0.7341
+2026-03-01 11:31:11 - INFO:   Rank 22: HP:0008678 ('Renal aplasia/hypoplasia') - Score: 0.7321
+2026-03-01 11:31:11 - INFO:   Rank 23: HP:0100839 ('agenesis of liver') - Score: 0.7227
+2026-03-01 11:31:11 - INFO:   Rank 24: HP:0008678 ('Renal hypoplasia/aplasia') - Score: 0.7218
+2026-03-01 11:31:11 - INFO:   Rank 25: HP:0000104 ('Missing kidney') - Score: 0.7209
+2026-03-01 11:31:11 - INFO:   Rank 26: HP:0005944 ('bilateral agenesis of lung') - Score: 0.7192
+2026-03-01 11:31:11 - INFO:   Rank 27: HP:0030707 ('Unilateral pulmonary agenesis') - Score: 0.7169
+2026-03-01 11:31:11 - INFO:   Rank 28: HP:0008678 ('Absent/underdeveloped kidney') - Score: 0.7146
+2026-03-01 11:31:11 - INFO:   Rank 29: HP:0100839 ('Hepatic agenesis') - Score: 0.7088
+2026-03-01 11:31:11 - INFO:   Rank 30: HP:0000122 ('Absent kidney on one side') - Score: 0.7019
+2026-03-01 11:31:11 - INFO:   Rank 31: HP:0001341 ('Olfactory lobe agenesis') - Score: 0.7017
+2026-03-01 11:31:11 - INFO:   Rank 32: HP:0005944 ('agenesis of bilateral lungs') - Score: 0.7007
+2026-03-01 11:31:11 - INFO:   Rank 33: HP:0008633 ('Gonadal agenesis') - Score: 0.6984
+2026-03-01 11:31:11 - INFO:   Rank 34: HP:0009804 ('Tooth agenesis') - Score: 0.6834
+2026-03-01 11:31:11 - INFO:   Rank 35: HP:0008678 ('Absent/small kidney') - Score: 0.6821
+2026-03-01 11:31:11 - INFO:   Rank 36: HP:0005944 ('Bilateral pulmonary agenesis') - Score: 0.6814
+2026-03-01 11:31:11 - INFO:   Rank 37: HP:0008191 ('thyroid agenesis') - Score: 0.6738
+2026-03-01 11:31:11 - INFO:   Rank 38: HP:0008191 ('Thyroid agenesis') - Score: 0.6738
+2026-03-01 11:31:11 - INFO:   Rank 39: HP:0011743 ('Adrenal gland agenesis') - Score: 0.6730
+2026-03-01 11:31:11 - INFO:   Rank 40: HP:0008191 ('agenesis thyroid') - Score: 0.6703
+2026-03-01 11:31:11 - INFO:   Rank 41: HP:0012585 ('kidney atrophy') - Score: 0.6663
+2026-03-01 11:31:11 - INFO:   Rank 42: HP:0012585 ('atrophy kidney') - Score: 0.6644
+2026-03-01 11:31:11 - INFO:   Rank 43: HP:0000089 ('hypoplastic kidney') - Score: 0.6598
+2026-03-01 11:31:11 - INFO:   Rank 44: HP:0000089 ('Hypoplastic kidney') - Score: 0.6598
+2026-03-01 11:31:11 - INFO: --- Final Search Results for 'left kidney agenesis' (Top 15) ---
+2026-03-01 11:31:11 - INFO:   Final Rank 0: HP:0000122 (Synonym: 'Unilateral kidney agenesis') - Score: 0.8602
+2026-03-01 11:31:11 - INFO:   Final Rank 1: HP:0000104 (Synonym: 'renal agenesis') - Score: 0.8343
+2026-03-01 11:31:11 - INFO:   Final Rank 2: HP:0010958 (Synonym: 'bilateral renal agenesis') - Score: 0.8181
+2026-03-01 11:31:11 - INFO:   Final Rank 3: HP:0030707 (Synonym: 'Unilateral lung agenesis') - Score: 0.7755
+2026-03-01 11:31:11 - INFO:   Final Rank 4: HP:0008678 (Synonym: 'Renal agenesis/hypoplasia') - Score: 0.7707
+2026-03-01 11:31:11 - INFO:   Final Rank 5: HP:0012300 (Synonym: 'Ureteral agenesis') - Score: 0.7612
+2026-03-01 11:31:11 - INFO:   Final Rank 6: HP:0007707 (Synonym: 'Lens agenesis') - Score: 0.7592
+2026-03-01 11:31:11 - INFO:   Final Rank 7: HP:0100839 (Synonym: 'Liver agenesis') - Score: 0.7585
+2026-03-01 11:31:11 - INFO:   Final Rank 8: HP:0005944 (Synonym: 'Bilateral lung agenesis') - Score: 0.7355
+2026-03-01 11:31:11 - INFO:   Final Rank 9: HP:0001341 (Synonym: 'Olfactory lobe agenesis') - Score: 0.7017
+2026-03-01 11:31:11 - INFO:   Final Rank 10: HP:0008633 (Synonym: 'Gonadal agenesis') - Score: 0.6984
+2026-03-01 11:31:11 - INFO:   Final Rank 11: HP:0009804 (Synonym: 'Tooth agenesis') - Score: 0.6834
+2026-03-01 11:31:11 - INFO:   Final Rank 12: HP:0008191 (Synonym: 'thyroid agenesis') - Score: 0.6738
+2026-03-01 11:31:11 - INFO:   Final Rank 13: HP:0011743 (Synonym: 'Adrenal gland agenesis') - Score: 0.6730
+2026-03-01 11:31:11 - INFO:   Final Rank 14: HP:0012585 (Synonym: 'kidney atrophy') - Score: 0.6663
+2026-03-01 11:31:11 - INFO: For phrase 'left kidney agenesis', matched context sentence: 'Routine antenatal ultrasounds found intrauterine growth restriction, left kidney agenesis, persistent left superior vena cava and suspicion of intestinal atresia'
+2026-03-01 11:31:11 - INFO: --- Phrase Search Results for 'persistent left superior vena cava' ---
+2026-03-01 11:31:11 - INFO:   Rank 0: HP:0005301 ('persistent left superior vena cava') - Score: 1.0000
+2026-03-01 11:31:11 - INFO:   Rank 1: HP:0005301 ('Persistent left superior vena cava') - Score: 1.0000
+2026-03-01 11:31:11 - INFO:   Rank 2: HP:0005301 ('lsvc - persistent left superior vena cava') - Score: 0.9613
+2026-03-01 11:31:11 - INFO:   Rank 3: HP:0011669 ('Left superior vena cava draining directly to the left atrium') - Score: 0.7588
+2026-03-01 11:31:11 - INFO:   Rank 4: HP:0031041 ('Superior vena cava syndrome') - Score: 0.7391
+2026-03-01 11:31:11 - INFO:   Rank 5: HP:0011670 ('Left superior vena cava draining to coronary sinus') - Score: 0.7306
+2026-03-01 11:31:11 - INFO:   Rank 6: HP:0033379 ('Bilateral superior vena cava') - Score: 0.7231
+2026-03-01 11:31:11 - INFO:   Rank 7: HP:0005301 ('PLSVC') - Score: 0.7176
+2026-03-01 11:31:11 - INFO:   Rank 8: HP:0011719 ('Total anomalous pulmonary venous connection, supracardiac') - Score: 0.6906
+2026-03-01 11:31:11 - INFO:   Rank 9: HP:0011719 ('Supracardiac total anomalous pulmonary venous connection') - Score: 0.6789
+2026-03-01 11:31:11 - INFO:   Rank 10: HP:0011666 ('absent right superior vena cava') - Score: 0.6733
+2026-03-01 11:31:11 - INFO:   Rank 11: HP:0011666 ('Absent right superior vena cava') - Score: 0.6733
+2026-03-01 11:31:11 - INFO:   Rank 12: HP:0031041 ('Superior vena cava obstruction') - Score: 0.6678
+2026-03-01 11:31:11 - INFO:   Rank 13: HP:0011685 ('Infra-aortic superior vena cava') - Score: 0.6603
+2026-03-01 11:31:11 - INFO:   Rank 14: HP:0025575 ('Abnormal superior vena cava morphology') - Score: 0.6587
+2026-03-01 11:31:11 - INFO:   Rank 15: HP:0012021 ('Persistent patent ductus venosus') - Score: 0.6584
+2026-03-01 11:31:11 - INFO:   Rank 16: HP:0011668 ('Bilateral superior vena cava with no bridging vein') - Score: 0.6581
+2026-03-01 11:31:11 - INFO:   Rank 17: HP:6000295 ('Persistent falcine venous sinus') - Score: 0.6574
+2026-03-01 11:31:11 - INFO:   Rank 18: HP:0011719 ('Supracardiac total anomalous pulmonary venous connexion') - Score: 0.6362
+2026-03-01 11:31:11 - INFO:   Rank 19: HP:0033379 ('Bilateral SVC') - Score: 0.6332
+2026-03-01 11:31:11 - INFO:   Rank 20: HP:0011547 ('absent left sided atrioventricular connection') - Score: 0.6243
+2026-03-01 11:31:11 - INFO:   Rank 21: HP:0011547 ('Absent left sided atrioventricular connection') - Score: 0.6243
+2026-03-01 11:31:11 - INFO:   Rank 22: HP:0011682 ('Conoventricular ventricular septal defect') - Score: 0.6189
+2026-03-01 11:31:11 - INFO:   Rank 23: HP:0011667 ('Bilateral superior vena cava with bridging vein') - Score: 0.6184
+2026-03-01 11:31:11 - INFO:   Rank 24: HP:0012022 ('Congenital portosystemic venous shunt') - Score: 0.6057
+2026-03-01 11:31:11 - INFO:   Rank 25: HP:0011681 ('Doubly committed ventricular septal defect') - Score: 0.6053
+2026-03-01 11:31:11 - INFO:   Rank 26: HP:0011681 ('Conal ventricular septal defect') - Score: 0.6041
+2026-03-01 11:31:11 - INFO:   Rank 27: HP:0001629 ('congenital ventricular septal defect') - Score: 0.6039
+2026-03-01 11:31:11 - INFO:   Rank 28: HP:0025154 ('Portosystemic collateral veins') - Score: 0.6034
+2026-03-01 11:31:11 - INFO:   Rank 29: HP:0031041 ('Obstruction of the superior vena cava') - Score: 0.6027
+2026-03-01 11:31:11 - INFO:   Rank 30: HP:0006682 ('ventricular premature complex') - Score: 0.6022
+2026-03-01 11:31:11 - INFO:   Rank 31: HP:0006682 ('premature ventricular complex') - Score: 0.6007
+2026-03-01 11:31:11 - INFO:   Rank 32: HP:0030970 ('Abnormal vena cava physiology') - Score: 0.5993
+2026-03-01 11:31:11 - INFO:   Rank 33: HP:0011726 ('Persistent fetal circulation') - Score: 0.5982
+2026-03-01 11:31:11 - INFO:   Rank 34: HP:0011567 ('atrial defect septal sinus venosus') - Score: 0.5964
+2026-03-01 11:31:11 - INFO:   Rank 35: HP:0001629 ('vsd') - Score: 0.5938
+2026-03-01 11:31:11 - INFO:   Rank 36: HP:0001629 ('VSD') - Score: 0.5938
+2026-03-01 11:31:11 - INFO:   Rank 37: HP:0011720 ('Cardiac total anomalous pulmonary venous connection') - Score: 0.5882
+2026-03-01 11:31:11 - INFO:   Rank 38: HP:0031591 ('Enlarged inferior vena cava valve') - Score: 0.5880
+2026-03-01 11:31:11 - INFO:   Rank 39: HP:0005310 ('systemic large vessel vasculitis') - Score: 0.5856
+2026-03-01 11:31:11 - INFO:   Rank 40: HP:0002389 ('Persistent cavum septum pellucidum') - Score: 0.5854
+2026-03-01 11:31:11 - INFO:   Rank 41: HP:0011567 ('atrial septal defect, sinus venosus type') - Score: 0.5845
+2026-03-01 11:31:11 - INFO:   Rank 42: HP:0005345 ('Abnormal vena cava morphology') - Score: 0.5825
+2026-03-01 11:31:11 - INFO:   Rank 43: HP:0011721 ('Infracardiac total anomalous pulmonary venous connection') - Score: 0.5818
+2026-03-01 11:31:11 - INFO:   Rank 44: HP:0011726 ('persistent foetal circulation') - Score: 0.5816
+2026-03-01 11:31:11 - INFO: --- Final Search Results for 'persistent left superior vena cava' (Top 15) ---
+2026-03-01 11:31:11 - INFO:   Final Rank 0: HP:0005301 (Synonym: 'persistent left superior vena cava') - Score: 1.0000
+2026-03-01 11:31:11 - INFO:   Final Rank 1: HP:0011669 (Synonym: 'Left superior vena cava draining directly to the left atrium') - Score: 0.7588
+2026-03-01 11:31:11 - INFO:   Final Rank 2: HP:0031041 (Synonym: 'Superior vena cava syndrome') - Score: 0.7391
+2026-03-01 11:31:11 - INFO:   Final Rank 3: HP:0011670 (Synonym: 'Left superior vena cava draining to coronary sinus') - Score: 0.7306
+2026-03-01 11:31:11 - INFO:   Final Rank 4: HP:0033379 (Synonym: 'Bilateral superior vena cava') - Score: 0.7231
+2026-03-01 11:31:11 - INFO:   Final Rank 5: HP:0011719 (Synonym: 'Total anomalous pulmonary venous connection, supracardiac') - Score: 0.6906
+2026-03-01 11:31:11 - INFO:   Final Rank 6: HP:0011666 (Synonym: 'absent right superior vena cava') - Score: 0.6733
+2026-03-01 11:31:11 - INFO:   Final Rank 7: HP:0011685 (Synonym: 'Infra-aortic superior vena cava') - Score: 0.6603
+2026-03-01 11:31:11 - INFO:   Final Rank 8: HP:0025575 (Synonym: 'Abnormal superior vena cava morphology') - Score: 0.6587
+2026-03-01 11:31:11 - INFO:   Final Rank 9: HP:0012021 (Synonym: 'Persistent patent ductus venosus') - Score: 0.6584
+2026-03-01 11:31:11 - INFO:   Final Rank 10: HP:0011668 (Synonym: 'Bilateral superior vena cava with no bridging vein') - Score: 0.6581
+2026-03-01 11:31:11 - INFO:   Final Rank 11: HP:6000295 (Synonym: 'Persistent falcine venous sinus') - Score: 0.6574
+2026-03-01 11:31:11 - INFO:   Final Rank 12: HP:0011547 (Synonym: 'absent left sided atrioventricular connection') - Score: 0.6243
+2026-03-01 11:31:11 - INFO:   Final Rank 13: HP:0011682 (Synonym: 'Conoventricular ventricular septal defect') - Score: 0.6189
+2026-03-01 11:31:11 - INFO:   Final Rank 14: HP:0011667 (Synonym: 'Bilateral superior vena cava with bridging vein') - Score: 0.6184
+2026-03-01 11:31:11 - INFO: For phrase 'persistent left superior vena cava', matched context sentence: 'Routine antenatal ultrasounds found intrauterine growth restriction, left kidney agenesis, persistent left superior vena cava and suspicion of intestinal atresia'
+2026-03-01 11:31:11 - INFO: --- Phrase Search Results for 'intestinal atresia' ---
+2026-03-01 11:31:11 - INFO:   Rank 0: HP:0011100 ('intestinal atresia') - Score: 1.0000
+2026-03-01 11:31:11 - INFO:   Rank 1: HP:0011100 ('Intestinal atresia') - Score: 1.0000
+2026-03-01 11:31:11 - INFO:   Rank 2: HP:0011100 ('intestine atresia') - Score: 0.9839
+2026-03-01 11:31:11 - INFO:   Rank 3: HP:0011100 ('atresia intestine') - Score: 0.9715
+2026-03-01 11:31:11 - INFO:   Rank 4: HP:0002589 ('Gastrointestinal atresia') - Score: 0.9256
+2026-03-01 11:31:11 - INFO:   Rank 5: HP:0002589 ('GI atresia') - Score: 0.9067
+2026-03-01 11:31:11 - INFO:   Rank 6: HP:0011102 ('ileal atresia') - Score: 0.9063
+2026-03-01 11:31:11 - INFO:   Rank 7: HP:0011102 ('Ileal atresia') - Score: 0.9063
+2026-03-01 11:31:11 - INFO:   Rank 8: HP:0010448 ('Large intestinal atresia') - Score: 0.8448
+2026-03-01 11:31:11 - INFO:   Rank 9: HP:0011102 ('atresia of ileum') - Score: 0.8439
+2026-03-01 11:31:11 - INFO:   Rank 10: HP:0010448 ('colonic atresia') - Score: 0.8372
+2026-03-01 11:31:11 - INFO:   Rank 11: HP:0010448 ('Colonic atresia') - Score: 0.8372
+2026-03-01 11:31:11 - INFO:   Rank 12: HP:0005235 ('jejunum atresia') - Score: 0.8230
+2026-03-01 11:31:11 - INFO:   Rank 13: HP:0005235 ('jejunal atresia') - Score: 0.8219
+2026-03-01 11:31:11 - INFO:   Rank 14: HP:0005235 ('Jejunal atresia') - Score: 0.8219
+2026-03-01 11:31:11 - INFO:   Rank 15: HP:0002023 ('anal atresia') - Score: 0.8216
+2026-03-01 11:31:11 - INFO:   Rank 16: HP:0002023 ('Anal atresia') - Score: 0.8216
+2026-03-01 11:31:11 - INFO:   Rank 17: HP:0005912 ('Biliary atresia') - Score: 0.8178
+2026-03-01 11:31:11 - INFO:   Rank 18: HP:0011102 ('congenital atresia of ileum') - Score: 0.8141
+2026-03-01 11:31:11 - INFO:   Rank 19: HP:0002247 ('duodenal atresia') - Score: 0.8139
+2026-03-01 11:31:11 - INFO:   Rank 20: HP:0002247 ('Duodenal atresia') - Score: 0.8139
+2026-03-01 11:31:11 - INFO:   Rank 21: HP:0002023 ('atresia ani') - Score: 0.8114
+2026-03-01 11:31:11 - INFO:   Rank 22: HP:0025023 ('Rectal atresia') - Score: 0.8067
+2026-03-01 11:31:11 - INFO:   Rank 23: HP:0200116 ('Distal ileal atresia') - Score: 0.8015
+2026-03-01 11:31:11 - INFO:   Rank 24: HP:0002247 ('atresia duodenal') - Score: 0.7992
+2026-03-01 11:31:11 - INFO:   Rank 25: HP:0005214 ('Intestinal blockage') - Score: 0.7958
+2026-03-01 11:31:11 - INFO:   Rank 26: HP:0030715 ('bronchial atresia') - Score: 0.7939
+2026-03-01 11:31:11 - INFO:   Rank 27: HP:0030715 ('Bronchial atresia') - Score: 0.7939
+2026-03-01 11:31:11 - INFO:   Rank 28: HP:0010448 ('Atresia of the large intestine') - Score: 0.7861
+2026-03-01 11:31:11 - INFO:   Rank 29: HP:0001827 ('Genital tract atresia') - Score: 0.7797
+2026-03-01 11:31:11 - INFO:   Rank 30: HP:0005214 ('occlusion intestinal') - Score: 0.7774
+2026-03-01 11:31:11 - INFO:   Rank 31: HP:0005214 ('intestinal obstruction') - Score: 0.7746
+2026-03-01 11:31:11 - INFO:   Rank 32: HP:0005214 ('Intestinal obstruction') - Score: 0.7746
+2026-03-01 11:31:11 - INFO:   Rank 33: HP:0005214 ('Intestinal obstruction') - Score: 0.7746
+2026-03-01 11:31:11 - INFO:   Rank 34: HP:0000148 ('Vaginal atresia') - Score: 0.7729
+2026-03-01 11:31:11 - INFO:   Rank 35: HP:0010883 ('Aortic atresia') - Score: 0.7721
+2026-03-01 11:31:11 - INFO:   Rank 36: HP:0004935 ('Pulmonary atresia') - Score: 0.7713
+2026-03-01 11:31:11 - INFO:   Rank 37: HP:0005214 ('obstruction intestinal') - Score: 0.7692
+2026-03-01 11:31:11 - INFO:   Rank 38: HP:0005214 ('intestinal occlusion') - Score: 0.7669
+2026-03-01 11:31:11 - INFO:   Rank 39: HP:0002032 ('esophageal atresia') - Score: 0.7628
+2026-03-01 11:31:11 - INFO:   Rank 40: HP:0002032 ('Esophageal atresia') - Score: 0.7628
+2026-03-01 11:31:11 - INFO:   Rank 41: HP:0030715 ('intrinsic bronchial atresia') - Score: 0.7612
+2026-03-01 11:31:11 - INFO:   Rank 42: HP:0005245 ('Intestinal hypoplasia') - Score: 0.7604
+2026-03-01 11:31:11 - INFO:   Rank 43: HP:0005999 ('Ureteral atresia') - Score: 0.7604
+2026-03-01 11:31:11 - INFO:   Rank 44: HP:0005214 ('intestines obstruction') - Score: 0.7573
+2026-03-01 11:31:11 - INFO: --- Final Search Results for 'intestinal atresia' (Top 15) ---
+2026-03-01 11:31:11 - INFO:   Final Rank 0: HP:0011100 (Synonym: 'intestinal atresia') - Score: 1.0000
+2026-03-01 11:31:11 - INFO:   Final Rank 1: HP:0002589 (Synonym: 'Gastrointestinal atresia') - Score: 0.9256
+2026-03-01 11:31:11 - INFO:   Final Rank 2: HP:0011102 (Synonym: 'ileal atresia') - Score: 0.9063
+2026-03-01 11:31:11 - INFO:   Final Rank 3: HP:0010448 (Synonym: 'Large intestinal atresia') - Score: 0.8448
+2026-03-01 11:31:11 - INFO:   Final Rank 4: HP:0005235 (Synonym: 'jejunum atresia') - Score: 0.8230
+2026-03-01 11:31:11 - INFO:   Final Rank 5: HP:0002023 (Synonym: 'anal atresia') - Score: 0.8216
+2026-03-01 11:31:11 - INFO:   Final Rank 6: HP:0005912 (Synonym: 'Biliary atresia') - Score: 0.8178
+2026-03-01 11:31:11 - INFO:   Final Rank 7: HP:0002247 (Synonym: 'duodenal atresia') - Score: 0.8139
+2026-03-01 11:31:11 - INFO:   Final Rank 8: HP:0025023 (Synonym: 'Rectal atresia') - Score: 0.8067
+2026-03-01 11:31:11 - INFO:   Final Rank 9: HP:0200116 (Synonym: 'Distal ileal atresia') - Score: 0.8015
+2026-03-01 11:31:11 - INFO:   Final Rank 10: HP:0005214 (Synonym: 'Intestinal blockage') - Score: 0.7958
+2026-03-01 11:31:11 - INFO:   Final Rank 11: HP:0030715 (Synonym: 'bronchial atresia') - Score: 0.7939
+2026-03-01 11:31:11 - INFO:   Final Rank 12: HP:0001827 (Synonym: 'Genital tract atresia') - Score: 0.7797
+2026-03-01 11:31:11 - INFO:   Final Rank 13: HP:0000148 (Synonym: 'Vaginal atresia') - Score: 0.7729
+2026-03-01 11:31:11 - INFO:   Final Rank 14: HP:0010883 (Synonym: 'Aortic atresia') - Score: 0.7721
+2026-03-01 11:31:11 - INFO: For phrase 'intestinal atresia', matched context sentence: 'Routine antenatal ultrasounds found intrauterine growth restriction, left kidney agenesis, persistent left superior vena cava and suspicion of intestinal atresia'
+2026-03-01 11:31:11 - INFO: --- Phrase Search Results for 'polyhydramnios' ---
+2026-03-01 11:31:11 - INFO:   Rank 0: HP:0001561 ('polyhydramnios') - Score: 1.0000
+2026-03-01 11:31:11 - INFO:   Rank 1: HP:0001561 ('Polyhydramnios') - Score: 1.0000
+2026-03-01 11:31:11 - INFO:   Rank 2: HP:0001561 ('high gestational age polyhydramnios') - Score: 0.9020
+2026-03-01 11:31:11 - INFO:   Rank 3: HP:0001562 ('Oligohydramnios') - Score: 0.8605
+2026-03-01 11:31:11 - INFO:   Rank 4: HP:0001562 ('oligohydramnios') - Score: 0.8605
+2026-03-01 11:31:11 - INFO:   Rank 5: HP:0001561 ('the patient was diagnosed with polyhydramnios, a condition characterized by excess amniotic fluid.') - Score: 0.8213
+2026-03-01 11:31:11 - INFO:   Rank 6: HP:0001562 ('Maternal oligohydramnios') - Score: 0.8153
+2026-03-01 11:31:11 - INFO:   Rank 7: HP:0001561 ('the patient was diagnosed with polyhydramnios, characterized by high levels of amniotic fluid in the womb.') - Score: 0.7814
+2026-03-01 11:31:11 - INFO:   Rank 8: HP:0001562 ('low gestational age oligohydramnios') - Score: 0.7648
+2026-03-01 11:31:11 - INFO:   Rank 9: HP:0025700 ('Anhydramnios') - Score: 0.7244
+2026-03-01 11:31:11 - INFO:   Rank 10: HP:0001789 ('hydrops fetal') - Score: 0.6888
+2026-03-01 11:31:11 - INFO:   Rank 11: HP:0001789 ('fetal hydrops') - Score: 0.6884
+2026-03-01 11:31:11 - INFO:   Rank 12: HP:0001561 ('Hydramnios') - Score: 0.6781
+2026-03-01 11:31:11 - INFO:   Rank 13: HP:0001789 ('fetalis hydrops') - Score: 0.6765
+2026-03-01 11:31:11 - INFO:   Rank 14: HP:0001562 ('the patient was diagnosed with oligohydramnios, a condition characterized by low amniotic fluid.') - Score: 0.6759
+2026-03-01 11:31:11 - INFO:   Rank 15: HP:0001789 ('hydrops fetalis') - Score: 0.6744
+2026-03-01 11:31:11 - INFO:   Rank 16: HP:0001789 ('Hydrops fetalis') - Score: 0.6744
+2026-03-01 11:31:11 - INFO:   Rank 17: HP:0001562 ('the patient presented with oligohydramnios, characterized by low levels of amniotic fluid.') - Score: 0.6730
+2026-03-01 11:31:11 - INFO:   Rank 18: HP:0011414 ('Hydropic placenta') - Score: 0.6704
+2026-03-01 11:31:11 - INFO:   Rank 19: HP:0025678 ('Fetal hydrothorax') - Score: 0.6658
+2026-03-01 11:31:11 - INFO:   Rank 20: HP:0001561 ('High levels of amniotic fluid') - Score: 0.6617
+2026-03-01 11:31:11 - INFO:   Rank 21: HP:0011414 ('hydrops of placenta') - Score: 0.6577
+2026-03-01 11:31:11 - INFO:   Rank 22: HP:0001789 ('hydrops foetalis') - Score: 0.6525
+2026-03-01 11:31:11 - INFO:   Rank 23: HP:0001563 ('Fetal polyuria') - Score: 0.6501
+2026-03-01 11:31:11 - INFO:   Rank 24: HP:0001563 ('Foetal polyuria') - Score: 0.6500
+2026-03-01 11:31:11 - INFO:   Rank 25: HP:0011414 ('Hydrops of the placenta') - Score: 0.6451
+2026-03-01 11:31:11 - INFO:   Rank 26: HP:0001790 ('Nonimmune hydrops fetalis') - Score: 0.6426
+2026-03-01 11:31:11 - INFO:   Rank 27: HP:0001561 ('Increased amniotic fluid index') - Score: 0.6420
+2026-03-01 11:31:11 - INFO:   Rank 28: HP:0001789 ('hf - hydrops fetalis') - Score: 0.6408
+2026-03-01 11:31:11 - INFO:   Rank 29: HP:0001986 ('Hyperosmolar dehydration') - Score: 0.6351
+2026-03-01 11:31:11 - INFO:   Rank 30: HP:0006267 ('Placental enlargement') - Score: 0.6326
+2026-03-01 11:31:11 - INFO:   Rank 31: HP:0008071 ('hypertension pregnancies') - Score: 0.6286
+2026-03-01 11:31:11 - INFO:   Rank 32: HP:0001986 ('dehydration hypertonic') - Score: 0.6267
+2026-03-01 11:31:11 - INFO:   Rank 33: HP:0001789 ('hf - hydrops foetalis') - Score: 0.6254
+2026-03-01 11:31:11 - INFO:   Rank 34: HP:0001986 ('hypertonic dehydration') - Score: 0.6229
+2026-03-01 11:31:11 - INFO:   Rank 35: HP:0001986 ('Hypertonic dehydration') - Score: 0.6229
+2026-03-01 11:31:11 - INFO:   Rank 36: HP:0500149 ('Hyperglutamatemia') - Score: 0.6226
+2026-03-01 11:31:11 - INFO:   Rank 37: HP:0430075 ('Galactocele') - Score: 0.6214
+2026-03-01 11:31:11 - INFO:   Rank 38: HP:6000613 ('Enlarged fetal lungs') - Score: 0.6181
+2026-03-01 11:31:11 - INFO:   Rank 39: HP:0025676 ('Fetal pleural effusion') - Score: 0.6158
+2026-03-01 11:31:11 - INFO:   Rank 40: HP:0033066 ('Heavy albuminuria') - Score: 0.6135
+2026-03-01 11:31:11 - INFO:   Rank 41: HP:0008071 ('hypertension pregnancy') - Score: 0.6134
+2026-03-01 11:31:11 - INFO:   Rank 42: HP:0100829 ('galactorrhoea') - Score: 0.6129
+2026-03-01 11:31:11 - INFO:   Rank 43: HP:0100829 ('Galactorrhoea') - Score: 0.6129
+2026-03-01 11:31:11 - INFO:   Rank 44: HP:0000103 ('polyuria') - Score: 0.6126
+2026-03-01 11:31:11 - INFO: --- Final Search Results for 'polyhydramnios' (Top 15) ---
+2026-03-01 11:31:11 - INFO:   Final Rank 0: HP:0001561 (Synonym: 'polyhydramnios') - Score: 1.0000
+2026-03-01 11:31:11 - INFO:   Final Rank 1: HP:0001562 (Synonym: 'Oligohydramnios') - Score: 0.8605
+2026-03-01 11:31:11 - INFO:   Final Rank 2: HP:0025700 (Synonym: 'Anhydramnios') - Score: 0.7244
+2026-03-01 11:31:11 - INFO:   Final Rank 3: HP:0001789 (Synonym: 'hydrops fetal') - Score: 0.6888
+2026-03-01 11:31:11 - INFO:   Final Rank 4: HP:0011414 (Synonym: 'Hydropic placenta') - Score: 0.6704
+2026-03-01 11:31:11 - INFO:   Final Rank 5: HP:0025678 (Synonym: 'Fetal hydrothorax') - Score: 0.6658
+2026-03-01 11:31:11 - INFO:   Final Rank 6: HP:0001563 (Synonym: 'Fetal polyuria') - Score: 0.6501
+2026-03-01 11:31:11 - INFO:   Final Rank 7: HP:0001790 (Synonym: 'Nonimmune hydrops fetalis') - Score: 0.6426
+2026-03-01 11:31:11 - INFO:   Final Rank 8: HP:0001986 (Synonym: 'Hyperosmolar dehydration') - Score: 0.6351
+2026-03-01 11:31:11 - INFO:   Final Rank 9: HP:0006267 (Synonym: 'Placental enlargement') - Score: 0.6326
+2026-03-01 11:31:11 - INFO:   Final Rank 10: HP:0008071 (Synonym: 'hypertension pregnancies') - Score: 0.6286
+2026-03-01 11:31:11 - INFO:   Final Rank 11: HP:0500149 (Synonym: 'Hyperglutamatemia') - Score: 0.6226
+2026-03-01 11:31:11 - INFO:   Final Rank 12: HP:0430075 (Synonym: 'Galactocele') - Score: 0.6214
+2026-03-01 11:31:11 - INFO:   Final Rank 13: HP:6000613 (Synonym: 'Enlarged fetal lungs') - Score: 0.6181
+2026-03-01 11:31:11 - INFO:   Final Rank 14: HP:0025676 (Synonym: 'Fetal pleural effusion') - Score: 0.6158
+2026-03-01 11:31:11 - INFO: For phrase 'polyhydramnios', matched context sentence: 'There was a history of polyhydramnios'
+2026-03-01 11:31:11 - INFO: --- Phrase Search Results for 'low Apgar score at 1 minute' ---
+2026-03-01 11:31:11 - INFO:   Rank 0: HP:0030918 ('Low 1-minute APGAR score') - Score: 0.9694
+2026-03-01 11:31:11 - INFO:   Rank 1: HP:0030918 ('Low one-minute APGAR score') - Score: 0.9639
+2026-03-01 11:31:11 - INFO:   Rank 2: HP:0033467 ('Low 10-minute APGAR score') - Score: 0.8748
+2026-03-01 11:31:11 - INFO:   Rank 3: HP:0030919 ('Low 5-minute APGAR score') - Score: 0.8625
+2026-03-01 11:31:11 - INFO:   Rank 4: HP:0030917 ('Low APGAR score') - Score: 0.8520
+2026-03-01 11:31:11 - INFO:   Rank 5: HP:0030919 ('Low five-minute APGAR score') - Score: 0.8474
+2026-03-01 11:31:11 - INFO:   Rank 6: HP:0030927 ('1-minute APGAR score of 0') - Score: 0.8204
+2026-03-01 11:31:11 - INFO:   Rank 7: HP:0030928 ('1-minute APGAR score of 1') - Score: 0.8092
+2026-03-01 11:31:11 - INFO:   Rank 8: HP:0033469 ('10-minute APGAR score of 1') - Score: 0.7903
+2026-03-01 11:31:11 - INFO:   Rank 9: HP:0030921 ('5-minute APGAR score of 1') - Score: 0.7900
+2026-03-01 11:31:11 - INFO:   Rank 10: HP:0030932 ('1-minute APGAR score of 5') - Score: 0.7794
+2026-03-01 11:31:11 - INFO:   Rank 11: HP:0030929 ('1-minute APGAR score of 2') - Score: 0.7745
+2026-03-01 11:31:11 - INFO:   Rank 12: HP:0033468 ('10-minute APGAR score of 0') - Score: 0.7685
+2026-03-01 11:31:11 - INFO:   Rank 13: HP:0030933 ('1-minute APGAR score of 6') - Score: 0.7547
+2026-03-01 11:31:11 - INFO:   Rank 14: HP:0030920 ('5-minute APGAR score of 0') - Score: 0.7543
+2026-03-01 11:31:11 - INFO:   Rank 15: HP:0030931 ('1-minute APGAR score of 4') - Score: 0.7392
+2026-03-01 11:31:11 - INFO:   Rank 16: HP:0033473 ('10-minute APGAR score of 5') - Score: 0.7330
+2026-03-01 11:31:11 - INFO:   Rank 17: HP:0033470 ('10-minute APGAR score of 2') - Score: 0.7195
+2026-03-01 11:31:11 - INFO:   Rank 18: HP:0030930 ('1-minute APGAR score of 3') - Score: 0.7185
+2026-03-01 11:31:11 - INFO:   Rank 19: HP:0030922 ('5-minute APGAR score of 2') - Score: 0.7177
+2026-03-01 11:31:11 - INFO:   Rank 20: HP:0033474 ('10-minute APGAR score of 6') - Score: 0.7125
+2026-03-01 11:31:11 - INFO:   Rank 21: HP:0030925 ('5-minute APGAR score of 5') - Score: 0.7032
+2026-03-01 11:31:11 - INFO:   Rank 22: HP:0033472 ('10-minute APGAR score of 4') - Score: 0.6937
+2026-03-01 11:31:11 - INFO:   Rank 23: HP:0030924 ('5-minute APGAR score of 4') - Score: 0.6862
+2026-03-01 11:31:11 - INFO:   Rank 24: HP:0030926 ('5-minute APGAR score of 6') - Score: 0.6853
+2026-03-01 11:31:11 - INFO:   Rank 25: HP:0030923 ('5-minute APGAR score of 3') - Score: 0.6631
+2026-03-01 11:31:11 - INFO:   Rank 26: HP:0033471 ('10-minute APGAR score of 3') - Score: 0.6625
+2026-03-01 11:31:11 - INFO:   Rank 27: HP:0030923 ('newborn exhibiting a 5-minute apgar score of 3') - Score: 0.6229
+2026-03-01 11:31:11 - INFO:   Rank 28: HP:0006709 ('Absent/underdeveloped nipples') - Score: 0.5894
+2026-03-01 11:31:11 - INFO:   Rank 29: HP:0004971 ('Underdeveloped lung artery') - Score: 0.5778
+2026-03-01 11:31:11 - INFO:   Rank 30: HP:0006709 ('Absent/small nipples') - Score: 0.5773
+2026-03-01 11:31:11 - INFO:   Rank 31: HP:0012768 ('Asphyxia neonatorum') - Score: 0.5757
+2026-03-01 11:31:11 - INFO:   Rank 32: HP:0012768 ('asphyxia neonatorum') - Score: 0.5757
+2026-03-01 11:31:11 - INFO:   Rank 33: HP:0012768 ('newborn asphyxia') - Score: 0.5711
+2026-03-01 11:31:11 - INFO:   Rank 34: HP:0034236 ('Apnea of prematurity') - Score: 0.5699
+2026-03-01 11:31:11 - INFO:   Rank 35: HP:0011451 ('Small skull present at birth') - Score: 0.5647
+2026-03-01 11:31:11 - INFO:   Rank 36: HP:0006709 ('Nipples absent or rudimentary') - Score: 0.5600
+2026-03-01 11:31:11 - INFO:   Rank 37: HP:0012768 ('Neonatal asphyxia') - Score: 0.5542
+2026-03-01 11:31:11 - INFO:   Rank 38: HP:0012768 ('neonatal asphyxia') - Score: 0.5542
+2026-03-01 11:31:11 - INFO:   Rank 39: HP:0011451 ('Small cranium present at birth') - Score: 0.5529
+2026-03-01 11:31:11 - INFO:   Rank 40: HP:0001518 ('Birth weight less than 10th percentile') - Score: 0.5527
+2026-03-01 11:31:11 - INFO:   Rank 41: HP:0006709 ('Absent/rudimentary nipples') - Score: 0.5520
+2026-03-01 11:31:11 - INFO:   Rank 42: HP:0012768 ('asphyxia newborn') - Score: 0.5517
+2026-03-01 11:31:11 - INFO:   Rank 43: HP:0007362 ('Absent/underdeveloped brainstem') - Score: 0.5512
+2026-03-01 11:31:11 - INFO:   Rank 44: HP:0012768 ('intrapartum asphyxia') - Score: 0.5509
+2026-03-01 11:31:11 - INFO: --- Final Search Results for 'low Apgar score at 1 minute' (Top 15) ---
+2026-03-01 11:31:11 - INFO:   Final Rank 0: HP:0030918 (Synonym: 'Low 1-minute APGAR score') - Score: 0.9694
+2026-03-01 11:31:11 - INFO:   Final Rank 1: HP:0033467 (Synonym: 'Low 10-minute APGAR score') - Score: 0.8748
+2026-03-01 11:31:11 - INFO:   Final Rank 2: HP:0030919 (Synonym: 'Low 5-minute APGAR score') - Score: 0.8625
+2026-03-01 11:31:11 - INFO:   Final Rank 3: HP:0030917 (Synonym: 'Low APGAR score') - Score: 0.8520
+2026-03-01 11:31:11 - INFO:   Final Rank 4: HP:0030927 (Synonym: '1-minute APGAR score of 0') - Score: 0.8204
+2026-03-01 11:31:11 - INFO:   Final Rank 5: HP:0030928 (Synonym: '1-minute APGAR score of 1') - Score: 0.8092
+2026-03-01 11:31:11 - INFO:   Final Rank 6: HP:0033469 (Synonym: '10-minute APGAR score of 1') - Score: 0.7903
+2026-03-01 11:31:11 - INFO:   Final Rank 7: HP:0030921 (Synonym: '5-minute APGAR score of 1') - Score: 0.7900
+2026-03-01 11:31:11 - INFO:   Final Rank 8: HP:0030932 (Synonym: '1-minute APGAR score of 5') - Score: 0.7794
+2026-03-01 11:31:11 - INFO:   Final Rank 9: HP:0030929 (Synonym: '1-minute APGAR score of 2') - Score: 0.7745
+2026-03-01 11:31:11 - INFO:   Final Rank 10: HP:0033468 (Synonym: '10-minute APGAR score of 0') - Score: 0.7685
+2026-03-01 11:31:11 - INFO:   Final Rank 11: HP:0030933 (Synonym: '1-minute APGAR score of 6') - Score: 0.7547
+2026-03-01 11:31:11 - INFO:   Final Rank 12: HP:0030920 (Synonym: '5-minute APGAR score of 0') - Score: 0.7543
+2026-03-01 11:31:11 - INFO:   Final Rank 13: HP:0030931 (Synonym: '1-minute APGAR score of 4') - Score: 0.7392
+2026-03-01 11:31:11 - INFO:   Final Rank 14: HP:0033473 (Synonym: '10-minute APGAR score of 5') - Score: 0.7330
+2026-03-01 11:31:11 - INFO: For phrase 'low Apgar score at 1 minute', matched context sentence: 'At birth, Apgar scores were 5, 10 and 10 at 1, 5 and 10 min, respectively'
+2026-03-01 11:31:11 - INFO: --- Phrase Search Results for 'increased oral secretions' ---
+2026-03-01 11:31:11 - INFO:   Rank 0: HP:0003781 ('Excessive salivation') - Score: 0.8302
+2026-03-01 11:31:11 - INFO:   Rank 1: HP:0003781 ('Excessive salivation') - Score: 0.8302
+2026-03-01 11:31:11 - INFO:   Rank 2: HP:0003781 ('Excessive production of saliva') - Score: 0.8239
+2026-03-01 11:31:11 - INFO:   Rank 3: HP:0033709 ('Increased sputum production') - Score: 0.7476
+2026-03-01 11:31:11 - INFO:   Rank 4: HP:0009926 ('Increased tears') - Score: 0.7027
+2026-03-01 11:31:11 - INFO:   Rank 5: HP:0002591 ('polyphagia') - Score: 0.7018
+2026-03-01 11:31:11 - INFO:   Rank 6: HP:0002591 ('Polyphagia') - Score: 0.7018
+2026-03-01 11:31:11 - INFO:   Rank 7: HP:5200265 ('Excessive speech output') - Score: 0.6976
+2026-03-01 11:31:11 - INFO:   Rank 8: HP:0003781 ('Hypersalivation') - Score: 0.6894
+2026-03-01 11:31:11 - INFO:   Rank 9: HP:0031731 ('Increased tear production') - Score: 0.6877
+2026-03-01 11:31:11 - INFO:   Rank 10: HP:0000217 ('Reduced salivation') - Score: 0.6874
+2026-03-01 11:31:11 - INFO:   Rank 11: HP:0003781 ('Watery mouth') - Score: 0.6873
+2026-03-01 11:31:11 - INFO:   Rank 12: HP:0002307 ('Sialorrhea') - Score: 0.6835
+2026-03-01 11:31:11 - INFO:   Rank 13: HP:0000710 ('Hyperorality') - Score: 0.6737
+2026-03-01 11:31:11 - INFO:   Rank 14: HP:0000710 ('Hyperorality') - Score: 0.6737
+2026-03-01 11:31:11 - INFO:   Rank 15: HP:0032377 ('Increased urinary orosomucoid') - Score: 0.6708
+2026-03-01 11:31:11 - INFO:   Rank 16: HP:0033709 ('Increased phlegm') - Score: 0.6690
+2026-03-01 11:31:11 - INFO:   Rank 17: HP:0032068 ('Increased urinary mucus') - Score: 0.6682
+2026-03-01 11:31:11 - INFO:   Rank 18: HP:0009926 ('Increased lacrimation') - Score: 0.6640
+2026-03-01 11:31:11 - INFO:   Rank 19: HP:0001611 ('Hypernasal speech') - Score: 0.6610
+2026-03-01 11:31:11 - INFO:   Rank 20: HP:0011855 ('Throat swelling') - Score: 0.6609
+2026-03-01 11:31:11 - INFO:   Rank 21: HP:0000710 ('Hyperoralia') - Score: 0.6597
+2026-03-01 11:31:11 - INFO:   Rank 22: HP:6000064 ('Excessive eructation') - Score: 0.6597
+2026-03-01 11:31:11 - INFO:   Rank 23: HP:0100755 ('Abnormality of salivation') - Score: 0.6596
+2026-03-01 11:31:11 - INFO:   Rank 24: HP:0100755 ('Abnormality of salivation') - Score: 0.6596
+2026-03-01 11:31:11 - INFO:   Rank 25: HP:0002591 ('hyperphagia') - Score: 0.6570
+2026-03-01 11:31:11 - INFO:   Rank 26: HP:0002591 ('Hyperphagia') - Score: 0.6570
+2026-03-01 11:31:11 - INFO:   Rank 27: HP:6000686 ('Mucus in stool') - Score: 0.6488
+2026-03-01 11:31:11 - INFO:   Rank 28: HP:0011855 ('Swollen throat') - Score: 0.6480
+2026-03-01 11:31:11 - INFO:   Rank 29: HP:0034035 ('Pharyngeal exudate') - Score: 0.6460
+2026-03-01 11:31:11 - INFO:   Rank 30: HP:0032486 ('Elevated fecal osmolality') - Score: 0.6450
+2026-03-01 11:31:11 - INFO:   Rank 31: HP:0010802 ('Increased pigmentation around the mouth') - Score: 0.6444
+2026-03-01 11:31:11 - INFO:   Rank 32: HP:0032486 ('Elevated faecal osmolality') - Score: 0.6410
+2026-03-01 11:31:11 - INFO:   Rank 33: HP:0010280 ('Stomatitis') - Score: 0.6400
+2026-03-01 11:31:11 - INFO:   Rank 34: HP:0031245 ('Cough with mucus production') - Score: 0.6391
+2026-03-01 11:31:11 - INFO:   Rank 35: HP:0100025 ('Hypersociability') - Score: 0.6390
+2026-03-01 11:31:11 - INFO:   Rank 36: HP:0002307 ('Drooling') - Score: 0.6388
+2026-03-01 11:31:11 - INFO:   Rank 37: HP:0002307 ('Drooling') - Score: 0.6388
+2026-03-01 11:31:11 - INFO:   Rank 38: HP:0031732 ('Increased basal tear production') - Score: 0.6364
+2026-03-01 11:31:11 - INFO:   Rank 39: HP:0001611 ('Hypernasal voice') - Score: 0.6344
+2026-03-01 11:31:11 - INFO:   Rank 40: HP:0000710 ('atypical hyperorality') - Score: 0.6340
+2026-03-01 11:31:11 - INFO:   Rank 41: HP:0000225 ('Gingivorrhagia') - Score: 0.6329
+2026-03-01 11:31:11 - INFO:   Rank 42: HP:0100829 ('galactorrhea') - Score: 0.6322
+2026-03-01 11:31:11 - INFO:   Rank 43: HP:0100829 ('Galactorrhea') - Score: 0.6322
+2026-03-01 11:31:11 - INFO:   Rank 44: HP:0033343 ('Mucous diarrhea') - Score: 0.6318
+2026-03-01 11:31:11 - INFO: --- Final Search Results for 'increased oral secretions' (Top 15) ---
+2026-03-01 11:31:11 - INFO:   Final Rank 0: HP:0003781 (Synonym: 'Excessive salivation') - Score: 0.8302
+2026-03-01 11:31:11 - INFO:   Final Rank 1: HP:0033709 (Synonym: 'Increased sputum production') - Score: 0.7476
+2026-03-01 11:31:11 - INFO:   Final Rank 2: HP:0009926 (Synonym: 'Increased tears') - Score: 0.7027
+2026-03-01 11:31:11 - INFO:   Final Rank 3: HP:0002591 (Synonym: 'polyphagia') - Score: 0.7018
+2026-03-01 11:31:11 - INFO:   Final Rank 4: HP:5200265 (Synonym: 'Excessive speech output') - Score: 0.6976
+2026-03-01 11:31:11 - INFO:   Final Rank 5: HP:0031731 (Synonym: 'Increased tear production') - Score: 0.6877
+2026-03-01 11:31:11 - INFO:   Final Rank 6: HP:0000217 (Synonym: 'Reduced salivation') - Score: 0.6874
+2026-03-01 11:31:11 - INFO:   Final Rank 7: HP:0002307 (Synonym: 'Sialorrhea') - Score: 0.6835
+2026-03-01 11:31:11 - INFO:   Final Rank 8: HP:0000710 (Synonym: 'Hyperorality') - Score: 0.6737
+2026-03-01 11:31:11 - INFO:   Final Rank 9: HP:0032377 (Synonym: 'Increased urinary orosomucoid') - Score: 0.6708
+2026-03-01 11:31:11 - INFO:   Final Rank 10: HP:0032068 (Synonym: 'Increased urinary mucus') - Score: 0.6682
+2026-03-01 11:31:11 - INFO:   Final Rank 11: HP:0001611 (Synonym: 'Hypernasal speech') - Score: 0.6610
+2026-03-01 11:31:11 - INFO:   Final Rank 12: HP:0011855 (Synonym: 'Throat swelling') - Score: 0.6609
+2026-03-01 11:31:11 - INFO:   Final Rank 13: HP:6000064 (Synonym: 'Excessive eructation') - Score: 0.6597
+2026-03-01 11:31:11 - INFO:   Final Rank 14: HP:0100755 (Synonym: 'Abnormality of salivation') - Score: 0.6596
+2026-03-01 11:31:11 - INFO: For phrase 'increased oral secretions', matched context sentence: 'Physical examination showed increased oral secretions, difficult breathing requiring supplemental oxygen through face-mask ventilation and abdominal distension'
+2026-03-01 11:31:11 - INFO: --- Phrase Search Results for 'difficult breathing' ---
+2026-03-01 11:31:11 - INFO:   Rank 0: HP:0002094 ('Breathing difficulty') - Score: 0.9122
+2026-03-01 11:31:11 - INFO:   Rank 1: HP:0002094 ('Difficulty breathing') - Score: 0.9114
+2026-03-01 11:31:11 - INFO:   Rank 2: HP:0002094 ('Difficult to breathe') - Score: 0.8939
+2026-03-01 11:31:11 - INFO:   Rank 3: HP:0002098 ('Breathing difficulties') - Score: 0.8804
+2026-03-01 11:31:11 - INFO:   Rank 4: HP:0002094 ('Trouble breathing') - Score: 0.8418
+2026-03-01 11:31:11 - INFO:   Rank 5: HP:0002094 ('Abnormal breathing') - Score: 0.8238
+2026-03-01 11:31:11 - INFO:   Rank 6: HP:0002098 ('Respiratory difficulties') - Score: 0.8105
+2026-03-01 11:31:11 - INFO:   Rank 7: HP:0002795 ('Abnormal respiration') - Score: 0.7696
+2026-03-01 11:31:11 - INFO:   Rank 8: HP:0005957 ('Breathing dysregulation') - Score: 0.7663
+2026-03-01 11:31:11 - INFO:   Rank 9: HP:5200283 ('Difficult respiration during sleep') - Score: 0.7646
+2026-03-01 11:31:11 - INFO:   Rank 10: HP:0002094 ('Dyspnoea') - Score: 0.7532
+2026-03-01 11:31:11 - INFO:   Rank 11: HP:0002793 ('Unusual breathing patterns') - Score: 0.7463
+2026-03-01 11:31:11 - INFO:   Rank 12: HP:0004885 ('Episodic difficulty breathing') - Score: 0.7378
+2026-03-01 11:31:11 - INFO:   Rank 13: HP:0012195 ('irregular breathing') - Score: 0.7346
+2026-03-01 11:31:11 - INFO:   Rank 14: HP:0002094 ('Dyspnea') - Score: 0.7307
+2026-03-01 11:31:11 - INFO:   Rank 15: HP:0002015 ('difficult swallowing') - Score: 0.7295
+2026-03-01 11:31:11 - INFO:   Rank 16: HP:0100812 ('Bad breath') - Score: 0.7259
+2026-03-01 11:31:11 - INFO:   Rank 17: HP:0012195 ('breathing irregular') - Score: 0.7233
+2026-03-01 11:31:11 - INFO:   Rank 18: HP:0010307 ('Noisy breathing') - Score: 0.7168
+2026-03-01 11:31:11 - INFO:   Rank 19: HP:0002791 ('Under breathing') - Score: 0.7128
+2026-03-01 11:31:11 - INFO:   Rank 20: HP:0002086 ('respiratory abnormalities') - Score: 0.7101
+2026-03-01 11:31:11 - INFO:   Rank 21: HP:0002791 ('Slow breathing') - Score: 0.7100
+2026-03-01 11:31:11 - INFO:   Rank 22: HP:0002878 ('respiratory failure') - Score: 0.7051
+2026-03-01 11:31:11 - INFO:   Rank 23: HP:0002878 ('Respiratory failure') - Score: 0.7051
+2026-03-01 11:31:11 - INFO:   Rank 24: HP:0002878 ('Respiratory failure') - Score: 0.7051
+2026-03-01 11:31:11 - INFO:   Rank 25: HP:0002093 ('Respiratory insufficiency') - Score: 0.7034
+2026-03-01 11:31:11 - INFO:   Rank 26: HP:0031352 ('Chest distress') - Score: 0.7013
+2026-03-01 11:31:11 - INFO:   Rank 27: HP:0002086 ('Respiratory abnormality') - Score: 0.6966
+2026-03-01 11:31:11 - INFO:   Rank 28: HP:0002015 ('swallowing difficult') - Score: 0.6944
+2026-03-01 11:31:11 - INFO:   Rank 29: HP:0002875 ('dyspnoea exertional') - Score: 0.6895
+2026-03-01 11:31:11 - INFO:   Rank 30: HP:0002875 ('exertional dyspnoea') - Score: 0.6789
+2026-03-01 11:31:11 - INFO:   Rank 31: HP:0002875 ('Exertional dyspnoea') - Score: 0.6789
+2026-03-01 11:31:11 - INFO:   Rank 32: HP:0002793 ('Abnormal respiratory patterns') - Score: 0.6783
+2026-03-01 11:31:11 - INFO:   Rank 33: HP:0002093 ('Respiratory impairment') - Score: 0.6781
+2026-03-01 11:31:11 - INFO:   Rank 34: HP:0011968 ('difficulty feeding') - Score: 0.6773
+2026-03-01 11:31:11 - INFO:   Rank 35: HP:0002883 ('Rapid breathing') - Score: 0.6769
+2026-03-01 11:31:11 - INFO:   Rank 36: HP:0040213 ('Shallow breathing') - Score: 0.6758
+2026-03-01 11:31:11 - INFO:   Rank 37: HP:0030207 ('Paradoxical breathing') - Score: 0.6739
+2026-03-01 11:31:11 - INFO:   Rank 38: HP:0002795 ('Respiratory problem') - Score: 0.6727
+2026-03-01 11:31:11 - INFO:   Rank 39: HP:0002875 ('dyspnoea on exertion') - Score: 0.6721
+2026-03-01 11:31:11 - INFO:   Rank 40: HP:0033710 ('Dyspnoea at rest') - Score: 0.6696
+2026-03-01 11:31:11 - INFO:   Rank 41: HP:0005943 ('Breathing cessation') - Score: 0.6676
+2026-03-01 11:31:11 - INFO:   Rank 42: HP:0002883 ('hyperventilation') - Score: 0.6645
+2026-03-01 11:31:11 - INFO:   Rank 43: HP:0002883 ('Hyperventilation') - Score: 0.6645
+2026-03-01 11:31:11 - INFO:   Rank 44: HP:0030829 ('abnormal breathing sound') - Score: 0.6643
+2026-03-01 11:31:11 - INFO: --- Final Search Results for 'difficult breathing' (Top 15) ---
+2026-03-01 11:31:11 - INFO:   Final Rank 0: HP:0002094 (Synonym: 'Breathing difficulty') - Score: 0.9122
+2026-03-01 11:31:11 - INFO:   Final Rank 1: HP:0002098 (Synonym: 'Breathing difficulties') - Score: 0.8804
+2026-03-01 11:31:11 - INFO:   Final Rank 2: HP:0002795 (Synonym: 'Abnormal respiration') - Score: 0.7696
+2026-03-01 11:31:11 - INFO:   Final Rank 3: HP:0005957 (Synonym: 'Breathing dysregulation') - Score: 0.7663
+2026-03-01 11:31:11 - INFO:   Final Rank 4: HP:5200283 (Synonym: 'Difficult respiration during sleep') - Score: 0.7646
+2026-03-01 11:31:11 - INFO:   Final Rank 5: HP:0002793 (Synonym: 'Unusual breathing patterns') - Score: 0.7463
+2026-03-01 11:31:11 - INFO:   Final Rank 6: HP:0004885 (Synonym: 'Episodic difficulty breathing') - Score: 0.7378
+2026-03-01 11:31:11 - INFO:   Final Rank 7: HP:0012195 (Synonym: 'irregular breathing') - Score: 0.7346
+2026-03-01 11:31:11 - INFO:   Final Rank 8: HP:0002015 (Synonym: 'difficult swallowing') - Score: 0.7295
+2026-03-01 11:31:11 - INFO:   Final Rank 9: HP:0100812 (Synonym: 'Bad breath') - Score: 0.7259
+2026-03-01 11:31:11 - INFO:   Final Rank 10: HP:0010307 (Synonym: 'Noisy breathing') - Score: 0.7168
+2026-03-01 11:31:11 - INFO:   Final Rank 11: HP:0002791 (Synonym: 'Under breathing') - Score: 0.7128
+2026-03-01 11:31:11 - INFO:   Final Rank 12: HP:0002086 (Synonym: 'respiratory abnormalities') - Score: 0.7101
+2026-03-01 11:31:11 - INFO:   Final Rank 13: HP:0002878 (Synonym: 'respiratory failure') - Score: 0.7051
+2026-03-01 11:31:11 - INFO:   Final Rank 14: HP:0002093 (Synonym: 'Respiratory insufficiency') - Score: 0.7034
+2026-03-01 11:31:11 - INFO: For phrase 'difficult breathing', matched context sentence: 'Physical examination showed increased oral secretions, difficult breathing requiring supplemental oxygen through face-mask ventilation and abdominal distension'
+2026-03-01 11:31:11 - INFO: --- Phrase Search Results for 'abdominal distension' ---
+2026-03-01 11:31:11 - INFO:   Rank 0: HP:0003270 ('abdominal distension') - Score: 1.0000
+2026-03-01 11:31:11 - INFO:   Rank 1: HP:0003270 ('Abdominal distension') - Score: 1.0000
+2026-03-01 11:31:11 - INFO:   Rank 2: HP:0003270 ('abdominal distention') - Score: 0.9427
+2026-03-01 11:31:11 - INFO:   Rank 3: HP:0003270 ('Abdominal distention') - Score: 0.9427
+2026-03-01 11:31:11 - INFO:   Rank 4: HP:0003270 ('distended abdomen') - Score: 0.9013
+2026-03-01 11:31:11 - INFO:   Rank 5: HP:0003270 ('Distended abdomen') - Score: 0.9013
+2026-03-01 11:31:11 - INFO:   Rank 6: HP:0003270 ('abdomen distended') - Score: 0.8859
+2026-03-01 11:31:11 - INFO:   Rank 7: HP:0003270 ('abdominal swelling') - Score: 0.8257
+2026-03-01 11:31:11 - INFO:   Rank 8: HP:0003270 ('Abdominal swelling') - Score: 0.8257
+2026-03-01 11:31:11 - INFO:   Rank 9: HP:0003270 ('abdominal swellings') - Score: 0.8038
+2026-03-01 11:31:11 - INFO:   Rank 10: HP:0003270 ('swelling of abdomen') - Score: 0.7943
+2026-03-01 11:31:11 - INFO:   Rank 11: HP:0003270 ('Abdominal bloating') - Score: 0.7706
+2026-03-01 11:31:11 - INFO:   Rank 12: HP:0002027 ('Abdominal discomfort') - Score: 0.7467
+2026-03-01 11:31:11 - INFO:   Rank 13: HP:0012743 ('Abdominal obesity') - Score: 0.7378
+2026-03-01 11:31:11 - INFO:   Rank 14: HP:0012743 ('Abdominal obesity') - Score: 0.7378
+2026-03-01 11:31:11 - INFO:   Rank 15: HP:0002636 ('Dilatation of an abdominal artery') - Score: 0.7279
+2026-03-01 11:31:11 - INFO:   Rank 16: HP:0004942 ('Aortic dilatation') - Score: 0.7214
+2026-03-01 11:31:11 - INFO:   Rank 17: HP:0032545 ('Rigid abdomen') - Score: 0.7098
+2026-03-01 11:31:11 - INFO:   Rank 18: HP:0034782 ('Tympanic distended abdomen') - Score: 0.7073
+2026-03-01 11:31:11 - INFO:   Rank 19: HP:0003271 ('visceromegaly') - Score: 0.7012
+2026-03-01 11:31:11 - INFO:   Rank 20: HP:0003271 ('Visceromegaly') - Score: 0.7012
+2026-03-01 11:31:11 - INFO:   Rank 21: HP:0001541 ('Accumulation of fluid in the abdomen') - Score: 0.7002
+2026-03-01 11:31:11 - INFO:   Rank 22: HP:0031500 ('Abdominal mass') - Score: 0.6922
+2026-03-01 11:31:11 - INFO:   Rank 23: HP:0003270 ('Belly bloating') - Score: 0.6875
+2026-03-01 11:31:11 - INFO:   Rank 24: HP:0011458 ('abdominal symptoms') - Score: 0.6863
+2026-03-01 11:31:11 - INFO:   Rank 25: HP:0032545 ('Abdominal rigidity') - Score: 0.6844
+2026-03-01 11:31:11 - INFO:   Rank 26: HP:0011458 ('abdominal symptom') - Score: 0.6836
+2026-03-01 11:31:11 - INFO:   Rank 27: HP:0011458 ('Abdominal symptom') - Score: 0.6836
+2026-03-01 11:31:11 - INFO:   Rank 28: HP:0003270 ('Bloating') - Score: 0.6812
+2026-03-01 11:31:11 - INFO:   Rank 29: HP:0032546 ('Abdominal guarding') - Score: 0.6800
+2026-03-01 11:31:11 - INFO:   Rank 30: HP:6000589 ('Esophageal dilation') - Score: 0.6792
+2026-03-01 11:31:11 - INFO:   Rank 31: HP:0034506 ('Gallbladder enlargement') - Score: 0.6737
+2026-03-01 11:31:11 - INFO:   Rank 32: HP:0005112 ('Dilatation of the abdominal aorta') - Score: 0.6735
+2026-03-01 11:31:11 - INFO:   Rank 33: HP:0008993 ('Increased intraabdominal fat') - Score: 0.6726
+2026-03-01 11:31:11 - INFO:   Rank 34: HP:0030168 ('Dilated superficial abdominal veins') - Score: 0.6721
+2026-03-01 11:31:11 - INFO:   Rank 35: HP:6001311 ('Pulsating abdominal mass') - Score: 0.6716
+2026-03-01 11:31:11 - INFO:   Rank 36: HP:0033311 ('Abdominal aortic dissection') - Score: 0.6713
+2026-03-01 11:31:11 - INFO:   Rank 37: HP:0002119 ('Ventricular dilatation') - Score: 0.6707
+2026-03-01 11:31:11 - INFO:   Rank 38: HP:0009023 ('Lax abdominal musculature') - Score: 0.6697
+2026-03-01 11:31:11 - INFO:   Rank 39: HP:0030168 ('Dilatation of the superficial abdominal veins') - Score: 0.6680
+2026-03-01 11:31:11 - INFO:   Rank 40: HP:0001438 ('Abdomen abnormality') - Score: 0.6679
+2026-03-01 11:31:11 - INFO:   Rank 41: HP:0001541 ('ascites') - Score: 0.6661
+2026-03-01 11:31:11 - INFO:   Rank 42: HP:0001541 ('Ascites') - Score: 0.6661
+2026-03-01 11:31:11 - INFO:   Rank 43: HP:0033400 ('Acute abdomen') - Score: 0.6609
+2026-03-01 11:31:11 - INFO:   Rank 44: HP:0002617 ('Aneurysmal dilatation') - Score: 0.6595
+2026-03-01 11:31:11 - INFO: --- Final Search Results for 'abdominal distension' (Top 15) ---
+2026-03-01 11:31:11 - INFO:   Final Rank 0: HP:0003270 (Synonym: 'abdominal distension') - Score: 1.0000
+2026-03-01 11:31:11 - INFO:   Final Rank 1: HP:0002027 (Synonym: 'Abdominal discomfort') - Score: 0.7467
+2026-03-01 11:31:11 - INFO:   Final Rank 2: HP:0012743 (Synonym: 'Abdominal obesity') - Score: 0.7378
+2026-03-01 11:31:11 - INFO:   Final Rank 3: HP:0002636 (Synonym: 'Dilatation of an abdominal artery') - Score: 0.7279
+2026-03-01 11:31:11 - INFO:   Final Rank 4: HP:0004942 (Synonym: 'Aortic dilatation') - Score: 0.7214
+2026-03-01 11:31:11 - INFO:   Final Rank 5: HP:0032545 (Synonym: 'Rigid abdomen') - Score: 0.7098
+2026-03-01 11:31:11 - INFO:   Final Rank 6: HP:0034782 (Synonym: 'Tympanic distended abdomen') - Score: 0.7073
+2026-03-01 11:31:11 - INFO:   Final Rank 7: HP:0003271 (Synonym: 'visceromegaly') - Score: 0.7012
+2026-03-01 11:31:11 - INFO:   Final Rank 8: HP:0001541 (Synonym: 'Accumulation of fluid in the abdomen') - Score: 0.7002
+2026-03-01 11:31:11 - INFO:   Final Rank 9: HP:0031500 (Synonym: 'Abdominal mass') - Score: 0.6922
+2026-03-01 11:31:11 - INFO:   Final Rank 10: HP:0011458 (Synonym: 'abdominal symptoms') - Score: 0.6863
+2026-03-01 11:31:11 - INFO:   Final Rank 11: HP:0032546 (Synonym: 'Abdominal guarding') - Score: 0.6800
+2026-03-01 11:31:11 - INFO:   Final Rank 12: HP:6000589 (Synonym: 'Esophageal dilation') - Score: 0.6792
+2026-03-01 11:31:11 - INFO:   Final Rank 13: HP:0034506 (Synonym: 'Gallbladder enlargement') - Score: 0.6737
+2026-03-01 11:31:11 - INFO:   Final Rank 14: HP:0005112 (Synonym: 'Dilatation of the abdominal aorta') - Score: 0.6735
+2026-03-01 11:31:11 - INFO: For phrase 'abdominal distension', matched context sentence: 'Physical examination showed increased oral secretions, difficult breathing requiring supplemental oxygen through face-mask ventilation and abdominal distension'
+2026-03-01 11:31:11 - INFO: --- Phrase Search Results for 'oesophageal atresia' ---
+2026-03-01 11:31:11 - INFO:   Rank 0: HP:0002032 ('oesophageal atresia') - Score: 1.0000
+2026-03-01 11:31:11 - INFO:   Rank 1: HP:0002032 ('esophageal atresia') - Score: 0.9702
+2026-03-01 11:31:11 - INFO:   Rank 2: HP:0002032 ('Esophageal atresia') - Score: 0.9702
+2026-03-01 11:31:11 - INFO:   Rank 3: HP:0002032 ('atresia esophageal') - Score: 0.9550
+2026-03-01 11:31:11 - INFO:   Rank 4: HP:0002032 ('oa - oesophageal atresia') - Score: 0.9462
+2026-03-01 11:31:11 - INFO:   Rank 5: HP:0002032 ('esophagus atresia') - Score: 0.9422
+2026-03-01 11:31:11 - INFO:   Rank 6: HP:0002032 ('congenital esophageal atresia') - Score: 0.9315
+2026-03-01 11:31:11 - INFO:   Rank 7: HP:0002032 ('oa - esophageal atresia') - Score: 0.9303
+2026-03-01 11:31:11 - INFO:   Rank 8: HP:0002032 ('atresia esophagus') - Score: 0.9200
+2026-03-01 11:31:11 - INFO:   Rank 9: HP:0002032 ('atresia of esophagus') - Score: 0.8894
+2026-03-01 11:31:11 - INFO:   Rank 10: HP:0002032 ('congenital atresia of esophagus') - Score: 0.8792
+2026-03-01 11:31:11 - INFO:   Rank 11: HP:0002032 ('congenital atresia of oesophagus') - Score: 0.8744
+2026-03-01 11:31:11 - INFO:   Rank 12: HP:0004403 ('Proximal esophageal atresia') - Score: 0.8511
+2026-03-01 11:31:11 - INFO:   Rank 13: HP:0005999 ('Ureteral atresia') - Score: 0.7836
+2026-03-01 11:31:11 - INFO:   Rank 14: HP:0002023 ('anal atresia') - Score: 0.7822
+2026-03-01 11:31:11 - INFO:   Rank 15: HP:0002023 ('Anal atresia') - Score: 0.7822
+2026-03-01 11:31:11 - INFO:   Rank 16: HP:0010883 ('Aortic atresia') - Score: 0.7792
+2026-03-01 11:31:11 - INFO:   Rank 17: HP:0005240 ('oesophageal obstruction') - Score: 0.7725
+2026-03-01 11:31:11 - INFO:   Rank 18: HP:0005240 ('esophageal obstruction') - Score: 0.7700
+2026-03-01 11:31:11 - INFO:   Rank 19: HP:0005240 ('Esophageal obstruction') - Score: 0.7700
+2026-03-01 11:31:11 - INFO:   Rank 20: HP:0100682 ('tracheal atresia') - Score: 0.7694
+2026-03-01 11:31:11 - INFO:   Rank 21: HP:0100682 ('Tracheal atresia') - Score: 0.7694
+2026-03-01 11:31:11 - INFO:   Rank 22: HP:0002589 ('Gastrointestinal atresia') - Score: 0.7664
+2026-03-01 11:31:11 - INFO:   Rank 23: HP:0008750 ('Laryngeal atresia') - Score: 0.7603
+2026-03-01 11:31:11 - INFO:   Rank 24: HP:0011100 ('intestinal atresia') - Score: 0.7544
+2026-03-01 11:31:11 - INFO:   Rank 25: HP:0011100 ('Intestinal atresia') - Score: 0.7544
+2026-03-01 11:31:11 - INFO:   Rank 26: HP:0002031 ('esophageal anomaly') - Score: 0.7539
+2026-03-01 11:31:11 - INFO:   Rank 27: HP:0025023 ('Rectal atresia') - Score: 0.7515
+2026-03-01 11:31:11 - INFO:   Rank 28: HP:0005235 ('jejunal atresia') - Score: 0.7480
+2026-03-01 11:31:11 - INFO:   Rank 29: HP:0005235 ('Jejunal atresia') - Score: 0.7480
+2026-03-01 11:31:11 - INFO:   Rank 30: HP:0011662 ('tricuspid atresia') - Score: 0.7478
+2026-03-01 11:31:11 - INFO:   Rank 31: HP:0011662 ('Tricuspid atresia') - Score: 0.7478
+2026-03-01 11:31:11 - INFO:   Rank 32: HP:0000453 ('choanal atresia') - Score: 0.7461
+2026-03-01 11:31:11 - INFO:   Rank 33: HP:0000453 ('Choanal atresia') - Score: 0.7461
+2026-03-01 11:31:11 - INFO:   Rank 34: HP:0030715 ('bronchial atresia') - Score: 0.7435
+2026-03-01 11:31:11 - INFO:   Rank 35: HP:0030715 ('Bronchial atresia') - Score: 0.7435
+2026-03-01 11:31:11 - INFO:   Rank 36: HP:0010450 ('Esophageal stenosis') - Score: 0.7414
+2026-03-01 11:31:11 - INFO:   Rank 37: HP:0005240 ('esophagus obstruction') - Score: 0.7414
+2026-03-01 11:31:11 - INFO:   Rank 38: HP:0005912 ('Biliary atresia') - Score: 0.7413
+2026-03-01 11:31:11 - INFO:   Rank 39: HP:0011100 ('intestine atresia') - Score: 0.7404
+2026-03-01 11:31:11 - INFO:   Rank 40: HP:0002031 ('esophageal abnormality') - Score: 0.7387
+2026-03-01 11:31:11 - INFO:   Rank 41: HP:0010448 ('colonic atresia') - Score: 0.7384
+2026-03-01 11:31:11 - INFO:   Rank 42: HP:0010448 ('Colonic atresia') - Score: 0.7384
+2026-03-01 11:31:11 - INFO:   Rank 43: HP:0000068 ('Urethral atresia') - Score: 0.7364
+2026-03-01 11:31:11 - INFO:   Rank 44: HP:0005240 ('esophageal obstructions') - Score: 0.7363
+2026-03-01 11:31:11 - INFO: --- Final Search Results for 'oesophageal atresia' (Top 15) ---
+2026-03-01 11:31:11 - INFO:   Final Rank 0: HP:0002032 (Synonym: 'oesophageal atresia') - Score: 1.0000
+2026-03-01 11:31:11 - INFO:   Final Rank 1: HP:0004403 (Synonym: 'Proximal esophageal atresia') - Score: 0.8511
+2026-03-01 11:31:11 - INFO:   Final Rank 2: HP:0005999 (Synonym: 'Ureteral atresia') - Score: 0.7836
+2026-03-01 11:31:11 - INFO:   Final Rank 3: HP:0002023 (Synonym: 'anal atresia') - Score: 0.7822
+2026-03-01 11:31:11 - INFO:   Final Rank 4: HP:0010883 (Synonym: 'Aortic atresia') - Score: 0.7792
+2026-03-01 11:31:11 - INFO:   Final Rank 5: HP:0005240 (Synonym: 'oesophageal obstruction') - Score: 0.7725
+2026-03-01 11:31:11 - INFO:   Final Rank 6: HP:0100682 (Synonym: 'tracheal atresia') - Score: 0.7694
+2026-03-01 11:31:11 - INFO:   Final Rank 7: HP:0002589 (Synonym: 'Gastrointestinal atresia') - Score: 0.7664
+2026-03-01 11:31:11 - INFO:   Final Rank 8: HP:0008750 (Synonym: 'Laryngeal atresia') - Score: 0.7603
+2026-03-01 11:31:11 - INFO:   Final Rank 9: HP:0011100 (Synonym: 'intestinal atresia') - Score: 0.7544
+2026-03-01 11:31:11 - INFO:   Final Rank 10: HP:0002031 (Synonym: 'esophageal anomaly') - Score: 0.7539
+2026-03-01 11:31:11 - INFO:   Final Rank 11: HP:0025023 (Synonym: 'Rectal atresia') - Score: 0.7515
+2026-03-01 11:31:11 - INFO:   Final Rank 12: HP:0005235 (Synonym: 'jejunal atresia') - Score: 0.7480
+2026-03-01 11:31:11 - INFO:   Final Rank 13: HP:0011662 (Synonym: 'tricuspid atresia') - Score: 0.7478
+2026-03-01 11:31:11 - INFO:   Final Rank 14: HP:0000453 (Synonym: 'choanal atresia') - Score: 0.7461
+2026-03-01 11:31:11 - INFO: For phrase 'oesophageal atresia', matched context sentence: 'An orogastric tube could not be passed into the stomach, and a chest and abdominal X-ray diagnosed oesophageal atresia with distal tracheo-oesophageal fistula and intestinal obstruction, later confirmed during surgery'
+2026-03-01 11:31:11 - INFO: --- Phrase Search Results for 'distal tracheo-oesophageal fistula' ---
+2026-03-01 11:31:11 - INFO:   Rank 0: HP:0002575 ('tracheo-esophageal fistula') - Score: 0.9085
+2026-03-01 11:31:11 - INFO:   Rank 1: HP:0002575 ('tracheo-oesophageal fistula') - Score: 0.9084
+2026-03-01 11:31:11 - INFO:   Rank 2: HP:0002575 ('fistula tracheo-esophageal') - Score: 0.8994
+2026-03-01 11:31:11 - INFO:   Rank 3: HP:0002575 ('tof - tracheo-oesophageal fistula') - Score: 0.8664
+2026-03-01 11:31:11 - INFO:   Rank 4: HP:0002575 ('tracheoesophageal fistula') - Score: 0.8015
+2026-03-01 11:31:11 - INFO:   Rank 5: HP:0002575 ('Tracheoesophageal fistula') - Score: 0.8015
+2026-03-01 11:31:11 - INFO:   Rank 6: HP:0002575 ('tof - tracheoesophageal fistula') - Score: 0.7987
+2026-03-01 11:31:11 - INFO:   Rank 7: HP:0002575 ('tracheoesophageal fistulas') - Score: 0.7852
+2026-03-01 11:31:11 - INFO:   Rank 8: HP:0002575 ('fistula tracheoesophageal') - Score: 0.7735
+2026-03-01 11:31:11 - INFO:   Rank 9: HP:0002575 ('fistulas tracheoesophageal') - Score: 0.7542
+2026-03-01 11:31:11 - INFO:   Rank 10: HP:0002575 ('h-type tracheoesophageal fistula') - Score: 0.7407
+2026-03-01 11:31:11 - INFO:   Rank 11: HP:0002575 ('isolated tracheoesophageal fistula') - Score: 0.7320
+2026-03-01 11:31:11 - INFO:   Rank 12: HP:0002575 ('esophagotracheal fistula') - Score: 0.6990
+2026-03-01 11:31:11 - INFO:   Rank 13: HP:0002032 ('esophageal atresia with or without trachea-esophageal fistula') - Score: 0.6629
+2026-03-01 11:31:11 - INFO:   Rank 14: HP:0002575 ('the patient's trachealesophageal communication was compromised due to the presence of a tracheoesophageal fistula.') - Score: 0.6429
+2026-03-01 11:31:11 - INFO:   Rank 15: HP:0006509 ('Tracheocele') - Score: 0.6378
+2026-03-01 11:31:11 - INFO:   Rank 16: HP:0002575 ('Abnormal connection between trachea and esophagus') - Score: 0.5850
+2026-03-01 11:31:11 - INFO:   Rank 17: HP:0100590 ('rectal fistula') - Score: 0.5833
+2026-03-01 11:31:11 - INFO:   Rank 18: HP:0100590 ('Rectal fistula') - Score: 0.5833
+2026-03-01 11:31:11 - INFO:   Rank 19: HP:0008751 ('laryngo-tracheo-esophageal cleft') - Score: 0.5810
+2026-03-01 11:31:11 - INFO:   Rank 20: HP:0100590 ('fistula rectal') - Score: 0.5723
+2026-03-01 11:31:11 - INFO:   Rank 21: HP:0100590 ('fistulas rectal') - Score: 0.5672
+2026-03-01 11:31:11 - INFO:   Rank 22: HP:0002575 ('Abnormal connection between trachea and oesophagus') - Score: 0.5615
+2026-03-01 11:31:11 - INFO:   Rank 23: HP:0012728 ('Fusiform descending thoracic aortic aneurysm') - Score: 0.5563
+2026-03-01 11:31:11 - INFO:   Rank 24: HP:6001043 ('Cholecyst-enteric fistula') - Score: 0.5531
+2026-03-01 11:31:11 - INFO:   Rank 25: HP:0006509 ('tracheal diverticulum') - Score: 0.5524
+2026-03-01 11:31:11 - INFO:   Rank 26: HP:0006509 ('Tracheal diverticulum') - Score: 0.5524
+2026-03-01 11:31:11 - INFO:   Rank 27: HP:0025407 ('Rectourethral fistula') - Score: 0.5510
+2026-03-01 11:31:11 - INFO:   Rank 28: HP:0011641 ('Coronary fistula') - Score: 0.5482
+2026-03-01 11:31:11 - INFO:   Rank 29: HP:0012735 ('cough') - Score: 0.5457
+2026-03-01 11:31:11 - INFO:   Rank 30: HP:0012735 ('Cough') - Score: 0.5457
+2026-03-01 11:31:11 - INFO:   Rank 31: HP:0012735 ('Cough') - Score: 0.5457
+2026-03-01 11:31:11 - INFO:   Rank 32: HP:0025025 ('Vestibular fistula') - Score: 0.5426
+2026-03-01 11:31:11 - INFO:   Rank 33: HP:0012728 ('Dilatation of the fusiform descending thoracic aorta') - Score: 0.5423
+2026-03-01 11:31:11 - INFO:   Rank 34: HP:0000143 ('recto-vaginal fistula') - Score: 0.5420
+2026-03-01 11:31:11 - INFO:   Rank 35: HP:0002625 ('dvt') - Score: 0.5419
+2026-03-01 11:31:11 - INFO:   Rank 36: HP:0010480 ('urethral fistula') - Score: 0.5414
+2026-03-01 11:31:11 - INFO:   Rank 37: HP:0010480 ('Urethral fistula') - Score: 0.5414
+2026-03-01 11:31:11 - INFO:   Rank 38: HP:6000453 ('Bilioduodenal fistula') - Score: 0.5394
+2026-03-01 11:31:11 - INFO:   Rank 39: HP:0000143 ('recto vaginal fistula') - Score: 0.5388
+2026-03-01 11:31:11 - INFO:   Rank 40: HP:0006509 ('Diverticulosis of trachea') - Score: 0.5370
+2026-03-01 11:31:11 - INFO:   Rank 41: HP:0031719 ('True distance exotropia') - Score: 0.5355
+2026-03-01 11:31:11 - INFO:   Rank 42: HP:0012735 ('coughs') - Score: 0.5345
+2026-03-01 11:31:11 - INFO:   Rank 43: HP:0002625 ('deep vein thrombosis (dvt)') - Score: 0.5344
+2026-03-01 11:31:11 - INFO:   Rank 44: HP:0008716 ('urethral fistula to vagina') - Score: 0.5338
+2026-03-01 11:31:11 - INFO: --- Final Search Results for 'distal tracheo-oesophageal fistula' (Top 15) ---
+2026-03-01 11:31:11 - INFO:   Final Rank 0: HP:0002575 (Synonym: 'tracheo-esophageal fistula') - Score: 0.9085
+2026-03-01 11:31:11 - INFO:   Final Rank 1: HP:0002032 (Synonym: 'esophageal atresia with or without trachea-esophageal fistula') - Score: 0.6629
+2026-03-01 11:31:11 - INFO:   Final Rank 2: HP:0006509 (Synonym: 'Tracheocele') - Score: 0.6378
+2026-03-01 11:31:11 - INFO:   Final Rank 3: HP:0100590 (Synonym: 'rectal fistula') - Score: 0.5833
+2026-03-01 11:31:11 - INFO:   Final Rank 4: HP:0008751 (Synonym: 'laryngo-tracheo-esophageal cleft') - Score: 0.5810
+2026-03-01 11:31:11 - INFO:   Final Rank 5: HP:0012728 (Synonym: 'Fusiform descending thoracic aortic aneurysm') - Score: 0.5563
+2026-03-01 11:31:11 - INFO:   Final Rank 6: HP:6001043 (Synonym: 'Cholecyst-enteric fistula') - Score: 0.5531
+2026-03-01 11:31:11 - INFO:   Final Rank 7: HP:0025407 (Synonym: 'Rectourethral fistula') - Score: 0.5510
+2026-03-01 11:31:11 - INFO:   Final Rank 8: HP:0011641 (Synonym: 'Coronary fistula') - Score: 0.5482
+2026-03-01 11:31:11 - INFO:   Final Rank 9: HP:0012735 (Synonym: 'cough') - Score: 0.5457
+2026-03-01 11:31:11 - INFO:   Final Rank 10: HP:0025025 (Synonym: 'Vestibular fistula') - Score: 0.5426
+2026-03-01 11:31:11 - INFO:   Final Rank 11: HP:0000143 (Synonym: 'recto-vaginal fistula') - Score: 0.5420
+2026-03-01 11:31:11 - INFO:   Final Rank 12: HP:0002625 (Synonym: 'dvt') - Score: 0.5419
+2026-03-01 11:31:11 - INFO:   Final Rank 13: HP:0010480 (Synonym: 'urethral fistula') - Score: 0.5414
+2026-03-01 11:31:11 - INFO:   Final Rank 14: HP:6000453 (Synonym: 'Bilioduodenal fistula') - Score: 0.5394
+2026-03-01 11:31:11 - INFO: For phrase 'distal tracheo-oesophageal fistula', matched context sentence: 'An orogastric tube could not be passed into the stomach, and a chest and abdominal X-ray diagnosed oesophageal atresia with distal tracheo-oesophageal fistula and intestinal obstruction, later confirmed during surgery'
+2026-03-01 11:31:11 - INFO: --- Phrase Search Results for 'intestinal obstruction' ---
+2026-03-01 11:31:11 - INFO:   Rank 0: HP:0005214 ('intestinal obstruction') - Score: 1.0000
+2026-03-01 11:31:11 - INFO:   Rank 1: HP:0005214 ('Intestinal obstruction') - Score: 1.0000
+2026-03-01 11:31:11 - INFO:   Rank 2: HP:0005214 ('Intestinal obstruction') - Score: 1.0000
+2026-03-01 11:31:11 - INFO:   Rank 3: HP:0005214 ('intestine obstruction') - Score: 0.9875
+2026-03-01 11:31:11 - INFO:   Rank 4: HP:0005214 ('obstruction intestinal') - Score: 0.9875
+2026-03-01 11:31:11 - INFO:   Rank 5: HP:0005214 ('intestinal obstructions') - Score: 0.9745
+2026-03-01 11:31:11 - INFO:   Rank 6: HP:0005214 ('obstruction intestine') - Score: 0.9695
+2026-03-01 11:31:11 - INFO:   Rank 7: HP:0005214 ('intestines obstruction') - Score: 0.9657
+2026-03-01 11:31:11 - INFO:   Rank 8: HP:0005214 ('obstruction of intestine') - Score: 0.9566
+2026-03-01 11:31:11 - INFO:   Rank 9: HP:0005214 ('bowel obstruction') - Score: 0.9552
+2026-03-01 11:31:11 - INFO:   Rank 10: HP:0005214 ('Bowel obstruction') - Score: 0.9552
+2026-03-01 11:31:11 - INFO:   Rank 11: HP:0005214 ('bowel obstructions') - Score: 0.9280
+2026-03-01 11:31:11 - INFO:   Rank 12: HP:0005214 ('obstruction bowel') - Score: 0.9272
+2026-03-01 11:31:11 - INFO:   Rank 13: HP:0005214 ('bowels obstruction') - Score: 0.9258
+2026-03-01 11:31:11 - INFO:   Rank 14: HP:0004796 ('gastrointestinal obstruction') - Score: 0.9241
+2026-03-01 11:31:11 - INFO:   Rank 15: HP:0004796 ('Gastrointestinal obstruction') - Score: 0.9241
+2026-03-01 11:31:11 - INFO:   Rank 16: HP:0004796 ('Gastrointestinal obstruction') - Score: 0.9241
+2026-03-01 11:31:11 - INFO:   Rank 17: HP:0004796 ('GI obstruction') - Score: 0.9155
+2026-03-01 11:31:11 - INFO:   Rank 18: HP:0005214 ('Intestinal blockage') - Score: 0.8967
+2026-03-01 11:31:11 - INFO:   Rank 19: HP:0005214 ('intestinal occlusion') - Score: 0.8963
+2026-03-01 11:31:11 - INFO:   Rank 20: HP:0005214 ('occlusion intestinal') - Score: 0.8946
+2026-03-01 11:31:11 - INFO:   Rank 21: HP:0005249 ('Functional intestinal obstruction') - Score: 0.8945
+2026-03-01 11:31:11 - INFO:   Rank 22: HP:0004796 ('gastrointestinal obstructions') - Score: 0.8939
+2026-03-01 11:31:11 - INFO:   Rank 23: HP:0005214 ('io - intestinal obstruction') - Score: 0.8769
+2026-03-01 11:31:11 - INFO:   Rank 24: HP:0005250 ('High intestinal obstruction') - Score: 0.8660
+2026-03-01 11:31:11 - INFO:   Rank 25: HP:0004389 ('pseudo intestinal obstruction') - Score: 0.8253
+2026-03-01 11:31:11 - INFO:   Rank 26: HP:0004796 ('Obstruction in digestive tract') - Score: 0.8193
+2026-03-01 11:31:11 - INFO:   Rank 27: HP:0004389 ('pseudo obstruction intestinal') - Score: 0.8156
+2026-03-01 11:31:11 - INFO:   Rank 28: HP:0005230 ('biliary obstruction') - Score: 0.8109
+2026-03-01 11:31:11 - INFO:   Rank 29: HP:0004389 ('intestinal pseudo obstruction') - Score: 0.8100
+2026-03-01 11:31:11 - INFO:   Rank 30: HP:0005230 ('biliary tract obstruction') - Score: 0.7989
+2026-03-01 11:31:11 - INFO:   Rank 31: HP:0005230 ('Biliary tract obstruction') - Score: 0.7989
+2026-03-01 11:31:11 - INFO:   Rank 32: HP:0011100 ('intestine atresia') - Score: 0.7874
+2026-03-01 11:31:11 - INFO:   Rank 33: HP:0006536 ('Airway obstruction') - Score: 0.7850
+2026-03-01 11:31:11 - INFO:   Rank 34: HP:0011100 ('atresia intestine') - Score: 0.7829
+2026-03-01 11:31:11 - INFO:   Rank 35: HP:0006000 ('ureteral obstruction') - Score: 0.7803
+2026-03-01 11:31:11 - INFO:   Rank 36: HP:0006000 ('Ureteral obstruction') - Score: 0.7803
+2026-03-01 11:31:11 - INFO:   Rank 37: HP:0005230 ('biliary obstructions') - Score: 0.7777
+2026-03-01 11:31:11 - INFO:   Rank 38: HP:0005240 ('esophageal obstruction') - Score: 0.7777
+2026-03-01 11:31:11 - INFO:   Rank 39: HP:0005240 ('Esophageal obstruction') - Score: 0.7777
+2026-03-01 11:31:11 - INFO:   Rank 40: HP:0005234 ('Neonatal intestinal obstruction') - Score: 0.7759
+2026-03-01 11:31:11 - INFO:   Rank 41: HP:0011100 ('intestinal atresia') - Score: 0.7747
+2026-03-01 11:31:11 - INFO:   Rank 42: HP:0011100 ('Intestinal atresia') - Score: 0.7747
+2026-03-01 11:31:11 - INFO:   Rank 43: HP:0001004 ('Lymphatic obstruction') - Score: 0.7708
+2026-03-01 11:31:11 - INFO:   Rank 44: HP:0005240 ('oesophageal obstruction') - Score: 0.7691
+2026-03-01 11:31:11 - INFO: --- Final Search Results for 'intestinal obstruction' (Top 12) ---
+2026-03-01 11:31:11 - INFO:   Final Rank 0: HP:0005214 (Synonym: 'intestinal obstruction') - Score: 1.0000
+2026-03-01 11:31:11 - INFO:   Final Rank 1: HP:0004796 (Synonym: 'gastrointestinal obstruction') - Score: 0.9241
+2026-03-01 11:31:11 - INFO:   Final Rank 2: HP:0005249 (Synonym: 'Functional intestinal obstruction') - Score: 0.8945
+2026-03-01 11:31:11 - INFO:   Final Rank 3: HP:0005250 (Synonym: 'High intestinal obstruction') - Score: 0.8660
+2026-03-01 11:31:11 - INFO:   Final Rank 4: HP:0004389 (Synonym: 'pseudo intestinal obstruction') - Score: 0.8253
+2026-03-01 11:31:11 - INFO:   Final Rank 5: HP:0005230 (Synonym: 'biliary obstruction') - Score: 0.8109
+2026-03-01 11:31:11 - INFO:   Final Rank 6: HP:0011100 (Synonym: 'intestine atresia') - Score: 0.7874
+2026-03-01 11:31:11 - INFO:   Final Rank 7: HP:0006536 (Synonym: 'Airway obstruction') - Score: 0.7850
+2026-03-01 11:31:11 - INFO:   Final Rank 8: HP:0006000 (Synonym: 'ureteral obstruction') - Score: 0.7803
+2026-03-01 11:31:11 - INFO:   Final Rank 9: HP:0005240 (Synonym: 'esophageal obstruction') - Score: 0.7777
+2026-03-01 11:31:11 - INFO:   Final Rank 10: HP:0005234 (Synonym: 'Neonatal intestinal obstruction') - Score: 0.7759
+2026-03-01 11:31:11 - INFO:   Final Rank 11: HP:0001004 (Synonym: 'Lymphatic obstruction') - Score: 0.7708
+2026-03-01 11:31:11 - INFO: For phrase 'intestinal obstruction', matched context sentence: 'An orogastric tube could not be passed into the stomach, and a chest and abdominal X-ray diagnosed oesophageal atresia with distal tracheo-oesophageal fistula and intestinal obstruction, later confirmed during surgery'
+2026-03-01 11:31:11 - INFO: --- Phrase Search Results for 'intervertebral communication' ---
+2026-03-01 11:31:11 - INFO:   Rank 0: HP:0002948 ('Vertebral fusion') - Score: 0.6855
+2026-03-01 11:31:11 - INFO:   Rank 1: HP:0008441 ('Herniation of intervertebral nuclei') - Score: 0.6835
+2026-03-01 11:31:11 - INFO:   Rank 2: HP:0030320 ('Increased intervertebral space') - Score: 0.6823
+2026-03-01 11:31:11 - INFO:   Rank 3: HP:0008441 ('Herniated intervertebral nuclei') - Score: 0.6756
+2026-03-01 11:31:11 - INFO:   Rank 4: HP:0025490 ('Myocardial bridging') - Score: 0.6750
+2026-03-01 11:31:11 - INFO:   Rank 5: HP:0002948 ('spinal fusion') - Score: 0.6721
+2026-03-01 11:31:11 - INFO:   Rank 6: HP:0002474 ('Communication delay') - Score: 0.6657
+2026-03-01 11:31:11 - INFO:   Rank 7: HP:0002945 ('Intervertebral space narrowing') - Score: 0.6630
+2026-03-01 11:31:11 - INFO:   Rank 8: HP:0005645 ('intervertebral disc calcification') - Score: 0.6601
+2026-03-01 11:31:11 - INFO:   Rank 9: HP:0005645 ('Intervertebral disc calcification') - Score: 0.6601
+2026-03-01 11:31:11 - INFO:   Rank 10: HP:0011552 ('ambiguous atrioventricular connection') - Score: 0.6533
+2026-03-01 11:31:11 - INFO:   Rank 11: HP:0011552 ('Ambiguous atrioventricular connection') - Score: 0.6533
+2026-03-01 11:31:11 - INFO:   Rank 12: HP:0034434 ('Abnormal communication') - Score: 0.6529
+2026-03-01 11:31:11 - INFO:   Rank 13: HP:0006677 ('Intraventricular conduction delay') - Score: 0.6518
+2026-03-01 11:31:11 - INFO:   Rank 14: HP:0100790 ('herniation') - Score: 0.6452
+2026-03-01 11:31:11 - INFO:   Rank 15: HP:0002945 ('Narrow intervertebral spaces') - Score: 0.6447
+2026-03-01 11:31:11 - INFO:   Rank 16: HP:0005645 ('intervertebral disk calcification') - Score: 0.6411
+2026-03-01 11:31:11 - INFO:   Rank 17: HP:0005645 ('Intervertebral disk calcification') - Score: 0.6411
+2026-03-01 11:31:11 - INFO:   Rank 18: HP:0100240 ('Fusion of joints') - Score: 0.6391
+2026-03-01 11:31:11 - INFO:   Rank 19: HP:0000405 ('Conduction deafness') - Score: 0.6372
+2026-03-01 11:31:11 - INFO:   Rank 20: HP:0001334 ('communicating hydrocephalus') - Score: 0.6367
+2026-03-01 11:31:11 - INFO:   Rank 21: HP:0001334 ('Communicating hydrocephalus') - Score: 0.6367
+2026-03-01 11:31:11 - INFO:   Rank 22: HP:0031546 ('Cardiac conduction defects') - Score: 0.6357
+2026-03-01 11:31:11 - INFO:   Rank 23: HP:0100819 ('fistula intestinal') - Score: 0.6325
+2026-03-01 11:31:11 - INFO:   Rank 24: HP:0031546 ('Heart conduction disorder') - Score: 0.6316
+2026-03-01 11:31:11 - INFO:   Rank 25: HP:0025679 ('Discitis') - Score: 0.6316
+2026-03-01 11:31:11 - INFO:   Rank 26: HP:0011553 ('discordant atrioventricular connection') - Score: 0.6306
+2026-03-01 11:31:11 - INFO:   Rank 27: HP:0011553 ('Discordant atrioventricular connection') - Score: 0.6306
+2026-03-01 11:31:11 - INFO:   Rank 28: HP:0001693 ('cardiac shunt') - Score: 0.6289
+2026-03-01 11:31:11 - INFO:   Rank 29: HP:0001693 ('Cardiac shunt') - Score: 0.6289
+2026-03-01 11:31:11 - INFO:   Rank 30: HP:0032940 ('Dissociation') - Score: 0.6259
+2026-03-01 11:31:11 - INFO:   Rank 31: HP:0002949 ('Cervical vertebral fusion') - Score: 0.6185
+2026-03-01 11:31:11 - INFO:   Rank 32: HP:0002945 ('Narrow intervertebral disc spaces') - Score: 0.6148
+2026-03-01 11:31:11 - INFO:   Rank 33: HP:0011546 ('abnormal atrioventricular connection') - Score: 0.6142
+2026-03-01 11:31:11 - INFO:   Rank 34: HP:0011546 ('Abnormal atrioventricular connection') - Score: 0.6142
+2026-03-01 11:31:11 - INFO:   Rank 35: HP:0033279 ('Enterocutaneous fistula') - Score: 0.6136
+2026-03-01 11:31:11 - INFO:   Rank 36: HP:0002948 ('Congenital spinal fusion') - Score: 0.6135
+2026-03-01 11:31:11 - INFO:   Rank 37: HP:0008428 ('Vertebral clefting') - Score: 0.6127
+2026-03-01 11:31:11 - INFO:   Rank 38: HP:0025679 ('Diskitis') - Score: 0.6126
+2026-03-01 11:31:11 - INFO:   Rank 39: HP:0002949 ('Fused neck') - Score: 0.6119
+2026-03-01 11:31:11 - INFO:   Rank 40: HP:0100819 ('intestinal fistula') - Score: 0.6110
+2026-03-01 11:31:11 - INFO:   Rank 41: HP:0100819 ('Intestinal fistula') - Score: 0.6110
+2026-03-01 11:31:11 - INFO:   Rank 42: HP:6000920 ('Tight craniovertebral junction') - Score: 0.6106
+2026-03-01 11:31:11 - INFO:   Rank 43: HP:0005645 ('Multiple intervertebral disc calcifications') - Score: 0.6085
+2026-03-01 11:31:11 - INFO:   Rank 44: HP:0003396 ('syringomyelia') - Score: 0.6075
+2026-03-01 11:31:11 - INFO: --- Final Search Results for 'intervertebral communication' (Top 15) ---
+2026-03-01 11:31:11 - INFO:   Final Rank 0: HP:0002948 (Synonym: 'Vertebral fusion') - Score: 0.6855
+2026-03-01 11:31:11 - INFO:   Final Rank 1: HP:0008441 (Synonym: 'Herniation of intervertebral nuclei') - Score: 0.6835
+2026-03-01 11:31:11 - INFO:   Final Rank 2: HP:0030320 (Synonym: 'Increased intervertebral space') - Score: 0.6823
+2026-03-01 11:31:11 - INFO:   Final Rank 3: HP:0025490 (Synonym: 'Myocardial bridging') - Score: 0.6750
+2026-03-01 11:31:11 - INFO:   Final Rank 4: HP:0002474 (Synonym: 'Communication delay') - Score: 0.6657
+2026-03-01 11:31:11 - INFO:   Final Rank 5: HP:0002945 (Synonym: 'Intervertebral space narrowing') - Score: 0.6630
+2026-03-01 11:31:11 - INFO:   Final Rank 6: HP:0005645 (Synonym: 'intervertebral disc calcification') - Score: 0.6601
+2026-03-01 11:31:11 - INFO:   Final Rank 7: HP:0011552 (Synonym: 'ambiguous atrioventricular connection') - Score: 0.6533
+2026-03-01 11:31:11 - INFO:   Final Rank 8: HP:0034434 (Synonym: 'Abnormal communication') - Score: 0.6529
+2026-03-01 11:31:11 - INFO:   Final Rank 9: HP:0006677 (Synonym: 'Intraventricular conduction delay') - Score: 0.6518
+2026-03-01 11:31:11 - INFO:   Final Rank 10: HP:0100790 (Synonym: 'herniation') - Score: 0.6452
+2026-03-01 11:31:11 - INFO:   Final Rank 11: HP:0100240 (Synonym: 'Fusion of joints') - Score: 0.6391
+2026-03-01 11:31:11 - INFO:   Final Rank 12: HP:0000405 (Synonym: 'Conduction deafness') - Score: 0.6372
+2026-03-01 11:31:11 - INFO:   Final Rank 13: HP:0001334 (Synonym: 'communicating hydrocephalus') - Score: 0.6367
+2026-03-01 11:31:11 - INFO:   Final Rank 14: HP:0031546 (Synonym: 'Cardiac conduction defects') - Score: 0.6357
+2026-03-01 11:31:11 - INFO: For phrase 'intervertebral communication', matched context sentence: 'Vertebral defects, Anal atresia, Cardiac anomalies, Tacheo-Esophageal fistula, Renal anomalies, and Limb anomalies (vertebral anomalies-anal atresia-cardiac abnormalities-tracheoesophageal fistula-renal agenesis-limb defects) workup included renal ultrasound, which confirmed renal agenesis, and echocardiography, thus revealing interventricular communication and patent ductus arteriosus'
+2026-03-01 11:31:11 - INFO: --- Phrase Search Results for 'patent ductus arteriosus' ---
+2026-03-01 11:31:11 - INFO:   Rank 0: HP:0001643 ('patent ductus arteriosus') - Score: 1.0000
+2026-03-01 11:31:11 - INFO:   Rank 1: HP:0001643 ('Patent ductus arteriosus') - Score: 1.0000
+2026-03-01 11:31:11 - INFO:   Rank 2: HP:0001643 ('patent arteriosus ductus') - Score: 0.9912
+2026-03-01 11:31:11 - INFO:   Rank 3: HP:0001643 ('pda - patent ductus arteriosus') - Score: 0.9631
+2026-03-01 11:31:11 - INFO:   Rank 4: HP:0001643 ('arteriosus ductus patent') - Score: 0.9591
+2026-03-01 11:31:11 - INFO:   Rank 5: HP:0001643 ('patent ductus arteriosis') - Score: 0.9555
+2026-03-01 11:31:11 - INFO:   Rank 6: HP:0001643 ('patent arterial duct') - Score: 0.9157
+2026-03-01 11:31:11 - INFO:   Rank 7: HP:0001643 ('arteriosis ductus patent') - Score: 0.9117
+2026-03-01 11:31:11 - INFO:   Rank 8: HP:0001643 ('persistent ductus arteriosus') - Score: 0.9033
+2026-03-01 11:31:11 - INFO:   Rank 9: HP:0001643 ('Persistent ductus arteriosus') - Score: 0.9033
+2026-03-01 11:31:11 - INFO:   Rank 10: HP:0001643 ('ductus arteriosus persistent') - Score: 0.8706
+2026-03-01 11:31:11 - INFO:   Rank 11: HP:0011650 ('bilateral ductus arteriosus patent') - Score: 0.8644
+2026-03-01 11:31:11 - INFO:   Rank 12: HP:0011650 ('persistent bilateral ductus arteriosus') - Score: 0.8402
+2026-03-01 11:31:11 - INFO:   Rank 13: HP:0001643 ('Ductus arteriosus') - Score: 0.8206
+2026-03-01 11:31:11 - INFO:   Rank 14: HP:0001643 ('Persistent arterial duct') - Score: 0.8133
+2026-03-01 11:31:11 - INFO:   Rank 15: HP:0011649 ('Patent ductus arteriosus after premature birth') - Score: 0.8095
+2026-03-01 11:31:11 - INFO:   Rank 16: HP:0025675 ('Premature closure of the ductus arteriosus') - Score: 0.7804
+2026-03-01 11:31:11 - INFO:   Rank 17: HP:0012021 ('Persistent patent ductus venosus') - Score: 0.7789
+2026-03-01 11:31:11 - INFO:   Rank 18: HP:0011648 ('Patent ductus arteriosus after birth at term') - Score: 0.7689
+2026-03-01 11:31:11 - INFO:   Rank 19: HP:0030745 ('Dilatation of the ductus arteriosus') - Score: 0.7524
+2026-03-01 11:31:11 - INFO:   Rank 20: HP:0001643 ('PDA') - Score: 0.7467
+2026-03-01 11:31:11 - INFO:   Rank 21: HP:0011650 ('bilateral ductus arteriosus') - Score: 0.7421
+2026-03-01 11:31:11 - INFO:   Rank 22: HP:0011650 ('Bilateral ductus arteriosus') - Score: 0.7421
+2026-03-01 11:31:11 - INFO:   Rank 23: HP:0001643 ('patent ductus botalli') - Score: 0.7372
+2026-03-01 11:31:11 - INFO:   Rank 24: HP:0001643 ('Patent ductus Botalli') - Score: 0.7372
+2026-03-01 11:31:11 - INFO:   Rank 25: HP:0030745 ('Congenital ductus arteriosus aneurysm') - Score: 0.7307
+2026-03-01 11:31:11 - INFO:   Rank 26: HP:0030745 ('Aneurysm of the ductus arteriosus') - Score: 0.7157
+2026-03-01 11:31:11 - INFO:   Rank 27: HP:0030745 ('dilated ductus arteriosus aneurysm') - Score: 0.7036
+2026-03-01 11:31:11 - INFO:   Rank 28: HP:0001660 ('Persistent truncus arteriosus') - Score: 0.7020
+2026-03-01 11:31:11 - INFO:   Rank 29: HP:0030745 ('Ductus arteriosus aneurysm') - Score: 0.6989
+2026-03-01 11:31:11 - INFO:   Rank 30: HP:0025675 ('Idiopathic constriction of the fetal ductus arteriosus') - Score: 0.6891
+2026-03-01 11:31:11 - INFO:   Rank 31: HP:0001660 ('persistant truncus arteriosus') - Score: 0.6811
+2026-03-01 11:31:11 - INFO:   Rank 32: HP:0011609 ('Persistent truncus arteriosus type III') - Score: 0.6786
+2026-03-01 11:31:11 - INFO:   Rank 33: HP:0025675 ('Idiopathic constriction of the foetal ductus arteriosus') - Score: 0.6735
+2026-03-01 11:31:11 - INFO:   Rank 34: HP:0011608 ('Persistent truncus arteriosus type II') - Score: 0.6696
+2026-03-01 11:31:11 - INFO:   Rank 35: HP:0031834 ('Aortopulmonary collateral arteries') - Score: 0.6675
+2026-03-01 11:31:11 - INFO:   Rank 36: HP:0004384 ('Persistent truncus arteriosus type I') - Score: 0.6609
+2026-03-01 11:31:11 - INFO:   Rank 37: HP:0011610 ('Persistent truncus arteriosus type IV') - Score: 0.6567
+2026-03-01 11:31:11 - INFO:   Rank 38: HP:0025675 ('Fetal arterial duct narrowing-closure') - Score: 0.6554
+2026-03-01 11:31:11 - INFO:   Rank 39: HP:0025675 ('Fetal ductus arteriosus narrowing-closure') - Score: 0.6517
+2026-03-01 11:31:11 - INFO:   Rank 40: HP:0010773 ('papvd - partial anomalous pulmonary venous drainage') - Score: 0.6501
+2026-03-01 11:31:11 - INFO:   Rank 41: HP:0025675 ('Foetal arterial duct narrowing-closure') - Score: 0.6436
+2026-03-01 11:31:11 - INFO:   Rank 42: HP:0001655 ('patent foraman ovale') - Score: 0.6431
+2026-03-01 11:31:11 - INFO:   Rank 43: HP:0025675 ('Foetal ductus arteriosus narrowing-closure') - Score: 0.6417
+2026-03-01 11:31:11 - INFO:   Rank 44: HP:0012519 ('Hypoplastic posterior communicating arteries') - Score: 0.6409
+2026-03-01 11:31:11 - INFO: --- Final Search Results for 'patent ductus arteriosus' (Top 15) ---
+2026-03-01 11:31:11 - INFO:   Final Rank 0: HP:0001643 (Synonym: 'patent ductus arteriosus') - Score: 1.0000
+2026-03-01 11:31:11 - INFO:   Final Rank 1: HP:0011650 (Synonym: 'bilateral ductus arteriosus patent') - Score: 0.8644
+2026-03-01 11:31:11 - INFO:   Final Rank 2: HP:0011649 (Synonym: 'Patent ductus arteriosus after premature birth') - Score: 0.8095
+2026-03-01 11:31:11 - INFO:   Final Rank 3: HP:0025675 (Synonym: 'Premature closure of the ductus arteriosus') - Score: 0.7804
+2026-03-01 11:31:11 - INFO:   Final Rank 4: HP:0012021 (Synonym: 'Persistent patent ductus venosus') - Score: 0.7789
+2026-03-01 11:31:11 - INFO:   Final Rank 5: HP:0011648 (Synonym: 'Patent ductus arteriosus after birth at term') - Score: 0.7689
+2026-03-01 11:31:11 - INFO:   Final Rank 6: HP:0030745 (Synonym: 'Dilatation of the ductus arteriosus') - Score: 0.7524
+2026-03-01 11:31:11 - INFO:   Final Rank 7: HP:0001660 (Synonym: 'Persistent truncus arteriosus') - Score: 0.7020
+2026-03-01 11:31:11 - INFO:   Final Rank 8: HP:0011609 (Synonym: 'Persistent truncus arteriosus type III') - Score: 0.6786
+2026-03-01 11:31:11 - INFO:   Final Rank 9: HP:0011608 (Synonym: 'Persistent truncus arteriosus type II') - Score: 0.6696
+2026-03-01 11:31:11 - INFO:   Final Rank 10: HP:0031834 (Synonym: 'Aortopulmonary collateral arteries') - Score: 0.6675
+2026-03-01 11:31:11 - INFO:   Final Rank 11: HP:0004384 (Synonym: 'Persistent truncus arteriosus type I') - Score: 0.6609
+2026-03-01 11:31:11 - INFO:   Final Rank 12: HP:0011610 (Synonym: 'Persistent truncus arteriosus type IV') - Score: 0.6567
+2026-03-01 11:31:11 - INFO:   Final Rank 13: HP:0010773 (Synonym: 'papvd - partial anomalous pulmonary venous drainage') - Score: 0.6501
+2026-03-01 11:31:11 - INFO:   Final Rank 14: HP:0001655 (Synonym: 'patent foraman ovale') - Score: 0.6431
+2026-03-01 11:31:11 - INFO: For phrase 'patent ductus arteriosus', matched context sentence: 'Vertebral defects, Anal atresia, Cardiac anomalies, Tacheo-Esophageal fistula, Renal anomalies, and Limb anomalies (vertebral anomalies-anal atresia-cardiac abnormalities-tracheoesophageal fistula-renal agenesis-limb defects) workup included renal ultrasound, which confirmed renal agenesis, and echocardiography, thus revealing interventricular communication and patent ductus arteriosus'
+2026-03-01 11:31:11 - INFO: --- Phrase Search Results for 'gastric distension' ---
+2026-03-01 11:31:11 - INFO:   Rank 0: HP:0003270 ('abdominal distension') - Score: 0.8391
+2026-03-01 11:31:11 - INFO:   Rank 1: HP:0003270 ('Abdominal distension') - Score: 0.8391
+2026-03-01 11:31:11 - INFO:   Rank 2: HP:0003270 ('abdominal distention') - Score: 0.7983
+2026-03-01 11:31:11 - INFO:   Rank 3: HP:0003270 ('Abdominal distention') - Score: 0.7983
+2026-03-01 11:31:11 - INFO:   Rank 4: HP:0005207 ('Gastric hypertrophy') - Score: 0.7808
+2026-03-01 11:31:11 - INFO:   Rank 5: HP:0005207 ('Increased stomach size') - Score: 0.7766
+2026-03-01 11:31:11 - INFO:   Rank 6: HP:0003270 ('distended abdomen') - Score: 0.7717
+2026-03-01 11:31:11 - INFO:   Rank 7: HP:0003270 ('Distended abdomen') - Score: 0.7717
+2026-03-01 11:31:11 - INFO:   Rank 8: HP:0003270 ('abdomen distended') - Score: 0.7699
+2026-03-01 11:31:11 - INFO:   Rank 9: HP:0003270 ('Bloating') - Score: 0.7183
+2026-03-01 11:31:11 - INFO:   Rank 10: HP:0034506 ('Gallbladder enlargement') - Score: 0.7173
+2026-03-01 11:31:11 - INFO:   Rank 11: HP:6000589 ('Esophageal dilation') - Score: 0.7143
+2026-03-01 11:31:11 - INFO:   Rank 12: HP:0003270 ('Abdominal bloating') - Score: 0.7103
+2026-03-01 11:31:11 - INFO:   Rank 13: HP:6000249 ('Enlarged gastric folds') - Score: 0.7007
+2026-03-01 11:31:11 - INFO:   Rank 14: HP:0004324 ('weight gain') - Score: 0.6922
+2026-03-01 11:31:11 - INFO:   Rank 15: HP:0004324 ('Weight gain') - Score: 0.6922
+2026-03-01 11:31:11 - INFO:   Rank 16: HP:0002018 ('stomach nausea') - Score: 0.6920
+2026-03-01 11:31:11 - INFO:   Rank 17: HP:0005246 ('hypertrophic gastritis') - Score: 0.6890
+2026-03-01 11:31:11 - INFO:   Rank 18: HP:0034506 ('Gallbladder enlarged') - Score: 0.6869
+2026-03-01 11:31:11 - INFO:   Rank 19: HP:0003270 ('Belly bloating') - Score: 0.6865
+2026-03-01 11:31:11 - INFO:   Rank 20: HP:0002119 ('Ventricular dilatation') - Score: 0.6859
+2026-03-01 11:31:11 - INFO:   Rank 21: HP:0005246 ('massive hypertrophic gastritis') - Score: 0.6832
+2026-03-01 11:31:11 - INFO:   Rank 22: HP:0004324 ('weight increase') - Score: 0.6797
+2026-03-01 11:31:11 - INFO:   Rank 23: HP:0011139 ('Gastric duplication') - Score: 0.6790
+2026-03-01 11:31:11 - INFO:   Rank 24: HP:0003271 ('visceromegaly') - Score: 0.6789
+2026-03-01 11:31:11 - INFO:   Rank 25: HP:0003271 ('Visceromegaly') - Score: 0.6789
+2026-03-01 11:31:11 - INFO:   Rank 26: HP:0002036 ('Stomach hernia') - Score: 0.6780
+2026-03-01 11:31:11 - INFO:   Rank 27: HP:0003270 ('abdominal swelling') - Score: 0.6775
+2026-03-01 11:31:11 - INFO:   Rank 28: HP:0003270 ('Abdominal swelling') - Score: 0.6775
+2026-03-01 11:31:11 - INFO:   Rank 29: HP:0005246 ('gastritis hypertrophic') - Score: 0.6773
+2026-03-01 11:31:11 - INFO:   Rank 30: HP:0032546 ('Abdominal guarding') - Score: 0.6746
+2026-03-01 11:31:11 - INFO:   Rank 31: HP:0005246 ('giant hypertrophic gastritis') - Score: 0.6711
+2026-03-01 11:31:11 - INFO:   Rank 32: HP:0005246 ('Giant hypertrophic gastritis') - Score: 0.6711
+2026-03-01 11:31:11 - INFO:   Rank 33: HP:0034782 ('Tympanic distended abdomen') - Score: 0.6685
+2026-03-01 11:31:11 - INFO:   Rank 34: HP:0002578 ('gastroparesis') - Score: 0.6667
+2026-03-01 11:31:11 - INFO:   Rank 35: HP:0002578 ('Gastroparesis') - Score: 0.6667
+2026-03-01 11:31:11 - INFO:   Rank 36: HP:0005233 ('inadequate gallbladder growth') - Score: 0.6637
+2026-03-01 11:31:11 - INFO:   Rank 37: HP:0002578 ('Delayed gastric emptying') - Score: 0.6630
+2026-03-01 11:31:11 - INFO:   Rank 38: HP:0500167 ('Hypergastrinemia') - Score: 0.6627
+2026-03-01 11:31:11 - INFO:   Rank 39: HP:0002578 ('gastropareses') - Score: 0.6610
+2026-03-01 11:31:11 - INFO:   Rank 40: HP:0004324 ('gain weight') - Score: 0.6609
+2026-03-01 11:31:11 - INFO:   Rank 41: HP:0005263 ('Stomach inflammation') - Score: 0.6602
+2026-03-01 11:31:11 - INFO:   Rank 42: HP:0004324 ('increase weight') - Score: 0.6598
+2026-03-01 11:31:11 - INFO:   Rank 43: HP:0004324 ('weight gaining') - Score: 0.6585
+2026-03-01 11:31:11 - INFO:   Rank 44: HP:0005263 ('gastritis') - Score: 0.6581
+2026-03-01 11:31:11 - INFO: --- Final Search Results for 'gastric distension' (Top 15) ---
+2026-03-01 11:31:11 - INFO:   Final Rank 0: HP:0003270 (Synonym: 'abdominal distension') - Score: 0.8391
+2026-03-01 11:31:11 - INFO:   Final Rank 1: HP:0005207 (Synonym: 'Gastric hypertrophy') - Score: 0.7808
+2026-03-01 11:31:11 - INFO:   Final Rank 2: HP:0034506 (Synonym: 'Gallbladder enlargement') - Score: 0.7173
+2026-03-01 11:31:11 - INFO:   Final Rank 3: HP:6000589 (Synonym: 'Esophageal dilation') - Score: 0.7143
+2026-03-01 11:31:11 - INFO:   Final Rank 4: HP:6000249 (Synonym: 'Enlarged gastric folds') - Score: 0.7007
+2026-03-01 11:31:11 - INFO:   Final Rank 5: HP:0004324 (Synonym: 'weight gain') - Score: 0.6922
+2026-03-01 11:31:11 - INFO:   Final Rank 6: HP:0002018 (Synonym: 'stomach nausea') - Score: 0.6920
+2026-03-01 11:31:11 - INFO:   Final Rank 7: HP:0005246 (Synonym: 'hypertrophic gastritis') - Score: 0.6890
+2026-03-01 11:31:11 - INFO:   Final Rank 8: HP:0002119 (Synonym: 'Ventricular dilatation') - Score: 0.6859
+2026-03-01 11:31:11 - INFO:   Final Rank 9: HP:0011139 (Synonym: 'Gastric duplication') - Score: 0.6790
+2026-03-01 11:31:11 - INFO:   Final Rank 10: HP:0003271 (Synonym: 'visceromegaly') - Score: 0.6789
+2026-03-01 11:31:11 - INFO:   Final Rank 11: HP:0002036 (Synonym: 'Stomach hernia') - Score: 0.6780
+2026-03-01 11:31:11 - INFO:   Final Rank 12: HP:0032546 (Synonym: 'Abdominal guarding') - Score: 0.6746
+2026-03-01 11:31:11 - INFO:   Final Rank 13: HP:0034782 (Synonym: 'Tympanic distended abdomen') - Score: 0.6685
+2026-03-01 11:31:11 - INFO:   Final Rank 14: HP:0002578 (Synonym: 'gastroparesis') - Score: 0.6667
+2026-03-01 11:31:11 - INFO: For phrase 'gastric distension', matched context sentence: 'Laparotomy revealed gastric distension and a type IIIa ileal atresia with an intestinal perforation of the proximal ileal pouch and a microcolon'
+2026-03-01 11:31:11 - INFO: --- Phrase Search Results for 'type IIIa ileal atresia' ---
+2026-03-01 11:31:11 - INFO:   Rank 0: HP:0011102 ('ileal atresia') - Score: 0.8157
+2026-03-01 11:31:11 - INFO:   Rank 1: HP:0011102 ('Ileal atresia') - Score: 0.8157
+2026-03-01 11:31:11 - INFO:   Rank 2: HP:0011102 ('atresia of ileum') - Score: 0.7897
+2026-03-01 11:31:11 - INFO:   Rank 3: HP:0200116 ('Distal ileal atresia') - Score: 0.7722
+2026-03-01 11:31:11 - INFO:   Rank 4: HP:0011102 ('congenital atresia of ileum') - Score: 0.7701
+2026-03-01 11:31:11 - INFO:   Rank 5: HP:0005235 ('jejunal atresia') - Score: 0.7360
+2026-03-01 11:31:11 - INFO:   Rank 6: HP:0005235 ('Jejunal atresia') - Score: 0.7360
+2026-03-01 11:31:11 - INFO:   Rank 7: HP:0005235 ('jejunum atresia') - Score: 0.7300
+2026-03-01 11:31:11 - INFO:   Rank 8: HP:0005248 ('Intrahepatic biliary atresia') - Score: 0.7176
+2026-03-01 11:31:11 - INFO:   Rank 9: HP:0005235 ('atresia of jejunum') - Score: 0.7085
+2026-03-01 11:31:11 - INFO:   Rank 10: HP:0011100 ('intestinal atresia') - Score: 0.7052
+2026-03-01 11:31:11 - INFO:   Rank 11: HP:0011100 ('Intestinal atresia') - Score: 0.7052
+2026-03-01 11:31:11 - INFO:   Rank 12: HP:0005248 ('Intrahepatic atresia of biliary duct') - Score: 0.7051
+2026-03-01 11:31:11 - INFO:   Rank 13: HP:0005235 ('congenital atresia of jejunum') - Score: 0.6975
+2026-03-01 11:31:11 - INFO:   Rank 14: HP:0011100 ('atresia intestine') - Score: 0.6773
+2026-03-01 11:31:11 - INFO:   Rank 15: HP:0011100 ('intestine atresia') - Score: 0.6754
+2026-03-01 11:31:11 - INFO:   Rank 16: HP:0010448 ('colonic atresia') - Score: 0.6701
+2026-03-01 11:31:11 - INFO:   Rank 17: HP:0010448 ('Colonic atresia') - Score: 0.6701
+2026-03-01 11:31:11 - INFO:   Rank 18: HP:0010448 ('Large intestinal atresia') - Score: 0.6686
+2026-03-01 11:31:11 - INFO:   Rank 19: HP:0030412 ('Ileal adenocarcinoma') - Score: 0.6673
+2026-03-01 11:31:11 - INFO:   Rank 20: HP:0005912 ('Biliary atresia') - Score: 0.6660
+2026-03-01 11:31:11 - INFO:   Rank 21: HP:0002589 ('Gastrointestinal atresia') - Score: 0.6630
+2026-03-01 11:31:11 - INFO:   Rank 22: HP:0002247 ('duodenal atresia') - Score: 0.6627
+2026-03-01 11:31:11 - INFO:   Rank 23: HP:0002247 ('Duodenal atresia') - Score: 0.6627
+2026-03-01 11:31:11 - INFO:   Rank 24: HP:0002247 ('atresia duodenal') - Score: 0.6591
+2026-03-01 11:31:11 - INFO:   Rank 25: HP:0002023 ('atresia ani') - Score: 0.6565
+2026-03-01 11:31:11 - INFO:   Rank 26: HP:0005912 ('Biliary duct atresia') - Score: 0.6546
+2026-03-01 11:31:11 - INFO:   Rank 27: HP:0032055 ('Focal cortical dysplasia type IIIa') - Score: 0.6524
+2026-03-01 11:31:11 - INFO:   Rank 28: HP:0002589 ('GI atresia') - Score: 0.6518
+2026-03-01 11:31:11 - INFO:   Rank 29: HP:0002247 ('atresia of duodenum') - Score: 0.6410
+2026-03-01 11:31:11 - INFO:   Rank 30: HP:0005999 ('Ureteral atresia') - Score: 0.6359
+2026-03-01 11:31:11 - INFO:   Rank 31: HP:0002023 ('anal atresia') - Score: 0.6324
+2026-03-01 11:31:11 - INFO:   Rank 32: HP:0002023 ('Anal atresia') - Score: 0.6324
+2026-03-01 11:31:11 - INFO:   Rank 33: HP:0010448 ('Atresia of the large intestine') - Score: 0.6300
+2026-03-01 11:31:11 - INFO:   Rank 34: HP:0000564 ('Lacrimal duct atresia') - Score: 0.6285
+2026-03-01 11:31:11 - INFO:   Rank 35: HP:0100682 ('tracheal atresia') - Score: 0.6284
+2026-03-01 11:31:11 - INFO:   Rank 36: HP:0100682 ('Tracheal atresia') - Score: 0.6284
+2026-03-01 11:31:11 - INFO:   Rank 37: HP:0030715 ('intrinsic bronchial atresia') - Score: 0.6271
+2026-03-01 11:31:11 - INFO:   Rank 38: HP:0002032 ('oesophageal atresia') - Score: 0.6263
+2026-03-01 11:31:11 - INFO:   Rank 39: HP:0011612 ('Interrupted aortic arch type A') - Score: 0.6254
+2026-03-01 11:31:11 - INFO:   Rank 40: HP:0002032 ('esophageal atresia') - Score: 0.6243
+2026-03-01 11:31:11 - INFO:   Rank 41: HP:0002032 ('Esophageal atresia') - Score: 0.6243
+2026-03-01 11:31:11 - INFO:   Rank 42: HP:0010883 ('Aortic atresia') - Score: 0.6236
+2026-03-01 11:31:11 - INFO:   Rank 43: HP:0002032 ('atresia esophageal') - Score: 0.6214
+2026-03-01 11:31:11 - INFO:   Rank 44: HP:0020002 ('Ileal stricture') - Score: 0.6182
+2026-03-01 11:31:11 - INFO: --- Final Search Results for 'type IIIa ileal atresia' (Top 15) ---
+2026-03-01 11:31:11 - INFO:   Final Rank 0: HP:0011102 (Synonym: 'ileal atresia') - Score: 0.8157
+2026-03-01 11:31:11 - INFO:   Final Rank 1: HP:0200116 (Synonym: 'Distal ileal atresia') - Score: 0.7722
+2026-03-01 11:31:11 - INFO:   Final Rank 2: HP:0005235 (Synonym: 'jejunal atresia') - Score: 0.7360
+2026-03-01 11:31:11 - INFO:   Final Rank 3: HP:0005248 (Synonym: 'Intrahepatic biliary atresia') - Score: 0.7176
+2026-03-01 11:31:11 - INFO:   Final Rank 4: HP:0011100 (Synonym: 'intestinal atresia') - Score: 0.7052
+2026-03-01 11:31:11 - INFO:   Final Rank 5: HP:0010448 (Synonym: 'colonic atresia') - Score: 0.6701
+2026-03-01 11:31:11 - INFO:   Final Rank 6: HP:0030412 (Synonym: 'Ileal adenocarcinoma') - Score: 0.6673
+2026-03-01 11:31:11 - INFO:   Final Rank 7: HP:0005912 (Synonym: 'Biliary atresia') - Score: 0.6660
+2026-03-01 11:31:11 - INFO:   Final Rank 8: HP:0002589 (Synonym: 'Gastrointestinal atresia') - Score: 0.6630
+2026-03-01 11:31:11 - INFO:   Final Rank 9: HP:0002247 (Synonym: 'duodenal atresia') - Score: 0.6627
+2026-03-01 11:31:11 - INFO:   Final Rank 10: HP:0002023 (Synonym: 'atresia ani') - Score: 0.6565
+2026-03-01 11:31:11 - INFO:   Final Rank 11: HP:0032055 (Synonym: 'Focal cortical dysplasia type IIIa') - Score: 0.6524
+2026-03-01 11:31:11 - INFO:   Final Rank 12: HP:0005999 (Synonym: 'Ureteral atresia') - Score: 0.6359
+2026-03-01 11:31:11 - INFO:   Final Rank 13: HP:0000564 (Synonym: 'Lacrimal duct atresia') - Score: 0.6285
+2026-03-01 11:31:11 - INFO:   Final Rank 14: HP:0100682 (Synonym: 'tracheal atresia') - Score: 0.6284
+2026-03-01 11:31:11 - INFO: For phrase 'type IIIa ileal atresia', matched context sentence: 'Laparotomy revealed gastric distension and a type IIIa ileal atresia with an intestinal perforation of the proximal ileal pouch and a microcolon'
+2026-03-01 11:31:11 - INFO: --- Phrase Search Results for 'intestinal perforation of the proximal ileal pouch' ---
+2026-03-01 11:31:11 - INFO:   Rank 0: HP:0031368 ('Intestinal perforation') - Score: 0.7309
+2026-03-01 11:31:11 - INFO:   Rank 1: HP:0031370 ('Small intestinal perforation') - Score: 0.6870
+2026-03-01 11:31:11 - INFO:   Rank 2: HP:0031371 ('Rectal perforation') - Score: 0.6071
+2026-03-01 11:31:11 - INFO:   Rank 3: HP:0031369 ('Colon perforation') - Score: 0.6034
+2026-03-01 11:31:11 - INFO:   Rank 4: HP:0011958 ('Retinal perforation') - Score: 0.6032
+2026-03-01 11:31:11 - INFO:   Rank 5: HP:0030154 ('gallbladder perforation') - Score: 0.6002
+2026-03-01 11:31:11 - INFO:   Rank 6: HP:0030154 ('Gallbladder perforation') - Score: 0.6002
+2026-03-01 11:31:11 - INFO:   Rank 7: HP:6000383 ('Gastric perforation') - Score: 0.5991
+2026-03-01 11:31:11 - INFO:   Rank 8: HP:0031369 ('Perforation of the colon') - Score: 0.5989
+2026-03-01 11:31:11 - INFO:   Rank 9: HP:0100583 ('pathological corneal perforation with iris prolapse') - Score: 0.5972
+2026-03-01 11:31:11 - INFO:   Rank 10: HP:0030154 ('perforation of gallbladder') - Score: 0.5952
+2026-03-01 11:31:11 - INFO:   Rank 11: HP:0100583 ('iris protrusion through a corneal perforation site') - Score: 0.5817
+2026-03-01 11:31:11 - INFO:   Rank 12: HP:0100583 ('ectopic iris tissue due to corneal perforation') - Score: 0.5706
+2026-03-01 11:31:11 - INFO:   Rank 13: HP:0030154 ('Gall bladder perforation') - Score: 0.5706
+2026-03-01 11:31:11 - INFO:   Rank 14: HP:0100583 ('Corneal perforation') - Score: 0.5693
+2026-03-01 11:31:11 - INFO:   Rank 15: HP:0100592 ('intraperitoneal abscess') - Score: 0.5627
+2026-03-01 11:31:11 - INFO:   Rank 16: HP:0033434 ('Nasal-septum perforation') - Score: 0.5497
+2026-03-01 11:31:11 - INFO:   Rank 17: HP:0033434 ('Perforation of the nasal septum') - Score: 0.5495
+2026-03-01 11:31:11 - INFO:   Rank 18: HP:0010294 ('Palatal perforation') - Score: 0.5488
+2026-03-01 11:31:11 - INFO:   Rank 19: HP:0030154 ('spontaneous gallbladder perforation') - Score: 0.5449
+2026-03-01 11:31:11 - INFO:   Rank 20: HP:0033434 ('Nasal septum perforation') - Score: 0.5415
+2026-03-01 11:31:11 - INFO:   Rank 21: HP:0005266 ('intestinal polyps') - Score: 0.5410
+2026-03-01 11:31:11 - INFO:   Rank 22: HP:0005266 ('Intestinal polyps') - Score: 0.5410
+2026-03-01 11:31:11 - INFO:   Rank 23: HP:0011102 ('ileal atresia') - Score: 0.5371
+2026-03-01 11:31:11 - INFO:   Rank 24: HP:0011102 ('Ileal atresia') - Score: 0.5371
+2026-03-01 11:31:11 - INFO:   Rank 25: HP:0011102 ('atresia of ileum') - Score: 0.5321
+2026-03-01 11:31:11 - INFO:   Rank 26: HP:0002590 ('paralysis intestinal') - Score: 0.5320
+2026-03-01 11:31:11 - INFO:   Rank 27: HP:0005266 ('intestinal polyp') - Score: 0.5297
+2026-03-01 11:31:11 - INFO:   Rank 28: HP:0005266 ('Intestinal polyp') - Score: 0.5297
+2026-03-01 11:31:11 - INFO:   Rank 29: HP:0025198 ('Inflammatory cap polyp') - Score: 0.5294
+2026-03-01 11:31:11 - INFO:   Rank 30: HP:0002590 ('intestinal paralysis') - Score: 0.5256
+2026-03-01 11:31:11 - INFO:   Rank 31: HP:6000450 ('Epithelial invaginations of the gallbladder forming cystic pockets') - Score: 0.5229
+2026-03-01 11:31:11 - INFO:   Rank 32: HP:6000377 ('Pneumatosis intestinalis') - Score: 0.5227
+2026-03-01 11:31:11 - INFO:   Rank 33: HP:0034301 ('Congenital pouch colon') - Score: 0.5159
+2026-03-01 11:31:11 - INFO:   Rank 34: HP:6000657 ('Pancreatic intraductal papillary mucinous neoplasm') - Score: 0.5150
+2026-03-01 11:31:11 - INFO:   Rank 35: HP:0025655 ('Placenta increta') - Score: 0.5102
+2026-03-01 11:31:11 - INFO:   Rank 36: HP:0005203 ('spontaneous esophageal perforation') - Score: 0.5099
+2026-03-01 11:31:11 - INFO:   Rank 37: HP:0005203 ('Spontaneous esophageal perforation') - Score: 0.5099
+2026-03-01 11:31:11 - INFO:   Rank 38: HP:0200008 ('Intestinal polyposis') - Score: 0.5091
+2026-03-01 11:31:11 - INFO:   Rank 39: HP:0100592 ('peritoneal abscess') - Score: 0.5084
+2026-03-01 11:31:11 - INFO:   Rank 40: HP:0100592 ('Peritoneal abscess') - Score: 0.5084
+2026-03-01 11:31:11 - INFO:   Rank 41: HP:0011102 ('congenital atresia of ileum') - Score: 0.5082
+2026-03-01 11:31:11 - INFO:   Rank 42: HP:0032024 ('Ileal ulcer') - Score: 0.5077
+2026-03-01 11:31:11 - INFO:   Rank 43: HP:0030412 ('Ileal adenocarcinoma') - Score: 0.5055
+2026-03-01 11:31:11 - INFO:   Rank 44: HP:0002590 ('intestine paralysis') - Score: 0.5016
+2026-03-01 11:31:11 - INFO: --- Final Search Results for 'intestinal perforation of the proximal ileal pouch' (Top 15) ---
+2026-03-01 11:31:11 - INFO:   Final Rank 0: HP:0031368 (Synonym: 'Intestinal perforation') - Score: 0.7309
+2026-03-01 11:31:11 - INFO:   Final Rank 1: HP:0031370 (Synonym: 'Small intestinal perforation') - Score: 0.6870
+2026-03-01 11:31:11 - INFO:   Final Rank 2: HP:0031371 (Synonym: 'Rectal perforation') - Score: 0.6071
+2026-03-01 11:31:11 - INFO:   Final Rank 3: HP:0031369 (Synonym: 'Colon perforation') - Score: 0.6034
+2026-03-01 11:31:11 - INFO:   Final Rank 4: HP:0011958 (Synonym: 'Retinal perforation') - Score: 0.6032
+2026-03-01 11:31:11 - INFO:   Final Rank 5: HP:0030154 (Synonym: 'gallbladder perforation') - Score: 0.6002
+2026-03-01 11:31:11 - INFO:   Final Rank 6: HP:6000383 (Synonym: 'Gastric perforation') - Score: 0.5991
+2026-03-01 11:31:11 - INFO:   Final Rank 7: HP:0100583 (Synonym: 'pathological corneal perforation with iris prolapse') - Score: 0.5972
+2026-03-01 11:31:11 - INFO:   Final Rank 8: HP:0100592 (Synonym: 'intraperitoneal abscess') - Score: 0.5627
+2026-03-01 11:31:11 - INFO:   Final Rank 9: HP:0033434 (Synonym: 'Nasal-septum perforation') - Score: 0.5497
+2026-03-01 11:31:11 - INFO:   Final Rank 10: HP:0010294 (Synonym: 'Palatal perforation') - Score: 0.5488
+2026-03-01 11:31:11 - INFO:   Final Rank 11: HP:0005266 (Synonym: 'intestinal polyps') - Score: 0.5410
+2026-03-01 11:31:11 - INFO:   Final Rank 12: HP:0011102 (Synonym: 'ileal atresia') - Score: 0.5371
+2026-03-01 11:31:11 - INFO:   Final Rank 13: HP:0002590 (Synonym: 'paralysis intestinal') - Score: 0.5320
+2026-03-01 11:31:11 - INFO:   Final Rank 14: HP:0025198 (Synonym: 'Inflammatory cap polyp') - Score: 0.5294
+2026-03-01 11:31:11 - INFO: For phrase 'intestinal perforation of the proximal ileal pouch', matched context sentence: 'Laparotomy revealed gastric distension and a type IIIa ileal atresia with an intestinal perforation of the proximal ileal pouch and a microcolon'
+2026-03-01 11:31:11 - INFO: --- Phrase Search Results for 'microcolon' ---
+2026-03-01 11:31:11 - INFO:   Rank 0: HP:0004388 ('Microcolon') - Score: 1.0000
+2026-03-01 11:31:11 - INFO:   Rank 1: HP:0025492 ('Microcoria') - Score: 0.7367
+2026-03-01 11:31:11 - INFO:   Rank 2: HP:0004734 ('Cortical microcysts') - Score: 0.7367
+2026-03-01 11:31:11 - INFO:   Rank 3: HP:0000482 ('Microcornea') - Score: 0.6979
+2026-03-01 11:31:11 - INFO:   Rank 4: HP:0005486 ('Microfontanelle') - Score: 0.6873
+2026-03-01 11:31:11 - INFO:   Rank 5: HP:0004388 ('Microcolon on contrast enema') - Score: 0.6835
+2026-03-01 11:31:11 - INFO:   Rank 6: HP:0000274 ('Microfacies') - Score: 0.6822
+2026-03-01 11:31:11 - INFO:   Rank 7: HP:0000274 ('Microface') - Score: 0.6798
+2026-03-01 11:31:11 - INFO:   Rank 8: HP:0025066 ('Microcytosis') - Score: 0.6781
+2026-03-01 11:31:11 - INFO:   Rank 9: HP:0004734 ('Renal cortical microcysts') - Score: 0.6649
+2026-03-01 11:31:11 - INFO:   Rank 10: HP:0002472 ('Small cerebral cortex') - Score: 0.6636
+2026-03-01 11:31:11 - INFO:   Rank 11: HP:0033725 ('Small corpus callosum') - Score: 0.6614
+2026-03-01 11:31:11 - INFO:   Rank 12: HP:0000555 ('leukocoria') - Score: 0.6614
+2026-03-01 11:31:11 - INFO:   Rank 13: HP:0000555 ('Leukocoria') - Score: 0.6614
+2026-03-01 11:31:11 - INFO:   Rank 14: HP:0004734 ('Multiple renal cortical microcysts') - Score: 0.6515
+2026-03-01 11:31:11 - INFO:   Rank 15: HP:0025517 ('Small hippocampus') - Score: 0.6509
+2026-03-01 11:31:11 - INFO:   Rank 16: HP:0008551 ('microtia') - Score: 0.6484
+2026-03-01 11:31:11 - INFO:   Rank 17: HP:0008551 ('Microtia') - Score: 0.6484
+2026-03-01 11:31:11 - INFO:   Rank 18: HP:0004734 ('cortical microcysts in kidney') - Score: 0.6478
+2026-03-01 11:31:11 - INFO:   Rank 19: HP:0000555 ('leucocoria') - Score: 0.6444
+2026-03-01 11:31:11 - INFO:   Rank 20: HP:0200063 ('Colorectal polyposis') - Score: 0.6334
+2026-03-01 11:31:11 - INFO:   Rank 21: HP:0030501 ('Macular crystals') - Score: 0.6330
+2026-03-01 11:31:11 - INFO:   Rank 22: HP:0008182 ('Small adrenal cortex') - Score: 0.6325
+2026-03-01 11:31:11 - INFO:   Rank 23: HP:0031423 ('Small cerebellar cortex') - Score: 0.6277
+2026-03-01 11:31:11 - INFO:   Rank 24: HP:0002753 ('Thin cortices') - Score: 0.6270
+2026-03-01 11:31:11 - INFO:   Rank 25: HP:0003653 ('Cellular metachromasia') - Score: 0.6266
+2026-03-01 11:31:11 - INFO:   Rank 26: HP:0002019 ('Constipation') - Score: 0.6256
+2026-03-01 11:31:11 - INFO:   Rank 27: HP:0002019 ('Constipation') - Score: 0.6256
+2026-03-01 11:31:11 - INFO:   Rank 28: HP:0011451 ('Primary microcephaly') - Score: 0.6251
+2026-03-01 11:31:11 - INFO:   Rank 29: HP:0001935 ('Microcytic anemia') - Score: 0.6240
+2026-03-01 11:31:11 - INFO:   Rank 30: HP:0100273 ('colon masses') - Score: 0.6234
+2026-03-01 11:31:11 - INFO:   Rank 31: HP:0000485 ('Macrocornea') - Score: 0.6232
+2026-03-01 11:31:11 - INFO:   Rank 32: HP:0005210 ('Hypoplasia of the colon') - Score: 0.6228
+2026-03-01 11:31:11 - INFO:   Rank 33: HP:0008569 ('Mini ear') - Score: 0.6214
+2026-03-01 11:31:11 - INFO:   Rank 34: HP:0011382 ('Small semicircular canal') - Score: 0.6209
+2026-03-01 11:31:11 - INFO:   Rank 35: HP:0002213 ('fine hair') - Score: 0.6208
+2026-03-01 11:31:11 - INFO:   Rank 36: HP:0002213 ('Fine hair') - Score: 0.6208
+2026-03-01 11:31:11 - INFO:   Rank 37: HP:0002213 ('Fine hair') - Score: 0.6208
+2026-03-01 11:31:11 - INFO:   Rank 38: HP:0012376 ('Small lens') - Score: 0.6206
+2026-03-01 11:31:11 - INFO:   Rank 39: HP:0000160 ('Microstomia') - Score: 0.6187
+2026-03-01 11:31:11 - INFO:   Rank 40: HP:0200012 ('Short corpus callosum') - Score: 0.6180
+2026-03-01 11:31:11 - INFO:   Rank 41: HP:0000691 ('microdontia') - Score: 0.6180
+2026-03-01 11:31:11 - INFO:   Rank 42: HP:0000691 ('Microdontia') - Score: 0.6180
+2026-03-01 11:31:11 - INFO:   Rank 43: HP:0002983 ('micromelia') - Score: 0.6175
+2026-03-01 11:31:11 - INFO:   Rank 44: HP:0002983 ('Micromelia') - Score: 0.6175
+2026-03-01 11:31:11 - INFO: --- Final Search Results for 'microcolon' (Top 15) ---
+2026-03-01 11:31:11 - INFO:   Final Rank 0: HP:0004388 (Synonym: 'Microcolon') - Score: 1.0000
+2026-03-01 11:31:11 - INFO:   Final Rank 1: HP:0025492 (Synonym: 'Microcoria') - Score: 0.7367
+2026-03-01 11:31:11 - INFO:   Final Rank 2: HP:0004734 (Synonym: 'Cortical microcysts') - Score: 0.7367
+2026-03-01 11:31:11 - INFO:   Final Rank 3: HP:0000482 (Synonym: 'Microcornea') - Score: 0.6979
+2026-03-01 11:31:11 - INFO:   Final Rank 4: HP:0005486 (Synonym: 'Microfontanelle') - Score: 0.6873
+2026-03-01 11:31:11 - INFO:   Final Rank 5: HP:0000274 (Synonym: 'Microfacies') - Score: 0.6822
+2026-03-01 11:31:11 - INFO:   Final Rank 6: HP:0025066 (Synonym: 'Microcytosis') - Score: 0.6781
+2026-03-01 11:31:11 - INFO:   Final Rank 7: HP:0002472 (Synonym: 'Small cerebral cortex') - Score: 0.6636
+2026-03-01 11:31:11 - INFO:   Final Rank 8: HP:0033725 (Synonym: 'Small corpus callosum') - Score: 0.6614
+2026-03-01 11:31:11 - INFO:   Final Rank 9: HP:0000555 (Synonym: 'leukocoria') - Score: 0.6614
+2026-03-01 11:31:11 - INFO:   Final Rank 10: HP:0025517 (Synonym: 'Small hippocampus') - Score: 0.6509
+2026-03-01 11:31:11 - INFO:   Final Rank 11: HP:0008551 (Synonym: 'microtia') - Score: 0.6484
+2026-03-01 11:31:11 - INFO:   Final Rank 12: HP:0200063 (Synonym: 'Colorectal polyposis') - Score: 0.6334
+2026-03-01 11:31:11 - INFO:   Final Rank 13: HP:0030501 (Synonym: 'Macular crystals') - Score: 0.6330
+2026-03-01 11:31:11 - INFO:   Final Rank 14: HP:0008182 (Synonym: 'Small adrenal cortex') - Score: 0.6325
+2026-03-01 11:31:11 - INFO: For phrase 'microcolon', matched context sentence: 'Laparotomy revealed gastric distension and a type IIIa ileal atresia with an intestinal perforation of the proximal ileal pouch and a microcolon'
+2026-03-01 11:31:11 - INFO: --- Phrase Search Results for 'non-fixed coiled microcolon in the right abdominal quadrants' ---
+2026-03-01 11:31:11 - INFO:   Rank 0: HP:0004388 ('Microcolon') - Score: 0.5388
+2026-03-01 11:31:11 - INFO:   Rank 1: HP:0004762 ('Small right heart chamber') - Score: 0.5187
+2026-03-01 11:31:11 - INFO:   Rank 2: HP:0005224 ('complex rectal abscess') - Score: 0.5177
+2026-03-01 11:31:11 - INFO:   Rank 3: HP:0007899 ('Congenital retinal non-attachment') - Score: 0.5157
+2026-03-01 11:31:11 - INFO:   Rank 4: HP:0034301 ('Congenital pouch colon') - Score: 0.5135
+2026-03-01 11:31:11 - INFO:   Rank 5: HP:6001312 ('Nonpulsatile abdominal mass') - Score: 0.5122
+2026-03-01 11:31:11 - INFO:   Rank 6: HP:0000612 ('Keyhole iris') - Score: 0.5107
+2026-03-01 11:31:11 - INFO:   Rank 7: HP:0025181 ('Abdominal aseptic abscess') - Score: 0.5101
+2026-03-01 11:31:11 - INFO:   Rank 8: HP:0025616 ('Sterile abscess') - Score: 0.5086
+2026-03-01 11:31:11 - INFO:   Rank 9: HP:0004388 ('Microcolon on contrast enema') - Score: 0.5069
+2026-03-01 11:31:11 - INFO:   Rank 10: HP:0009775 ('Amniotic constriction ring') - Score: 0.5007
+2026-03-01 11:31:11 - INFO:   Rank 11: HP:0001651 ('dextrocardia') - Score: 0.5003
+2026-03-01 11:31:11 - INFO:   Rank 12: HP:0001651 ('Dextrocardia') - Score: 0.5003
+2026-03-01 11:31:11 - INFO:   Rank 13: HP:0010495 ('Amniotic constriction rings of legs') - Score: 0.4994
+2026-03-01 11:31:11 - INFO:   Rank 14: HP:0005224 ('Rectal abscess') - Score: 0.4993
+2026-03-01 11:31:11 - INFO:   Rank 15: HP:0007233 ('Clusters of axonal regeneration') - Score: 0.4988
+2026-03-01 11:31:11 - INFO:   Rank 16: HP:0003513 ('reduced ration of renal ca2 to creatinine clearance') - Score: 0.4974
+2026-03-01 11:31:11 - INFO:   Rank 17: HP:0002722 ('Recurrent abscess formation') - Score: 0.4968
+2026-03-01 11:31:11 - INFO:   Rank 18: HP:0030507 ('ophthalmic findings: retinal crystals') - Score: 0.4965
+2026-03-01 11:31:11 - INFO:   Rank 19: HP:0100838 ('Recurrent cutaneous abscess formation') - Score: 0.4938
+2026-03-01 11:31:11 - INFO:   Rank 20: HP:0010483 ('Amniotic constriction rings of arms') - Score: 0.4929
+2026-03-01 11:31:11 - INFO:   Rank 21: HP:0002742 ('Klebsiella infections, recurrent') - Score: 0.4927
+2026-03-01 11:31:11 - INFO:   Rank 22: HP:0005224 ('Perirectal abscess') - Score: 0.4923
+2026-03-01 11:31:11 - INFO:   Rank 23: HP:0003513 ('Reduced ration of renal Ca2+ to creatinine clearance') - Score: 0.4923
+2026-03-01 11:31:11 - INFO:   Rank 24: HP:0031561 ('Coronary cameral fistula to right ventricle') - Score: 0.4923
+2026-03-01 11:31:11 - INFO:   Rank 25: HP:0010959 ('congenital cystic adenomatous malformation of the lung') - Score: 0.4920
+2026-03-01 11:31:11 - INFO:   Rank 26: HP:0002742 ('Recurrent Klebsiella infections') - Score: 0.4919
+2026-03-01 11:31:11 - INFO:   Rank 27: HP:0011548 ('Absent right sided atrioventricular connexion') - Score: 0.4918
+2026-03-01 11:31:11 - INFO:   Rank 28: HP:0003513 ('Reduced ration of renal Ca clearance to creatinine clearance') - Score: 0.4905
+2026-03-01 11:31:11 - INFO:   Rank 29: HP:0012264 ('Absent central microtubular pair morphology of respiratory motile cilia') - Score: 0.4893
+2026-03-01 11:31:11 - INFO:   Rank 30: HP:0001493 ('Congenital retinal fold') - Score: 0.4892
+2026-03-01 11:31:11 - INFO:   Rank 31: HP:0040289 ('Cyclically decreased total neutrophil count') - Score: 0.4879
+2026-03-01 11:31:11 - INFO:   Rank 32: HP:0004974 ('Coarctation of abdominal aorta') - Score: 0.4867
+2026-03-01 11:31:11 - INFO:   Rank 33: HP:0004762 ('Underdeveloped right heart chamber') - Score: 0.4861
+2026-03-01 11:31:11 - INFO:   Rank 34: HP:0100822 ('rectocoele') - Score: 0.4855
+2026-03-01 11:31:11 - INFO:   Rank 35: HP:6000339 ('Small fetal abdominal circumference') - Score: 0.4846
+2026-03-01 11:31:11 - INFO:   Rank 36: HP:0001651 ('Heart tip and four chambers point towards right side of body') - Score: 0.4844
+2026-03-01 11:31:11 - INFO:   Rank 37: HP:0007899 ('Retinal nonattachment') - Score: 0.4842
+2026-03-01 11:31:11 - INFO:   Rank 38: HP:0011985 ('fecal acholia') - Score: 0.4839
+2026-03-01 11:31:11 - INFO:   Rank 39: HP:6001279 ('Retrocorneal fibrosis') - Score: 0.4829
+2026-03-01 11:31:11 - INFO:   Rank 40: HP:0001680 ('aortic coarctation') - Score: 0.4824
+2026-03-01 11:31:11 - INFO:   Rank 41: HP:0001680 ('Aortic coarctation') - Score: 0.4824
+2026-03-01 11:31:11 - INFO:   Rank 42: HP:0011985 ('acholic faeces') - Score: 0.4821
+2026-03-01 11:31:11 - INFO:   Rank 43: HP:0010959 ('Congenital cystic adenomatoid malformation') - Score: 0.4821
+2026-03-01 11:31:11 - INFO:   Rank 44: HP:0012423 ('colonic inertia') - Score: 0.4819
+2026-03-01 11:31:11 - INFO: --- Final Search Results for 'non-fixed coiled microcolon in the right abdominal quadrants' (Top 15) ---
+2026-03-01 11:31:11 - INFO:   Final Rank 0: HP:0004388 (Synonym: 'Microcolon') - Score: 0.5388
+2026-03-01 11:31:11 - INFO:   Final Rank 1: HP:0004762 (Synonym: 'Small right heart chamber') - Score: 0.5187
+2026-03-01 11:31:11 - INFO:   Final Rank 2: HP:0005224 (Synonym: 'complex rectal abscess') - Score: 0.5177
+2026-03-01 11:31:11 - INFO:   Final Rank 3: HP:0007899 (Synonym: 'Congenital retinal non-attachment') - Score: 0.5157
+2026-03-01 11:31:11 - INFO:   Final Rank 4: HP:0034301 (Synonym: 'Congenital pouch colon') - Score: 0.5135
+2026-03-01 11:31:11 - INFO:   Final Rank 5: HP:6001312 (Synonym: 'Nonpulsatile abdominal mass') - Score: 0.5122
+2026-03-01 11:31:11 - INFO:   Final Rank 6: HP:0000612 (Synonym: 'Keyhole iris') - Score: 0.5107
+2026-03-01 11:31:11 - INFO:   Final Rank 7: HP:0025181 (Synonym: 'Abdominal aseptic abscess') - Score: 0.5101
+2026-03-01 11:31:11 - INFO:   Final Rank 8: HP:0025616 (Synonym: 'Sterile abscess') - Score: 0.5086
+2026-03-01 11:31:11 - INFO:   Final Rank 9: HP:0009775 (Synonym: 'Amniotic constriction ring') - Score: 0.5007
+2026-03-01 11:31:11 - INFO:   Final Rank 10: HP:0001651 (Synonym: 'dextrocardia') - Score: 0.5003
+2026-03-01 11:31:11 - INFO:   Final Rank 11: HP:0010495 (Synonym: 'Amniotic constriction rings of legs') - Score: 0.4994
+2026-03-01 11:31:11 - INFO:   Final Rank 12: HP:0007233 (Synonym: 'Clusters of axonal regeneration') - Score: 0.4988
+2026-03-01 11:31:11 - INFO:   Final Rank 13: HP:0003513 (Synonym: 'reduced ration of renal ca2 to creatinine clearance') - Score: 0.4974
+2026-03-01 11:31:11 - INFO:   Final Rank 14: HP:0002722 (Synonym: 'Recurrent abscess formation') - Score: 0.4968
+2026-03-01 11:31:11 - INFO: For phrase 'non-fixed coiled microcolon in the right abdominal quadrants', matched context sentence: 'A water-soluble contrast enema was performed on the 27th day of life to determine colon anatomy and revealed a non-fixed coiled microcolon in the right abdominal quadrants'
+Processing Log for Patient ID: 8
+============================================================
+2026-03-01 12:51:32 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'left kidney agenesis'
+2026-03-01 12:51:35 - INFO: Mapping Result: Phrase='left kidney agenesis' -> HPO='HP:0000122' (Reason: ok)
+2026-03-01 12:51:35 - INFO: Generated HPO Term for index 115: HP:0000122
+Processing Log for Patient ID: 8
+============================================================
+2026-03-01 12:51:35 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'low Apgar score at 1 minute'
+2026-03-01 12:51:37 - INFO: Mapping Result: Phrase='low Apgar score at 1 minute' -> HPO='HP:0030918' (Reason: ok)
+2026-03-01 12:51:37 - INFO: Generated HPO Term for index 119: HP:0030918
+Processing Log for Patient ID: 8
+============================================================
+2026-03-01 12:51:37 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'increased oral secretions'
+2026-03-01 12:51:40 - INFO: Mapping Result: Phrase='increased oral secretions' -> HPO='HP:0003781' (Reason: ok)
+2026-03-01 12:51:40 - INFO: Generated HPO Term for index 120: HP:0003781
+Processing Log for Patient ID: 8
+============================================================
+2026-03-01 12:51:40 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'difficult breathing'
+2026-03-01 12:51:43 - INFO: Mapping Result: Phrase='difficult breathing' -> HPO='HP:0002094' (Reason: ok)
+2026-03-01 12:51:43 - INFO: Generated HPO Term for index 121: HP:0002094
+Processing Log for Patient ID: 8
+============================================================
+2026-03-01 12:51:43 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'oesophageal atresia'
+2026-03-01 12:51:46 - INFO: Mapping Result: Phrase='oesophageal atresia' -> HPO='HP:0002032' (Reason: ok)
+2026-03-01 12:51:46 - INFO: Generated HPO Term for index 123: HP:0002032
+Processing Log for Patient ID: 8
+============================================================
+2026-03-01 12:51:46 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'distal tracheo-oesophageal fistula'
+2026-03-01 12:51:49 - INFO: Mapping Result: Phrase='distal tracheo-oesophageal fistula' -> HPO='HP:0002575' (Reason: ok)
+2026-03-01 12:51:49 - INFO: Generated HPO Term for index 124: HP:0002575
+Processing Log for Patient ID: 8
+============================================================
+2026-03-01 12:51:49 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'intervertebral communication'
+2026-03-01 12:51:52 - INFO: Mapping Result: Phrase='intervertebral communication' -> HPO='None' (Reason: no_hpo_found)
+2026-03-01 12:51:52 - INFO: Generated HPO Term for index 126: None
+Processing Log for Patient ID: 8
+============================================================
+2026-03-01 12:51:52 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'gastric distension'
+2026-03-01 12:51:55 - INFO: Mapping Result: Phrase='gastric distension' -> HPO='HP:0003270' (Reason: ok)
+2026-03-01 12:51:55 - INFO: Generated HPO Term for index 128: HP:0003270
+Processing Log for Patient ID: 8
+============================================================
+2026-03-01 12:51:55 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'type IIIa ileal atresia'
+2026-03-01 12:51:58 - INFO: Mapping Result: Phrase='type IIIa ileal atresia' -> HPO='HP:0011102' (Reason: ok)
+2026-03-01 12:51:58 - INFO: Generated HPO Term for index 129: HP:0011102
+Processing Log for Patient ID: 8
+============================================================
+2026-03-01 12:51:58 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'intestinal perforation of the proximal ileal pouch'
+2026-03-01 12:52:01 - INFO: Mapping Result: Phrase='intestinal perforation of the proximal ileal pouch' -> HPO='HP:0031368' (Reason: ok)
+2026-03-01 12:52:01 - INFO: Generated HPO Term for index 130: HP:0031368
+Processing Log for Patient ID: 8
+============================================================
+2026-03-01 12:52:01 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'non-fixed coiled microcolon in the right abdominal quadrants'
+2026-03-01 12:52:03 - INFO: Mapping Result: Phrase='non-fixed coiled microcolon in the right abdominal quadrants' -> HPO='HP:0004388' (Reason: ok)
+2026-03-01 12:52:03 - INFO: Generated HPO Term for index 132: HP:0004388

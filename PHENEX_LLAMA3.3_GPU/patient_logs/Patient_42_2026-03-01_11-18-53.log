@@ -1,0 +1,872 @@
+Processing Log for Patient ID: 42
+============================================================
+2026-03-01 11:53:21 - INFO: 
+============================================================
+>>> PROCESSING PATIENT ID: 42
+============================================================
+2026-03-01 11:53:21 - INFO: Running Layer I Abbreviation Handling...
+2026-03-01 11:53:21 - INFO: Starting smart abbreviation handling (Strict Case/Symbol Support)...
+2026-03-01 11:53:21 - INFO: Potential abbreviations identified: ['CT']
+2026-03-01 11:53:21 - INFO: Sending 1 abbreviations to LLM for validation...
+2026-03-01 11:53:21 - INFO: *** LLM Call (Abbr Validation) ***
+System Prompt: You are an expert clinical coder. Your task is to validate and disambiguate a list of abbreviations found in a clinical note. You will receive a JSON object containing a clinical note and a dictionary of abbreviations with their matching term(s).  For each abbreviation, you will be given its possible candidate term(s). Your decision must be based on the provided context. **You must only choose from the candidates provided for each abbreviation. Do not invent, hallucinate, or suggest any term not in the candidate list.**
+
+**Decision Rules for Each Abbreviation:**
+
+1. **If an abbreviation has ONLY ONE possible candidate term (it is unambiguous):**
+   * **ACCEPT** the match if the context is supportive OR if the context is too vague/insufficient to make a decision. (Default to TRUE for unambiguous terms in vague contexts).
+   * **REJECT** the match (return null) if the context actively CONTRADICTS the proposed meaning.
+
+2. **If an abbreviation has MULTIPLE possible candidate terms (it is ambiguous):**
+   * **ACCEPT** the match by choosing the candidate whose "term" best fits the context, and return that exact "term".
+   * **REJECT** the match (return null) if the context is too vague/insufficient to confidently choose between the candidate terms.
+
+3. **REDUNDANCY CHECK (Crucial):**
+   * **REJECT** the match (return null) if the abbreviation is immediately defined in the text (e.g., "Atypical Neurofibroma (AN)" or "AN (Atypical Neurofibroma)"). The goal is to expand unexplained abbreviations, not to create redundant text.
+
+**Output Requirement:**
+1. First, provide your step-by-step reasoning for each abbreviation.
+2. After your reasoning, provide the final answer as a single JSON block wrapped in triple backticks (```json) and *nothing else*.
+3. The format must be a single JSON object that maps each input abbreviation to its chosen "term" (string) or null.
+
+<example_1_unambiguous_contradictory>
+Input:
+{
+  "clinical_note": "MRS Smith was in the clinic today.",
+  "abbreviations_to_validate": {
+    "MRS": [{"term": "Mitral regurgitation"}]
+  }
+}
+Reasoning: MRS is unambiguous in the candidate list. However, the context 'MRS Smith' clearly indicates a person's title, which contradicts the clinical meaning of 'Mitral regurgitation'. I will reject the match.
+```json
+{"MRS": null}
+```
+</example_1_unambiguous_contradictory>
+
+<example_2_ambiguous_insufficient_context>
+Input:
+{
+  "clinical_note": "Plan: PE, labs.",
+  "abbreviations_to_validate": {
+    "PE": [
+      {"term": "Pulmonary embolism"},
+      {"term": "Physical examination"}
+    ]
+  }
+}
+Reasoning: PE is ambiguous. The context is insufficient to choose between 'Pulmonary embolism' and a 'Physical examination' with certainty. I will reject the match.
+```json
+{"PE": null}
+```
+</example_2_ambiguous_insufficient_context>
+
+<example_3_unambiguous_insufficient_context>
+Input:
+{
+  "clinical_note": "different tests done. ASD",
+  "abbreviations_to_validate": {
+    "ASD": [
+      {"term": "Atrial septal defect"}
+    ]
+  }
+}
+Reasoning: ASD is unambiguous with only one candidate term provided. The context 'different tests done. ASD' is vague and provides no contradictory information. Per the rules, I will accept this match by default.
+```json
+{"ASD": "Atrial septal defect"}
+```
+</example_3_unambiguous_insufficient_context>
+
+<example_4_ambiguous_supportive_context>
+Input:
+{
+  "clinical_note": "eye examination for SCD.",
+  "abbreviations_to_validate": {
+    "SCD": [
+      {"term": "Sudden cardiac death"},
+      {"term": "Crystalline corneal dystrophy"}
+    ]
+  }
+}
+Reasoning: SCD is ambiguous. However, the context 'eye examination' strongly supports an ophthalmologic condition. 'Crystalline corneal dystrophy' is an eye condition, while 'Sudden cardiac death' is cardiac. I will select the match.
+```json
+{"SCD": "Crystalline corneal dystrophy"}
+```
+</example_4_ambiguous_supportive_context>
+
+<example_5_complex_format>
+Input:
+{
+  "clinical_note": "Patient tested positive for ANTI-SAE 2 during screening.",
+  "abbreviations_to_validate": {
+    "ANTI-SAE 2": [
+      {"term": "Anti-SUMO activating enzyme 2"}
+    ]
+  }
+}
+Reasoning: The abbreviation 'ANTI-SAE 2' matches the candidate provided. The context supports a lab screening result.
+```json
+{"ANTI-SAE 2": "Anti-SUMO activating enzyme 2"}
+```
+</example_5_complex_format>
+
+<example_6_redundancy_check>
+Input:
+{
+ "clinical_note": "Patient diagnosed with Atypical Neurofibroma (AN) in 2020.",
+  "abbreviations_to_validate": {
+    "AN": [{"term": "Atypical Neurofibroma"}]
+  }
+}
+Reasoning: The abbreviation 'AN' is explicitly defined in the text immediately before it as 'Atypical Neurofibroma'. Replacing it would create redundancy. Therefore, I will reject the match.
+```json
+{"AN": null}
+```
+</example_6_redundancy_check>
+2026-03-01 11:53:34 - INFO: Match accepted: 'CT' -> 'Computed tomographic'
+2026-03-01 11:53:34 - INFO: Final augmented note:
+A 38-year-old woman was referred to rapid access lung cancer clinic owing to recurrent lower respiratory tract infections and weight loss of greater than a stone over the past 6 months. Of note, she was a smoker of 20-pack year. There was no history of recent travel. Her background history was non-contributory. She was not on any medication. On examination, she looked cachectic and her weight was around 48.3 kg. Her vitals were normal. There was no evidence of clubbing, lymphadenopathy or hepatosplenomegaly. Chest was clear on auscultation with reduced air-entry bilaterally. Blood tests were normal, including inflammatory markers. Chest x-ray (CXR) (figure 1) on admission showed multifocal infiltrates throughout both lungs. This suggested either a peribronchial or endobronchial pattern of disease, or tuberculosis (TB), both of which needed to be excluded. No osseous involvement was seen on skeletal radiograph. The patient tested negative for both antineutrophil cytoplasmic antibody and HIV. The patient then underwent Computed tomographic of chest, which showed that both lungs were diffusely abnormal. Computed tomographic brain was normal. There were ill-defined pulmonary nodules measuring 8 mm with small cavitating lung lesions (figure 2).
+2026-03-01 11:53:34 - INFO: Running Layer II Abbreviation Handling...
+2026-03-01 11:53:34 - INFO: Extracting high-value abbreviation candidates...
+2026-03-01 11:53:34 - INFO: Identified 2 abbreviations in note.
+2026-03-01 11:53:34 - INFO: Candidates JSON Output:
+{
+    "CXR": [
+        "chest X-rays",
+        "chest radiograph",
+        "chest radiographs",
+        "chest radiography",
+        "chest roentgenogram",
+        "chest x ray"
+    ],
+    "TB": [
+        "Body temperatures",
+        "Toluidine Blue",
+        "Tris-borate",
+        "Trypanosoma brucei",
+        "Twin block",
+        "anti-tuberculosis",
+        "blocking temperature",
+        "body temperature",
+        "tablet",
+        "temporal bone",
+        "terbinafine",
+        "terbium",
+        "terminal bronchiole",
+        "testosterone buciclate",
+        "theobromine",
+        "thiabendazole",
+        "thiobenzamide",
+        "thoroughbred",
+        "tidal breathing",
+        "tight-binding",
+        "tissue basophil",
+        "tissue basophils",
+        "tolbutamide",
+        "toluidin blue",
+        "total bilirubin",
+        "total body",
+        "trabecular bone",
+        "tracheobronchial",
+        "tracheobronchitis",
+        "trapezoid body",
+        "tributyrin",
+        "triceps brachii",
+        "true blue",
+        "trypan blue",
+        "tubercle bacillus",
+        "tuberculin",
+        "tuberculosis",
+        "tuberculous",
+        "tumour-bearing"
+    ]
+}
+2026-03-01 11:53:34 - INFO: Sending candidates to LLM for disambiguation...
+2026-03-01 11:53:34 - INFO: *** LLM Call (Abbr Discovery) ***
+System Prompt: You are an expert clinical terminologist. Your goal is to normalize medical abbreviations ONLY when the context provides certainty.
+
+### TASK
+1. Identify Specialty: Analyze the 'clinical_note' to determine the primary medical domain (e.g., Genetics, Neurology, Cardiology).
+2. Disambiguate: For each abbreviation in 'candidates_to_analyze', select the long-form that fits that specific domain.
+3. Safety Check: If the true clinical meaning is missing from the list, or if the best candidate belongs to a different medical specialty than the note, you MUST return null.
+
+### CRITICAL RULES
+1. The Specialty Match Rule: Do not cross-pollinate specialties. If a note is about skeletal genetics (e.g., mentions 'pedigree', 'chromosome', 'loci'), do NOT select candidates from vascular surgery (e.g., 'Anterior Cerebral Artery') or other unrelated fields.
+2. Short Alphanumeric and Single-Letter Caution: Abbreviations like 'A1', 'B2', or single letters like 'X' and 'P' are extremely high-risk. Only expand them if:
+   - The full definition is explicitly provided elsewhere in the note.
+   - The context makes the expansion undeniable within the identified specialty.
+   Otherwise, return null.
+3. The 'Missing Candidate' Rule: If the context-appropriate meaning is NOT in the provided list, return null. Never pick the 'closest' fit or a 'likely' synonym if it is not in the list.
+4. Exploit On-Page Definitions: If a term is defined on-page (e.g., "Angelman Syndrome (AS)") and that full term exists in the candidate list, you MUST select it.
+5. Exact Match Only: You must select strings EXACTLY as they appear in the candidate list. Do not fix capitalisation or paraphrase.
+6. The Substitution Test (Grammar & Role): Before selecting a term, mentally substitute the candidate into the original sentence. Does it make grammatical and semantic sense?
+   - **Medication Slot**: If the text says "prescribed", "taking", or lists a dosage (e.g., "50mg of AB"), the abbreviation MUST be a **Drug**. Reject candidates that are Anatomy, Conditions, or Procedures.
+   - **Location Slot**: If the text says "at", "transferred to", or "clinic", the abbreviation MUST be a **Facility**. Reject Abstract Concepts (e.g., "Index", "Score").
+   - **Condition Slot**: If the text says "history of", "diagnosed with", the abbreviation MUST be a **Disease/Phenotype**. Reject Roles (e.g., "Physician Assistant") or Units of Measure.
+
+### INPUT FORMAT
+{ "clinical_note": "...", "candidates_to_analyze": { "ABBR": ["Option A", "Option B"] } }
+
+### OUTPUT FORMAT
+Return a strict JSON dictionary. Values must be the selected string or null.
+
+### EXAMPLES
+#### Example 1: Specialty Awareness (Success)
+Input Note: "Haplotype analysis of the BDA1 locus on chromosome 2q."
+Candidate 'BDA1': ["Type A1 Brachydactyly", "Big Data Analytics"]
+Output: { "BDA1": "Type A1 Brachydactyly" }
+
+#### Example 2: Specialty Mismatch (Safety Fallback)
+Input Note: "Brachydactyly type A1 inheritance patterns studied in a large pedigree."
+Candidate 'A1': ["a1 segment of anterior cerebral artery", "Primary Auditory Cortex"]
+Output: { "A1": null }
+(Reason: The note is about skeletal genetics. 'Anterior cerebral artery' is neurovascular. Since the correct genetic term is missing from the list, return null.)
+
+#### Example 3: Missing Candidate (Contextual)
+Input Note: "Microsatellite analysis of (CA)n repeats was performed."
+Candidate 'CA': ["Cancer Antigen", "Carcinoma", "Chromosome Aberrations"]
+Output: { "CA": null }
+(Reason: Context implies 'Cytosine-Adenine' repeats. That term is not in the list. Do not force-fit 'Chromosome Aberrations'.)
+
+#### Example 4: Ambiguity Fallback
+Input Note: "Subject 45. History of TM."
+Candidate 'TM': ["Tympanic Membrane", "Thalassemia Major"]
+Output: { "TM": null }
+(Reason: Context is insufficient to distinguish between a hearing issue and a blood disorder.)
+
+#### Example 5: Correct Single-Letter Match
+Input Note: "X inactivation studies were performed on cloned fibroblasts."
+Candidate 'X': ["extraction of tooth", "X chromosome"]
+Output: { "X": "X chromosome" }
+(Reason: Note is about genetics. 'X chromosome' is the specialty-appropriate term.)
+
+#### Example 6: Single-Letter Safety Fallback
+Input Note: "X inactivation studies were performed."
+Candidate 'X': ["extraction of tooth", "X-ray"]
+Output: { "X": null }
+(Reason: Context implies 'X chromosome', but that is not in the list. 'extraction of tooth' is Dental and 'X-ray' is Radiology. Neither fits the genetic context. Return null.)
+
+#### Example 7: Semantic Role Mismatch (Location vs. Concept)
+Input Note: "Patient recovered in PAC."
+Candidate 'PAC': ["Premature Atrial Contraction", "Pulmonary Artery Catheter"]
+Output: { "PAC": null }
+(Reason: The preposition "in" implies PAC is a **Location** (e.g., Post-Anesthesia Care Unit). The candidates are a **Heart Rhythm** and a **Device**. You cannot recover "in" a contraction. Return null.)
+
+#### Example 8: Semantic Role Mismatch (Medication vs. Anatomy)
+Input Note: "Started on 10mg of PA daily."
+Candidate 'PA': ["Pulmonary Artery", "Psoriatic Arthritis", "Physician Assistant"]
+Output: { "PA": null }
+(Reason: Dosage ("10mg") implies a **Medication**. Candidates are Anatomy, Condition, and Professional Role. None fit the semantic slot. Return null.)
+2026-03-01 11:53:52 - INFO: Expanded: 'CXR' -> 'chest x ray'
+2026-03-01 11:53:52 - INFO: Expanded: 'TB' -> 'tuberculosis'
+2026-03-01 11:53:52 - INFO: Augmented note post-expansion:
+A 38-year-old woman was referred to rapid access lung cancer clinic owing to recurrent lower respiratory tract infections and weight loss of greater than a stone over the past 6 months. Of note, she was a smoker of 20-pack year. There was no history of recent travel. Her background history was non-contributory. She was not on any medication. On examination, she looked cachectic and her weight was around 48.3 kg. Her vitals were normal. There was no evidence of clubbing, lymphadenopathy or hepatosplenomegaly. Chest was clear on auscultation with reduced air-entry bilaterally. Blood tests were normal, including inflammatory markers. Chest x-ray (chest x ray) (figure 1) on admission showed multifocal infiltrates throughout both lungs. This suggested either a peribronchial or endobronchial pattern of disease, or tuberculosis (tuberculosis), both of which needed to be excluded. No osseous involvement was seen on skeletal radiograph. The patient tested negative for both antineutrophil cytoplasmic antibody and HIV. The patient then underwent Computed tomographic of chest, which showed that both lungs were diffusely abnormal. Computed tomographic brain was normal. There were ill-defined pulmonary nodules measuring 8 mm with small cavitating lung lesions (figure 2).
+2026-03-01 11:53:52 - INFO: *** LLM Call (Extraction) ***
+System Prompt: You are an expert clinical annotator specialized in the Human Phenotype Ontology (HPO). Your task is to extract specific phrases from clinical text that describe **phenotypic abnormalities**.
+
+### OBJECTIVE
+Identify and extract all phrases describing signs, symptoms, laboratory findings, imaging results, behavioral features, and their modifiers. You must distinguish between features present in the **primary patient(s)** versus those present in **family members/relatives**.
+
+### EXTRACTION GUIDELINES
+Target the following categories based on HPO standards:
+
+1. **Physical Abnormalities**: Malformations or morphological deviations (e.g., "Palpebral edema", "Long slender fingers", "Orofacial clefts").
+2. **Clinical Symptoms**: Patient complaints or observations (e.g., "Cyanosis", "Seizures", "Fatigue").
+3. **Laboratory & Test Findings**: Abnormal biochemical, hormonal, or immunological results (e.g., "Hypernatremia", "Hypotaurinemia", "Anti-nuclear antibody positivity").
+4. **Imaging & Electrophysiology**: Specific findings from MRI, CT, ultrasound, or EEG (e.g., "Hippocampal sclerosis", "Generalized spike-wave discharges").
+5. **Behavioral & Neurodevelopmental**: Delays in milestones, psychiatric features, or cognitive issues (e.g., "Global developmental delay", "Infantile spasms", "Aggressive behavior").
+6. **Inheritance Patterns**: Modes of genetic transmission (e.g., "Autosomal dominant inheritance", "Sporadic", "X-linked recessive").EXTRACT THESE even if they appear in definitions or descriptions of the syndrome.
+7. **Contextual Modifiers**: Terms describing severity, onset, laterality, or progression (e.g., "Severe", "Infantile onset", "Bilateral", "Quotidian", "Progressive").
+
+### HANDLING COMPLEX PHRASING
+- **Split Coordinated Phrases**: If phenotypes are linked by conjunctions ('and', 'or', '&', 'with') or listed in parentheses, UNPACK them into separate full phrases.
+ - *Example*: "bilateral talipes (fixed on right; positional on left)" -> "Bilateral talipes", "Talipes, right side (fixed)", "Talipes, left side (positional)"
+ - *Example*: "cortical and cerebellar atrophy" -> "cortical atrophy", "cerebellar atrophy"
+ - *Example*: "small hypoplastic fingernails on the hands and feet" -> "small hypoplastic fingernails on the hands", "small hypoplastic fingernails on the feet"
+ - *Example*: "renal failure with nephrocalcinosis" -> "renal failure", "nephrocalcinosis"
+ - *Example*: "sensorineural hearing loss with tinnitus" -> "sensorineural hearing loss", "tinnitus"
+- **Contextual Propagation (Anatomy & Modifiers)**: Phenotypic phrases might be separated from their defining context (anatomy, timing, triggers) by sentence boundaries. If this is the case, you must **retrieve this missing context** from the surrounding narrative and attach it to the extracted phrase using brackets `[]` or natural adjectives. This ensures the phrase contains all necessary information.
+  - **Scenario 1: Anatomy (The "Orphan Phrase")**: If a phrase describes a generic structure (e.g., 'cysts', 'stenosis', 'walls', etc.) without naming the organ, find the organ in the preceding sentence.
+    - *Example*: "Ultrasound of the kidneys was performed. It revealed multiple small cysts." -> Extract: "multiple small [kidney] cysts"
+  - **Scenario 2: Spatial & Laterality**: If the side (left/right) or body part is mentioned earlier, propagate it to the specific finding.
+    - *Example*: "Examination of the left hand showed severe malformation. The fingers were fused." -> Extract: "fused fingers [of left hand]"
+  - **Scenario 3: Temporal & Onset**: If the timing (e.g., 'at birth', 'since childhood') is separated from the finding, attach it.
+    - *Example*: "Problems were noted immediately after birth, including dense cataracts." -> Extract: "[Congenital] dense cataracts"
+  - **Scenario 4: Pattern & Distribution**: If the quality or pattern or any other feature of a finding is described in a separate sentence, link it back to the main feature.
+    - *Example*: "A rash was noted on the trunk. It was reticular and itchy." -> Extract: "reticular rash [on trunk]", "itchy rash [on trunk]"
+- **Distribute Shared Nouns**: When two adjectives share a single noun, apply the noun to both adjectives to create complete phrases. Treat ranges ('mild to moderate') as two separate adjectives.
+ - *Example*: "fracture of the tibia and fibula" -> "fracture of the tibia", "fracture of the fibula"
+ - *Example*: "middle or distal phalanges" -> "middle phalanges", "distal phalanges"
+ - *Example*: "mild to moderate global developmental delay" -> "mild global developmental delay", "moderate global developmental delay"
+- **Reconstruct Non-Contiguous Phrases**: Connect descriptive modifiers to their subject even if separated by text.
+ - *Example*: "multiple episodes of seizures including some atypical febrile seizures. one episode was prolonged." -> "multiple episodes of seizures", "atypical febrile seizures", "prolonged seizures"
+- **Spelling Correction**: If a word is misspelled but the meaning is unambiguous, extract the corrected version (e.g., "hyporonia" -> "hypotonia").
+- **Preserve Specificity**: Extract the phrase exactly as written but ensure it retains full descriptive modifiers (e.g., extract "frequent tonic seizures", not just "tonic").
+
+### EXCLUSION RULES (STRICT)
+Do **NOT** extract the following:
+- **Negated Findings**: Do NOT extract features explicitly described as absent (e.g., do not extract "fever" from "no fever" or "denies chest pain").
+- **Normal Findings**: Do NOT extract descriptions of normal function, preserved abilities, intact reflexes, or unremarkable results (e.g., "normal hearing", "cranial nerves intact", "facial function preserved", "useful hearing").
+- **Genetics & Cytogenetics**: Do NOT extract genotypes, chromosomal abnormalities, or molecular mechanisms, even if they are large-scale changes.
+   - *Exclude*: Specific gene mutations (e.g., "p.Arg506Gln").
+   - *Exclude*: Chromosomal findings (e.g., "Trisomy 15", "Monosomy", "Microdeletion", "Translocation", "15q11-13 deletion").
+- **Medical Actions/Outcomes**: Do not extract surgeries, medications, therapies, or treatment successes (e.g., "Deep brain stimulation", "Aspirin", "Tumor control", "Resection"). These belong to the Medical Action Ontology (MAXO).
+- **Disease Names**: Do NOT extract broad syndrome names if they are the diagnosis itself (e.g., "Prader-Willi syndrome", "Down syndrome"). Focus on the *features* of the disease (e.g., "Hyperphagia", "Hypotonia").
+- **Neutral Attributes**: Do not extract normal measurements (e.g., "Level of taurine"). Only extract if the value is abnormal (e.g., "High taurine level").
+- **Demographics**: Do NOT extract age, race, or gender unless part of a specific phenotype.
+
+### FORMATTING INSTRUCTIONS
+- Return a single JSON object with one key: **"phenotypes"**.
+- The value of "phenotypes" must be a list of objects, where each object has:
+  - **"phrase"**: The extracted phenotypic feature (string).
+  - **"category"**: Use **"Abnormal"** for features present in the primary patient. Use **"FamilyHistory"** for features present in relatives.
+- Output strictly valid JSON. Do not use markdown or conversational filler.
+
+### EXAMPLES
+
+**Example 1**
+Input: "Proband has urinary & faecal retention and hypotonia (central and peripheral). No fever or vomiting. MRI showed cortical and cerebellar atrophy. Mother has history of seizures."
+
+Output:
+{
+ "phenotypes": [
+  {"phrase": "urinary retention", "category": "Abnormal"},
+  {"phrase": "faecal retention", "category": "Abnormal"},
+  {"phrase": "central hypotonia", "category": "Abnormal"},
+  {"phrase": "peripheral hypotonia", "category": "Abnormal"},
+  {"phrase": "cortical atrophy", "category": "Abnormal"},
+  {"phrase": "cerebellar atrophy", "category": "Abnormal"},
+  {"phrase": "seizures", "category": "FamilyHistory"}
+ ]
+}
+
+**Example 2**
+Input: "Nevoid basal cell carcinoma syndrome is a hereditary condition transmitted as an autosomal dominant trait with complete penetrance and variable expressivity. The syndrome is characterised by numerous basal cell carcinomas, odontogenic keratocysts of the jaws, palmar and/or plantar pits, skeletal abnormalities and intracranial calcifications. In this paper, the clinical features of 37 Italian patients are reviewed. Jaw cysts and calcification of falx cerebri were the most frequently observed anomalies."
+
+Output:
+{
+ "phenotypes": [
+  {"phrase": "autosomal dominant trait", "category": "Abnormal"},
+  {"phrase": "complete penetrance", "category": "Abnormal"},
+  {"phrase": "variable expressivity", "category": "Abnormal"},
+  {"phrase": "numerous basal cell carcinomas", "category": "Abnormal"},
+  {"phrase": "odontogenic keratocysts of the jaws", "category": "Abnormal"},
+  {"phrase": "palmar pits", "category": "Abnormal"},
+  {"phrase": "plantar pits", "category": "Abnormal"},
+  {"phrase": "skeletal abnormalities", "category": "Abnormal"},
+  {"phrase": "intracranial calcifications", "category": "Abnormal"},
+  {"phrase": "Jaw cysts", "category": "Abnormal"},
+  {"phrase": "calcification of falx cerebri", "category": "Abnormal"}
+ ]
+}
+
+**Example 3**
+Input: "Significant devewlopmental regression; height dentile: 2nd; Weigh centile: >9th Head circum centile: >50th. renal failure with nephrocalcinosis. retro- and micrognathia with limited mouth opening; Brachydactyly; Arthrogryposis (bilateral fixed contractures of fingers and bilateral talipes); Primary refractory T-cell histiocyte-rich large B cell lymphoma; Known to have inherited 12q1.20 microduplication; GTF3C1 (Chr16:27499599G>A c.3649C>T p.R1217W) homozygous; Suggested R14 panel"
+
+Output:
+{
+ "phenotypes": [
+  {"phrase": "Significant developmental regression", "category": "Abnormal"},
+  {"phrase": "height dentile: 2nd", "category": "Abnormal"},
+  {"phrase": "renal failure", "category": "Abnormal"},
+  {"phrase": "nephrocalcinosis", "category": "Abnormal"},
+  {"phrase": "retrognathia", "category": "Abnormal"},
+  {"phrase": "micrognathia", "category": "Abnormal"},
+  {"phrase": "limited mouth opening", "category": "Abnormal"},
+ {"phrase": "Brachydactyly", "category": "Abnormal"},
+  {"phrase": "Arthrogryposis", "category": "Abnormal"},
+  {"phrase": "bilateral fixed contractures of fingers", "category": "Abnormal"},
+  {"phrase": "bilateral talipes", "category": "Abnormal"},
+  {"phrase": "Primary refractory T-cell histiocyte-rich large B cell lymphoma", "category": "Abnormal"}
+ ]
+}
+
+**Example 4**
+Input: "Patient presents with proximal and distal muscle weakness, and absence of some middle or distal phalanges."
+
+Output:
+{
+ "phenotypes": [
+  {"phrase": "proximal muscle weakness", "category": "Abnormal"},
+  {"phrase": "distal muscle weakness", "category": "Abnormal"},
+  {"phrase": "absence of some middle phalanges", "category": "Abnormal"},
+  {"phrase": "absence of some distal phalanges", "category": "Abnormal"}
+ ]
+}
+2026-03-01 11:54:01 - INFO: Processing findings. Phrases found: ['recurrent lower respiratory tract infections', 'weight loss of greater than a stone over the past 6 months', 'cachectic appearance', 'reduced air-entry bilaterally', 'multifocal infiltrates throughout both lungs', 'ill-defined pulmonary nodules measuring 8 mm', 'small cavitating lung lesions']
+2026-03-01 11:54:01 - INFO: --- Phrase Search Results for 'recurrent lower respiratory tract infections' ---
+2026-03-01 11:54:01 - INFO:   Rank 0: HP:0002783 ('Recurrent lower respiratory tract infections') - Score: 1.0000
+2026-03-01 11:54:01 - INFO:   Rank 1: HP:0200117 ('Recurrent upper and lower respiratory tract infections') - Score: 0.8704
+2026-03-01 11:54:01 - INFO:   Rank 2: HP:0002205 ('Recurrent respiratory infections') - Score: 0.8657
+2026-03-01 11:54:01 - INFO:   Rank 3: HP:0002205 ('Recurrent respiratory infections') - Score: 0.8657
+2026-03-01 11:54:01 - INFO:   Rank 4: HP:0002205 ('respiratory infections, recurrent') - Score: 0.8577
+2026-03-01 11:54:01 - INFO:   Rank 5: HP:0002783 ('Lower respiratory tract infections') - Score: 0.8475
+2026-03-01 11:54:01 - INFO:   Rank 6: HP:0002783 ('Recurrent chest infections') - Score: 0.8371
+2026-03-01 11:54:01 - INFO:   Rank 7: HP:0002788 ('Recurrent upper respiratory and lower respiratory infections') - Score: 0.8305
+2026-03-01 11:54:01 - INFO:   Rank 8: HP:0006532 ('Recurrent pulmonary infections') - Score: 0.8071
+2026-03-01 11:54:01 - INFO:   Rank 9: HP:0002719 ('Recurrent infections') - Score: 0.7975
+2026-03-01 11:54:01 - INFO:   Rank 10: HP:0002719 ('Recurrent infections') - Score: 0.7975
+2026-03-01 11:54:01 - INFO:   Rank 11: HP:0006532 ('pulmonary infections, recurrent') - Score: 0.7953
+2026-03-01 11:54:01 - INFO:   Rank 12: HP:0002719 ('infections, recurrent') - Score: 0.7926
+2026-03-01 11:54:01 - INFO:   Rank 13: HP:0000010 ('Recurrent urinary tract infections') - Score: 0.7858
+2026-03-01 11:54:01 - INFO:   Rank 14: HP:0002719 ('infections recurrent') - Score: 0.7844
+2026-03-01 11:54:01 - INFO:   Rank 15: HP:0002788 ('Recurrent upper respiratory tract infections') - Score: 0.7833
+2026-03-01 11:54:01 - INFO:   Rank 16: HP:0011948 ('Recurrent acute respiratory tract infection') - Score: 0.7818
+2026-03-01 11:54:01 - INFO:   Rank 17: HP:0006538 ('Recurrent bronchopulmonary infections') - Score: 0.7814
+2026-03-01 11:54:01 - INFO:   Rank 18: HP:0002788 ('recurrent upper respiratory tract infection') - Score: 0.7812
+2026-03-01 11:54:01 - INFO:   Rank 19: HP:0000010 ('recurrent urinary tract infection') - Score: 0.7799
+2026-03-01 11:54:01 - INFO:   Rank 20: HP:0002718 ('Recurrent bacterial infections') - Score: 0.7744
+2026-03-01 11:54:01 - INFO:   Rank 21: HP:0002718 ('Recurrent bacterial infections') - Score: 0.7744
+2026-03-01 11:54:01 - INFO:   Rank 22: HP:0002718 ('Bacterial infections, recurrent') - Score: 0.7742
+2026-03-01 11:54:01 - INFO:   Rank 23: HP:0002719 ('recurrent infection') - Score: 0.7739
+2026-03-01 11:54:01 - INFO:   Rank 24: HP:0000010 ('Urinary tract infections, recurrent') - Score: 0.7703
+2026-03-01 11:54:01 - INFO:   Rank 25: HP:0002205 ('Frequent respiratory infections') - Score: 0.7671
+2026-03-01 11:54:01 - INFO:   Rank 26: HP:0002788 ('Upper respiratory tract infections, recurrent') - Score: 0.7663
+2026-03-01 11:54:01 - INFO:   Rank 27: HP:0031949 ('Recurrent bacterial upper respiratory tract infections') - Score: 0.7663
+2026-03-01 11:54:01 - INFO:   Rank 28: HP:0006538 ('Recurrent infections in bronchi and lungs') - Score: 0.7614
+2026-03-01 11:54:01 - INFO:   Rank 29: HP:0000010 ('Repeated urinary tract infections') - Score: 0.7606
+2026-03-01 11:54:01 - INFO:   Rank 30: HP:0033166 ('Recurrent viral upper respiratory tract infections') - Score: 0.7573
+2026-03-01 11:54:01 - INFO:   Rank 31: HP:0002719 ('infection recurrent') - Score: 0.7567
+2026-03-01 11:54:01 - INFO:   Rank 32: HP:0000010 ('Recurrent UTIs') - Score: 0.7557
+2026-03-01 11:54:01 - INFO:   Rank 33: HP:0005425 ('Recurrent sinus and lung infections') - Score: 0.7535
+2026-03-01 11:54:01 - INFO:   Rank 34: HP:0011947 ('respiratory tract infections') - Score: 0.7527
+2026-03-01 11:54:01 - INFO:   Rank 35: HP:0005425 ('Recurrent sinopulmonary infections') - Score: 0.7522
+2026-03-01 11:54:01 - INFO:   Rank 36: HP:0012786 ('Recurrent bladder infections') - Score: 0.7515
+2026-03-01 11:54:01 - INFO:   Rank 37: HP:0000010 ('recurrent uti') - Score: 0.7487
+2026-03-01 11:54:01 - INFO:   Rank 38: HP:0000010 ('recurrent uti - urinary tract infection') - Score: 0.7474
+2026-03-01 11:54:01 - INFO:   Rank 39: HP:0002788 ('Recurrent upper respiratory infections') - Score: 0.7462
+2026-03-01 11:54:01 - INFO:   Rank 40: HP:0002788 ('Recurrent upper respiratory infection') - Score: 0.7452
+2026-03-01 11:54:01 - INFO:   Rank 41: HP:0004798 ('Recurrent gastrointestinal infections') - Score: 0.7452
+2026-03-01 11:54:01 - INFO:   Rank 42: HP:0004429 ('Recurrent viral infections') - Score: 0.7440
+2026-03-01 11:54:01 - INFO:   Rank 43: HP:0002719 ('recurrent infectious disease') - Score: 0.7436
+2026-03-01 11:54:01 - INFO:   Rank 44: HP:0005390 ('Recurrent opportunistic infections') - Score: 0.7419
+2026-03-01 11:54:01 - INFO: --- Final Search Results for 'recurrent lower respiratory tract infections' (Top 15) ---
+2026-03-01 11:54:01 - INFO:   Final Rank 0: HP:0002783 (Synonym: 'Recurrent lower respiratory tract infections') - Score: 1.0000
+2026-03-01 11:54:01 - INFO:   Final Rank 1: HP:0200117 (Synonym: 'Recurrent upper and lower respiratory tract infections') - Score: 0.8704
+2026-03-01 11:54:01 - INFO:   Final Rank 2: HP:0002205 (Synonym: 'Recurrent respiratory infections') - Score: 0.8657
+2026-03-01 11:54:01 - INFO:   Final Rank 3: HP:0002788 (Synonym: 'Recurrent upper respiratory and lower respiratory infections') - Score: 0.8305
+2026-03-01 11:54:01 - INFO:   Final Rank 4: HP:0006532 (Synonym: 'Recurrent pulmonary infections') - Score: 0.8071
+2026-03-01 11:54:01 - INFO:   Final Rank 5: HP:0002719 (Synonym: 'Recurrent infections') - Score: 0.7975
+2026-03-01 11:54:01 - INFO:   Final Rank 6: HP:0000010 (Synonym: 'Recurrent urinary tract infections') - Score: 0.7858
+2026-03-01 11:54:01 - INFO:   Final Rank 7: HP:0011948 (Synonym: 'Recurrent acute respiratory tract infection') - Score: 0.7818
+2026-03-01 11:54:01 - INFO:   Final Rank 8: HP:0006538 (Synonym: 'Recurrent bronchopulmonary infections') - Score: 0.7814
+2026-03-01 11:54:01 - INFO:   Final Rank 9: HP:0002718 (Synonym: 'Recurrent bacterial infections') - Score: 0.7744
+2026-03-01 11:54:01 - INFO:   Final Rank 10: HP:0031949 (Synonym: 'Recurrent bacterial upper respiratory tract infections') - Score: 0.7663
+2026-03-01 11:54:01 - INFO:   Final Rank 11: HP:0033166 (Synonym: 'Recurrent viral upper respiratory tract infections') - Score: 0.7573
+2026-03-01 11:54:01 - INFO:   Final Rank 12: HP:0005425 (Synonym: 'Recurrent sinus and lung infections') - Score: 0.7535
+2026-03-01 11:54:01 - INFO:   Final Rank 13: HP:0011947 (Synonym: 'respiratory tract infections') - Score: 0.7527
+2026-03-01 11:54:01 - INFO:   Final Rank 14: HP:0012786 (Synonym: 'Recurrent bladder infections') - Score: 0.7515
+2026-03-01 11:54:01 - INFO: For phrase 'recurrent lower respiratory tract infections', matched context sentence: 'A 38-year-old woman was referred to rapid access lung cancer clinic owing to recurrent lower respiratory tract infections and weight loss of greater than a stone over the past 6 months'
+2026-03-01 11:54:01 - INFO: --- Phrase Search Results for 'weight loss of greater than a stone over the past 6 months' ---
+2026-03-01 11:54:01 - INFO:   Rank 0: HP:0000677 ('Number of teeth decreased by more than six') - Score: 0.6270
+2026-03-01 11:54:01 - INFO:   Rank 1: HP:0000677 ('Missing more than six teeth') - Score: 0.5617
+2026-03-01 11:54:01 - INFO:   Rank 2: HP:0001824 ('Weight loss') - Score: 0.5517
+2026-03-01 11:54:01 - INFO:   Rank 3: HP:0001824 ('Loss of weight') - Score: 0.5510
+2026-03-01 11:54:01 - INFO:   Rank 4: HP:0000677 ('Failure of development of more than six teeth') - Score: 0.5400
+2026-03-01 11:54:01 - INFO:   Rank 5: HP:0004324 ('measured weight gain') - Score: 0.5285
+2026-03-01 11:54:01 - INFO:   Rank 6: HP:0001508 ('Poor weight gain') - Score: 0.5228
+2026-03-01 11:54:01 - INFO:   Rank 7: HP:0006794 ('Loss of ability to walk in first decade') - Score: 0.5124
+2026-03-01 11:54:01 - INFO:   Rank 8: HP:0006794 ('Loss of ability to walk in first decade') - Score: 0.5124
+2026-03-01 11:54:01 - INFO:   Rank 9: HP:0011003 ('Severe myopia (> -6.00 diopters)') - Score: 0.5113
+2026-03-01 11:54:01 - INFO:   Rank 10: HP:0004324 ('gained weight') - Score: 0.5087
+2026-03-01 11:54:01 - INFO:   Rank 11: HP:0000668 ('Missing between one and six teeth') - Score: 0.5077
+2026-03-01 11:54:01 - INFO:   Rank 12: HP:0004324 ('weight gaining') - Score: 0.5055
+2026-03-01 11:54:01 - INFO:   Rank 13: HP:0002133 ('Repeated seizures without recovery between them') - Score: 0.5040
+2026-03-01 11:54:01 - INFO:   Rank 14: HP:0011056 ('Absence of six year molar') - Score: 0.5003
+2026-03-01 11:54:01 - INFO:   Rank 15: HP:0001525 ('Severe weight faltering') - Score: 0.4962
+2026-03-01 11:54:01 - INFO:   Rank 16: HP:0004324 ('gains weight') - Score: 0.4912
+2026-03-01 11:54:01 - INFO:   Rank 17: HP:0001508 ('Weight faltering') - Score: 0.4901
+2026-03-01 11:54:01 - INFO:   Rank 18: HP:6000350 ('Ameliorated by gastric acid-reducing therapy') - Score: 0.4892
+2026-03-01 11:54:01 - INFO:   Rank 19: HP:0004325 ('weight low') - Score: 0.4884
+2026-03-01 11:54:01 - INFO:   Rank 20: HP:0004324 ('gain weight') - Score: 0.4874
+2026-03-01 11:54:01 - INFO:   Rank 21: HP:0100829 ('galactorrhea without pregnancy or lactation') - Score: 0.4867
+2026-03-01 11:54:01 - INFO:   Rank 22: HP:0004324 ('weight gain') - Score: 0.4855
+2026-03-01 11:54:01 - INFO:   Rank 23: HP:0004324 ('Weight gain') - Score: 0.4855
+2026-03-01 11:54:01 - INFO:   Rank 24: HP:0002133 ('Repeated seizure without recovery') - Score: 0.4850
+2026-03-01 11:54:01 - INFO:   Rank 25: HP:0034995 ('activity of fructose-1,6-bisphosphatase in the liver below the lower limit of normal.') - Score: 0.4831
+2026-03-01 11:54:01 - INFO:   Rank 26: HP:0011056 ('Missing six year molar') - Score: 0.4824
+2026-03-01 11:54:01 - INFO:   Rank 27: HP:0011056 ('Agenesis of six year molar') - Score: 0.4806
+2026-03-01 11:54:01 - INFO:   Rank 28: HP:0008866 ('Weight faltering secondary to recurrent infections') - Score: 0.4803
+2026-03-01 11:54:01 - INFO:   Rank 29: HP:0000668 ('Failure of development of between one and six teeth') - Score: 0.4793
+2026-03-01 11:54:01 - INFO:   Rank 30: HP:0004325 ('Decreased weight') - Score: 0.4792
+2026-03-01 11:54:01 - INFO:   Rank 31: HP:0001525 ('Severe faltering weight') - Score: 0.4773
+2026-03-01 11:54:01 - INFO:   Rank 32: HP:4000125 ('Honey ingestion in recent weeks') - Score: 0.4761
+2026-03-01 11:54:01 - INFO:   Rank 33: HP:0008866 ('Faltering weight secondary to recurrent infections') - Score: 0.4758
+2026-03-01 11:54:01 - INFO:   Rank 34: HP:0004324 ('wt gain') - Score: 0.4737
+2026-03-01 11:54:01 - INFO:   Rank 35: HP:0004324 ('weight increase') - Score: 0.4717
+2026-03-01 11:54:01 - INFO:   Rank 36: HP:0031847 ('Difficulty walking backward') - Score: 0.4717
+2026-03-01 11:54:01 - INFO:   Rank 37: HP:0008850 ('Severe postnatal growth failure') - Score: 0.4708
+2026-03-01 11:54:01 - INFO:   Rank 38: HP:0008850 ('Severe postnatal growth retardation') - Score: 0.4706
+2026-03-01 11:54:01 - INFO:   Rank 39: HP:0004324 ('increase weight') - Score: 0.4700
+2026-03-01 11:54:01 - INFO:   Rank 40: HP:0004325 ('Weight less than 3rd percentile') - Score: 0.4679
+2026-03-01 11:54:01 - INFO:   Rank 41: HP:0004324 ('increases weight') - Score: 0.4679
+2026-03-01 11:54:01 - INFO:   Rank 42: HP:0001530 ('Mild postnatal growth retardation') - Score: 0.4679
+2026-03-01 11:54:01 - INFO:   Rank 43: HP:6001115 ('EEG with temporal slowing') - Score: 0.4663
+2026-03-01 11:54:01 - INFO:   Rank 44: HP:0001518 ('Birth weight less than 10th percentile') - Score: 0.4662
+2026-03-01 11:54:01 - INFO: --- Final Search Results for 'weight loss of greater than a stone over the past 6 months' (Top 15) ---
+2026-03-01 11:54:01 - INFO:   Final Rank 0: HP:0000677 (Synonym: 'Number of teeth decreased by more than six') - Score: 0.6270
+2026-03-01 11:54:01 - INFO:   Final Rank 1: HP:0001824 (Synonym: 'Weight loss') - Score: 0.5517
+2026-03-01 11:54:01 - INFO:   Final Rank 2: HP:0004324 (Synonym: 'measured weight gain') - Score: 0.5285
+2026-03-01 11:54:01 - INFO:   Final Rank 3: HP:0001508 (Synonym: 'Poor weight gain') - Score: 0.5228
+2026-03-01 11:54:01 - INFO:   Final Rank 4: HP:0006794 (Synonym: 'Loss of ability to walk in first decade') - Score: 0.5124
+2026-03-01 11:54:01 - INFO:   Final Rank 5: HP:0011003 (Synonym: 'Severe myopia (> -6.00 diopters)') - Score: 0.5113
+2026-03-01 11:54:01 - INFO:   Final Rank 6: HP:0000668 (Synonym: 'Missing between one and six teeth') - Score: 0.5077
+2026-03-01 11:54:01 - INFO:   Final Rank 7: HP:0002133 (Synonym: 'Repeated seizures without recovery between them') - Score: 0.5040
+2026-03-01 11:54:01 - INFO:   Final Rank 8: HP:0011056 (Synonym: 'Absence of six year molar') - Score: 0.5003
+2026-03-01 11:54:01 - INFO:   Final Rank 9: HP:0001525 (Synonym: 'Severe weight faltering') - Score: 0.4962
+2026-03-01 11:54:01 - INFO:   Final Rank 10: HP:6000350 (Synonym: 'Ameliorated by gastric acid-reducing therapy') - Score: 0.4892
+2026-03-01 11:54:01 - INFO:   Final Rank 11: HP:0004325 (Synonym: 'weight low') - Score: 0.4884
+2026-03-01 11:54:01 - INFO:   Final Rank 12: HP:0100829 (Synonym: 'galactorrhea without pregnancy or lactation') - Score: 0.4867
+2026-03-01 11:54:01 - INFO:   Final Rank 13: HP:0034995 (Synonym: 'activity of fructose-1,6-bisphosphatase in the liver below the lower limit of normal.') - Score: 0.4831
+2026-03-01 11:54:01 - INFO:   Final Rank 14: HP:0008866 (Synonym: 'Weight faltering secondary to recurrent infections') - Score: 0.4803
+2026-03-01 11:54:01 - INFO: For phrase 'weight loss of greater than a stone over the past 6 months', matched context sentence: 'A 38-year-old woman was referred to rapid access lung cancer clinic owing to recurrent lower respiratory tract infections and weight loss of greater than a stone over the past 6 months'
+2026-03-01 11:54:01 - INFO: --- Phrase Search Results for 'cachectic appearance' ---
+2026-03-01 11:54:01 - INFO:   Rank 0: HP:0004326 ('cachectic') - Score: 0.9236
+2026-03-01 11:54:01 - INFO:   Rank 1: HP:0004326 ('cachexia') - Score: 0.7828
+2026-03-01 11:54:01 - INFO:   Rank 2: HP:0004326 ('Cachexia') - Score: 0.7828
+2026-03-01 11:54:01 - INFO:   Rank 3: HP:0009019 ('Facial fat wasting') - Score: 0.6782
+2026-03-01 11:54:01 - INFO:   Rank 4: HP:0004396 ('poor appetite') - Score: 0.6781
+2026-03-01 11:54:01 - INFO:   Rank 5: HP:0004396 ('Poor appetite') - Score: 0.6781
+2026-03-01 11:54:01 - INFO:   Rank 6: HP:0004396 ('Poor appetite') - Score: 0.6781
+2026-03-01 11:54:01 - INFO:   Rank 7: HP:0004396 ('reduced appetite') - Score: 0.6779
+2026-03-01 11:54:01 - INFO:   Rank 8: HP:0004396 ('Loss of appetite') - Score: 0.6710
+2026-03-01 11:54:01 - INFO:   Rank 9: HP:0009125 ('Inability to make and keep healthy fat tissue') - Score: 0.6699
+2026-03-01 11:54:01 - INFO:   Rank 10: HP:0004396 ('appetite poor') - Score: 0.6696
+2026-03-01 11:54:01 - INFO:   Rank 11: HP:0002059 ('Cerebral atrophy') - Score: 0.6638
+2026-03-01 11:54:01 - INFO:   Rank 12: HP:0001533 ('Asthenic habitus') - Score: 0.6637
+2026-03-01 11:54:01 - INFO:   Rank 13: HP:0100578 ('Atrophy of fat') - Score: 0.6621
+2026-03-01 11:54:01 - INFO:   Rank 14: HP:0004396 ('decreased appetite') - Score: 0.6594
+2026-03-01 11:54:01 - INFO:   Rank 15: HP:0004396 ('Decreased appetite') - Score: 0.6594
+2026-03-01 11:54:01 - INFO:   Rank 16: HP:0001254 ('lethargic') - Score: 0.6574
+2026-03-01 11:54:01 - INFO:   Rank 17: HP:0002039 ('anorexia') - Score: 0.6554
+2026-03-01 11:54:01 - INFO:   Rank 18: HP:0002039 ('Anorexia') - Score: 0.6554
+2026-03-01 11:54:01 - INFO:   Rank 19: HP:0002039 ('Anorexia') - Score: 0.6554
+2026-03-01 11:54:01 - INFO:   Rank 20: HP:0004326 ('Wasting syndrome') - Score: 0.6525
+2026-03-01 11:54:01 - INFO:   Rank 21: HP:0004396 ('appetite decreased') - Score: 0.6502
+2026-03-01 11:54:01 - INFO:   Rank 22: HP:0004396 ('appetite decrease') - Score: 0.6495
+2026-03-01 11:54:01 - INFO:   Rank 23: HP:0008887 ('Adipose tissue loss') - Score: 0.6484
+2026-03-01 11:54:01 - INFO:   Rank 24: HP:0001272 ('Atrophic cerebellum') - Score: 0.6458
+2026-03-01 11:54:01 - INFO:   Rank 25: HP:0000338 ('Hypomimic face') - Score: 0.6457
+2026-03-01 11:54:01 - INFO:   Rank 26: HP:0004396 ('decrease appetite') - Score: 0.6457
+2026-03-01 11:54:01 - INFO:   Rank 27: HP:0007495 ('Prematurely aged appearance') - Score: 0.6455
+2026-03-01 11:54:01 - INFO:   Rank 28: HP:0007495 ('Prematurely aged appearance') - Score: 0.6455
+2026-03-01 11:54:01 - INFO:   Rank 29: HP:0005328 ('Progeroid facial appearance') - Score: 0.6453
+2026-03-01 11:54:01 - INFO:   Rank 30: HP:0002039 ('anorexic') - Score: 0.6449
+2026-03-01 11:54:01 - INFO:   Rank 31: HP:0012444 ('Brain wasting') - Score: 0.6445
+2026-03-01 11:54:01 - INFO:   Rank 32: HP:0008887 ('Loss of fat tissue') - Score: 0.6442
+2026-03-01 11:54:01 - INFO:   Rank 33: HP:0030213 ('Emotional dearth') - Score: 0.6438
+2026-03-01 11:54:01 - INFO:   Rank 34: HP:0009019 ('Facial fat atrophy') - Score: 0.6411
+2026-03-01 11:54:01 - INFO:   Rank 35: HP:0003635 ('Loss of subcutaneous adipose tissue in limbs') - Score: 0.6400
+2026-03-01 11:54:01 - INFO:   Rank 36: HP:0410279 ('Atrophic pituitary') - Score: 0.6392
+2026-03-01 11:54:01 - INFO:   Rank 37: HP:0004396 ('appetite decreasing') - Score: 0.6388
+2026-03-01 11:54:01 - INFO:   Rank 38: HP:0004395 ('starvationrelated disorder') - Score: 0.6385
+2026-03-01 11:54:01 - INFO:   Rank 39: HP:0033675 ('Frailty') - Score: 0.6381
+2026-03-01 11:54:01 - INFO:   Rank 40: HP:0001513 ('obese') - Score: 0.6362
+2026-03-01 11:54:01 - INFO:   Rank 41: HP:0003202 ('Muscle wasting') - Score: 0.6360
+2026-03-01 11:54:01 - INFO:   Rank 42: HP:0000292 ('Loss of facial adipose tissue') - Score: 0.6360
+2026-03-01 11:54:01 - INFO:   Rank 43: HP:0003635 ('Loss of subcutaneous adipose tissue from extremities') - Score: 0.6356
+2026-03-01 11:54:01 - INFO:   Rank 44: HP:0007485 ('General absence of subcutaneous fat') - Score: 0.6355
+2026-03-01 11:54:01 - INFO: --- Final Search Results for 'cachectic appearance' (Top 15) ---
+2026-03-01 11:54:01 - INFO:   Final Rank 0: HP:0004326 (Synonym: 'cachectic') - Score: 0.9236
+2026-03-01 11:54:01 - INFO:   Final Rank 1: HP:0009019 (Synonym: 'Facial fat wasting') - Score: 0.6782
+2026-03-01 11:54:01 - INFO:   Final Rank 2: HP:0004396 (Synonym: 'poor appetite') - Score: 0.6781
+2026-03-01 11:54:01 - INFO:   Final Rank 3: HP:0009125 (Synonym: 'Inability to make and keep healthy fat tissue') - Score: 0.6699
+2026-03-01 11:54:01 - INFO:   Final Rank 4: HP:0002059 (Synonym: 'Cerebral atrophy') - Score: 0.6638
+2026-03-01 11:54:01 - INFO:   Final Rank 5: HP:0001533 (Synonym: 'Asthenic habitus') - Score: 0.6637
+2026-03-01 11:54:01 - INFO:   Final Rank 6: HP:0100578 (Synonym: 'Atrophy of fat') - Score: 0.6621
+2026-03-01 11:54:01 - INFO:   Final Rank 7: HP:0001254 (Synonym: 'lethargic') - Score: 0.6574
+2026-03-01 11:54:01 - INFO:   Final Rank 8: HP:0002039 (Synonym: 'anorexia') - Score: 0.6554
+2026-03-01 11:54:01 - INFO:   Final Rank 9: HP:0008887 (Synonym: 'Adipose tissue loss') - Score: 0.6484
+2026-03-01 11:54:01 - INFO:   Final Rank 10: HP:0001272 (Synonym: 'Atrophic cerebellum') - Score: 0.6458
+2026-03-01 11:54:01 - INFO:   Final Rank 11: HP:0000338 (Synonym: 'Hypomimic face') - Score: 0.6457
+2026-03-01 11:54:01 - INFO:   Final Rank 12: HP:0007495 (Synonym: 'Prematurely aged appearance') - Score: 0.6455
+2026-03-01 11:54:01 - INFO:   Final Rank 13: HP:0005328 (Synonym: 'Progeroid facial appearance') - Score: 0.6453
+2026-03-01 11:54:01 - INFO:   Final Rank 14: HP:0012444 (Synonym: 'Brain wasting') - Score: 0.6445
+2026-03-01 11:54:01 - INFO: For phrase 'cachectic appearance', matched context sentence: 'On examination, she looked cachectic and her weight was around 48.3 kg'
+2026-03-01 11:54:01 - INFO: --- Phrase Search Results for 'reduced air-entry bilaterally' ---
+2026-03-01 11:54:01 - INFO:   Rank 0: HP:0033662 ('Air bronchogram') - Score: 0.6224
+2026-03-01 11:54:01 - INFO:   Rank 1: HP:0008774 ('Absent/small inner ear') - Score: 0.5964
+2026-03-01 11:54:01 - INFO:   Rank 2: HP:0025656 ('Prenatal double bubble sign') - Score: 0.5848
+2026-03-01 11:54:01 - INFO:   Rank 3: HP:0034782 ('No gas passage') - Score: 0.5846
+2026-03-01 11:54:01 - INFO:   Rank 4: HP:0008513 ('both sides conductive hearing reduction') - Score: 0.5828
+2026-03-01 11:54:01 - INFO:   Rank 5: HP:0002791 ('Under breathing') - Score: 0.5826
+2026-03-01 11:54:01 - INFO:   Rank 6: HP:0005944 ('agenesis of bilateral lungs') - Score: 0.5823
+2026-03-01 11:54:01 - INFO:   Rank 7: HP:0000369 ('ears low set') - Score: 0.5821
+2026-03-01 11:54:01 - INFO:   Rank 8: HP:0008773 ('Absent/small middle ear') - Score: 0.5818
+2026-03-01 11:54:01 - INFO:   Rank 9: HP:0033663 ('Air trapping') - Score: 0.5810
+2026-03-01 11:54:01 - INFO:   Rank 10: HP:0011650 ('bilateral arterial duct') - Score: 0.5791
+2026-03-01 11:54:01 - INFO:   Rank 11: HP:0006703 ('Absent/small lungs') - Score: 0.5783
+2026-03-01 11:54:01 - INFO:   Rank 12: HP:0033661 ('Air crescent sign') - Score: 0.5761
+2026-03-01 11:54:01 - INFO:   Rank 13: HP:0032968 ('Expiratory air trapping') - Score: 0.5751
+2026-03-01 11:54:01 - INFO:   Rank 14: HP:0008772 ('Absent/small external ear') - Score: 0.5741
+2026-03-01 11:54:01 - INFO:   Rank 15: HP:0004881 ('Episodic under breathing') - Score: 0.5735
+2026-03-01 11:54:01 - INFO:   Rank 16: HP:0040213 ('hypopnoeas') - Score: 0.5720
+2026-03-01 11:54:01 - INFO:   Rank 17: HP:0040213 ('Shallow breathing') - Score: 0.5717
+2026-03-01 11:54:01 - INFO:   Rank 18: HP:4000214 ('Diminished breath sounds') - Score: 0.5707
+2026-03-01 11:54:01 - INFO:   Rank 19: HP:0008771 ('Absent/small ear') - Score: 0.5700
+2026-03-01 11:54:01 - INFO:   Rank 20: HP:0002104 ('apnoeas') - Score: 0.5699
+2026-03-01 11:54:01 - INFO:   Rank 21: HP:0032342 ('Reduced FEV1') - Score: 0.5695
+2026-03-01 11:54:01 - INFO:   Rank 22: HP:0008551 ('Bilateral microtia') - Score: 0.5695
+2026-03-01 11:54:01 - INFO:   Rank 23: HP:0030145 ('Lack of bowel sounds') - Score: 0.5683
+2026-03-01 11:54:01 - INFO:   Rank 24: HP:0030145 ('Lack of bowel sounds') - Score: 0.5683
+2026-03-01 11:54:01 - INFO:   Rank 25: HP:0030144 ('Decreased bowel sounds') - Score: 0.5677
+2026-03-01 11:54:01 - INFO:   Rank 26: HP:0040213 ('hypopnoea') - Score: 0.5670
+2026-03-01 11:54:01 - INFO:   Rank 27: HP:0030144 ('hypoactive bowel sounds') - Score: 0.5646
+2026-03-01 11:54:01 - INFO:   Rank 28: HP:0030144 ('Hypoactive bowel sounds') - Score: 0.5646
+2026-03-01 11:54:01 - INFO:   Rank 29: HP:0002104 ('apnoea') - Score: 0.5643
+2026-03-01 11:54:01 - INFO:   Rank 30: HP:0002104 ('Apnoea') - Score: 0.5643
+2026-03-01 11:54:01 - INFO:   Rank 31: HP:0006530 ('Abnormality in area between air sacs in lung') - Score: 0.5642
+2026-03-01 11:54:01 - INFO:   Rank 32: HP:0033426 ('Venous air embolism') - Score: 0.5640
+2026-03-01 11:54:01 - INFO:   Rank 33: HP:0011650 ('bilateral ductus botalli persisting') - Score: 0.5633
+2026-03-01 11:54:01 - INFO:   Rank 34: HP:0011554 ('Double inlet atrioventricular connection') - Score: 0.5631
+2026-03-01 11:54:01 - INFO:   Rank 35: HP:0012814 ('Two underdeveloped breasts') - Score: 0.5628
+2026-03-01 11:54:01 - INFO:   Rank 36: HP:0007633 ('Abnormally small eyeball on both sides') - Score: 0.5617
+2026-03-01 11:54:01 - INFO:   Rank 37: HP:0008774 ('Absent/underdeveloped inner ear') - Score: 0.5613
+2026-03-01 11:54:01 - INFO:   Rank 38: HP:0000413 ('Atretic auditory canals') - Score: 0.5600
+2026-03-01 11:54:01 - INFO:   Rank 39: HP:4000214 ('Decreased breath sounds') - Score: 0.5598
+2026-03-01 11:54:01 - INFO:   Rank 40: HP:0002093 ('Respiratory function loss') - Score: 0.5591
+2026-03-01 11:54:01 - INFO:   Rank 41: HP:0010635 ('Partial hyposmia') - Score: 0.5591
+2026-03-01 11:54:01 - INFO:   Rank 42: HP:0005944 ('bilateral agenesis of lung') - Score: 0.5579
+2026-03-01 11:54:01 - INFO:   Rank 43: HP:0004971 ('Underdeveloped lung artery') - Score: 0.5576
+2026-03-01 11:54:01 - INFO:   Rank 44: HP:0034774 ('Blinking reduced') - Score: 0.5572
+2026-03-01 11:54:01 - INFO: --- Final Search Results for 'reduced air-entry bilaterally' (Top 15) ---
+2026-03-01 11:54:01 - INFO:   Final Rank 0: HP:0033662 (Synonym: 'Air bronchogram') - Score: 0.6224
+2026-03-01 11:54:01 - INFO:   Final Rank 1: HP:0008774 (Synonym: 'Absent/small inner ear') - Score: 0.5964
+2026-03-01 11:54:01 - INFO:   Final Rank 2: HP:0025656 (Synonym: 'Prenatal double bubble sign') - Score: 0.5848
+2026-03-01 11:54:01 - INFO:   Final Rank 3: HP:0034782 (Synonym: 'No gas passage') - Score: 0.5846
+2026-03-01 11:54:01 - INFO:   Final Rank 4: HP:0008513 (Synonym: 'both sides conductive hearing reduction') - Score: 0.5828
+2026-03-01 11:54:01 - INFO:   Final Rank 5: HP:0002791 (Synonym: 'Under breathing') - Score: 0.5826
+2026-03-01 11:54:01 - INFO:   Final Rank 6: HP:0005944 (Synonym: 'agenesis of bilateral lungs') - Score: 0.5823
+2026-03-01 11:54:01 - INFO:   Final Rank 7: HP:0000369 (Synonym: 'ears low set') - Score: 0.5821
+2026-03-01 11:54:01 - INFO:   Final Rank 8: HP:0008773 (Synonym: 'Absent/small middle ear') - Score: 0.5818
+2026-03-01 11:54:01 - INFO:   Final Rank 9: HP:0033663 (Synonym: 'Air trapping') - Score: 0.5810
+2026-03-01 11:54:01 - INFO:   Final Rank 10: HP:0011650 (Synonym: 'bilateral arterial duct') - Score: 0.5791
+2026-03-01 11:54:01 - INFO:   Final Rank 11: HP:0006703 (Synonym: 'Absent/small lungs') - Score: 0.5783
+2026-03-01 11:54:01 - INFO:   Final Rank 12: HP:0033661 (Synonym: 'Air crescent sign') - Score: 0.5761
+2026-03-01 11:54:01 - INFO:   Final Rank 13: HP:0032968 (Synonym: 'Expiratory air trapping') - Score: 0.5751
+2026-03-01 11:54:01 - INFO:   Final Rank 14: HP:0008772 (Synonym: 'Absent/small external ear') - Score: 0.5741
+2026-03-01 11:54:01 - INFO: For phrase 'reduced air-entry bilaterally', matched context sentence: 'Chest was clear on auscultation with reduced air-entry bilaterally'
+2026-03-01 11:54:01 - INFO: --- Phrase Search Results for 'multifocal infiltrates throughout both lungs' ---
+2026-03-01 11:54:01 - INFO:   Rank 0: HP:0002113 ('Lung infiltrates') - Score: 0.7003
+2026-03-01 11:54:01 - INFO:   Rank 1: HP:0006532 ('Multiple pulmonary infections') - Score: 0.6797
+2026-03-01 11:54:01 - INFO:   Rank 2: HP:0002113 ('Pulmonary infiltrates') - Score: 0.6718
+2026-03-01 11:54:01 - INFO:   Rank 3: HP:0002113 ('infiltration lung') - Score: 0.6652
+2026-03-01 11:54:01 - INFO:   Rank 4: HP:0002113 ('infiltrates pulmonary') - Score: 0.6642
+2026-03-01 11:54:01 - INFO:   Rank 5: HP:0002113 ('infiltration lungs') - Score: 0.6580
+2026-03-01 11:54:01 - INFO:   Rank 6: HP:0002113 ('pulmonary infiltrate') - Score: 0.6569
+2026-03-01 11:54:01 - INFO:   Rank 7: HP:0002113 ('lung infiltration') - Score: 0.6550
+2026-03-01 11:54:01 - INFO:   Rank 8: HP:0030651 ('multifocal') - Score: 0.6480
+2026-03-01 11:54:01 - INFO:   Rank 9: HP:0030651 ('Multifocal') - Score: 0.6480
+2026-03-01 11:54:01 - INFO:   Rank 10: HP:0002205 ('Multiple respiratory infections') - Score: 0.6314
+2026-03-01 11:54:01 - INFO:   Rank 11: HP:0002113 ('pulmonary infiltration') - Score: 0.6313
+2026-03-01 11:54:01 - INFO:   Rank 12: HP:0005939 ('Multiple bilateral pneumothoraces') - Score: 0.6264
+2026-03-01 11:54:01 - INFO:   Rank 13: HP:0002113 ('Pulmonic infiltration') - Score: 0.6190
+2026-03-01 11:54:01 - INFO:   Rank 14: HP:6000317 ('Mosaic attenuation pattern in lung') - Score: 0.5999
+2026-03-01 11:54:01 - INFO:   Rank 15: HP:0005948 ('Multiple lung cysts') - Score: 0.5987
+2026-03-01 11:54:01 - INFO:   Rank 16: HP:0031325 ('Myocardial granulomatous infiltrates') - Score: 0.5981
+2026-03-01 11:54:01 - INFO:   Rank 17: HP:0006538 ('Recurrent bronchopulmonary infections') - Score: 0.5950
+2026-03-01 11:54:01 - INFO:   Rank 18: HP:0011861 ('Bilateral trilobed lung') - Score: 0.5929
+2026-03-01 11:54:01 - INFO:   Rank 19: HP:0002207 ('Diffuse reticular or finely nodular infiltrations') - Score: 0.5878
+2026-03-01 11:54:01 - INFO:   Rank 20: HP:0550005 ('Bilateral basilar pulmonary fibrosis') - Score: 0.5870
+2026-03-01 11:54:01 - INFO:   Rank 21: HP:0033817 ('Miliary') - Score: 0.5863
+2026-03-01 11:54:01 - INFO:   Rank 22: HP:0006538 ('Recurrent infections in bronchi and lungs') - Score: 0.5855
+2026-03-01 11:54:01 - INFO:   Rank 23: HP:0033584 ('Temporally uniform pulmonary inflammation') - Score: 0.5853
+2026-03-01 11:54:01 - INFO:   Rank 24: HP:0011861 ('bilateral trilobed lungs') - Score: 0.5851
+2026-03-01 11:54:01 - INFO:   Rank 25: HP:0011861 ('Bilateral trilobed lungs') - Score: 0.5851
+2026-03-01 11:54:01 - INFO:   Rank 26: HP:0033183 ('Bilobed right lung') - Score: 0.5835
+2026-03-01 11:54:01 - INFO:   Rank 27: HP:0012832 ('bilateral') - Score: 0.5829
+2026-03-01 11:54:01 - INFO:   Rank 28: HP:0012832 ('Bilateral') - Score: 0.5829
+2026-03-01 11:54:01 - INFO:   Rank 29: HP:0025044 ('inflamed lung abscess') - Score: 0.5825
+2026-03-01 11:54:01 - INFO:   Rank 30: HP:0005944 ('agenesis of bilateral lungs') - Score: 0.5797
+2026-03-01 11:54:01 - INFO:   Rank 31: HP:0005944 ('Bilateral lung agenesis') - Score: 0.5772
+2026-03-01 11:54:01 - INFO:   Rank 32: HP:0033582 ('Pulmonary interstitial lymphocyte infiltration') - Score: 0.5756
+2026-03-01 11:54:01 - INFO:   Rank 33: HP:0005944 ('bilateral agenesis of lung') - Score: 0.5754
+2026-03-01 11:54:01 - INFO:   Rank 34: HP:0011500 ('Multiple pupils') - Score: 0.5753
+2026-03-01 11:54:01 - INFO:   Rank 35: HP:0033539 ('Bilateral apical pulmonary fibrosis') - Score: 0.5742
+2026-03-01 11:54:01 - INFO:   Rank 36: HP:0033831 ('Cavitating pulmonary mass') - Score: 0.5736
+2026-03-01 11:54:01 - INFO:   Rank 37: HP:0006527 ('interstitial lymphoid pneumonitis') - Score: 0.5720
+2026-03-01 11:54:01 - INFO:   Rank 38: HP:0033248 ('Multiple pulmonary interstitial hyalinized nodules') - Score: 0.5697
+2026-03-01 11:54:01 - INFO:   Rank 39: HP:0025177 ('Peribronchovascular interstitial thickening') - Score: 0.5691
+2026-03-01 11:54:01 - INFO:   Rank 40: HP:0011189 ('Bilateral multifocal epileptiform discharges') - Score: 0.5687
+2026-03-01 11:54:01 - INFO:   Rank 41: HP:0033651 ('Lung fungus ball') - Score: 0.5675
+2026-03-01 11:54:01 - INFO:   Rank 42: HP:0005948 ('Multiple pulmonary cysts') - Score: 0.5666
+2026-03-01 11:54:01 - INFO:   Rank 43: HP:6001122 ('Multiple finger involvement') - Score: 0.5653
+2026-03-01 11:54:01 - INFO:   Rank 44: HP:0011278 ('Intrapulmonary lobar sequestration') - Score: 0.5643
+2026-03-01 11:54:01 - INFO: --- Final Search Results for 'multifocal infiltrates throughout both lungs' (Top 15) ---
+2026-03-01 11:54:01 - INFO:   Final Rank 0: HP:0002113 (Synonym: 'Lung infiltrates') - Score: 0.7003
+2026-03-01 11:54:01 - INFO:   Final Rank 1: HP:0006532 (Synonym: 'Multiple pulmonary infections') - Score: 0.6797
+2026-03-01 11:54:01 - INFO:   Final Rank 2: HP:0030651 (Synonym: 'multifocal') - Score: 0.6480
+2026-03-01 11:54:01 - INFO:   Final Rank 3: HP:0002205 (Synonym: 'Multiple respiratory infections') - Score: 0.6314
+2026-03-01 11:54:01 - INFO:   Final Rank 4: HP:0005939 (Synonym: 'Multiple bilateral pneumothoraces') - Score: 0.6264
+2026-03-01 11:54:01 - INFO:   Final Rank 5: HP:6000317 (Synonym: 'Mosaic attenuation pattern in lung') - Score: 0.5999
+2026-03-01 11:54:01 - INFO:   Final Rank 6: HP:0005948 (Synonym: 'Multiple lung cysts') - Score: 0.5987
+2026-03-01 11:54:01 - INFO:   Final Rank 7: HP:0031325 (Synonym: 'Myocardial granulomatous infiltrates') - Score: 0.5981
+2026-03-01 11:54:01 - INFO:   Final Rank 8: HP:0006538 (Synonym: 'Recurrent bronchopulmonary infections') - Score: 0.5950
+2026-03-01 11:54:01 - INFO:   Final Rank 9: HP:0011861 (Synonym: 'Bilateral trilobed lung') - Score: 0.5929
+2026-03-01 11:54:01 - INFO:   Final Rank 10: HP:0002207 (Synonym: 'Diffuse reticular or finely nodular infiltrations') - Score: 0.5878
+2026-03-01 11:54:01 - INFO:   Final Rank 11: HP:0550005 (Synonym: 'Bilateral basilar pulmonary fibrosis') - Score: 0.5870
+2026-03-01 11:54:01 - INFO:   Final Rank 12: HP:0033817 (Synonym: 'Miliary') - Score: 0.5863
+2026-03-01 11:54:01 - INFO:   Final Rank 13: HP:0033584 (Synonym: 'Temporally uniform pulmonary inflammation') - Score: 0.5853
+2026-03-01 11:54:01 - INFO:   Final Rank 14: HP:0033183 (Synonym: 'Bilobed right lung') - Score: 0.5835
+2026-03-01 11:54:01 - INFO: For phrase 'multifocal infiltrates throughout both lungs', matched context sentence: 'Chest x-ray (chest x ray) (figure 1) on admission showed multifocal infiltrates throughout both lungs'
+2026-03-01 11:54:01 - INFO: --- Phrase Search Results for 'ill-defined pulmonary nodules measuring 8 mm' ---
+2026-03-01 11:54:01 - INFO:   Rank 0: HP:0033608 ('Pulmonary nodule') - Score: 0.5873
+2026-03-01 11:54:01 - INFO:   Rank 1: HP:6000538 ('Poorly demarcated skin lesion') - Score: 0.5750
+2026-03-01 11:54:01 - INFO:   Rank 2: HP:0033612 ('Pure ground-glass pulmonary nodule') - Score: 0.5586
+2026-03-01 11:54:01 - INFO:   Rank 3: HP:0034819 ('Iris nodule') - Score: 0.5521
+2026-03-01 11:54:01 - INFO:   Rank 4: HP:0033610 ('Subsolid pulmonary nodule') - Score: 0.5485
+2026-03-01 11:54:01 - INFO:   Rank 5: HP:0025554 ('Yellow nodule') - Score: 0.5403
+2026-03-01 11:54:01 - INFO:   Rank 6: HP:0006530 ('Abnormal lung parenchyma morphology') - Score: 0.5370
+2026-03-01 11:54:01 - INFO:   Rank 7: HP:0033830 ('Hyperdense pulmonary mass') - Score: 0.5317
+2026-03-01 11:54:01 - INFO:   Rank 8: HP:0031457 ('Pulmonary opacity') - Score: 0.5305
+2026-03-01 11:54:01 - INFO:   Rank 9: HP:0025392 ('a nodular pattern is characterised on pulmonary high-resolution computed tomography by the presence of numerous rounded opacities that range from 2 mm to 1 cm in diameter, with micronodules defined as smaller than 3 mm in diameter.') - Score: 0.5274
+2026-03-01 11:54:01 - INFO:   Rank 10: HP:0002088 ('Abnormal lung morphology') - Score: 0.5196
+2026-03-01 11:54:01 - INFO:   Rank 11: HP:0033609 ('Solid pulmonary nodule') - Score: 0.5158
+2026-03-01 11:54:01 - INFO:   Rank 12: HP:0006477 ('Abnormality of alveolar margin') - Score: 0.5156
+2026-03-01 11:54:01 - INFO:   Rank 13: HP:0033248 ('Multiple pulmonary interstitial hyalinized nodules') - Score: 0.5149
+2026-03-01 11:54:01 - INFO:   Rank 14: HP:0200036 ('cutaneous nodules') - Score: 0.5128
+2026-03-01 11:54:01 - INFO:   Rank 15: HP:0033775 ('Pulmonary imaging sign') - Score: 0.5126
+2026-03-01 11:54:01 - INFO:   Rank 16: HP:0200036 ('nodules skin') - Score: 0.5121
+2026-03-01 11:54:01 - INFO:   Rank 17: HP:0033620 ('Atypical perifissural nodule') - Score: 0.5083
+2026-03-01 11:54:01 - INFO:   Rank 18: HP:0030023 ('Quelprud nodule') - Score: 0.5073
+2026-03-01 11:54:01 - INFO:   Rank 19: HP:0034015 ('Cavitating pulmonary nodule') - Score: 0.5068
+2026-03-01 11:54:01 - INFO:   Rank 20: HP:0034626 ('Lung xanthoma') - Score: 0.5065
+2026-03-01 11:54:01 - INFO:   Rank 21: HP:0034626 ('Pulmonary xanthoma') - Score: 0.5060
+2026-03-01 11:54:01 - INFO:   Rank 22: HP:0000377 ('Poorly defined conchae') - Score: 0.5047
+2026-03-01 11:54:01 - INFO:   Rank 23: HP:0025529 ('Hyperpigmented nodule') - Score: 0.5020
+2026-03-01 11:54:01 - INFO:   Rank 24: HP:0005605 ('Large cafe-au-lait macules with irregular margins') - Score: 0.5000
+2026-03-01 11:54:01 - INFO:   Rank 25: HP:0033611 ('Part-solid pulmonary nodule') - Score: 0.4999
+2026-03-01 11:54:01 - INFO:   Rank 26: HP:0030576 ('Pinhole visual acuity 0.8 LogMAR') - Score: 0.4985
+2026-03-01 11:54:01 - INFO:   Rank 27: HP:0012102 ('Abnormal mitochondrial number') - Score: 0.4982
+2026-03-01 11:54:01 - INFO:   Rank 28: HP:6000418 ('Rheumatoid nodule') - Score: 0.4979
+2026-03-01 11:54:01 - INFO:   Rank 29: HP:0040112 ('Abnormal number of tubercles') - Score: 0.4975
+2026-03-01 11:54:01 - INFO:   Rank 30: HP:0002088 ('Unusual lung shape') - Score: 0.4974
+2026-03-01 11:54:01 - INFO:   Rank 31: HP:6000997 ('Intranasal mass') - Score: 0.4969
+2026-03-01 11:54:01 - INFO:   Rank 32: HP:0009591 ('Abnormal eighth cranial nerve morphology') - Score: 0.4958
+2026-03-01 11:54:01 - INFO:   Rank 33: HP:0031500 ('palpable abdominal mass') - Score: 0.4940
+2026-03-01 11:54:01 - INFO:   Rank 34: HP:0033821 ('Pulmonary mass') - Score: 0.4939
+2026-03-01 11:54:01 - INFO:   Rank 35: HP:0003493 ('Elevated antinuclear antibody') - Score: 0.4913
+2026-03-01 11:54:01 - INFO:   Rank 36: HP:0030022 ('Question mark ears') - Score: 0.4896
+2026-03-01 11:54:01 - INFO:   Rank 37: HP:0025310 ('atypical oval pupil appearance') - Score: 0.4889
+2026-03-01 11:54:01 - INFO:   Rank 38: HP:0033137 ('Abnormal pulmonary alveolar system morphology') - Score: 0.4888
+2026-03-01 11:54:01 - INFO:   Rank 39: HP:0010732 ('Eyelid nodules') - Score: 0.4888
+2026-03-01 11:54:01 - INFO:   Rank 40: HP:0006530 ('Abnormal pulmonary interstitial morphology') - Score: 0.4884
+2026-03-01 11:54:01 - INFO:   Rank 41: HP:0032217 ('Indurated nodule') - Score: 0.4883
+2026-03-01 11:54:01 - INFO:   Rank 42: HP:0002101 ('Lung segmentation defects') - Score: 0.4880
+2026-03-01 11:54:01 - INFO:   Rank 43: HP:0200036 ('cutaneous nodule') - Score: 0.4871
+2026-03-01 11:54:01 - INFO:   Rank 44: HP:0033613 ('Perifissural pulmonary nodule') - Score: 0.4860
+2026-03-01 11:54:01 - INFO: --- Final Search Results for 'ill-defined pulmonary nodules measuring 8 mm' (Top 15) ---
+2026-03-01 11:54:01 - INFO:   Final Rank 0: HP:0033608 (Synonym: 'Pulmonary nodule') - Score: 0.5873
+2026-03-01 11:54:01 - INFO:   Final Rank 1: HP:6000538 (Synonym: 'Poorly demarcated skin lesion') - Score: 0.5750
+2026-03-01 11:54:01 - INFO:   Final Rank 2: HP:0033612 (Synonym: 'Pure ground-glass pulmonary nodule') - Score: 0.5586
+2026-03-01 11:54:01 - INFO:   Final Rank 3: HP:0034819 (Synonym: 'Iris nodule') - Score: 0.5521
+2026-03-01 11:54:01 - INFO:   Final Rank 4: HP:0033610 (Synonym: 'Subsolid pulmonary nodule') - Score: 0.5485
+2026-03-01 11:54:01 - INFO:   Final Rank 5: HP:0025554 (Synonym: 'Yellow nodule') - Score: 0.5403
+2026-03-01 11:54:01 - INFO:   Final Rank 6: HP:0006530 (Synonym: 'Abnormal lung parenchyma morphology') - Score: 0.5370
+2026-03-01 11:54:01 - INFO:   Final Rank 7: HP:0033830 (Synonym: 'Hyperdense pulmonary mass') - Score: 0.5317
+2026-03-01 11:54:01 - INFO:   Final Rank 8: HP:0031457 (Synonym: 'Pulmonary opacity') - Score: 0.5305
+2026-03-01 11:54:01 - INFO:   Final Rank 9: HP:0025392 (Synonym: 'a nodular pattern is characterised on pulmonary high-resolution computed tomography by the presence of numerous rounded opacities that range from 2 mm to 1 cm in diameter, with micronodules defined as smaller than 3 mm in diameter.') - Score: 0.5274
+2026-03-01 11:54:01 - INFO:   Final Rank 10: HP:0002088 (Synonym: 'Abnormal lung morphology') - Score: 0.5196
+2026-03-01 11:54:01 - INFO:   Final Rank 11: HP:0033609 (Synonym: 'Solid pulmonary nodule') - Score: 0.5158
+2026-03-01 11:54:01 - INFO:   Final Rank 12: HP:0006477 (Synonym: 'Abnormality of alveolar margin') - Score: 0.5156
+2026-03-01 11:54:01 - INFO:   Final Rank 13: HP:0033248 (Synonym: 'Multiple pulmonary interstitial hyalinized nodules') - Score: 0.5149
+2026-03-01 11:54:01 - INFO:   Final Rank 14: HP:0200036 (Synonym: 'cutaneous nodules') - Score: 0.5128
+2026-03-01 11:54:01 - INFO: For phrase 'ill-defined pulmonary nodules measuring 8 mm', matched context sentence: 'There were ill-defined pulmonary nodules measuring 8 mm with small cavitating lung lesions (figure 2)'
+2026-03-01 11:54:01 - INFO: --- Phrase Search Results for 'small cavitating lung lesions' ---
+2026-03-01 11:54:01 - INFO:   Rank 0: HP:0034015 ('Cavitating pulmonary nodule') - Score: 0.7661
+2026-03-01 11:54:01 - INFO:   Rank 1: HP:0033831 ('Cavitating pulmonary mass') - Score: 0.7549
+2026-03-01 11:54:01 - INFO:   Rank 2: HP:0033655 ('Pulmonary cavitation') - Score: 0.7257
+2026-03-01 11:54:01 - INFO:   Rank 3: HP:0033658 ('Rounded atelectasis') - Score: 0.7091
+2026-03-01 11:54:01 - INFO:   Rank 4: HP:0002089 ('Small lung') - Score: 0.7080
+2026-03-01 11:54:01 - INFO:   Rank 5: HP:0100632 ('Cystic lung lesion') - Score: 0.6658
+2026-03-01 11:54:01 - INFO:   Rank 6: HP:0033657 ('Linear atelectasis') - Score: 0.6585
+2026-03-01 11:54:01 - INFO:   Rank 7: HP:0033655 ('Pulmonary cavity') - Score: 0.6499
+2026-03-01 11:54:01 - INFO:   Rank 8: HP:0030357 ('small cell lung cancer') - Score: 0.6469
+2026-03-01 11:54:01 - INFO:   Rank 9: HP:0030357 ('Small cell lung cancer') - Score: 0.6469
+2026-03-01 11:54:01 - INFO:   Rank 10: HP:0002108 ('Spontaneous collapsed lung') - Score: 0.6455
+2026-03-01 11:54:01 - INFO:   Rank 11: HP:0030357 ('small cell lung carcinoma') - Score: 0.6445
+2026-03-01 11:54:01 - INFO:   Rank 12: HP:0030357 ('Small cell lung carcinoma') - Score: 0.6445
+2026-03-01 11:54:01 - INFO:   Rank 13: HP:0006514 ('Intraalveolar nodular calcifications') - Score: 0.6397
+2026-03-01 11:54:01 - INFO:   Rank 14: HP:0025175 ('Honeycomb lung') - Score: 0.6380
+2026-03-01 11:54:01 - INFO:   Rank 15: HP:0030357 ('cancer cell lung small') - Score: 0.6326
+2026-03-01 11:54:01 - INFO:   Rank 16: HP:0006530 ('Abnormality in area between air sacs in lung') - Score: 0.6320
+2026-03-01 11:54:01 - INFO:   Rank 17: HP:0002107 ('Collapsed lung') - Score: 0.6263
+2026-03-01 11:54:01 - INFO:   Rank 18: HP:6000317 ('Mosaic attenuation pattern in lung') - Score: 0.6258
+2026-03-01 11:54:01 - INFO:   Rank 19: HP:0010694 ('Lamellar pulverulent cataract') - Score: 0.6246
+2026-03-01 11:54:01 - INFO:   Rank 20: HP:0006703 ('Absent/small lungs') - Score: 0.6241
+2026-03-01 11:54:01 - INFO:   Rank 21: HP:0030357 ('small cell carcinoma of lung') - Score: 0.6240
+2026-03-01 11:54:01 - INFO:   Rank 22: HP:0002089 ('congenital hypoplasia of lung') - Score: 0.6233
+2026-03-01 11:54:01 - INFO:   Rank 23: HP:0032177 ('Parenchymal consolidation') - Score: 0.6190
+2026-03-01 11:54:01 - INFO:   Rank 24: HP:0033657 ('Platelike atelectasis') - Score: 0.6163
+2026-03-01 11:54:01 - INFO:   Rank 25: HP:0030357 ('small cell cancer of the lung') - Score: 0.6156
+2026-03-01 11:54:01 - INFO:   Rank 26: HP:0002088 ('Unusual lung shape') - Score: 0.6114
+2026-03-01 11:54:01 - INFO:   Rank 27: HP:0002089 ('lung hypoplasia') - Score: 0.6104
+2026-03-01 11:54:01 - INFO:   Rank 28: HP:0002089 ('Lung hypoplasia') - Score: 0.6104
+2026-03-01 11:54:01 - INFO:   Rank 29: HP:0100750 ('pulmonary atelectasis') - Score: 0.6090
+2026-03-01 11:54:01 - INFO:   Rank 30: HP:0100750 ('Pulmonary atelectasis') - Score: 0.6090
+2026-03-01 11:54:01 - INFO:   Rank 31: HP:0031998 ('Late inspiratory crackles') - Score: 0.6079
+2026-03-01 11:54:01 - INFO:   Rank 32: HP:0030358 ('small non cell lung cancer') - Score: 0.6078
+2026-03-01 11:54:01 - INFO:   Rank 33: HP:0005486 ('Small soft spot') - Score: 0.6072
+2026-03-01 11:54:01 - INFO:   Rank 34: HP:0030357 ('small cell carcinoma of the lung') - Score: 0.6071
+2026-03-01 11:54:01 - INFO:   Rank 35: HP:0006530 ('Abnormal lung parenchyma morphology') - Score: 0.6070
+2026-03-01 11:54:01 - INFO:   Rank 36: HP:0033657 ('Discoid atelectasis') - Score: 0.6062
+2026-03-01 11:54:01 - INFO:   Rank 37: HP:0100750 ('pulmonary collapse with atelectasis') - Score: 0.6061
+2026-03-01 11:54:01 - INFO:   Rank 38: HP:0001761 ('cavus foot') - Score: 0.6047
+2026-03-01 11:54:01 - INFO:   Rank 39: HP:0001761 ('Cavus foot') - Score: 0.6047
+2026-03-01 11:54:01 - INFO:   Rank 40: HP:0030358 ('non small cell lung carcinoma') - Score: 0.6047
+2026-03-01 11:54:01 - INFO:   Rank 41: HP:0033369 ('Cavitating leukodystrophy') - Score: 0.6044
+2026-03-01 11:54:01 - INFO:   Rank 42: HP:0025741 ('Brainstem lucencies') - Score: 0.6039
+2026-03-01 11:54:01 - INFO:   Rank 43: HP:0005257 ('Small chest') - Score: 0.6035
+2026-03-01 11:54:01 - INFO:   Rank 44: HP:0030358 ('non small cell lung cancer') - Score: 0.6023
+2026-03-01 11:54:01 - INFO: --- Final Search Results for 'small cavitating lung lesions' (Top 15) ---
+2026-03-01 11:54:01 - INFO:   Final Rank 0: HP:0034015 (Synonym: 'Cavitating pulmonary nodule') - Score: 0.7661
+2026-03-01 11:54:01 - INFO:   Final Rank 1: HP:0033831 (Synonym: 'Cavitating pulmonary mass') - Score: 0.7549
+2026-03-01 11:54:01 - INFO:   Final Rank 2: HP:0033655 (Synonym: 'Pulmonary cavitation') - Score: 0.7257
+2026-03-01 11:54:01 - INFO:   Final Rank 3: HP:0033658 (Synonym: 'Rounded atelectasis') - Score: 0.7091
+2026-03-01 11:54:01 - INFO:   Final Rank 4: HP:0002089 (Synonym: 'Small lung') - Score: 0.7080
+2026-03-01 11:54:01 - INFO:   Final Rank 5: HP:0100632 (Synonym: 'Cystic lung lesion') - Score: 0.6658
+2026-03-01 11:54:01 - INFO:   Final Rank 6: HP:0033657 (Synonym: 'Linear atelectasis') - Score: 0.6585
+2026-03-01 11:54:01 - INFO:   Final Rank 7: HP:0030357 (Synonym: 'small cell lung cancer') - Score: 0.6469
+2026-03-01 11:54:01 - INFO:   Final Rank 8: HP:0002108 (Synonym: 'Spontaneous collapsed lung') - Score: 0.6455
+2026-03-01 11:54:01 - INFO:   Final Rank 9: HP:0006514 (Synonym: 'Intraalveolar nodular calcifications') - Score: 0.6397
+2026-03-01 11:54:01 - INFO:   Final Rank 10: HP:0025175 (Synonym: 'Honeycomb lung') - Score: 0.6380
+2026-03-01 11:54:01 - INFO:   Final Rank 11: HP:0006530 (Synonym: 'Abnormality in area between air sacs in lung') - Score: 0.6320
+2026-03-01 11:54:01 - INFO:   Final Rank 12: HP:0002107 (Synonym: 'Collapsed lung') - Score: 0.6263
+2026-03-01 11:54:01 - INFO:   Final Rank 13: HP:6000317 (Synonym: 'Mosaic attenuation pattern in lung') - Score: 0.6258
+2026-03-01 11:54:01 - INFO:   Final Rank 14: HP:0010694 (Synonym: 'Lamellar pulverulent cataract') - Score: 0.6246
+2026-03-01 11:54:01 - INFO: For phrase 'small cavitating lung lesions', matched context sentence: 'There were ill-defined pulmonary nodules measuring 8 mm with small cavitating lung lesions (figure 2)'
+Processing Log for Patient ID: 42
+============================================================
+2026-03-01 13:08:54 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'weight loss of greater than a stone over the past 6 months'
+2026-03-01 13:08:57 - INFO: Mapping Result: Phrase='weight loss of greater than a stone over the past 6 months' -> HPO='HP:0001824' (Reason: ok)
+2026-03-01 13:08:57 - INFO: Generated HPO Term for index 634: HP:0001824
+Processing Log for Patient ID: 42
+============================================================
+2026-03-01 13:08:57 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'cachectic appearance'
+2026-03-01 13:09:00 - INFO: Mapping Result: Phrase='cachectic appearance' -> HPO='HP:0004326' (Reason: ok)
+2026-03-01 13:09:00 - INFO: Generated HPO Term for index 635: HP:0004326
+Processing Log for Patient ID: 42
+============================================================
+2026-03-01 13:09:00 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'reduced air-entry bilaterally'
+2026-03-01 13:09:02 - INFO: Mapping Result: Phrase='reduced air-entry bilaterally' -> HPO='HP:0033663' (Reason: ok)
+2026-03-01 13:09:02 - INFO: Generated HPO Term for index 636: HP:0033663
+Processing Log for Patient ID: 42
+============================================================
+2026-03-01 13:09:02 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'multifocal infiltrates throughout both lungs'
+2026-03-01 13:09:05 - INFO: Mapping Result: Phrase='multifocal infiltrates throughout both lungs' -> HPO='HP:0002113' (Reason: ok)
+2026-03-01 13:09:05 - INFO: Generated HPO Term for index 637: HP:0002113
+Processing Log for Patient ID: 42
+============================================================
+2026-03-01 13:09:05 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'ill-defined pulmonary nodules measuring 8 mm'
+2026-03-01 13:09:08 - INFO: Mapping Result: Phrase='ill-defined pulmonary nodules measuring 8 mm' -> HPO='HP:0033608' (Reason: ok)
+2026-03-01 13:09:08 - INFO: Generated HPO Term for index 638: HP:0033608
+Processing Log for Patient ID: 42
+============================================================
+2026-03-01 13:09:08 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'small cavitating lung lesions'
+2026-03-01 13:09:11 - INFO: Mapping Result: Phrase='small cavitating lung lesions' -> HPO='HP:0034015' (Reason: ok)
+2026-03-01 13:09:11 - INFO: Generated HPO Term for index 639: HP:0034015

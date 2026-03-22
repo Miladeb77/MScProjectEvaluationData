@@ -1,0 +1,1099 @@
+Processing Log for Patient ID: 58
+============================================================
+2026-03-01 12:04:35 - INFO: 
+============================================================
+>>> PROCESSING PATIENT ID: 58
+============================================================
+2026-03-01 12:04:35 - INFO: Running Layer I Abbreviation Handling...
+2026-03-01 12:04:35 - INFO: Starting smart abbreviation handling (Strict Case/Symbol Support)...
+2026-03-01 12:04:35 - INFO: Potential abbreviations identified: []
+2026-03-01 12:04:35 - INFO: Running Layer II Abbreviation Handling...
+2026-03-01 12:04:35 - INFO: Extracting high-value abbreviation candidates...
+2026-03-01 12:04:35 - INFO: Identified 3 abbreviations in note.
+2026-03-01 12:04:35 - INFO: Candidates JSON Output:
+{
+    "APGAR": [
+        "appearance, pulse, grimace, activity, respiration"
+    ],
+    "MRI": [
+        "MR imaging",
+        "Magnetic resonance imaging scan",
+        "Magnetic resonance imagings",
+        "Research Institute",
+        "magnet resonance imaging",
+        "magnetic resonance",
+        "magnetic resonance image",
+        "magnetic resonance imagery",
+        "magnetic resonance images",
+        "magnetic resonance imaging",
+        "magnetic resonance tomography",
+        "musculoskeletal"
+    ],
+    "CBC": [
+        "Camelot Behavioral Checklist",
+        "Chlorambucil",
+        "binding capacity",
+        "cannabichromene",
+        "cap binding complex",
+        "cerebral-buccal connective",
+        "cerebrobuccal connective",
+        "child behavior characteristic",
+        "complete blood cell count",
+        "complete blood count",
+        "contralateral breast cancer",
+        "nuclear cap-binding complex"
+    ]
+}
+2026-03-01 12:04:35 - INFO: Sending candidates to LLM for disambiguation...
+2026-03-01 12:04:35 - INFO: *** LLM Call (Abbr Discovery) ***
+System Prompt: You are an expert clinical terminologist. Your goal is to normalize medical abbreviations ONLY when the context provides certainty.
+
+### TASK
+1. Identify Specialty: Analyze the 'clinical_note' to determine the primary medical domain (e.g., Genetics, Neurology, Cardiology).
+2. Disambiguate: For each abbreviation in 'candidates_to_analyze', select the long-form that fits that specific domain.
+3. Safety Check: If the true clinical meaning is missing from the list, or if the best candidate belongs to a different medical specialty than the note, you MUST return null.
+
+### CRITICAL RULES
+1. The Specialty Match Rule: Do not cross-pollinate specialties. If a note is about skeletal genetics (e.g., mentions 'pedigree', 'chromosome', 'loci'), do NOT select candidates from vascular surgery (e.g., 'Anterior Cerebral Artery') or other unrelated fields.
+2. Short Alphanumeric and Single-Letter Caution: Abbreviations like 'A1', 'B2', or single letters like 'X' and 'P' are extremely high-risk. Only expand them if:
+   - The full definition is explicitly provided elsewhere in the note.
+   - The context makes the expansion undeniable within the identified specialty.
+   Otherwise, return null.
+3. The 'Missing Candidate' Rule: If the context-appropriate meaning is NOT in the provided list, return null. Never pick the 'closest' fit or a 'likely' synonym if it is not in the list.
+4. Exploit On-Page Definitions: If a term is defined on-page (e.g., "Angelman Syndrome (AS)") and that full term exists in the candidate list, you MUST select it.
+5. Exact Match Only: You must select strings EXACTLY as they appear in the candidate list. Do not fix capitalisation or paraphrase.
+6. The Substitution Test (Grammar & Role): Before selecting a term, mentally substitute the candidate into the original sentence. Does it make grammatical and semantic sense?
+   - **Medication Slot**: If the text says "prescribed", "taking", or lists a dosage (e.g., "50mg of AB"), the abbreviation MUST be a **Drug**. Reject candidates that are Anatomy, Conditions, or Procedures.
+   - **Location Slot**: If the text says "at", "transferred to", or "clinic", the abbreviation MUST be a **Facility**. Reject Abstract Concepts (e.g., "Index", "Score").
+   - **Condition Slot**: If the text says "history of", "diagnosed with", the abbreviation MUST be a **Disease/Phenotype**. Reject Roles (e.g., "Physician Assistant") or Units of Measure.
+
+### INPUT FORMAT
+{ "clinical_note": "...", "candidates_to_analyze": { "ABBR": ["Option A", "Option B"] } }
+
+### OUTPUT FORMAT
+Return a strict JSON dictionary. Values must be the selected string or null.
+
+### EXAMPLES
+#### Example 1: Specialty Awareness (Success)
+Input Note: "Haplotype analysis of the BDA1 locus on chromosome 2q."
+Candidate 'BDA1': ["Type A1 Brachydactyly", "Big Data Analytics"]
+Output: { "BDA1": "Type A1 Brachydactyly" }
+
+#### Example 2: Specialty Mismatch (Safety Fallback)
+Input Note: "Brachydactyly type A1 inheritance patterns studied in a large pedigree."
+Candidate 'A1': ["a1 segment of anterior cerebral artery", "Primary Auditory Cortex"]
+Output: { "A1": null }
+(Reason: The note is about skeletal genetics. 'Anterior cerebral artery' is neurovascular. Since the correct genetic term is missing from the list, return null.)
+
+#### Example 3: Missing Candidate (Contextual)
+Input Note: "Microsatellite analysis of (CA)n repeats was performed."
+Candidate 'CA': ["Cancer Antigen", "Carcinoma", "Chromosome Aberrations"]
+Output: { "CA": null }
+(Reason: Context implies 'Cytosine-Adenine' repeats. That term is not in the list. Do not force-fit 'Chromosome Aberrations'.)
+
+#### Example 4: Ambiguity Fallback
+Input Note: "Subject 45. History of TM."
+Candidate 'TM': ["Tympanic Membrane", "Thalassemia Major"]
+Output: { "TM": null }
+(Reason: Context is insufficient to distinguish between a hearing issue and a blood disorder.)
+
+#### Example 5: Correct Single-Letter Match
+Input Note: "X inactivation studies were performed on cloned fibroblasts."
+Candidate 'X': ["extraction of tooth", "X chromosome"]
+Output: { "X": "X chromosome" }
+(Reason: Note is about genetics. 'X chromosome' is the specialty-appropriate term.)
+
+#### Example 6: Single-Letter Safety Fallback
+Input Note: "X inactivation studies were performed."
+Candidate 'X': ["extraction of tooth", "X-ray"]
+Output: { "X": null }
+(Reason: Context implies 'X chromosome', but that is not in the list. 'extraction of tooth' is Dental and 'X-ray' is Radiology. Neither fits the genetic context. Return null.)
+
+#### Example 7: Semantic Role Mismatch (Location vs. Concept)
+Input Note: "Patient recovered in PAC."
+Candidate 'PAC': ["Premature Atrial Contraction", "Pulmonary Artery Catheter"]
+Output: { "PAC": null }
+(Reason: The preposition "in" implies PAC is a **Location** (e.g., Post-Anesthesia Care Unit). The candidates are a **Heart Rhythm** and a **Device**. You cannot recover "in" a contraction. Return null.)
+
+#### Example 8: Semantic Role Mismatch (Medication vs. Anatomy)
+Input Note: "Started on 10mg of PA daily."
+Candidate 'PA': ["Pulmonary Artery", "Psoriatic Arthritis", "Physician Assistant"]
+Output: { "PA": null }
+(Reason: Dosage ("10mg") implies a **Medication**. Candidates are Anatomy, Condition, and Professional Role. None fit the semantic slot. Return null.)
+2026-03-01 12:04:57 - INFO: Expanded: 'APGAR' -> 'appearance, pulse, grimace, activity, respiration'
+2026-03-01 12:04:57 - INFO: Expanded (Soft Match): 'MRI' -> 'magnetic resonance imaging' (LLM output: 'Magnetic resonance imaging')
+2026-03-01 12:04:57 - INFO: Expanded: 'CBC' -> 'complete blood count'
+2026-03-01 12:04:57 - INFO: Augmented note post-expansion:
+An 8 yr old boy was referred to Pediatrics Neurologic Clinic Mashhad, Iran; due to developmental delay and seizure attacks from 6 yr ago. He was the second child of non relative healthy parents; there was no evidence of seizure or mental retardation in his family. He was born at term by a vaginal delivery with normal appearance, pulse, grimace, activity, respiration score and birth weight. He had a history of neonatal icterus and phototherapy. He had a happy face and the parents noticed developmental delay at 2 yr old. He was admitted in a hospital because of tonic-colonic seizures and valproate sodium was administered for him. He was able to walk independently at 4 yr old. At the age of 6 yr, he was referred to Children Neurology Department in Mashhad due to hyperactivity, where received risperidone. On physical examination, he had mandibular prognathism, strabismus and unusual laughing facial expression. His head circumference was 51 cm. His walking was unsteady, but muscles tone, force and deep tendon reflexes were normal. Joints range of motion was normal. Besides, he had speech disability and could walk independently, but could not run. He had restricted communicative abilities and suffered from severe mental retardation. Laboratory findings were normal. Brain magnetic resonance imaging and complete blood count test were normal. Thyroid function test showed hypothyroidism, controlled by levothyroxine since 2 yr old. In our patient, seizure attacks have been continued from the age of 2 yr, despite various pharmacologic treatments.
+2026-03-01 12:04:57 - INFO: *** LLM Call (Extraction) ***
+System Prompt: You are an expert clinical annotator specialized in the Human Phenotype Ontology (HPO). Your task is to extract specific phrases from clinical text that describe **phenotypic abnormalities**.
+
+### OBJECTIVE
+Identify and extract all phrases describing signs, symptoms, laboratory findings, imaging results, behavioral features, and their modifiers. You must distinguish between features present in the **primary patient(s)** versus those present in **family members/relatives**.
+
+### EXTRACTION GUIDELINES
+Target the following categories based on HPO standards:
+
+1. **Physical Abnormalities**: Malformations or morphological deviations (e.g., "Palpebral edema", "Long slender fingers", "Orofacial clefts").
+2. **Clinical Symptoms**: Patient complaints or observations (e.g., "Cyanosis", "Seizures", "Fatigue").
+3. **Laboratory & Test Findings**: Abnormal biochemical, hormonal, or immunological results (e.g., "Hypernatremia", "Hypotaurinemia", "Anti-nuclear antibody positivity").
+4. **Imaging & Electrophysiology**: Specific findings from MRI, CT, ultrasound, or EEG (e.g., "Hippocampal sclerosis", "Generalized spike-wave discharges").
+5. **Behavioral & Neurodevelopmental**: Delays in milestones, psychiatric features, or cognitive issues (e.g., "Global developmental delay", "Infantile spasms", "Aggressive behavior").
+6. **Inheritance Patterns**: Modes of genetic transmission (e.g., "Autosomal dominant inheritance", "Sporadic", "X-linked recessive").EXTRACT THESE even if they appear in definitions or descriptions of the syndrome.
+7. **Contextual Modifiers**: Terms describing severity, onset, laterality, or progression (e.g., "Severe", "Infantile onset", "Bilateral", "Quotidian", "Progressive").
+
+### HANDLING COMPLEX PHRASING
+- **Split Coordinated Phrases**: If phenotypes are linked by conjunctions ('and', 'or', '&', 'with') or listed in parentheses, UNPACK them into separate full phrases.
+ - *Example*: "bilateral talipes (fixed on right; positional on left)" -> "Bilateral talipes", "Talipes, right side (fixed)", "Talipes, left side (positional)"
+ - *Example*: "cortical and cerebellar atrophy" -> "cortical atrophy", "cerebellar atrophy"
+ - *Example*: "small hypoplastic fingernails on the hands and feet" -> "small hypoplastic fingernails on the hands", "small hypoplastic fingernails on the feet"
+ - *Example*: "renal failure with nephrocalcinosis" -> "renal failure", "nephrocalcinosis"
+ - *Example*: "sensorineural hearing loss with tinnitus" -> "sensorineural hearing loss", "tinnitus"
+- **Contextual Propagation (Anatomy & Modifiers)**: Phenotypic phrases might be separated from their defining context (anatomy, timing, triggers) by sentence boundaries. If this is the case, you must **retrieve this missing context** from the surrounding narrative and attach it to the extracted phrase using brackets `[]` or natural adjectives. This ensures the phrase contains all necessary information.
+  - **Scenario 1: Anatomy (The "Orphan Phrase")**: If a phrase describes a generic structure (e.g., 'cysts', 'stenosis', 'walls', etc.) without naming the organ, find the organ in the preceding sentence.
+    - *Example*: "Ultrasound of the kidneys was performed. It revealed multiple small cysts." -> Extract: "multiple small [kidney] cysts"
+  - **Scenario 2: Spatial & Laterality**: If the side (left/right) or body part is mentioned earlier, propagate it to the specific finding.
+    - *Example*: "Examination of the left hand showed severe malformation. The fingers were fused." -> Extract: "fused fingers [of left hand]"
+  - **Scenario 3: Temporal & Onset**: If the timing (e.g., 'at birth', 'since childhood') is separated from the finding, attach it.
+    - *Example*: "Problems were noted immediately after birth, including dense cataracts." -> Extract: "[Congenital] dense cataracts"
+  - **Scenario 4: Pattern & Distribution**: If the quality or pattern or any other feature of a finding is described in a separate sentence, link it back to the main feature.
+    - *Example*: "A rash was noted on the trunk. It was reticular and itchy." -> Extract: "reticular rash [on trunk]", "itchy rash [on trunk]"
+- **Distribute Shared Nouns**: When two adjectives share a single noun, apply the noun to both adjectives to create complete phrases. Treat ranges ('mild to moderate') as two separate adjectives.
+ - *Example*: "fracture of the tibia and fibula" -> "fracture of the tibia", "fracture of the fibula"
+ - *Example*: "middle or distal phalanges" -> "middle phalanges", "distal phalanges"
+ - *Example*: "mild to moderate global developmental delay" -> "mild global developmental delay", "moderate global developmental delay"
+- **Reconstruct Non-Contiguous Phrases**: Connect descriptive modifiers to their subject even if separated by text.
+ - *Example*: "multiple episodes of seizures including some atypical febrile seizures. one episode was prolonged." -> "multiple episodes of seizures", "atypical febrile seizures", "prolonged seizures"
+- **Spelling Correction**: If a word is misspelled but the meaning is unambiguous, extract the corrected version (e.g., "hyporonia" -> "hypotonia").
+- **Preserve Specificity**: Extract the phrase exactly as written but ensure it retains full descriptive modifiers (e.g., extract "frequent tonic seizures", not just "tonic").
+
+### EXCLUSION RULES (STRICT)
+Do **NOT** extract the following:
+- **Negated Findings**: Do NOT extract features explicitly described as absent (e.g., do not extract "fever" from "no fever" or "denies chest pain").
+- **Normal Findings**: Do NOT extract descriptions of normal function, preserved abilities, intact reflexes, or unremarkable results (e.g., "normal hearing", "cranial nerves intact", "facial function preserved", "useful hearing").
+- **Genetics & Cytogenetics**: Do NOT extract genotypes, chromosomal abnormalities, or molecular mechanisms, even if they are large-scale changes.
+   - *Exclude*: Specific gene mutations (e.g., "p.Arg506Gln").
+   - *Exclude*: Chromosomal findings (e.g., "Trisomy 15", "Monosomy", "Microdeletion", "Translocation", "15q11-13 deletion").
+- **Medical Actions/Outcomes**: Do not extract surgeries, medications, therapies, or treatment successes (e.g., "Deep brain stimulation", "Aspirin", "Tumor control", "Resection"). These belong to the Medical Action Ontology (MAXO).
+- **Disease Names**: Do NOT extract broad syndrome names if they are the diagnosis itself (e.g., "Prader-Willi syndrome", "Down syndrome"). Focus on the *features* of the disease (e.g., "Hyperphagia", "Hypotonia").
+- **Neutral Attributes**: Do not extract normal measurements (e.g., "Level of taurine"). Only extract if the value is abnormal (e.g., "High taurine level").
+- **Demographics**: Do NOT extract age, race, or gender unless part of a specific phenotype.
+
+### FORMATTING INSTRUCTIONS
+- Return a single JSON object with one key: **"phenotypes"**.
+- The value of "phenotypes" must be a list of objects, where each object has:
+  - **"phrase"**: The extracted phenotypic feature (string).
+  - **"category"**: Use **"Abnormal"** for features present in the primary patient. Use **"FamilyHistory"** for features present in relatives.
+- Output strictly valid JSON. Do not use markdown or conversational filler.
+
+### EXAMPLES
+
+**Example 1**
+Input: "Proband has urinary & faecal retention and hypotonia (central and peripheral). No fever or vomiting. MRI showed cortical and cerebellar atrophy. Mother has history of seizures."
+
+Output:
+{
+ "phenotypes": [
+  {"phrase": "urinary retention", "category": "Abnormal"},
+  {"phrase": "faecal retention", "category": "Abnormal"},
+  {"phrase": "central hypotonia", "category": "Abnormal"},
+  {"phrase": "peripheral hypotonia", "category": "Abnormal"},
+  {"phrase": "cortical atrophy", "category": "Abnormal"},
+  {"phrase": "cerebellar atrophy", "category": "Abnormal"},
+  {"phrase": "seizures", "category": "FamilyHistory"}
+ ]
+}
+
+**Example 2**
+Input: "Nevoid basal cell carcinoma syndrome is a hereditary condition transmitted as an autosomal dominant trait with complete penetrance and variable expressivity. The syndrome is characterised by numerous basal cell carcinomas, odontogenic keratocysts of the jaws, palmar and/or plantar pits, skeletal abnormalities and intracranial calcifications. In this paper, the clinical features of 37 Italian patients are reviewed. Jaw cysts and calcification of falx cerebri were the most frequently observed anomalies."
+
+Output:
+{
+ "phenotypes": [
+  {"phrase": "autosomal dominant trait", "category": "Abnormal"},
+  {"phrase": "complete penetrance", "category": "Abnormal"},
+  {"phrase": "variable expressivity", "category": "Abnormal"},
+  {"phrase": "numerous basal cell carcinomas", "category": "Abnormal"},
+  {"phrase": "odontogenic keratocysts of the jaws", "category": "Abnormal"},
+  {"phrase": "palmar pits", "category": "Abnormal"},
+  {"phrase": "plantar pits", "category": "Abnormal"},
+  {"phrase": "skeletal abnormalities", "category": "Abnormal"},
+  {"phrase": "intracranial calcifications", "category": "Abnormal"},
+  {"phrase": "Jaw cysts", "category": "Abnormal"},
+  {"phrase": "calcification of falx cerebri", "category": "Abnormal"}
+ ]
+}
+
+**Example 3**
+Input: "Significant devewlopmental regression; height dentile: 2nd; Weigh centile: >9th Head circum centile: >50th. renal failure with nephrocalcinosis. retro- and micrognathia with limited mouth opening; Brachydactyly; Arthrogryposis (bilateral fixed contractures of fingers and bilateral talipes); Primary refractory T-cell histiocyte-rich large B cell lymphoma; Known to have inherited 12q1.20 microduplication; GTF3C1 (Chr16:27499599G>A c.3649C>T p.R1217W) homozygous; Suggested R14 panel"
+
+Output:
+{
+ "phenotypes": [
+  {"phrase": "Significant developmental regression", "category": "Abnormal"},
+  {"phrase": "height dentile: 2nd", "category": "Abnormal"},
+  {"phrase": "renal failure", "category": "Abnormal"},
+  {"phrase": "nephrocalcinosis", "category": "Abnormal"},
+  {"phrase": "retrognathia", "category": "Abnormal"},
+  {"phrase": "micrognathia", "category": "Abnormal"},
+  {"phrase": "limited mouth opening", "category": "Abnormal"},
+ {"phrase": "Brachydactyly", "category": "Abnormal"},
+  {"phrase": "Arthrogryposis", "category": "Abnormal"},
+  {"phrase": "bilateral fixed contractures of fingers", "category": "Abnormal"},
+  {"phrase": "bilateral talipes", "category": "Abnormal"},
+  {"phrase": "Primary refractory T-cell histiocyte-rich large B cell lymphoma", "category": "Abnormal"}
+ ]
+}
+
+**Example 4**
+Input: "Patient presents with proximal and distal muscle weakness, and absence of some middle or distal phalanges."
+
+Output:
+{
+ "phenotypes": [
+  {"phrase": "proximal muscle weakness", "category": "Abnormal"},
+  {"phrase": "distal muscle weakness", "category": "Abnormal"},
+  {"phrase": "absence of some middle phalanges", "category": "Abnormal"},
+  {"phrase": "absence of some distal phalanges", "category": "Abnormal"}
+ ]
+}
+2026-03-01 12:05:10 - INFO: Processing findings. Phrases found: ['developmental delay', 'seizure attacks', 'neonatal icterus', 'mandibular prognathism', 'strabismus', 'unusual laughing facial expression', 'unsteady walking', 'speech disability', 'restricted communicative abilities', 'severe mental retardation', 'hypothyroidism', 'tonic-colonic seizures', 'hyperactivity']
+2026-03-01 12:05:10 - INFO: --- Phrase Search Results for 'developmental delay' ---
+2026-03-01 12:05:10 - INFO:   Rank 0: HP:0001263 ('Developmental delay') - Score: 1.0000
+2026-03-01 12:05:10 - INFO:   Rank 1: HP:0001263 ('Delayed development') - Score: 0.9198
+2026-03-01 12:05:10 - INFO:   Rank 2: HP:0001263 ('Developmental retardation') - Score: 0.8863
+2026-03-01 12:05:10 - INFO:   Rank 3: HP:0001263 ('Retarded development') - Score: 0.8797
+2026-03-01 12:05:10 - INFO:   Rank 4: HP:0001270 ('Motor developmental delay') - Score: 0.8590
+2026-03-01 12:05:10 - INFO:   Rank 5: HP:0001263 ('Delayed intellectual development') - Score: 0.8574
+2026-03-01 12:05:10 - INFO:   Rank 6: HP:0001263 ('Delayed cognitive development') - Score: 0.8510
+2026-03-01 12:05:10 - INFO:   Rank 7: HP:0012758 ('neurodevelopmental delay') - Score: 0.8479
+2026-03-01 12:05:10 - INFO:   Rank 8: HP:0012758 ('Neurodevelopmental delay') - Score: 0.8479
+2026-03-01 12:05:10 - INFO:   Rank 9: HP:0001270 ('Delayed motor development') - Score: 0.8462
+2026-03-01 12:05:10 - INFO:   Rank 10: HP:0001263 ('Developmental delay in early childhood') - Score: 0.8361
+2026-03-01 12:05:10 - INFO:   Rank 11: HP:0012434 ('Delayed milestone development') - Score: 0.8335
+2026-03-01 12:05:10 - INFO:   Rank 12: HP:0001270 ('Delay in motor development') - Score: 0.8301
+2026-03-01 12:05:10 - INFO:   Rank 13: HP:0001263 ('global developmental delay') - Score: 0.8295
+2026-03-01 12:05:10 - INFO:   Rank 14: HP:0001263 ('Global developmental delay') - Score: 0.8295
+2026-03-01 12:05:10 - INFO:   Rank 15: HP:0001263 ('Delayed developmental milestones') - Score: 0.8282
+2026-03-01 12:05:10 - INFO:   Rank 16: HP:0001263 ('Delayed psychomotor development') - Score: 0.8263
+2026-03-01 12:05:10 - INFO:   Rank 17: HP:0012434 ('Delayed social development') - Score: 0.8234
+2026-03-01 12:05:10 - INFO:   Rank 18: HP:0001263 ('Psychomotor developmental delay') - Score: 0.8177
+2026-03-01 12:05:10 - INFO:   Rank 19: HP:0001263 ('Cognitive delay') - Score: 0.8128
+2026-03-01 12:05:10 - INFO:   Rank 20: HP:0001263 ('Psychomotor development deficiency') - Score: 0.8117
+2026-03-01 12:05:10 - INFO:   Rank 21: HP:0001263 ('Retarded mental development') - Score: 0.8090
+2026-03-01 12:05:10 - INFO:   Rank 22: HP:0001270 ('Retarded motor development') - Score: 0.8070
+2026-03-01 12:05:10 - INFO:   Rank 23: HP:0000750 ('Delayed language development') - Score: 0.8056
+2026-03-01 12:05:10 - INFO:   Rank 24: HP:0001263 ('Motor and developmental delay') - Score: 0.8043
+2026-03-01 12:05:10 - INFO:   Rank 25: HP:0001270 ('Motor delay') - Score: 0.7974
+2026-03-01 12:05:10 - INFO:   Rank 26: HP:0007281 ('Developmental arrest') - Score: 0.7947
+2026-03-01 12:05:10 - INFO:   Rank 27: HP:0001263 ('Retarded psychomotor development') - Score: 0.7903
+2026-03-01 12:05:10 - INFO:   Rank 28: HP:0010862 ('Delayed fine motor development') - Score: 0.7886
+2026-03-01 12:05:10 - INFO:   Rank 29: HP:0001263 ('Delayed milestones') - Score: 0.7860
+2026-03-01 12:05:10 - INFO:   Rank 30: HP:0002376 ('developmental regression') - Score: 0.7770
+2026-03-01 12:05:10 - INFO:   Rank 31: HP:0002376 ('Developmental regression') - Score: 0.7770
+2026-03-01 12:05:10 - INFO:   Rank 32: HP:0001510 ('Growth delay') - Score: 0.7742
+2026-03-01 12:05:10 - INFO:   Rank 33: HP:0001510 ('Growth delay') - Score: 0.7742
+2026-03-01 12:05:10 - INFO:   Rank 34: HP:0001263 ('Psychomotor development failure') - Score: 0.7740
+2026-03-01 12:05:10 - INFO:   Rank 35: HP:0001263 ('Developmental delay, global') - Score: 0.7736
+2026-03-01 12:05:10 - INFO:   Rank 36: HP:0000750 ('Poor language development') - Score: 0.7729
+2026-03-01 12:05:10 - INFO:   Rank 37: HP:0001270 ('Delayed development of motor milestones') - Score: 0.7712
+2026-03-01 12:05:10 - INFO:   Rank 38: HP:0001510 ('Delayed growth') - Score: 0.7690
+2026-03-01 12:05:10 - INFO:   Rank 39: HP:0001263 ('Psychomotor delay') - Score: 0.7688
+2026-03-01 12:05:10 - INFO:   Rank 40: HP:0002194 ('Delayed gross motor development') - Score: 0.7675
+2026-03-01 12:05:10 - INFO:   Rank 41: HP:0011342 ('Mild global developmental delay') - Score: 0.7659
+2026-03-01 12:05:10 - INFO:   Rank 42: HP:0001256 ('mild intellectual development disorder') - Score: 0.7654
+2026-03-01 12:05:10 - INFO:   Rank 43: HP:0012434 ('Delayed early-childhood social milestone development') - Score: 0.7619
+2026-03-01 12:05:10 - INFO:   Rank 44: HP:0001270 ('Delay in development of motor milestones') - Score: 0.7588
+2026-03-01 12:05:10 - INFO: --- Final Search Results for 'developmental delay' (Top 12) ---
+2026-03-01 12:05:10 - INFO:   Final Rank 0: HP:0001263 (Synonym: 'Developmental delay') - Score: 1.0000
+2026-03-01 12:05:10 - INFO:   Final Rank 1: HP:0001270 (Synonym: 'Motor developmental delay') - Score: 0.8590
+2026-03-01 12:05:10 - INFO:   Final Rank 2: HP:0012758 (Synonym: 'neurodevelopmental delay') - Score: 0.8479
+2026-03-01 12:05:10 - INFO:   Final Rank 3: HP:0012434 (Synonym: 'Delayed milestone development') - Score: 0.8335
+2026-03-01 12:05:10 - INFO:   Final Rank 4: HP:0000750 (Synonym: 'Delayed language development') - Score: 0.8056
+2026-03-01 12:05:10 - INFO:   Final Rank 5: HP:0007281 (Synonym: 'Developmental arrest') - Score: 0.7947
+2026-03-01 12:05:10 - INFO:   Final Rank 6: HP:0010862 (Synonym: 'Delayed fine motor development') - Score: 0.7886
+2026-03-01 12:05:10 - INFO:   Final Rank 7: HP:0002376 (Synonym: 'developmental regression') - Score: 0.7770
+2026-03-01 12:05:10 - INFO:   Final Rank 8: HP:0001510 (Synonym: 'Growth delay') - Score: 0.7742
+2026-03-01 12:05:10 - INFO:   Final Rank 9: HP:0002194 (Synonym: 'Delayed gross motor development') - Score: 0.7675
+2026-03-01 12:05:10 - INFO:   Final Rank 10: HP:0011342 (Synonym: 'Mild global developmental delay') - Score: 0.7659
+2026-03-01 12:05:10 - INFO:   Final Rank 11: HP:0001256 (Synonym: 'mild intellectual development disorder') - Score: 0.7654
+2026-03-01 12:05:10 - INFO: For phrase 'developmental delay', matched context sentence: 'due to developmental delay and seizure attacks from 6 yr ago'
+2026-03-01 12:05:10 - INFO: --- Phrase Search Results for 'seizure attacks' ---
+2026-03-01 12:05:10 - INFO:   Rank 0: HP:0001250 ('seizure') - Score: 0.9264
+2026-03-01 12:05:10 - INFO:   Rank 1: HP:0001250 ('Seizure') - Score: 0.9264
+2026-03-01 12:05:10 - INFO:   Rank 2: HP:0001250 ('seizures') - Score: 0.9143
+2026-03-01 12:05:10 - INFO:   Rank 3: HP:0001250 ('Seizures') - Score: 0.9143
+2026-03-01 12:05:10 - INFO:   Rank 4: HP:0001250 ('Epileptic seizure') - Score: 0.8920
+2026-03-01 12:05:10 - INFO:   Rank 5: HP:0011097 ('Epileptic spasms') - Score: 0.8384
+2026-03-01 12:05:10 - INFO:   Rank 6: HP:0033349 ('Seizure cluster') - Score: 0.8362
+2026-03-01 12:05:10 - INFO:   Rank 7: HP:0001250 ('convulsions') - Score: 0.8319
+2026-03-01 12:05:10 - INFO:   Rank 8: HP:0011097 ('Epileptic spasm') - Score: 0.8318
+2026-03-01 12:05:10 - INFO:   Rank 9: HP:0001250 ('convulsion') - Score: 0.8289
+2026-03-01 12:05:10 - INFO:   Rank 10: HP:0001250 ('convulsions nos') - Score: 0.8128
+2026-03-01 12:05:10 - INFO:   Rank 11: HP:0002330 ('Sleep attacks') - Score: 0.8120
+2026-03-01 12:05:10 - INFO:   Rank 12: HP:0031951 ('Sleep seizures') - Score: 0.8050
+2026-03-01 12:05:10 - INFO:   Rank 13: HP:0001250 ('seizure d') - Score: 0.8012
+2026-03-01 12:05:10 - INFO:   Rank 14: HP:0001250 ('fit - convulsion') - Score: 0.7999
+2026-03-01 12:05:10 - INFO:   Rank 15: HP:0002121 ('Absence seizures') - Score: 0.7907
+2026-03-01 12:05:10 - INFO:   Rank 16: HP:0033052 ('Functional seizure') - Score: 0.7892
+2026-03-01 12:05:10 - INFO:   Rank 17: HP:0007359 ('Partial seizure') - Score: 0.7870
+2026-03-01 12:05:10 - INFO:   Rank 18: HP:0033052 ('Non-epileptic seizure') - Score: 0.7869
+2026-03-01 12:05:10 - INFO:   Rank 19: HP:0025613 ('Emotional seizure') - Score: 0.7861
+2026-03-01 12:05:10 - INFO:   Rank 20: HP:0007359 ('Focal seizure') - Score: 0.7859
+2026-03-01 12:05:10 - INFO:   Rank 21: HP:0020219 ('Motor seizure') - Score: 0.7822
+2026-03-01 12:05:10 - INFO:   Rank 22: HP:0025613 ('Affective seizure') - Score: 0.7812
+2026-03-01 12:05:10 - INFO:   Rank 23: HP:0002121 ('Absence seizure') - Score: 0.7809
+2026-03-01 12:05:10 - INFO:   Rank 24: HP:0002330 ('Sleep attack') - Score: 0.7798
+2026-03-01 12:05:10 - INFO:   Rank 25: HP:0011145 ('Symptomatic seizures') - Score: 0.7774
+2026-03-01 12:05:10 - INFO:   Rank 26: HP:0007359 ('Focal seizures') - Score: 0.7728
+2026-03-01 12:05:10 - INFO:   Rank 27: HP:0033349 ('Recurrent seizures') - Score: 0.7724
+2026-03-01 12:05:10 - INFO:   Rank 28: HP:0002373 ('Febrile seizures') - Score: 0.7692
+2026-03-01 12:05:10 - INFO:   Rank 29: HP:0020207 ('Reflex seizure') - Score: 0.7666
+2026-03-01 12:05:10 - INFO:   Rank 30: HP:0002401 ('Strokelike episodes') - Score: 0.7638
+2026-03-01 12:05:10 - INFO:   Rank 31: HP:0007359 ('Partial seizures') - Score: 0.7627
+2026-03-01 12:05:10 - INFO:   Rank 32: HP:0011147 ('Typical absence seizures') - Score: 0.7619
+2026-03-01 12:05:10 - INFO:   Rank 33: HP:0032792 ('Tonic seizure') - Score: 0.7609
+2026-03-01 12:05:10 - INFO:   Rank 34: HP:0033348 ('Epileptic aura') - Score: 0.7602
+2026-03-01 12:05:10 - INFO:   Rank 35: HP:0010819 ('Drop seizures') - Score: 0.7593
+2026-03-01 12:05:10 - INFO:   Rank 36: HP:0020215 ('Thinking-induced seizure') - Score: 0.7592
+2026-03-01 12:05:10 - INFO:   Rank 37: HP:0011147 ('Typical absence seizure') - Score: 0.7590
+2026-03-01 12:05:10 - INFO:   Rank 38: HP:0001658 ('heart attacks') - Score: 0.7582
+2026-03-01 12:05:10 - INFO:   Rank 39: HP:0033349 ('Seizure flurries') - Score: 0.7543
+2026-03-01 12:05:10 - INFO:   Rank 40: HP:0100622 ('Maternal seizure') - Score: 0.7497
+2026-03-01 12:05:10 - INFO:   Rank 41: HP:0033349 ('Acute repetitive seizures') - Score: 0.7459
+2026-03-01 12:05:10 - INFO:   Rank 42: HP:0032680 ('Cognitive seizure') - Score: 0.7448
+2026-03-01 12:05:10 - INFO:   Rank 43: HP:0007359 ('Focal onset seizure') - Score: 0.7445
+2026-03-01 12:05:10 - INFO:   Rank 44: HP:0001279 ('syncope attack') - Score: 0.7433
+2026-03-01 12:05:10 - INFO: --- Final Search Results for 'seizure attacks' (Top 15) ---
+2026-03-01 12:05:10 - INFO:   Final Rank 0: HP:0001250 (Synonym: 'seizure') - Score: 0.9264
+2026-03-01 12:05:10 - INFO:   Final Rank 1: HP:0011097 (Synonym: 'Epileptic spasms') - Score: 0.8384
+2026-03-01 12:05:10 - INFO:   Final Rank 2: HP:0033349 (Synonym: 'Seizure cluster') - Score: 0.8362
+2026-03-01 12:05:10 - INFO:   Final Rank 3: HP:0002330 (Synonym: 'Sleep attacks') - Score: 0.8120
+2026-03-01 12:05:10 - INFO:   Final Rank 4: HP:0031951 (Synonym: 'Sleep seizures') - Score: 0.8050
+2026-03-01 12:05:10 - INFO:   Final Rank 5: HP:0002121 (Synonym: 'Absence seizures') - Score: 0.7907
+2026-03-01 12:05:10 - INFO:   Final Rank 6: HP:0033052 (Synonym: 'Functional seizure') - Score: 0.7892
+2026-03-01 12:05:10 - INFO:   Final Rank 7: HP:0007359 (Synonym: 'Partial seizure') - Score: 0.7870
+2026-03-01 12:05:10 - INFO:   Final Rank 8: HP:0025613 (Synonym: 'Emotional seizure') - Score: 0.7861
+2026-03-01 12:05:10 - INFO:   Final Rank 9: HP:0020219 (Synonym: 'Motor seizure') - Score: 0.7822
+2026-03-01 12:05:10 - INFO:   Final Rank 10: HP:0011145 (Synonym: 'Symptomatic seizures') - Score: 0.7774
+2026-03-01 12:05:10 - INFO:   Final Rank 11: HP:0002373 (Synonym: 'Febrile seizures') - Score: 0.7692
+2026-03-01 12:05:10 - INFO:   Final Rank 12: HP:0020207 (Synonym: 'Reflex seizure') - Score: 0.7666
+2026-03-01 12:05:10 - INFO:   Final Rank 13: HP:0002401 (Synonym: 'Strokelike episodes') - Score: 0.7638
+2026-03-01 12:05:10 - INFO:   Final Rank 14: HP:0011147 (Synonym: 'Typical absence seizures') - Score: 0.7619
+2026-03-01 12:05:10 - INFO: For phrase 'seizure attacks', matched context sentence: 'due to developmental delay and seizure attacks from 6 yr ago'
+2026-03-01 12:05:10 - INFO: --- Phrase Search Results for 'neonatal icterus' ---
+2026-03-01 12:05:10 - INFO:   Rank 0: HP:0006579 ('jaundice neonatal') - Score: 0.8238
+2026-03-01 12:05:10 - INFO:   Rank 1: HP:0006579 ('neonatal jaundice') - Score: 0.8125
+2026-03-01 12:05:10 - INFO:   Rank 2: HP:0006579 ('Neonatal jaundice') - Score: 0.8125
+2026-03-01 12:05:10 - INFO:   Rank 3: HP:0000952 ('icterus') - Score: 0.8051
+2026-03-01 12:05:10 - INFO:   Rank 4: HP:0000952 ('Icterus') - Score: 0.8051
+2026-03-01 12:05:10 - INFO:   Rank 5: HP:0006579 ('Jaundice, neonatal') - Score: 0.8024
+2026-03-01 12:05:10 - INFO:   Rank 6: HP:0006579 ('newborn jaundice') - Score: 0.7951
+2026-03-01 12:05:10 - INFO:   Rank 7: HP:0006579 ('jaundice newborn') - Score: 0.7895
+2026-03-01 12:05:10 - INFO:   Rank 8: HP:0006579 ('infant jaundice') - Score: 0.7862
+2026-03-01 12:05:10 - INFO:   Rank 9: HP:0006579 ('jaundice newborns') - Score: 0.7844
+2026-03-01 12:05:10 - INFO:   Rank 10: HP:0006579 ('infants jaundice') - Score: 0.7798
+2026-03-01 12:05:10 - INFO:   Rank 11: HP:0006579 ('jaundice infant') - Score: 0.7775
+2026-03-01 12:05:10 - INFO:   Rank 12: HP:0006579 ('of newborn jaundice') - Score: 0.7676
+2026-03-01 12:05:10 - INFO:   Rank 13: HP:0003623 ('Neonatal onset') - Score: 0.7655
+2026-03-01 12:05:10 - INFO:   Rank 14: HP:0003623 ('Neonatal onset') - Score: 0.7655
+2026-03-01 12:05:10 - INFO:   Rank 15: HP:0006579 ('baby jaundice') - Score: 0.7634
+2026-03-01 12:05:10 - INFO:   Rank 16: HP:0006579 ('jaundice in baby') - Score: 0.7602
+2026-03-01 12:05:10 - INFO:   Rank 17: HP:0006579 ('babys jaundice') - Score: 0.7573
+2026-03-01 12:05:10 - INFO:   Rank 18: HP:0006579 ('jaundice baby') - Score: 0.7490
+2026-03-01 12:05:10 - INFO:   Rank 19: HP:0001046 ('Intermittent icterus') - Score: 0.7410
+2026-03-01 12:05:10 - INFO:   Rank 20: HP:0006579 ('babies jaundice') - Score: 0.7404
+2026-03-01 12:05:10 - INFO:   Rank 21: HP:0006579 ('jaundice newborn physiologic') - Score: 0.7325
+2026-03-01 12:05:10 - INFO:   Rank 22: HP:0032106 ('Conjunctival icterus') - Score: 0.7302
+2026-03-01 12:05:10 - INFO:   Rank 23: HP:0040187 ('newborn sepsis') - Score: 0.7249
+2026-03-01 12:05:10 - INFO:   Rank 24: HP:0040187 ('newborns sepsis') - Score: 0.7233
+2026-03-01 12:05:10 - INFO:   Rank 25: HP:0000695 ('neonatal teeth') - Score: 0.7225
+2026-03-01 12:05:10 - INFO:   Rank 26: HP:0000695 ('Neonatal teeth') - Score: 0.7225
+2026-03-01 12:05:10 - INFO:   Rank 27: HP:0040187 ('sepsis newborn') - Score: 0.7200
+2026-03-01 12:05:10 - INFO:   Rank 28: HP:0040187 ('neonatal sepsis') - Score: 0.7147
+2026-03-01 12:05:10 - INFO:   Rank 29: HP:0040187 ('Neonatal sepsis') - Score: 0.7147
+2026-03-01 12:05:10 - INFO:   Rank 30: HP:0000952 ('icteric') - Score: 0.7142
+2026-03-01 12:05:10 - INFO:   Rank 31: HP:0032807 ('Neonatal seizure') - Score: 0.7129
+2026-03-01 12:05:10 - INFO:   Rank 32: HP:0032106 ('Scleral icterus') - Score: 0.7124
+2026-03-01 12:05:10 - INFO:   Rank 33: HP:0000695 ('neonatal tooth') - Score: 0.7121
+2026-03-01 12:05:10 - INFO:   Rank 34: HP:0040187 ('sepsis neonatal') - Score: 0.7112
+2026-03-01 12:05:10 - INFO:   Rank 35: HP:0003623 ('Onset in neonatal period') - Score: 0.7110
+2026-03-01 12:05:10 - INFO:   Rank 36: HP:0003811 ('death neonatal') - Score: 0.7038
+2026-03-01 12:05:10 - INFO:   Rank 37: HP:0003811 ('neonatal death') - Score: 0.7011
+2026-03-01 12:05:10 - INFO:   Rank 38: HP:0003811 ('Neonatal death') - Score: 0.7011
+2026-03-01 12:05:10 - INFO:   Rank 39: HP:0006579 ('unresolved neonatal jaundice') - Score: 0.6991
+2026-03-01 12:05:10 - INFO:   Rank 40: HP:0006579 ('physiologic jaundice in newborn') - Score: 0.6979
+2026-03-01 12:05:10 - INFO:   Rank 41: HP:0003265 ('hyperbilirubinemia neonatal') - Score: 0.6970
+2026-03-01 12:05:10 - INFO:   Rank 42: HP:0003265 ('hyperbilirubinaemia neonatal') - Score: 0.6964
+2026-03-01 12:05:10 - INFO:   Rank 43: HP:0003811 ('deaths neonatal') - Score: 0.6928
+2026-03-01 12:05:10 - INFO:   Rank 44: HP:0040187 ('sepsis of the newborn') - Score: 0.6909
+2026-03-01 12:05:10 - INFO: --- Final Search Results for 'neonatal icterus' (Top 10) ---
+2026-03-01 12:05:10 - INFO:   Final Rank 0: HP:0006579 (Synonym: 'jaundice neonatal') - Score: 0.8238
+2026-03-01 12:05:10 - INFO:   Final Rank 1: HP:0000952 (Synonym: 'icterus') - Score: 0.8051
+2026-03-01 12:05:10 - INFO:   Final Rank 2: HP:0003623 (Synonym: 'Neonatal onset') - Score: 0.7655
+2026-03-01 12:05:10 - INFO:   Final Rank 3: HP:0001046 (Synonym: 'Intermittent icterus') - Score: 0.7410
+2026-03-01 12:05:10 - INFO:   Final Rank 4: HP:0032106 (Synonym: 'Conjunctival icterus') - Score: 0.7302
+2026-03-01 12:05:10 - INFO:   Final Rank 5: HP:0040187 (Synonym: 'newborn sepsis') - Score: 0.7249
+2026-03-01 12:05:10 - INFO:   Final Rank 6: HP:0000695 (Synonym: 'neonatal teeth') - Score: 0.7225
+2026-03-01 12:05:10 - INFO:   Final Rank 7: HP:0032807 (Synonym: 'Neonatal seizure') - Score: 0.7129
+2026-03-01 12:05:10 - INFO:   Final Rank 8: HP:0003811 (Synonym: 'death neonatal') - Score: 0.7038
+2026-03-01 12:05:10 - INFO:   Final Rank 9: HP:0003265 (Synonym: 'hyperbilirubinemia neonatal') - Score: 0.6970
+2026-03-01 12:05:10 - INFO: For phrase 'neonatal icterus', matched context sentence: 'He had a history of neonatal icterus and phototherapy'
+2026-03-01 12:05:10 - INFO: --- Phrase Search Results for 'mandibular prognathism' ---
+2026-03-01 12:05:10 - INFO:   Rank 0: HP:0000303 ('Mandibular prognathism') - Score: 1.0000
+2026-03-01 12:05:10 - INFO:   Rank 1: HP:0000303 ('Mandibular prognathia') - Score: 0.9809
+2026-03-01 12:05:10 - INFO:   Rank 2: HP:0000303 ('Mandible prognathism') - Score: 0.9774
+2026-03-01 12:05:10 - INFO:   Rank 3: HP:0430028 ('Maxillary prognathia') - Score: 0.9183
+2026-03-01 12:05:10 - INFO:   Rank 4: HP:0000303 ('Prognathism') - Score: 0.9104
+2026-03-01 12:05:10 - INFO:   Rank 5: HP:0000303 ('Prognathia') - Score: 0.9043
+2026-03-01 12:05:10 - INFO:   Rank 6: HP:0000303 ('Relative mandibular prognathism') - Score: 0.9032
+2026-03-01 12:05:10 - INFO:   Rank 7: HP:0430028 ('Prognathia of the upper jaw') - Score: 0.8185
+2026-03-01 12:05:10 - INFO:   Rank 8: HP:0000303 ('Mandibular macrognathia') - Score: 0.7778
+2026-03-01 12:05:10 - INFO:   Rank 9: HP:0000278 ('Mandibular retrognathia') - Score: 0.7749
+2026-03-01 12:05:10 - INFO:   Rank 10: HP:0000303 ('Mandibular excess') - Score: 0.7423
+2026-03-01 12:05:10 - INFO:   Rank 11: HP:0000303 ('Prominent mandible') - Score: 0.7383
+2026-03-01 12:05:10 - INFO:   Rank 12: HP:0430028 ('Maxillary macrognathia') - Score: 0.7361
+2026-03-01 12:05:10 - INFO:   Rank 13: HP:0000303 ('Prominent lower jaw') - Score: 0.7352
+2026-03-01 12:05:10 - INFO:   Rank 14: HP:0000278 ('Lower jaw retrognathia') - Score: 0.7318
+2026-03-01 12:05:10 - INFO:   Rank 15: HP:0000327 ('Maxillary retrognathia') - Score: 0.7314
+2026-03-01 12:05:10 - INFO:   Rank 16: HP:0000303 ('Prominent jaw') - Score: 0.7275
+2026-03-01 12:05:10 - INFO:   Rank 17: HP:0005446 ('High mandibular plane angle') - Score: 0.7269
+2026-03-01 12:05:10 - INFO:   Rank 18: HP:0000303 ('Lower jaw excess') - Score: 0.7249
+2026-03-01 12:05:10 - INFO:   Rank 19: HP:0005446 ('steep mandibular plane angle') - Score: 0.7188
+2026-03-01 12:05:10 - INFO:   Rank 20: HP:0005446 ('Steep mandibular plane angle') - Score: 0.7188
+2026-03-01 12:05:10 - INFO:   Rank 21: HP:0000278 ('retrognathia') - Score: 0.6996
+2026-03-01 12:05:10 - INFO:   Rank 22: HP:0000278 ('Retrognathia') - Score: 0.6996
+2026-03-01 12:05:10 - INFO:   Rank 23: HP:0009939 ('Agnathia') - Score: 0.6963
+2026-03-01 12:05:10 - INFO:   Rank 24: HP:0000347 ('Mandibular micrognathia') - Score: 0.6953
+2026-03-01 12:05:10 - INFO:   Rank 25: HP:0430028 ('Prominent maxilla') - Score: 0.6942
+2026-03-01 12:05:10 - INFO:   Rank 26: HP:0430028 ('Prominent upper jaw') - Score: 0.6934
+2026-03-01 12:05:10 - INFO:   Rank 27: HP:0000303 ('Increased projection of mandible') - Score: 0.6925
+2026-03-01 12:05:10 - INFO:   Rank 28: HP:0000278 ('Retrognathia of lower jaw') - Score: 0.6904
+2026-03-01 12:05:10 - INFO:   Rank 29: HP:0000327 ('Maxillary micrognathia') - Score: 0.6864
+2026-03-01 12:05:10 - INFO:   Rank 30: HP:0410218 ('Hypoplasia of maxilla relative to mandible') - Score: 0.6841
+2026-03-01 12:05:10 - INFO:   Rank 31: HP:0410219 ('Hypoplasia of mandible relative to maxilla') - Score: 0.6828
+2026-03-01 12:05:10 - INFO:   Rank 32: HP:0000303 ('Big lower jaw') - Score: 0.6828
+2026-03-01 12:05:10 - INFO:   Rank 33: HP:0000347 ('Mandibular deficiency') - Score: 0.6810
+2026-03-01 12:05:10 - INFO:   Rank 34: HP:0430028 ('Upper jaw excess') - Score: 0.6780
+2026-03-01 12:05:10 - INFO:   Rank 35: HP:0000278 ('Receding mandible') - Score: 0.6776
+2026-03-01 12:05:10 - INFO:   Rank 36: HP:0009940 ('Tilted mandible') - Score: 0.6751
+2026-03-01 12:05:10 - INFO:   Rank 37: HP:0000303 ('Big mandible') - Score: 0.6747
+2026-03-01 12:05:10 - INFO:   Rank 38: HP:0009939 ('Failure of development of lower jaw') - Score: 0.6718
+2026-03-01 12:05:10 - INFO:   Rank 39: HP:0000347 ('Severe hypoplasia of mandible') - Score: 0.6712
+2026-03-01 12:05:10 - INFO:   Rank 40: HP:0000327 ('Retrognathia of upper jaw') - Score: 0.6694
+2026-03-01 12:05:10 - INFO:   Rank 41: HP:0000278 ('Receding lower jaw') - Score: 0.6690
+2026-03-01 12:05:10 - INFO:   Rank 42: HP:0000347 ('Mandibular hypoplasia') - Score: 0.6688
+2026-03-01 12:05:10 - INFO:   Rank 43: HP:0000303 ('Increased projection of lower jaw') - Score: 0.6685
+2026-03-01 12:05:10 - INFO:   Rank 44: HP:0000347 ('Lower jaw hypoplasia') - Score: 0.6685
+2026-03-01 12:05:10 - INFO: --- Final Search Results for 'mandibular prognathism' (Top 10) ---
+2026-03-01 12:05:10 - INFO:   Final Rank 0: HP:0000303 (Synonym: 'Mandibular prognathism') - Score: 1.0000
+2026-03-01 12:05:10 - INFO:   Final Rank 1: HP:0430028 (Synonym: 'Maxillary prognathia') - Score: 0.9183
+2026-03-01 12:05:10 - INFO:   Final Rank 2: HP:0000278 (Synonym: 'Mandibular retrognathia') - Score: 0.7749
+2026-03-01 12:05:10 - INFO:   Final Rank 3: HP:0000327 (Synonym: 'Maxillary retrognathia') - Score: 0.7314
+2026-03-01 12:05:10 - INFO:   Final Rank 4: HP:0005446 (Synonym: 'High mandibular plane angle') - Score: 0.7269
+2026-03-01 12:05:10 - INFO:   Final Rank 5: HP:0009939 (Synonym: 'Agnathia') - Score: 0.6963
+2026-03-01 12:05:10 - INFO:   Final Rank 6: HP:0000347 (Synonym: 'Mandibular micrognathia') - Score: 0.6953
+2026-03-01 12:05:10 - INFO:   Final Rank 7: HP:0410218 (Synonym: 'Hypoplasia of maxilla relative to mandible') - Score: 0.6841
+2026-03-01 12:05:10 - INFO:   Final Rank 8: HP:0410219 (Synonym: 'Hypoplasia of mandible relative to maxilla') - Score: 0.6828
+2026-03-01 12:05:10 - INFO:   Final Rank 9: HP:0009940 (Synonym: 'Tilted mandible') - Score: 0.6751
+2026-03-01 12:05:10 - INFO: For phrase 'mandibular prognathism', matched context sentence: 'On physical examination, he had mandibular prognathism, strabismus and unusual laughing facial expression'
+2026-03-01 12:05:10 - INFO: --- Phrase Search Results for 'strabismus' ---
+2026-03-01 12:05:10 - INFO:   Rank 0: HP:0000486 ('strabismus') - Score: 1.0000
+2026-03-01 12:05:10 - INFO:   Rank 1: HP:0000486 ('Strabismus') - Score: 1.0000
+2026-03-01 12:05:10 - INFO:   Rank 2: HP:0025069 ('Concomitant strabismus') - Score: 0.9050
+2026-03-01 12:05:10 - INFO:   Rank 3: HP:0031775 ('Paralytic strabismus') - Score: 0.8646
+2026-03-01 12:05:10 - INFO:   Rank 4: HP:0010877 ('Monocular strabismus') - Score: 0.8511
+2026-03-01 12:05:10 - INFO:   Rank 5: HP:0020045 ('Convergent strabismus') - Score: 0.8488
+2026-03-01 12:05:10 - INFO:   Rank 6: HP:0020049 ('Divergent strabismus') - Score: 0.8463
+2026-03-01 12:05:10 - INFO:   Rank 7: HP:0010877 ('Unilateral strabismus') - Score: 0.8459
+2026-03-01 12:05:10 - INFO:   Rank 8: HP:0031775 ('Neurogenic strabismus') - Score: 0.8159
+2026-03-01 12:05:10 - INFO:   Rank 9: HP:0025068 ('Incomitant strabismus') - Score: 0.8078
+2026-03-01 12:05:10 - INFO:   Rank 10: HP:0031717 ('Alternating strabismus') - Score: 0.8012
+2026-03-01 12:05:10 - INFO:   Rank 11: HP:0025069 ('Comitant strabismus') - Score: 0.7748
+2026-03-01 12:05:10 - INFO:   Rank 12: HP:0020043 ('Vertical incomitant strabismus') - Score: 0.7606
+2026-03-01 12:05:10 - INFO:   Rank 13: HP:0000486 ('Squint eyes') - Score: 0.7601
+2026-03-01 12:05:10 - INFO:   Rank 14: HP:0000565 ('esotropias') - Score: 0.7317
+2026-03-01 12:05:10 - INFO:   Rank 15: HP:0000486 ('squint') - Score: 0.7262
+2026-03-01 12:05:10 - INFO:   Rank 16: HP:0000486 ('Squint') - Score: 0.7262
+2026-03-01 12:05:10 - INFO:   Rank 17: HP:0020045 ('Convergent squint') - Score: 0.7201
+2026-03-01 12:05:10 - INFO:   Rank 18: HP:0000565 ('esotropia') - Score: 0.7191
+2026-03-01 12:05:10 - INFO:   Rank 19: HP:0000565 ('Esotropia') - Score: 0.7191
+2026-03-01 12:05:10 - INFO:   Rank 20: HP:0020044 ('Horizontal incomitant strabismus') - Score: 0.7161
+2026-03-01 12:05:10 - INFO:   Rank 21: HP:0000646 ('amblyopia') - Score: 0.7105
+2026-03-01 12:05:10 - INFO:   Rank 22: HP:0000646 ('Amblyopia') - Score: 0.7105
+2026-03-01 12:05:10 - INFO:   Rank 23: HP:0000565 ('disorders esotropia') - Score: 0.7083
+2026-03-01 12:05:10 - INFO:   Rank 24: HP:0000577 ('exotropia') - Score: 0.6877
+2026-03-01 12:05:10 - INFO:   Rank 25: HP:0000577 ('Exotropia') - Score: 0.6877
+2026-03-01 12:05:10 - INFO:   Rank 26: HP:0031723 ('Secondary esotropia') - Score: 0.6872
+2026-03-01 12:05:10 - INFO:   Rank 27: HP:0020046 ('Accommodative esotropia') - Score: 0.6781
+2026-03-01 12:05:10 - INFO:   Rank 28: HP:0031762 ('Distance esotropia') - Score: 0.6765
+2026-03-01 12:05:10 - INFO:   Rank 29: HP:0000577 ('Outward facing eye ball') - Score: 0.6732
+2026-03-01 12:05:10 - INFO:   Rank 30: HP:0000577 ('xt - exotropia') - Score: 0.6632
+2026-03-01 12:05:10 - INFO:   Rank 31: HP:0031721 ('Sensory exotropia') - Score: 0.6590
+2026-03-01 12:05:10 - INFO:   Rank 32: HP:0000496 ('Abnormal extraocular movement') - Score: 0.6556
+2026-03-01 12:05:10 - INFO:   Rank 33: HP:0007738 ('Uncontrolled eye movements') - Score: 0.6555
+2026-03-01 12:05:10 - INFO:   Rank 34: HP:0000651 ('diplopia') - Score: 0.6496
+2026-03-01 12:05:10 - INFO:   Rank 35: HP:0000651 ('Diplopia') - Score: 0.6496
+2026-03-01 12:05:10 - INFO:   Rank 36: HP:0031759 ('Basic (constant) esotropia') - Score: 0.6489
+2026-03-01 12:05:10 - INFO:   Rank 37: HP:0000496 ('Abnormal extraocular movements') - Score: 0.6478
+2026-03-01 12:05:10 - INFO:   Rank 38: HP:0031718 ('Consecutive exotropia') - Score: 0.6475
+2026-03-01 12:05:10 - INFO:   Rank 39: HP:0031723 ('Sensory esotropia') - Score: 0.6472
+2026-03-01 12:05:10 - INFO:   Rank 40: HP:0031766 ('Convergence excess esotropia') - Score: 0.6462
+2026-03-01 12:05:10 - INFO:   Rank 41: HP:0001335 ('Mirror movements') - Score: 0.6439
+2026-03-01 12:05:10 - INFO:   Rank 42: HP:0031759 ('Basic constant esotropia') - Score: 0.6421
+2026-03-01 12:05:10 - INFO:   Rank 43: HP:0031721 ('Secondary exotropia') - Score: 0.6418
+2026-03-01 12:05:10 - INFO:   Rank 44: HP:0000528 ('Missing eyeball') - Score: 0.6411
+2026-03-01 12:05:10 - INFO: --- Final Search Results for 'strabismus' (Top 15) ---
+2026-03-01 12:05:10 - INFO:   Final Rank 0: HP:0000486 (Synonym: 'strabismus') - Score: 1.0000
+2026-03-01 12:05:10 - INFO:   Final Rank 1: HP:0025069 (Synonym: 'Concomitant strabismus') - Score: 0.9050
+2026-03-01 12:05:10 - INFO:   Final Rank 2: HP:0031775 (Synonym: 'Paralytic strabismus') - Score: 0.8646
+2026-03-01 12:05:10 - INFO:   Final Rank 3: HP:0010877 (Synonym: 'Monocular strabismus') - Score: 0.8511
+2026-03-01 12:05:10 - INFO:   Final Rank 4: HP:0020045 (Synonym: 'Convergent strabismus') - Score: 0.8488
+2026-03-01 12:05:10 - INFO:   Final Rank 5: HP:0020049 (Synonym: 'Divergent strabismus') - Score: 0.8463
+2026-03-01 12:05:10 - INFO:   Final Rank 6: HP:0025068 (Synonym: 'Incomitant strabismus') - Score: 0.8078
+2026-03-01 12:05:10 - INFO:   Final Rank 7: HP:0031717 (Synonym: 'Alternating strabismus') - Score: 0.8012
+2026-03-01 12:05:10 - INFO:   Final Rank 8: HP:0020043 (Synonym: 'Vertical incomitant strabismus') - Score: 0.7606
+2026-03-01 12:05:10 - INFO:   Final Rank 9: HP:0000565 (Synonym: 'esotropias') - Score: 0.7317
+2026-03-01 12:05:10 - INFO:   Final Rank 10: HP:0020044 (Synonym: 'Horizontal incomitant strabismus') - Score: 0.7161
+2026-03-01 12:05:10 - INFO:   Final Rank 11: HP:0000646 (Synonym: 'amblyopia') - Score: 0.7105
+2026-03-01 12:05:10 - INFO:   Final Rank 12: HP:0000577 (Synonym: 'exotropia') - Score: 0.6877
+2026-03-01 12:05:10 - INFO:   Final Rank 13: HP:0031723 (Synonym: 'Secondary esotropia') - Score: 0.6872
+2026-03-01 12:05:10 - INFO:   Final Rank 14: HP:0020046 (Synonym: 'Accommodative esotropia') - Score: 0.6781
+2026-03-01 12:05:10 - INFO: For phrase 'strabismus', matched context sentence: 'On physical examination, he had mandibular prognathism, strabismus and unusual laughing facial expression'
+2026-03-01 12:05:10 - INFO: --- Phrase Search Results for 'unusual laughing facial expression' ---
+2026-03-01 12:05:10 - INFO:   Rank 0: HP:0000748 ('inappropriate laughter') - Score: 0.7928
+2026-03-01 12:05:10 - INFO:   Rank 1: HP:0000748 ('Inappropriate laughter') - Score: 0.7928
+2026-03-01 12:05:10 - INFO:   Rank 2: HP:0000748 ('Inappropriate laughter') - Score: 0.7928
+2026-03-01 12:05:10 - INFO:   Rank 3: HP:0010821 ('Focal emotional seizure with laughing') - Score: 0.7836
+2026-03-01 12:05:10 - INFO:   Rank 4: HP:0010821 ('focal onset emotional seizure with laughing') - Score: 0.7794
+2026-03-01 12:05:10 - INFO:   Rank 5: HP:0032750 ('Focal impaired awareness emotional seizure with laughing') - Score: 0.7703
+2026-03-01 12:05:10 - INFO:   Rank 6: HP:0032745 ('Focal aware emotional seizure with laughing') - Score: 0.7667
+2026-03-01 12:05:10 - INFO:   Rank 7: HP:0010821 ('focal onset emotional epileptic seizure with laughing') - Score: 0.7612
+2026-03-01 12:05:10 - INFO:   Rank 8: HP:0010821 ('focal-onset emotional epileptic seizure with laughing') - Score: 0.7463
+2026-03-01 12:05:10 - INFO:   Rank 9: HP:4000089 ('Atypical facial expressions') - Score: 0.7249
+2026-03-01 12:05:10 - INFO:   Rank 10: HP:0000338 ('Dull facial expression') - Score: 0.6947
+2026-03-01 12:05:10 - INFO:   Rank 11: HP:0005272 ('Prominent laugh lines') - Score: 0.6930
+2026-03-01 12:05:10 - INFO:   Rank 12: HP:0001999 ('Unusual facial appearance') - Score: 0.6836
+2026-03-01 12:05:10 - INFO:   Rank 13: HP:0005346 ('Abnormal facial expression') - Score: 0.6802
+2026-03-01 12:05:10 - INFO:   Rank 14: HP:0005346 ('Abnormal facial expression') - Score: 0.6802
+2026-03-01 12:05:10 - INFO:   Rank 15: HP:0000749 ('Paroxysmal laughter') - Score: 0.6737
+2026-03-01 12:05:10 - INFO:   Rank 16: HP:4000087 ('Abnormal facial expression use') - Score: 0.6712
+2026-03-01 12:05:10 - INFO:   Rank 17: HP:5200013 ('Ambiguous facial expression') - Score: 0.6707
+2026-03-01 12:05:10 - INFO:   Rank 18: HP:4000087 ('Abnormal communicative facial expressions') - Score: 0.6655
+2026-03-01 12:05:10 - INFO:   Rank 19: HP:5200015 ('Muted facial expression') - Score: 0.6601
+2026-03-01 12:05:10 - INFO:   Rank 20: HP:0005272 ('Deep laugh lines') - Score: 0.6585
+2026-03-01 12:05:10 - INFO:   Rank 21: HP:4000089 ('Abnormal quality of facial expression') - Score: 0.6547
+2026-03-01 12:05:10 - INFO:   Rank 22: HP:0001999 ('Unusual facies') - Score: 0.6534
+2026-03-01 12:05:10 - INFO:   Rank 23: HP:0001999 ('Funny looking face') - Score: 0.6511
+2026-03-01 12:05:10 - INFO:   Rank 24: HP:0005329 ('Unchanging facial expression') - Score: 0.6496
+2026-03-01 12:05:10 - INFO:   Rank 25: HP:0004428 ('Elf-like facial appearance') - Score: 0.6487
+2026-03-01 12:05:10 - INFO:   Rank 26: HP:0011333 ('Asymmetric crying face') - Score: 0.6477
+2026-03-01 12:05:10 - INFO:   Rank 27: HP:0011333 ('Asymmetric crying face') - Score: 0.6477
+2026-03-01 12:05:10 - INFO:   Rank 28: HP:0005335 ('Sleepy facial expression') - Score: 0.6430
+2026-03-01 12:05:10 - INFO:   Rank 29: HP:0005335 ('Sleepy facial expression') - Score: 0.6430
+2026-03-01 12:05:10 - INFO:   Rank 30: HP:0000338 ('Decreased facial expressions') - Score: 0.6424
+2026-03-01 12:05:10 - INFO:   Rank 31: HP:0000749 ('Paroxysmal bursts of laughter') - Score: 0.6382
+2026-03-01 12:05:10 - INFO:   Rank 32: HP:0030213 ('Flattened Emotional Expression') - Score: 0.6277
+2026-03-01 12:05:10 - INFO:   Rank 33: HP:0000298 ('Expressionless face') - Score: 0.6272
+2026-03-01 12:05:10 - INFO:   Rank 34: HP:4000075 ('Reduced frequency of facial expressions') - Score: 0.6263
+2026-03-01 12:05:10 - INFO:   Rank 35: HP:5200014 ('Exaggerated facial expression') - Score: 0.6255
+2026-03-01 12:05:10 - INFO:   Rank 36: HP:0000320 ('Bird-like facial appearance') - Score: 0.6241
+2026-03-01 12:05:10 - INFO:   Rank 37: HP:5200273 ('Abnormal sadness') - Score: 0.6234
+2026-03-01 12:05:10 - INFO:   Rank 38: HP:0005329 ('Fixed facial expression') - Score: 0.6224
+2026-03-01 12:05:10 - INFO:   Rank 39: HP:0005329 ('Fixed facial expression') - Score: 0.6224
+2026-03-01 12:05:10 - INFO:   Rank 40: HP:0005335 ('Somnolent facial expression') - Score: 0.6210
+2026-03-01 12:05:10 - INFO:   Rank 41: HP:5200015 ('Flat facial expression') - Score: 0.6201
+2026-03-01 12:05:10 - INFO:   Rank 42: HP:0001999 ('Distinctive facies') - Score: 0.6193
+2026-03-01 12:05:10 - INFO:   Rank 43: HP:0000271 ('Facial abnormality') - Score: 0.6192
+2026-03-01 12:05:10 - INFO:   Rank 44: HP:0430019 ('Abnormality of muscle of facial expression') - Score: 0.6190
+2026-03-01 12:05:10 - INFO: --- Final Search Results for 'unusual laughing facial expression' (Top 15) ---
+2026-03-01 12:05:10 - INFO:   Final Rank 0: HP:0000748 (Synonym: 'inappropriate laughter') - Score: 0.7928
+2026-03-01 12:05:10 - INFO:   Final Rank 1: HP:0010821 (Synonym: 'Focal emotional seizure with laughing') - Score: 0.7836
+2026-03-01 12:05:10 - INFO:   Final Rank 2: HP:0032750 (Synonym: 'Focal impaired awareness emotional seizure with laughing') - Score: 0.7703
+2026-03-01 12:05:10 - INFO:   Final Rank 3: HP:0032745 (Synonym: 'Focal aware emotional seizure with laughing') - Score: 0.7667
+2026-03-01 12:05:10 - INFO:   Final Rank 4: HP:4000089 (Synonym: 'Atypical facial expressions') - Score: 0.7249
+2026-03-01 12:05:10 - INFO:   Final Rank 5: HP:0000338 (Synonym: 'Dull facial expression') - Score: 0.6947
+2026-03-01 12:05:10 - INFO:   Final Rank 6: HP:0005272 (Synonym: 'Prominent laugh lines') - Score: 0.6930
+2026-03-01 12:05:10 - INFO:   Final Rank 7: HP:0001999 (Synonym: 'Unusual facial appearance') - Score: 0.6836
+2026-03-01 12:05:10 - INFO:   Final Rank 8: HP:0005346 (Synonym: 'Abnormal facial expression') - Score: 0.6802
+2026-03-01 12:05:10 - INFO:   Final Rank 9: HP:0000749 (Synonym: 'Paroxysmal laughter') - Score: 0.6737
+2026-03-01 12:05:10 - INFO:   Final Rank 10: HP:4000087 (Synonym: 'Abnormal facial expression use') - Score: 0.6712
+2026-03-01 12:05:10 - INFO:   Final Rank 11: HP:5200013 (Synonym: 'Ambiguous facial expression') - Score: 0.6707
+2026-03-01 12:05:10 - INFO:   Final Rank 12: HP:5200015 (Synonym: 'Muted facial expression') - Score: 0.6601
+2026-03-01 12:05:10 - INFO:   Final Rank 13: HP:0005329 (Synonym: 'Unchanging facial expression') - Score: 0.6496
+2026-03-01 12:05:10 - INFO:   Final Rank 14: HP:0004428 (Synonym: 'Elf-like facial appearance') - Score: 0.6487
+2026-03-01 12:05:10 - INFO: For phrase 'unusual laughing facial expression', matched context sentence: 'On physical examination, he had mandibular prognathism, strabismus and unusual laughing facial expression'
+2026-03-01 12:05:10 - INFO: --- Phrase Search Results for 'unsteady walking' ---
+2026-03-01 12:05:10 - INFO:   Rank 0: HP:0002317 ('Unsteady walk') - Score: 0.9730
+2026-03-01 12:05:10 - INFO:   Rank 1: HP:0002317 ('unsteady when walking') - Score: 0.9523
+2026-03-01 12:05:10 - INFO:   Rank 2: HP:0002317 ('unsteady gait') - Score: 0.9380
+2026-03-01 12:05:10 - INFO:   Rank 3: HP:0002317 ('Unsteady gait') - Score: 0.9380
+2026-03-01 12:05:10 - INFO:   Rank 4: HP:0001288 ('Difficulty in walking') - Score: 0.7581
+2026-03-01 12:05:10 - INFO:   Rank 5: HP:0002066 ('ataxia of gait') - Score: 0.7365
+2026-03-01 12:05:10 - INFO:   Rank 6: HP:0002066 ('Ataxia of gait') - Score: 0.7365
+2026-03-01 12:05:10 - INFO:   Rank 7: HP:0003698 ('difficulty standing') - Score: 0.7209
+2026-03-01 12:05:10 - INFO:   Rank 8: HP:0003698 ('Difficulty standing') - Score: 0.7209
+2026-03-01 12:05:10 - INFO:   Rank 9: HP:0003698 ('Difficulty in standing') - Score: 0.7182
+2026-03-01 12:05:10 - INFO:   Rank 10: HP:0001288 ('gait difficulty') - Score: 0.7165
+2026-03-01 12:05:10 - INFO:   Rank 11: HP:0002066 ('ataxic gait') - Score: 0.7165
+2026-03-01 12:05:10 - INFO:   Rank 12: HP:0002066 ('Ataxic gait') - Score: 0.7165
+2026-03-01 12:05:10 - INFO:   Rank 13: HP:0002317 ('Gait instability') - Score: 0.7143
+2026-03-01 12:05:10 - INFO:   Rank 14: HP:0002066 ('gait ataxia') - Score: 0.7125
+2026-03-01 12:05:10 - INFO:   Rank 15: HP:0002066 ('Gait ataxia') - Score: 0.7125
+2026-03-01 12:05:10 - INFO:   Rank 16: HP:0001288 ('Abnormal walk') - Score: 0.7042
+2026-03-01 12:05:10 - INFO:   Rank 17: HP:0001288 ('Gait difficulties') - Score: 0.6965
+2026-03-01 12:05:10 - INFO:   Rank 18: HP:0002141 ('Imbalanced walk') - Score: 0.6921
+2026-03-01 12:05:10 - INFO:   Rank 19: HP:0031825 ('Freezing of gait') - Score: 0.6919
+2026-03-01 12:05:10 - INFO:   Rank 20: HP:0001288 ('difficulties gait') - Score: 0.6916
+2026-03-01 12:05:10 - INFO:   Rank 21: HP:0010521 ('apraxic gait') - Score: 0.6904
+2026-03-01 12:05:10 - INFO:   Rank 22: HP:0002540 ('Inability to walk') - Score: 0.6902
+2026-03-01 12:05:10 - INFO:   Rank 23: HP:0002540 ('Inability to walk') - Score: 0.6902
+2026-03-01 12:05:10 - INFO:   Rank 24: HP:0001288 ('Walking disability') - Score: 0.6872
+2026-03-01 12:05:10 - INFO:   Rank 25: HP:0002540 ('inability walk') - Score: 0.6867
+2026-03-01 12:05:10 - INFO:   Rank 26: HP:0010521 ('apraxia of gait') - Score: 0.6798
+2026-03-01 12:05:10 - INFO:   Rank 27: HP:0031825 ('Freezing gait') - Score: 0.6793
+2026-03-01 12:05:10 - INFO:   Rank 28: HP:0034052 ('Impaired toe-walking ability') - Score: 0.6791
+2026-03-01 12:05:10 - INFO:   Rank 29: HP:6000490 ('Impaired heel-walking ability') - Score: 0.6789
+2026-03-01 12:05:10 - INFO:   Rank 30: HP:0002540 ('Non-ambulatory') - Score: 0.6768
+2026-03-01 12:05:10 - INFO:   Rank 31: HP:0001288 ('Impaired gait') - Score: 0.6754
+2026-03-01 12:05:10 - INFO:   Rank 32: HP:0001251 ('Ataxia') - Score: 0.6747
+2026-03-01 12:05:10 - INFO:   Rank 33: HP:0003698 ('Standing instability') - Score: 0.6735
+2026-03-01 12:05:10 - INFO:   Rank 34: HP:0002066 ('Inability to coordinate movements when walking') - Score: 0.6707
+2026-03-01 12:05:10 - INFO:   Rank 35: HP:0002540 ('unable to walk') - Score: 0.6694
+2026-03-01 12:05:10 - INFO:   Rank 36: HP:0010521 ('gait apraxia') - Score: 0.6681
+2026-03-01 12:05:10 - INFO:   Rank 37: HP:0010521 ('Gait apraxia') - Score: 0.6681
+2026-03-01 12:05:10 - INFO:   Rank 38: HP:0001288 ('abnormal gaits') - Score: 0.6670
+2026-03-01 12:05:10 - INFO:   Rank 39: HP:0001288 ('gait abnormal') - Score: 0.6662
+2026-03-01 12:05:10 - INFO:   Rank 40: HP:0002067 ('bradykinesia') - Score: 0.6643
+2026-03-01 12:05:10 - INFO:   Rank 41: HP:0002067 ('Bradykinesia') - Score: 0.6643
+2026-03-01 12:05:10 - INFO:   Rank 42: HP:0031954 ('Dystonic gait') - Score: 0.6642
+2026-03-01 12:05:10 - INFO:   Rank 43: HP:0001288 ('abnormal gait') - Score: 0.6640
+2026-03-01 12:05:10 - INFO:   Rank 44: HP:0001288 ('Abnormal gait') - Score: 0.6640
+2026-03-01 12:05:10 - INFO: --- Final Search Results for 'unsteady walking' (Top 13) ---
+2026-03-01 12:05:10 - INFO:   Final Rank 0: HP:0002317 (Synonym: 'Unsteady walk') - Score: 0.9730
+2026-03-01 12:05:10 - INFO:   Final Rank 1: HP:0001288 (Synonym: 'Difficulty in walking') - Score: 0.7581
+2026-03-01 12:05:10 - INFO:   Final Rank 2: HP:0002066 (Synonym: 'ataxia of gait') - Score: 0.7365
+2026-03-01 12:05:10 - INFO:   Final Rank 3: HP:0003698 (Synonym: 'difficulty standing') - Score: 0.7209
+2026-03-01 12:05:10 - INFO:   Final Rank 4: HP:0002141 (Synonym: 'Imbalanced walk') - Score: 0.6921
+2026-03-01 12:05:10 - INFO:   Final Rank 5: HP:0031825 (Synonym: 'Freezing of gait') - Score: 0.6919
+2026-03-01 12:05:10 - INFO:   Final Rank 6: HP:0010521 (Synonym: 'apraxic gait') - Score: 0.6904
+2026-03-01 12:05:10 - INFO:   Final Rank 7: HP:0002540 (Synonym: 'Inability to walk') - Score: 0.6902
+2026-03-01 12:05:10 - INFO:   Final Rank 8: HP:0034052 (Synonym: 'Impaired toe-walking ability') - Score: 0.6791
+2026-03-01 12:05:10 - INFO:   Final Rank 9: HP:6000490 (Synonym: 'Impaired heel-walking ability') - Score: 0.6789
+2026-03-01 12:05:10 - INFO:   Final Rank 10: HP:0001251 (Synonym: 'Ataxia') - Score: 0.6747
+2026-03-01 12:05:10 - INFO:   Final Rank 11: HP:0002067 (Synonym: 'bradykinesia') - Score: 0.6643
+2026-03-01 12:05:10 - INFO:   Final Rank 12: HP:0031954 (Synonym: 'Dystonic gait') - Score: 0.6642
+2026-03-01 12:05:10 - INFO: For phrase 'unsteady walking', matched context sentence: 'His walking was unsteady, but muscles tone, force and deep tendon reflexes were normal'
+2026-03-01 12:05:10 - INFO: --- Phrase Search Results for 'speech disability' ---
+2026-03-01 12:05:10 - INFO:   Rank 0: HP:0000750 ('Speech difficulties') - Score: 0.9062
+2026-03-01 12:05:10 - INFO:   Rank 1: HP:0002167 ('defects speech') - Score: 0.9029
+2026-03-01 12:05:10 - INFO:   Rank 2: HP:0000750 ('Speech delay') - Score: 0.8924
+2026-03-01 12:05:10 - INFO:   Rank 3: HP:0002465 ('Poor speech') - Score: 0.8496
+2026-03-01 12:05:10 - INFO:   Rank 4: HP:0002465 ('Poor speech') - Score: 0.8496
+2026-03-01 12:05:10 - INFO:   Rank 5: HP:0000750 ('Impaired speech development') - Score: 0.8370
+2026-03-01 12:05:10 - INFO:   Rank 6: HP:0002371 ('speech loss') - Score: 0.8307
+2026-03-01 12:05:10 - INFO:   Rank 7: HP:0009088 ('Speech articulation difficulties') - Score: 0.8290
+2026-03-01 12:05:10 - INFO:   Rank 8: HP:0002167 ('Abnormal speech') - Score: 0.8284
+2026-03-01 12:05:10 - INFO:   Rank 9: HP:0000750 ('Delayed speech') - Score: 0.8261
+2026-03-01 12:05:10 - INFO:   Rank 10: HP:0000750 ('Poor speech development') - Score: 0.8223
+2026-03-01 12:05:10 - INFO:   Rank 11: HP:0011098 ('Speech dyspraxia') - Score: 0.8177
+2026-03-01 12:05:10 - INFO:   Rank 12: HP:0000750 ('Deficiency of speech development') - Score: 0.8172
+2026-03-01 12:05:10 - INFO:   Rank 13: HP:0000750 ('Delayed speech development') - Score: 0.8072
+2026-03-01 12:05:10 - INFO:   Rank 14: HP:0002465 ('Difficulty speaking') - Score: 0.8043
+2026-03-01 12:05:10 - INFO:   Rank 15: HP:0002463 ('language disability') - Score: 0.7957
+2026-03-01 12:05:10 - INFO:   Rank 16: HP:0002371 ('loss speech') - Score: 0.7950
+2026-03-01 12:05:10 - INFO:   Rank 17: HP:0000750 ('Speech and language difficulties') - Score: 0.7933
+2026-03-01 12:05:10 - INFO:   Rank 18: HP:0001344 ('Lack of speech') - Score: 0.7866
+2026-03-01 12:05:10 - INFO:   Rank 19: HP:0000750 ('Poor speech acquisition') - Score: 0.7823
+2026-03-01 12:05:10 - INFO:   Rank 20: HP:0000750 ('Speech and language delay') - Score: 0.7746
+2026-03-01 12:05:10 - INFO:   Rank 21: HP:0001260 ('Difficulty articulating speech') - Score: 0.7656
+2026-03-01 12:05:10 - INFO:   Rank 22: HP:0002371 ('loss of speech') - Score: 0.7623
+2026-03-01 12:05:10 - INFO:   Rank 23: HP:0002371 ('Loss of speech') - Score: 0.7623
+2026-03-01 12:05:10 - INFO:   Rank 24: HP:0002371 ('Loss of speech') - Score: 0.7623
+2026-03-01 12:05:10 - INFO:   Rank 25: HP:0001963 ('Poor speech discrimination') - Score: 0.7608
+2026-03-01 12:05:10 - INFO:   Rank 26: HP:5200038 ('Slow speech') - Score: 0.7602
+2026-03-01 12:05:10 - INFO:   Rank 27: HP:0001344 ('Absent speech development') - Score: 0.7573
+2026-03-01 12:05:10 - INFO:   Rank 28: HP:0011098 ('Speech apraxia') - Score: 0.7552
+2026-03-01 12:05:10 - INFO:   Rank 29: HP:0000750 ('Impaired speech and language development') - Score: 0.7518
+2026-03-01 12:05:10 - INFO:   Rank 30: HP:0001344 ('No speech development') - Score: 0.7511
+2026-03-01 12:05:10 - INFO:   Rank 31: HP:0001260 ('Dysarthric speech') - Score: 0.7506
+2026-03-01 12:05:10 - INFO:   Rank 32: HP:5200011 ('Abnormal speech rate') - Score: 0.7438
+2026-03-01 12:05:10 - INFO:   Rank 33: HP:0000750 ('Delayed speech acquisition') - Score: 0.7435
+2026-03-01 12:05:10 - INFO:   Rank 34: HP:0001344 ('Absent speech') - Score: 0.7435
+2026-03-01 12:05:10 - INFO:   Rank 35: HP:0002465 ('Problems speaking') - Score: 0.7432
+2026-03-01 12:05:10 - INFO:   Rank 36: HP:0002463 ('disabilities language') - Score: 0.7427
+2026-03-01 12:05:10 - INFO:   Rank 37: HP:0002167 ('Abnormal speech pattern') - Score: 0.7419
+2026-03-01 12:05:10 - INFO:   Rank 38: HP:0002167 ('Abnormality of speech or vocalization') - Score: 0.7386
+2026-03-01 12:05:10 - INFO:   Rank 39: HP:0001963 ('Abnormal speech discrimination') - Score: 0.7344
+2026-03-01 12:05:10 - INFO:   Rank 40: HP:0001963 ('Abnormal speech discrimination') - Score: 0.7344
+2026-03-01 12:05:10 - INFO:   Rank 41: HP:0002463 ('disability language') - Score: 0.7319
+2026-03-01 12:05:10 - INFO:   Rank 42: HP:5200043 ('Abnormal speech volume') - Score: 0.7298
+2026-03-01 12:05:10 - INFO:   Rank 43: HP:5200240 ('Delayed spoken language comprehension') - Score: 0.7283
+2026-03-01 12:05:10 - INFO:   Rank 44: HP:5200012 ('Abnormal speech rhythm') - Score: 0.7151
+2026-03-01 12:05:10 - INFO: --- Final Search Results for 'speech disability' (Top 15) ---
+2026-03-01 12:05:10 - INFO:   Final Rank 0: HP:0000750 (Synonym: 'Speech difficulties') - Score: 0.9062
+2026-03-01 12:05:10 - INFO:   Final Rank 1: HP:0002167 (Synonym: 'defects speech') - Score: 0.9029
+2026-03-01 12:05:10 - INFO:   Final Rank 2: HP:0002465 (Synonym: 'Poor speech') - Score: 0.8496
+2026-03-01 12:05:10 - INFO:   Final Rank 3: HP:0002371 (Synonym: 'speech loss') - Score: 0.8307
+2026-03-01 12:05:10 - INFO:   Final Rank 4: HP:0009088 (Synonym: 'Speech articulation difficulties') - Score: 0.8290
+2026-03-01 12:05:10 - INFO:   Final Rank 5: HP:0011098 (Synonym: 'Speech dyspraxia') - Score: 0.8177
+2026-03-01 12:05:10 - INFO:   Final Rank 6: HP:0002463 (Synonym: 'language disability') - Score: 0.7957
+2026-03-01 12:05:10 - INFO:   Final Rank 7: HP:0001344 (Synonym: 'Lack of speech') - Score: 0.7866
+2026-03-01 12:05:10 - INFO:   Final Rank 8: HP:0001260 (Synonym: 'Difficulty articulating speech') - Score: 0.7656
+2026-03-01 12:05:10 - INFO:   Final Rank 9: HP:0001963 (Synonym: 'Poor speech discrimination') - Score: 0.7608
+2026-03-01 12:05:10 - INFO:   Final Rank 10: HP:5200038 (Synonym: 'Slow speech') - Score: 0.7602
+2026-03-01 12:05:10 - INFO:   Final Rank 11: HP:5200011 (Synonym: 'Abnormal speech rate') - Score: 0.7438
+2026-03-01 12:05:10 - INFO:   Final Rank 12: HP:5200043 (Synonym: 'Abnormal speech volume') - Score: 0.7298
+2026-03-01 12:05:10 - INFO:   Final Rank 13: HP:5200240 (Synonym: 'Delayed spoken language comprehension') - Score: 0.7283
+2026-03-01 12:05:10 - INFO:   Final Rank 14: HP:5200012 (Synonym: 'Abnormal speech rhythm') - Score: 0.7151
+2026-03-01 12:05:10 - INFO: For phrase 'speech disability', matched context sentence: 'Besides, he had speech disability and could walk independently, but could not run'
+2026-03-01 12:05:10 - INFO: --- Phrase Search Results for 'restricted communicative abilities' ---
+2026-03-01 12:05:10 - INFO:   Rank 0: HP:4000092 ('Poor conversational reciprocity') - Score: 0.7472
+2026-03-01 12:05:10 - INFO:   Rank 1: HP:5200316 ('decreased interpersonal communication') - Score: 0.7424
+2026-03-01 12:05:10 - INFO:   Rank 2: HP:5200316 ('Decreased interpersonal communication') - Score: 0.7424
+2026-03-01 12:05:10 - INFO:   Rank 3: HP:5200316 ('Diminishment of interpersonal communication') - Score: 0.7325
+2026-03-01 12:05:10 - INFO:   Rank 4: HP:0000723 ('Restricted behavior') - Score: 0.7215
+2026-03-01 12:05:10 - INFO:   Rank 5: HP:0000723 ('Restricted behaviour') - Score: 0.7189
+2026-03-01 12:05:10 - INFO:   Rank 6: HP:5200101 ('Limited Repertoire of gestures') - Score: 0.7139
+2026-03-01 12:05:10 - INFO:   Rank 7: HP:0030213 ('Restricted emotional capacity') - Score: 0.6953
+2026-03-01 12:05:10 - INFO:   Rank 8: HP:0012760 ('Impaired social interactions') - Score: 0.6942
+2026-03-01 12:05:10 - INFO:   Rank 9: HP:5200030 ('Diminished integration of verbal and non-verbal communicative behavior') - Score: 0.6897
+2026-03-01 12:05:10 - INFO:   Rank 10: HP:0012760 ('Impaired social interaction') - Score: 0.6879
+2026-03-01 12:05:10 - INFO:   Rank 11: HP:0012760 ('Poor social interactions') - Score: 0.6869
+2026-03-01 12:05:10 - INFO:   Rank 12: HP:4000070 ('Restricted interests') - Score: 0.6865
+2026-03-01 12:05:10 - INFO:   Rank 13: HP:0034434 ('Abnormal communication') - Score: 0.6834
+2026-03-01 12:05:10 - INFO:   Rank 14: HP:0012760 ('Reduced social responsiveness') - Score: 0.6833
+2026-03-01 12:05:10 - INFO:   Rank 15: HP:0031062 ('Impaired transferring ability') - Score: 0.6828
+2026-03-01 12:05:10 - INFO:   Rank 16: HP:0002474 ('Communication delay') - Score: 0.6828
+2026-03-01 12:05:10 - INFO:   Rank 17: HP:0012760 ('Impaired social reciprocity') - Score: 0.6822
+2026-03-01 12:05:10 - INFO:   Rank 18: HP:0000750 ('Speech difficulties') - Score: 0.6802
+2026-03-01 12:05:10 - INFO:   Rank 19: HP:0002465 ('Poor speech') - Score: 0.6764
+2026-03-01 12:05:10 - INFO:   Rank 20: HP:0002465 ('Poor speech') - Score: 0.6764
+2026-03-01 12:05:10 - INFO:   Rank 21: HP:0002463 ('impairments language') - Score: 0.6759
+2026-03-01 12:05:10 - INFO:   Rank 22: HP:0001344 ('Lack of speech') - Score: 0.6733
+2026-03-01 12:05:10 - INFO:   Rank 23: HP:0002546 ('Incomprehensible speech') - Score: 0.6707
+2026-03-01 12:05:10 - INFO:   Rank 24: HP:0002546 ('Incomprehensible speech') - Score: 0.6707
+2026-03-01 12:05:10 - INFO:   Rank 25: HP:0002300 ('Inability to speak') - Score: 0.6700
+2026-03-01 12:05:10 - INFO:   Rank 26: HP:0001376 ('Limited joint mobility') - Score: 0.6646
+2026-03-01 12:05:10 - INFO:   Rank 27: HP:4000081 ('Reduced production of gestures') - Score: 0.6636
+2026-03-01 12:05:10 - INFO:   Rank 28: HP:5200136 ('Reduced social reciprocity') - Score: 0.6636
+2026-03-01 12:05:10 - INFO:   Rank 29: HP:0002167 ('defects speech') - Score: 0.6604
+2026-03-01 12:05:10 - INFO:   Rank 30: HP:5200026 ('Impaired social imitation') - Score: 0.6598
+2026-03-01 12:05:10 - INFO:   Rank 31: HP:5200028 ('Reduced responsiveness to verbal cues') - Score: 0.6598
+2026-03-01 12:05:10 - INFO:   Rank 32: HP:4000082 ('Reduced cooperative play') - Score: 0.6598
+2026-03-01 12:05:10 - INFO:   Rank 33: HP:0030213 ('Restricted Affect') - Score: 0.6578
+2026-03-01 12:05:10 - INFO:   Rank 34: HP:0002463 ('language disability') - Score: 0.6575
+2026-03-01 12:05:10 - INFO:   Rank 35: HP:5200310 ('Reduced, declined or lessened social interactions') - Score: 0.6567
+2026-03-01 12:05:10 - INFO:   Rank 36: HP:5200310 ('Diminishment of social interactions') - Score: 0.6562
+2026-03-01 12:05:10 - INFO:   Rank 37: HP:5200021 ('Reduced social insight') - Score: 0.6538
+2026-03-01 12:05:10 - INFO:   Rank 38: HP:0000723 ('restrictive behaviour') - Score: 0.6536
+2026-03-01 12:05:10 - INFO:   Rank 39: HP:0000723 ('Restrictive behavior') - Score: 0.6500
+2026-03-01 12:05:10 - INFO:   Rank 40: HP:0000723 ('Restrictive behavior') - Score: 0.6500
+2026-03-01 12:05:10 - INFO:   Rank 41: HP:0002463 ('impairment language') - Score: 0.6451
+2026-03-01 12:05:10 - INFO:   Rank 42: HP:0002463 ('language impairment') - Score: 0.6448
+2026-03-01 12:05:10 - INFO:   Rank 43: HP:0002463 ('Language impairment') - Score: 0.6448
+2026-03-01 12:05:10 - INFO:   Rank 44: HP:0000750 ('Poor speech acquisition') - Score: 0.6447
+2026-03-01 12:05:10 - INFO: --- Final Search Results for 'restricted communicative abilities' (Top 15) ---
+2026-03-01 12:05:10 - INFO:   Final Rank 0: HP:4000092 (Synonym: 'Poor conversational reciprocity') - Score: 0.7472
+2026-03-01 12:05:10 - INFO:   Final Rank 1: HP:5200316 (Synonym: 'decreased interpersonal communication') - Score: 0.7424
+2026-03-01 12:05:10 - INFO:   Final Rank 2: HP:0000723 (Synonym: 'Restricted behavior') - Score: 0.7215
+2026-03-01 12:05:10 - INFO:   Final Rank 3: HP:5200101 (Synonym: 'Limited Repertoire of gestures') - Score: 0.7139
+2026-03-01 12:05:10 - INFO:   Final Rank 4: HP:0030213 (Synonym: 'Restricted emotional capacity') - Score: 0.6953
+2026-03-01 12:05:10 - INFO:   Final Rank 5: HP:0012760 (Synonym: 'Impaired social interactions') - Score: 0.6942
+2026-03-01 12:05:10 - INFO:   Final Rank 6: HP:5200030 (Synonym: 'Diminished integration of verbal and non-verbal communicative behavior') - Score: 0.6897
+2026-03-01 12:05:10 - INFO:   Final Rank 7: HP:4000070 (Synonym: 'Restricted interests') - Score: 0.6865
+2026-03-01 12:05:10 - INFO:   Final Rank 8: HP:0034434 (Synonym: 'Abnormal communication') - Score: 0.6834
+2026-03-01 12:05:10 - INFO:   Final Rank 9: HP:0031062 (Synonym: 'Impaired transferring ability') - Score: 0.6828
+2026-03-01 12:05:10 - INFO:   Final Rank 10: HP:0002474 (Synonym: 'Communication delay') - Score: 0.6828
+2026-03-01 12:05:10 - INFO:   Final Rank 11: HP:0000750 (Synonym: 'Speech difficulties') - Score: 0.6802
+2026-03-01 12:05:10 - INFO:   Final Rank 12: HP:0002465 (Synonym: 'Poor speech') - Score: 0.6764
+2026-03-01 12:05:10 - INFO:   Final Rank 13: HP:0002463 (Synonym: 'impairments language') - Score: 0.6759
+2026-03-01 12:05:10 - INFO:   Final Rank 14: HP:0001344 (Synonym: 'Lack of speech') - Score: 0.6733
+2026-03-01 12:05:10 - INFO: For phrase 'restricted communicative abilities', matched context sentence: 'He had restricted communicative abilities and suffered from severe mental retardation'
+2026-03-01 12:05:10 - INFO: --- Phrase Search Results for 'severe mental retardation' ---
+2026-03-01 12:05:10 - INFO:   Rank 0: HP:0010864 ('severe mental retardation') - Score: 1.0000
+2026-03-01 12:05:10 - INFO:   Rank 1: HP:0010864 ('Severe mental retardation') - Score: 1.0000
+2026-03-01 12:05:10 - INFO:   Rank 2: HP:0010864 ('Mental retardation, severe') - Score: 0.9599
+2026-03-01 12:05:10 - INFO:   Rank 3: HP:0011344 ('Severe psychomotor retardation') - Score: 0.9065
+2026-03-01 12:05:10 - INFO:   Rank 4: HP:0010864 ('severe intellectual disability') - Score: 0.8904
+2026-03-01 12:05:10 - INFO:   Rank 5: HP:0010864 ('Severe intellectual disability') - Score: 0.8904
+2026-03-01 12:05:10 - INFO:   Rank 6: HP:0002187 ('Profound mental retardation') - Score: 0.8656
+2026-03-01 12:05:10 - INFO:   Rank 7: HP:0001249 ('mental retardations') - Score: 0.8547
+2026-03-01 12:05:10 - INFO:   Rank 8: HP:0001249 ('mental retardation') - Score: 0.8547
+2026-03-01 12:05:10 - INFO:   Rank 9: HP:0001249 ('Mental retardation') - Score: 0.8547
+2026-03-01 12:05:10 - INFO:   Rank 10: HP:0010864 ('Intellectual disability, severe') - Score: 0.8472
+2026-03-01 12:05:10 - INFO:   Rank 11: HP:0001256 ('mild mental retardation') - Score: 0.8471
+2026-03-01 12:05:10 - INFO:   Rank 12: HP:0001256 ('Mild mental retardation') - Score: 0.8471
+2026-03-01 12:05:10 - INFO:   Rank 13: HP:0002342 ('Moderate mental retardation') - Score: 0.8406
+2026-03-01 12:05:10 - INFO:   Rank 14: HP:0010864 ('Early and severe mental retardation') - Score: 0.8383
+2026-03-01 12:05:10 - INFO:   Rank 15: HP:0001256 ('mental mild retardation') - Score: 0.8356
+2026-03-01 12:05:10 - INFO:   Rank 16: HP:0001249 ('Mental-retardation') - Score: 0.8356
+2026-03-01 12:05:10 - INFO:   Rank 17: HP:0001256 ('mental retardation mild') - Score: 0.8235
+2026-03-01 12:05:10 - INFO:   Rank 18: HP:0001256 ('Mental retardation, mild') - Score: 0.8127
+2026-03-01 12:05:10 - INFO:   Rank 19: HP:0002342 ('Mental retardation, moderate') - Score: 0.8051
+2026-03-01 12:05:10 - INFO:   Rank 20: HP:0010864 ('severe intellectual development disorder') - Score: 0.8036
+2026-03-01 12:05:10 - INFO:   Rank 21: HP:0001263 ('Retarded mental development') - Score: 0.8009
+2026-03-01 12:05:10 - INFO:   Rank 22: HP:0006889 ('borderline mental retardation') - Score: 0.7970
+2026-03-01 12:05:10 - INFO:   Rank 23: HP:0002187 ('Mental retardation, profound') - Score: 0.7940
+2026-03-01 12:05:10 - INFO:   Rank 24: HP:0001263 ('Developmental retardation') - Score: 0.7909
+2026-03-01 12:05:10 - INFO:   Rank 25: HP:0008850 ('Marked growth retardation') - Score: 0.7815
+2026-03-01 12:05:10 - INFO:   Rank 26: HP:0001249 ('Mental retardation, nonspecific') - Score: 0.7769
+2026-03-01 12:05:10 - INFO:   Rank 27: HP:0008846 ('Severe intrauterine growth retardation') - Score: 0.7720
+2026-03-01 12:05:10 - INFO:   Rank 28: HP:0011343 ('Psychomotor retardation, moderate') - Score: 0.7649
+2026-03-01 12:05:10 - INFO:   Rank 29: HP:0001270 ('Motor retardation') - Score: 0.7623
+2026-03-01 12:05:10 - INFO:   Rank 30: HP:0001263 ('Mental and motor retardation') - Score: 0.7541
+2026-03-01 12:05:10 - INFO:   Rank 31: HP:0010864 ('severe mental retardation (i.q. 20-34)') - Score: 0.7524
+2026-03-01 12:05:10 - INFO:   Rank 32: HP:0006889 ('Mental retardation, borderline') - Score: 0.7502
+2026-03-01 12:05:10 - INFO:   Rank 33: HP:0001263 ('Motormental retardation') - Score: 0.7495
+2026-03-01 12:05:10 - INFO:   Rank 34: HP:0002342 ('moderate intellectual disability') - Score: 0.7484
+2026-03-01 12:05:10 - INFO:   Rank 35: HP:0002342 ('Moderate intellectual disability') - Score: 0.7484
+2026-03-01 12:05:10 - INFO:   Rank 36: HP:0001249 ('Intellectual disability') - Score: 0.7471
+2026-03-01 12:05:10 - INFO:   Rank 37: HP:0001249 ('Intellectual disability') - Score: 0.7471
+2026-03-01 12:05:10 - INFO:   Rank 38: HP:0011342 ('Psychomotor retardation, mild') - Score: 0.7462
+2026-03-01 12:05:10 - INFO:   Rank 39: HP:0008850 ('Severe postnatal growth retardation') - Score: 0.7456
+2026-03-01 12:05:10 - INFO:   Rank 40: HP:0012736 ('Psychomotor retardation, profound') - Score: 0.7443
+2026-03-01 12:05:10 - INFO:   Rank 41: HP:0002187 ('Profound intellectual disability') - Score: 0.7435
+2026-03-01 12:05:10 - INFO:   Rank 42: HP:0001263 ('Retarded development') - Score: 0.7426
+2026-03-01 12:05:10 - INFO:   Rank 43: HP:0100543 ('Intellectual impairment') - Score: 0.7419
+2026-03-01 12:05:10 - INFO:   Rank 44: HP:0001256 ('mild intellectual disability') - Score: 0.7418
+2026-03-01 12:05:10 - INFO: --- Final Search Results for 'severe mental retardation' (Top 15) ---
+2026-03-01 12:05:10 - INFO:   Final Rank 0: HP:0010864 (Synonym: 'severe mental retardation') - Score: 1.0000
+2026-03-01 12:05:10 - INFO:   Final Rank 1: HP:0011344 (Synonym: 'Severe psychomotor retardation') - Score: 0.9065
+2026-03-01 12:05:10 - INFO:   Final Rank 2: HP:0002187 (Synonym: 'Profound mental retardation') - Score: 0.8656
+2026-03-01 12:05:10 - INFO:   Final Rank 3: HP:0001249 (Synonym: 'mental retardations') - Score: 0.8547
+2026-03-01 12:05:10 - INFO:   Final Rank 4: HP:0001256 (Synonym: 'mild mental retardation') - Score: 0.8471
+2026-03-01 12:05:10 - INFO:   Final Rank 5: HP:0002342 (Synonym: 'Moderate mental retardation') - Score: 0.8406
+2026-03-01 12:05:10 - INFO:   Final Rank 6: HP:0001263 (Synonym: 'Retarded mental development') - Score: 0.8009
+2026-03-01 12:05:10 - INFO:   Final Rank 7: HP:0006889 (Synonym: 'borderline mental retardation') - Score: 0.7970
+2026-03-01 12:05:10 - INFO:   Final Rank 8: HP:0008850 (Synonym: 'Marked growth retardation') - Score: 0.7815
+2026-03-01 12:05:10 - INFO:   Final Rank 9: HP:0008846 (Synonym: 'Severe intrauterine growth retardation') - Score: 0.7720
+2026-03-01 12:05:10 - INFO:   Final Rank 10: HP:0011343 (Synonym: 'Psychomotor retardation, moderate') - Score: 0.7649
+2026-03-01 12:05:10 - INFO:   Final Rank 11: HP:0001270 (Synonym: 'Motor retardation') - Score: 0.7623
+2026-03-01 12:05:10 - INFO:   Final Rank 12: HP:0011342 (Synonym: 'Psychomotor retardation, mild') - Score: 0.7462
+2026-03-01 12:05:10 - INFO:   Final Rank 13: HP:0012736 (Synonym: 'Psychomotor retardation, profound') - Score: 0.7443
+2026-03-01 12:05:10 - INFO:   Final Rank 14: HP:0100543 (Synonym: 'Intellectual impairment') - Score: 0.7419
+2026-03-01 12:05:10 - INFO: For phrase 'severe mental retardation', matched context sentence: 'He had restricted communicative abilities and suffered from severe mental retardation'
+2026-03-01 12:05:10 - INFO: --- Phrase Search Results for 'hypothyroidism' ---
+2026-03-01 12:05:10 - INFO:   Rank 0: HP:0000821 ('hypothyroidism') - Score: 1.0000
+2026-03-01 12:05:10 - INFO:   Rank 1: HP:0000821 ('Hypothyroidism') - Score: 1.0000
+2026-03-01 12:05:10 - INFO:   Rank 2: HP:0000821 ('hypothyroidisms') - Score: 0.9458
+2026-03-01 12:05:10 - INFO:   Rank 3: HP:0008245 ('pituitary hypothyroidism') - Score: 0.9052
+2026-03-01 12:05:10 - INFO:   Rank 4: HP:0008245 ('Pituitary hypothyroidism') - Score: 0.9052
+2026-03-01 12:05:10 - INFO:   Rank 5: HP:0000821 ('hypothyroid') - Score: 0.8974
+2026-03-01 12:05:10 - INFO:   Rank 6: HP:0008245 ('Secondary hypothyroidism') - Score: 0.8837
+2026-03-01 12:05:10 - INFO:   Rank 7: HP:0008245 ('hypothyroidism pituitary') - Score: 0.8833
+2026-03-01 12:05:10 - INFO:   Rank 8: HP:0008237 ('hypothalamic hypothyroidism') - Score: 0.8770
+2026-03-01 12:05:10 - INFO:   Rank 9: HP:0008237 ('Hypothalamic hypothyroidism') - Score: 0.8770
+2026-03-01 12:05:10 - INFO:   Rank 10: HP:0008237 ('Tertiary hypothyroidism') - Score: 0.8734
+2026-03-01 12:05:10 - INFO:   Rank 11: HP:0011787 ('central hypothyroidism') - Score: 0.8679
+2026-03-01 12:05:10 - INFO:   Rank 12: HP:0011787 ('Central hypothyroidism') - Score: 0.8679
+2026-03-01 12:05:10 - INFO:   Rank 13: HP:0000832 ('Primary hypothyroidism') - Score: 0.8627
+2026-03-01 12:05:10 - INFO:   Rank 14: HP:0008245 ('TSH deficient hypothyroidism') - Score: 0.8499
+2026-03-01 12:05:10 - INFO:   Rank 15: HP:0000851 ('congenital hypothyroidism') - Score: 0.8400
+2026-03-01 12:05:10 - INFO:   Rank 16: HP:0000851 ('Congenital hypothyroidism') - Score: 0.8400
+2026-03-01 12:05:10 - INFO:   Rank 17: HP:0000832 ('primary hypothyroidism disorder') - Score: 0.8377
+2026-03-01 12:05:10 - INFO:   Rank 18: HP:0011787 ('hypothyroidism central') - Score: 0.8360
+2026-03-01 12:05:10 - INFO:   Rank 19: HP:0008223 ('Mild hypothyroidism') - Score: 0.8352
+2026-03-01 12:05:10 - INFO:   Rank 20: HP:0008191 ('Athyroidal hypothyroidism') - Score: 0.8344
+2026-03-01 12:05:10 - INFO:   Rank 21: HP:0011787 ('central hypothyroid') - Score: 0.8322
+2026-03-01 12:05:10 - INFO:   Rank 22: HP:0008223 ('Subclinical hypothyroidism') - Score: 0.8262
+2026-03-01 12:05:10 - INFO:   Rank 23: HP:0000832 ('primary hypothyroidism condition') - Score: 0.8245
+2026-03-01 12:05:10 - INFO:   Rank 24: HP:0011787 ('hypothyroid central') - Score: 0.8170
+2026-03-01 12:05:10 - INFO:   Rank 25: HP:0000851 ('Hypothyroidism, congenital') - Score: 0.8170
+2026-03-01 12:05:10 - INFO:   Rank 26: HP:0000851 ('hypothyroidism congenital') - Score: 0.8109
+2026-03-01 12:05:10 - INFO:   Rank 27: HP:0008223 ('Compensated hypothyroidism') - Score: 0.8104
+2026-03-01 12:05:10 - INFO:   Rank 28: HP:0005990 ('thyroid hypoplasia') - Score: 0.8052
+2026-03-01 12:05:10 - INFO:   Rank 29: HP:0005990 ('Thyroid hypoplasia') - Score: 0.8052
+2026-03-01 12:05:10 - INFO:   Rank 30: HP:0000832 ('acquired primary hypothyroidism') - Score: 0.7817
+2026-03-01 12:05:10 - INFO:   Rank 31: HP:0000851 ('infantile hypothyroidism') - Score: 0.7744
+2026-03-01 12:05:10 - INFO:   Rank 32: HP:0000836 ('hyperthyroidism') - Score: 0.7715
+2026-03-01 12:05:10 - INFO:   Rank 33: HP:0000836 ('Hyperthyroidism') - Score: 0.7715
+2026-03-01 12:05:10 - INFO:   Rank 34: HP:0005990 ('hypoplasia of thyroid') - Score: 0.7649
+2026-03-01 12:05:10 - INFO:   Rank 35: HP:0500136 ('Hypothreoninemia') - Score: 0.7640
+2026-03-01 12:05:10 - INFO:   Rank 36: HP:0000821 ('Underactive thyroid') - Score: 0.7591
+2026-03-01 12:05:10 - INFO:   Rank 37: HP:0000836 ('hyperthyroid') - Score: 0.7536
+2026-03-01 12:05:10 - INFO:   Rank 38: HP:0005990 ('congenital thyroid hypoplasia') - Score: 0.7452
+2026-03-01 12:05:10 - INFO:   Rank 39: HP:0100646 ('thyroiditis') - Score: 0.7395
+2026-03-01 12:05:10 - INFO:   Rank 40: HP:0100646 ('Thyroiditis') - Score: 0.7395
+2026-03-01 12:05:10 - INFO:   Rank 41: HP:0002045 ('hypothermia') - Score: 0.7268
+2026-03-01 12:05:10 - INFO:   Rank 42: HP:0002045 ('Hypothermia') - Score: 0.7268
+2026-03-01 12:05:10 - INFO:   Rank 43: HP:0002045 ('Hypothermia') - Score: 0.7268
+2026-03-01 12:05:10 - INFO:   Rank 44: HP:0008245 ('Thyrotropin deficiency') - Score: 0.7244
+2026-03-01 12:05:10 - INFO: --- Final Search Results for 'hypothyroidism' (Top 13) ---
+2026-03-01 12:05:10 - INFO:   Final Rank 0: HP:0000821 (Synonym: 'hypothyroidism') - Score: 1.0000
+2026-03-01 12:05:10 - INFO:   Final Rank 1: HP:0008245 (Synonym: 'pituitary hypothyroidism') - Score: 0.9052
+2026-03-01 12:05:10 - INFO:   Final Rank 2: HP:0008237 (Synonym: 'hypothalamic hypothyroidism') - Score: 0.8770
+2026-03-01 12:05:10 - INFO:   Final Rank 3: HP:0011787 (Synonym: 'central hypothyroidism') - Score: 0.8679
+2026-03-01 12:05:10 - INFO:   Final Rank 4: HP:0000832 (Synonym: 'Primary hypothyroidism') - Score: 0.8627
+2026-03-01 12:05:10 - INFO:   Final Rank 5: HP:0000851 (Synonym: 'congenital hypothyroidism') - Score: 0.8400
+2026-03-01 12:05:10 - INFO:   Final Rank 6: HP:0008223 (Synonym: 'Mild hypothyroidism') - Score: 0.8352
+2026-03-01 12:05:10 - INFO:   Final Rank 7: HP:0008191 (Synonym: 'Athyroidal hypothyroidism') - Score: 0.8344
+2026-03-01 12:05:10 - INFO:   Final Rank 8: HP:0005990 (Synonym: 'thyroid hypoplasia') - Score: 0.8052
+2026-03-01 12:05:10 - INFO:   Final Rank 9: HP:0000836 (Synonym: 'hyperthyroidism') - Score: 0.7715
+2026-03-01 12:05:10 - INFO:   Final Rank 10: HP:0500136 (Synonym: 'Hypothreoninemia') - Score: 0.7640
+2026-03-01 12:05:10 - INFO:   Final Rank 11: HP:0100646 (Synonym: 'thyroiditis') - Score: 0.7395
+2026-03-01 12:05:10 - INFO:   Final Rank 12: HP:0002045 (Synonym: 'hypothermia') - Score: 0.7268
+2026-03-01 12:05:10 - INFO: For phrase 'hypothyroidism', matched context sentence: 'Thyroid function test showed hypothyroidism, controlled by levothyroxine since 2 yr old'
+2026-03-01 12:05:10 - INFO: --- Phrase Search Results for 'tonic-colonic seizures' ---
+2026-03-01 12:05:10 - INFO:   Rank 0: HP:0032792 ('Tonic seizure') - Score: 0.8065
+2026-03-01 12:05:10 - INFO:   Rank 1: HP:0002069 ('Seizures, tonic-clonic') - Score: 0.8052
+2026-03-01 12:05:10 - INFO:   Rank 2: HP:0011167 ('Segmental tonic seizure') - Score: 0.7824
+2026-03-01 12:05:10 - INFO:   Rank 3: HP:0002069 ('Tonic-clonic convulsions') - Score: 0.7821
+2026-03-01 12:05:10 - INFO:   Rank 4: HP:0002069 ('Tonic-clonic convulsion') - Score: 0.7769
+2026-03-01 12:05:10 - INFO:   Rank 5: HP:0011167 ('Partial tonic seizure') - Score: 0.7552
+2026-03-01 12:05:10 - INFO:   Rank 6: HP:0011167 ('Focal tonic seizures') - Score: 0.7509
+2026-03-01 12:05:10 - INFO:   Rank 7: HP:0011167 ('Partial tonic seizures') - Score: 0.7507
+2026-03-01 12:05:10 - INFO:   Rank 8: HP:0011167 ('focal tonic seizure') - Score: 0.7488
+2026-03-01 12:05:10 - INFO:   Rank 9: HP:0011167 ('Focal tonic seizure') - Score: 0.7488
+2026-03-01 12:05:10 - INFO:   Rank 10: HP:0025190 ('Primarily generalized tonic-clonic seizures') - Score: 0.7484
+2026-03-01 12:05:10 - INFO:   Rank 11: HP:0025190 ('Primary generalized tonic-clonic seizures') - Score: 0.7482
+2026-03-01 12:05:10 - INFO:   Rank 12: HP:0025190 ('Primary generalized tonic-clonic seizure') - Score: 0.7476
+2026-03-01 12:05:10 - INFO:   Rank 13: HP:0010818 ('generalized tonic seizure') - Score: 0.7475
+2026-03-01 12:05:10 - INFO:   Rank 14: HP:0010818 ('Generalized tonic seizure') - Score: 0.7475
+2026-03-01 12:05:10 - INFO:   Rank 15: HP:0011167 ('Local tonic seizures') - Score: 0.7450
+2026-03-01 12:05:10 - INFO:   Rank 16: HP:0025190 ('Primary generalised tonic-clonic seizures') - Score: 0.7432
+2026-03-01 12:05:10 - INFO:   Rank 17: HP:0002069 ('Bilateral tonic-clonic seizure') - Score: 0.7424
+2026-03-01 12:05:10 - INFO:   Rank 18: HP:0010818 ('generalised tonic seizure') - Score: 0.7413
+2026-03-01 12:05:10 - INFO:   Rank 19: HP:0010818 ('Generalised tonic seizure') - Score: 0.7413
+2026-03-01 12:05:10 - INFO:   Rank 20: HP:0025190 ('Primary generalised tonic-clonic seizure') - Score: 0.7408
+2026-03-01 12:05:10 - INFO:   Rank 21: HP:0025190 ('Primarily generalised tonic-clonic seizures') - Score: 0.7403
+2026-03-01 12:05:10 - INFO:   Rank 22: HP:0011167 ('Localized tonic seizure') - Score: 0.7381
+2026-03-01 12:05:10 - INFO:   Rank 23: HP:0010818 ('Generalized tonic seizures') - Score: 0.7362
+2026-03-01 12:05:10 - INFO:   Rank 24: HP:0011167 ('Localised tonic seizure') - Score: 0.7354
+2026-03-01 12:05:10 - INFO:   Rank 25: HP:0025190 ('Generalized-onset tonic-clonic seizure') - Score: 0.7338
+2026-03-01 12:05:10 - INFO:   Rank 26: HP:0010818 ('Generalised tonic seizures') - Score: 0.7301
+2026-03-01 12:05:10 - INFO:   Rank 27: HP:0025190 ('Generalised-onset tonic-clonic seizure') - Score: 0.7297
+2026-03-01 12:05:10 - INFO:   Rank 28: HP:0007193 ('Morning generalised tonic-clonic seizures') - Score: 0.7159
+2026-03-01 12:05:10 - INFO:   Rank 29: HP:0011167 ('focal onset tonic seizure') - Score: 0.7143
+2026-03-01 12:05:10 - INFO:   Rank 30: HP:0002069 ('Generalized tonic-clonic seizure (without specification of onset)') - Score: 0.7112
+2026-03-01 12:05:10 - INFO:   Rank 31: HP:0007193 ('Morning generalized tonic-clonic seizures') - Score: 0.7111
+2026-03-01 12:05:10 - INFO:   Rank 32: HP:0032660 ('Tonic-clonic status epilepticus') - Score: 0.7100
+2026-03-01 12:05:10 - INFO:   Rank 33: HP:0010818 ('generalized onset tonic epileptic seizure') - Score: 0.7065
+2026-03-01 12:05:10 - INFO:   Rank 34: HP:0020221 ('Clonic seizure') - Score: 0.7049
+2026-03-01 12:05:10 - INFO:   Rank 35: HP:0010818 ('generalized-onset tonic epileptic seizure') - Score: 0.7046
+2026-03-01 12:05:10 - INFO:   Rank 36: HP:0002069 ('Generalised tonic-clonic seizure (without specification of onset)') - Score: 0.7040
+2026-03-01 12:05:10 - INFO:   Rank 37: HP:0002266 ('Segmental clonic seizure') - Score: 0.7015
+2026-03-01 12:05:10 - INFO:   Rank 38: HP:0010818 ('generalised onset tonic epileptic seizure') - Score: 0.7004
+2026-03-01 12:05:10 - INFO:   Rank 39: HP:0010818 ('generalised-onset tonic epileptic seizure') - Score: 0.7001
+2026-03-01 12:05:10 - INFO:   Rank 40: HP:0025190 ('Generalised tonic-clonic seizures without focal onset') - Score: 0.6930
+2026-03-01 12:05:10 - INFO:   Rank 41: HP:0025190 ('Generalised tonic-clonic seizure without focal onset') - Score: 0.6901
+2026-03-01 12:05:10 - INFO:   Rank 42: HP:0025190 ('Generalized tonic-clonic seizures without focal onset') - Score: 0.6898
+2026-03-01 12:05:10 - INFO:   Rank 43: HP:0025190 ('Generalized tonic-clonic seizure without focal onset') - Score: 0.6855
+2026-03-01 12:05:10 - INFO:   Rank 44: HP:0010819 ('Atonic seizures') - Score: 0.6846
+2026-03-01 12:05:10 - INFO: --- Final Search Results for 'tonic-colonic seizures' (Top 10) ---
+2026-03-01 12:05:10 - INFO:   Final Rank 0: HP:0032792 (Synonym: 'Tonic seizure') - Score: 0.8065
+2026-03-01 12:05:10 - INFO:   Final Rank 1: HP:0002069 (Synonym: 'Seizures, tonic-clonic') - Score: 0.8052
+2026-03-01 12:05:10 - INFO:   Final Rank 2: HP:0011167 (Synonym: 'Segmental tonic seizure') - Score: 0.7824
+2026-03-01 12:05:10 - INFO:   Final Rank 3: HP:0025190 (Synonym: 'Primarily generalized tonic-clonic seizures') - Score: 0.7484
+2026-03-01 12:05:10 - INFO:   Final Rank 4: HP:0010818 (Synonym: 'generalized tonic seizure') - Score: 0.7475
+2026-03-01 12:05:10 - INFO:   Final Rank 5: HP:0007193 (Synonym: 'Morning generalised tonic-clonic seizures') - Score: 0.7159
+2026-03-01 12:05:10 - INFO:   Final Rank 6: HP:0032660 (Synonym: 'Tonic-clonic status epilepticus') - Score: 0.7100
+2026-03-01 12:05:10 - INFO:   Final Rank 7: HP:0020221 (Synonym: 'Clonic seizure') - Score: 0.7049
+2026-03-01 12:05:10 - INFO:   Final Rank 8: HP:0002266 (Synonym: 'Segmental clonic seizure') - Score: 0.7015
+2026-03-01 12:05:10 - INFO:   Final Rank 9: HP:0010819 (Synonym: 'Atonic seizures') - Score: 0.6846
+2026-03-01 12:05:10 - INFO: For phrase 'tonic-colonic seizures', matched context sentence: 'He was admitted in a hospital because of tonic-colonic seizures and valproate sodium was administered for him'
+2026-03-01 12:05:10 - INFO: --- Phrase Search Results for 'hyperactivity' ---
+2026-03-01 12:05:10 - INFO:   Rank 0: HP:0000752 ('Hyperactivity') - Score: 1.0000
+2026-03-01 12:05:10 - INFO:   Rank 1: HP:0000752 ('Hyperactive behavior') - Score: 0.9313
+2026-03-01 12:05:10 - INFO:   Rank 2: HP:0000752 ('Hyperactive behaviour') - Score: 0.9278
+2026-03-01 12:05:10 - INFO:   Rank 3: HP:0002487 ('Hyperactive movements') - Score: 0.9037
+2026-03-01 12:05:10 - INFO:   Rank 4: HP:0002487 ('Hyperkinesia') - Score: 0.8537
+2026-03-01 12:05:10 - INFO:   Rank 5: HP:0000737 ('Hyperreactivity') - Score: 0.8535
+2026-03-01 12:05:10 - INFO:   Rank 6: HP:0000737 ('Emotional overactivity') - Score: 0.7935
+2026-03-01 12:05:10 - INFO:   Rank 7: HP:0000718 ('Aggressiveness') - Score: 0.7919
+2026-03-01 12:05:10 - INFO:   Rank 8: HP:0000752 ('Hyperkinetic disorder') - Score: 0.7632
+2026-03-01 12:05:10 - INFO:   Rank 9: HP:5200263 ('Abnormally increased motivation') - Score: 0.7578
+2026-03-01 12:05:10 - INFO:   Rank 10: HP:0007018 ('attention deficit hyperactivity disorder') - Score: 0.7552
+2026-03-01 12:05:10 - INFO:   Rank 11: HP:0007018 ('Attention deficit hyperactivity disorder') - Score: 0.7552
+2026-03-01 12:05:10 - INFO:   Rank 12: HP:0002487 ('Hyperkinetic movements') - Score: 0.7533
+2026-03-01 12:05:10 - INFO:   Rank 13: HP:0007018 ('adhd - attention deficit disorder with hyperactivity') - Score: 0.7526
+2026-03-01 12:05:10 - INFO:   Rank 14: HP:0002487 ('Hyperkinesis') - Score: 0.7476
+2026-03-01 12:05:10 - INFO:   Rank 15: HP:0000752 ('More active than typical') - Score: 0.7456
+2026-03-01 12:05:10 - INFO:   Rank 16: HP:0007018 ('adhd') - Score: 0.7442
+2026-03-01 12:05:10 - INFO:   Rank 17: HP:0007018 ('ADHD') - Score: 0.7442
+2026-03-01 12:05:10 - INFO:   Rank 18: HP:0002717 ('Adrenal overactivity') - Score: 0.7439
+2026-03-01 12:05:10 - INFO:   Rank 19: HP:0000737 ('Oversensitivity') - Score: 0.7439
+2026-03-01 12:05:10 - INFO:   Rank 20: HP:5200231 ('Hypervigilance') - Score: 0.7411
+2026-03-01 12:05:10 - INFO:   Rank 21: HP:0007018 ('attention deficit-hyperactivity disorder') - Score: 0.7364
+2026-03-01 12:05:10 - INFO:   Rank 22: HP:0007018 ('Attention deficit-hyperactivity disorder') - Score: 0.7364
+2026-03-01 12:05:10 - INFO:   Rank 23: HP:0003559 ('Muscle hyperirritability') - Score: 0.7335
+2026-03-01 12:05:10 - INFO:   Rank 24: HP:0000737 ('Heightened reactivity state') - Score: 0.7334
+2026-03-01 12:05:10 - INFO:   Rank 25: HP:0011174 ('Hyperkinetic seizures') - Score: 0.7258
+2026-03-01 12:05:10 - INFO:   Rank 26: HP:0100710 ('impulsivity') - Score: 0.7252
+2026-03-01 12:05:10 - INFO:   Rank 27: HP:0100710 ('Impulsivity') - Score: 0.7252
+2026-03-01 12:05:10 - INFO:   Rank 28: HP:0100710 ('Impulsivity') - Score: 0.7252
+2026-03-01 12:05:10 - INFO:   Rank 29: HP:0000719 ('inappropriate behaviour') - Score: 0.7239
+2026-03-01 12:05:10 - INFO:   Rank 30: HP:0000719 ('Inappropriate behaviour') - Score: 0.7239
+2026-03-01 12:05:10 - INFO:   Rank 31: HP:0012534 ('Hyperpathia') - Score: 0.7218
+2026-03-01 12:05:10 - INFO:   Rank 32: HP:0000733 ('repetitive behaviour') - Score: 0.7185
+2026-03-01 12:05:10 - INFO:   Rank 33: HP:0002375 ('hypoactivity') - Score: 0.7182
+2026-03-01 12:05:10 - INFO:   Rank 34: HP:0000733 ('Repetitive behavior') - Score: 0.7173
+2026-03-01 12:05:10 - INFO:   Rank 35: HP:0007018 ('attention deficit hyperactivity disorder, hyperactive impulsive type') - Score: 0.7127
+2026-03-01 12:05:10 - INFO:   Rank 36: HP:0000719 ('inappropriate behavior') - Score: 0.7114
+2026-03-01 12:05:10 - INFO:   Rank 37: HP:0000719 ('Inappropriate behavior') - Score: 0.7114
+2026-03-01 12:05:10 - INFO:   Rank 38: HP:0000719 ('Inappropriate behavior') - Score: 0.7114
+2026-03-01 12:05:10 - INFO:   Rank 39: HP:0007018 ('attention deficit hyperactivity disorder, predominantly hyperactive impulsive type') - Score: 0.7110
+2026-03-01 12:05:10 - INFO:   Rank 40: HP:0100710 ('impulsive behaviour') - Score: 0.7105
+2026-03-01 12:05:10 - INFO:   Rank 41: HP:0001276 ('Hypertonicity') - Score: 0.7101
+2026-03-01 12:05:10 - INFO:   Rank 42: HP:0000710 ('Hyperorality') - Score: 0.7074
+2026-03-01 12:05:10 - INFO:   Rank 43: HP:0000710 ('Hyperorality') - Score: 0.7074
+2026-03-01 12:05:10 - INFO:   Rank 44: HP:5200332 ('Addictive activity') - Score: 0.7071
+2026-03-01 12:05:10 - INFO: --- Final Search Results for 'hyperactivity' (Top 15) ---
+2026-03-01 12:05:10 - INFO:   Final Rank 0: HP:0000752 (Synonym: 'Hyperactivity') - Score: 1.0000
+2026-03-01 12:05:10 - INFO:   Final Rank 1: HP:0002487 (Synonym: 'Hyperactive movements') - Score: 0.9037
+2026-03-01 12:05:10 - INFO:   Final Rank 2: HP:0000737 (Synonym: 'Hyperreactivity') - Score: 0.8535
+2026-03-01 12:05:10 - INFO:   Final Rank 3: HP:0000718 (Synonym: 'Aggressiveness') - Score: 0.7919
+2026-03-01 12:05:10 - INFO:   Final Rank 4: HP:5200263 (Synonym: 'Abnormally increased motivation') - Score: 0.7578
+2026-03-01 12:05:10 - INFO:   Final Rank 5: HP:0007018 (Synonym: 'attention deficit hyperactivity disorder') - Score: 0.7552
+2026-03-01 12:05:10 - INFO:   Final Rank 6: HP:0002717 (Synonym: 'Adrenal overactivity') - Score: 0.7439
+2026-03-01 12:05:10 - INFO:   Final Rank 7: HP:5200231 (Synonym: 'Hypervigilance') - Score: 0.7411
+2026-03-01 12:05:10 - INFO:   Final Rank 8: HP:0003559 (Synonym: 'Muscle hyperirritability') - Score: 0.7335
+2026-03-01 12:05:10 - INFO:   Final Rank 9: HP:0011174 (Synonym: 'Hyperkinetic seizures') - Score: 0.7258
+2026-03-01 12:05:10 - INFO:   Final Rank 10: HP:0100710 (Synonym: 'impulsivity') - Score: 0.7252
+2026-03-01 12:05:10 - INFO:   Final Rank 11: HP:0000719 (Synonym: 'inappropriate behaviour') - Score: 0.7239
+2026-03-01 12:05:10 - INFO:   Final Rank 12: HP:0012534 (Synonym: 'Hyperpathia') - Score: 0.7218
+2026-03-01 12:05:10 - INFO:   Final Rank 13: HP:0000733 (Synonym: 'repetitive behaviour') - Score: 0.7185
+2026-03-01 12:05:10 - INFO:   Final Rank 14: HP:0002375 (Synonym: 'hypoactivity') - Score: 0.7182
+2026-03-01 12:05:10 - INFO: For phrase 'hyperactivity', matched context sentence: 'At the age of 6 yr, he was referred to Children Neurology Department in Mashhad due to hyperactivity, where received risperidone'
+Processing Log for Patient ID: 58
+============================================================
+2026-03-01 13:18:06 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'seizure attacks'
+2026-03-01 13:18:09 - INFO: Mapping Result: Phrase='seizure attacks' -> HPO='HP:0001250' (Reason: ok)
+2026-03-01 13:18:09 - INFO: Generated HPO Term for index 911: HP:0001250
+Processing Log for Patient ID: 58
+============================================================
+2026-03-01 13:18:09 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'neonatal icterus'
+2026-03-01 13:18:11 - INFO: Mapping Result: Phrase='neonatal icterus' -> HPO='HP:0006579' (Reason: ok)
+2026-03-01 13:18:11 - INFO: Generated HPO Term for index 912: HP:0006579
+Processing Log for Patient ID: 58
+============================================================
+2026-03-01 13:18:11 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'unusual laughing facial expression'
+2026-03-01 13:18:14 - INFO: Mapping Result: Phrase='unusual laughing facial expression' -> HPO='HP:0000748' (Reason: ok)
+2026-03-01 13:18:14 - INFO: Generated HPO Term for index 915: HP:0000748
+Processing Log for Patient ID: 58
+============================================================
+2026-03-01 13:18:14 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'unsteady walking'
+2026-03-01 13:18:16 - INFO: Mapping Result: Phrase='unsteady walking' -> HPO='HP:0002317' (Reason: ok)
+2026-03-01 13:18:16 - INFO: Generated HPO Term for index 916: HP:0002317
+Processing Log for Patient ID: 58
+============================================================
+2026-03-01 13:18:16 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'speech disability'
+2026-03-01 13:18:18 - INFO: Mapping Result: Phrase='speech disability' -> HPO='HP:0002463' (Reason: ok)
+2026-03-01 13:18:18 - INFO: Generated HPO Term for index 917: HP:0002463
+Processing Log for Patient ID: 58
+============================================================
+2026-03-01 13:18:18 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'restricted communicative abilities'
+2026-03-01 13:18:21 - INFO: Mapping Result: Phrase='restricted communicative abilities' -> HPO='HP:0002463' (Reason: ok)
+2026-03-01 13:18:21 - INFO: Generated HPO Term for index 918: HP:0002463
+Processing Log for Patient ID: 58
+============================================================
+2026-03-01 13:18:21 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'tonic-colonic seizures'
+2026-03-01 13:18:24 - INFO: Mapping Result: Phrase='tonic-colonic seizures' -> HPO='HP:0002069' (Reason: ok)
+2026-03-01 13:18:24 - INFO: Generated HPO Term for index 921: HP:0002069

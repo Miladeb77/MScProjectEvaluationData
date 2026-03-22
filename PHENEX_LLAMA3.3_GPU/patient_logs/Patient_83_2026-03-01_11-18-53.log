@@ -1,0 +1,923 @@
+Processing Log for Patient ID: 83
+============================================================
+2026-03-01 12:29:22 - INFO: 
+============================================================
+>>> PROCESSING PATIENT ID: 83
+============================================================
+2026-03-01 12:29:22 - INFO: Running Layer I Abbreviation Handling...
+2026-03-01 12:29:22 - INFO: Starting smart abbreviation handling (Strict Case/Symbol Support)...
+2026-03-01 12:29:22 - INFO: Potential abbreviations identified: []
+2026-03-01 12:29:22 - INFO: Running Layer II Abbreviation Handling...
+2026-03-01 12:29:22 - INFO: Extracting high-value abbreviation candidates...
+2026-03-01 12:29:22 - INFO: Identified 2 abbreviations in note.
+2026-03-01 12:29:22 - INFO: Candidates JSON Output:
+{
+    "DS": [
+        "Anti-double stranded",
+        "Dahl Salt Sensitive",
+        "Dahl salt-sensitive hypertensive",
+        "Dahl salt-sensitive rats",
+        "Devic syndrome",
+        "Devic's syndrome",
+        "Disorganization",
+        "Dissociation",
+        "Doppler sonography",
+        "Down syndrome",
+        "Down's Syndrome",
+        "Dravet syndrome",
+        "Dravet's syndrome",
+        "blessed dementia rating scale",
+        "dead air space",
+        "dead space",
+        "decayed surfaces",
+        "deep sclerectomy",
+        "deep sedative",
+        "deep sleep",
+        "deficit syndrome",
+        "degree of substitution",
+        "degrees of substitution",
+        "dehydroepiandrosterone sulphate",
+        "delayed sensitivity",
+        "dendritic spine",
+        "dental surgery",
+        "denture stomatitis",
+        "depressive symptom",
+        "depressive symptoms",
+        "dermatan sulphate",
+        "dermatome spinal",
+        "desmosome",
+        "desynchronised sleep",
+        "desynchronized sleep",
+        "developers system",
+        "dextran sulphate",
+        "diagnostic score",
+        "diameter",
+        "diameter stenosis",
+        "diastolic murmur",
+        "diazepam-sensitive",
+        "diclofenac sodium",
+        "dietary supplement",
+        "diffuse scleroderma",
+        "digital subtraction",
+        "direct stenting",
+        "direction selectivity",
+        "directional selectivity",
+        "directionally selective",
+        "discharge summary",
+        "discriminative stimulus",
+        "disease",
+        "disseminated sclerosis",
+        "distribution space",
+        "disulfiram",
+        "dorsal striatum",
+        "double strand",
+        "double stranded",
+        "double strength",
+        "drugstore",
+        "dry swallow",
+        "dumping syndrome",
+        "duodenal switch",
+        "duplex scan",
+        "duplex scanning",
+        "duplex sonography",
+        "dyad symmetry",
+        "scale",
+        "sensitivity",
+        "synonymous"
+    ],
+    "GTC": [
+        "Gill-Thomas-Cosman",
+        "generalised tonic clonic convulsion",
+        "generalised tonic clonic seizure",
+        "generalized tonic clonic convulsion",
+        "generalized tonic clonic seizure",
+        "generalized tonic-clonic",
+        "generalized tonic-clonic seizures",
+        "green tea catechin",
+        "green tea catechins"
+    ]
+}
+2026-03-01 12:29:22 - INFO: Sending candidates to LLM for disambiguation...
+2026-03-01 12:29:22 - INFO: *** LLM Call (Abbr Discovery) ***
+System Prompt: You are an expert clinical terminologist. Your goal is to normalize medical abbreviations ONLY when the context provides certainty.
+
+### TASK
+1. Identify Specialty: Analyze the 'clinical_note' to determine the primary medical domain (e.g., Genetics, Neurology, Cardiology).
+2. Disambiguate: For each abbreviation in 'candidates_to_analyze', select the long-form that fits that specific domain.
+3. Safety Check: If the true clinical meaning is missing from the list, or if the best candidate belongs to a different medical specialty than the note, you MUST return null.
+
+### CRITICAL RULES
+1. The Specialty Match Rule: Do not cross-pollinate specialties. If a note is about skeletal genetics (e.g., mentions 'pedigree', 'chromosome', 'loci'), do NOT select candidates from vascular surgery (e.g., 'Anterior Cerebral Artery') or other unrelated fields.
+2. Short Alphanumeric and Single-Letter Caution: Abbreviations like 'A1', 'B2', or single letters like 'X' and 'P' are extremely high-risk. Only expand them if:
+   - The full definition is explicitly provided elsewhere in the note.
+   - The context makes the expansion undeniable within the identified specialty.
+   Otherwise, return null.
+3. The 'Missing Candidate' Rule: If the context-appropriate meaning is NOT in the provided list, return null. Never pick the 'closest' fit or a 'likely' synonym if it is not in the list.
+4. Exploit On-Page Definitions: If a term is defined on-page (e.g., "Angelman Syndrome (AS)") and that full term exists in the candidate list, you MUST select it.
+5. Exact Match Only: You must select strings EXACTLY as they appear in the candidate list. Do not fix capitalisation or paraphrase.
+6. The Substitution Test (Grammar & Role): Before selecting a term, mentally substitute the candidate into the original sentence. Does it make grammatical and semantic sense?
+   - **Medication Slot**: If the text says "prescribed", "taking", or lists a dosage (e.g., "50mg of AB"), the abbreviation MUST be a **Drug**. Reject candidates that are Anatomy, Conditions, or Procedures.
+   - **Location Slot**: If the text says "at", "transferred to", or "clinic", the abbreviation MUST be a **Facility**. Reject Abstract Concepts (e.g., "Index", "Score").
+   - **Condition Slot**: If the text says "history of", "diagnosed with", the abbreviation MUST be a **Disease/Phenotype**. Reject Roles (e.g., "Physician Assistant") or Units of Measure.
+
+### INPUT FORMAT
+{ "clinical_note": "...", "candidates_to_analyze": { "ABBR": ["Option A", "Option B"] } }
+
+### OUTPUT FORMAT
+Return a strict JSON dictionary. Values must be the selected string or null.
+
+### EXAMPLES
+#### Example 1: Specialty Awareness (Success)
+Input Note: "Haplotype analysis of the BDA1 locus on chromosome 2q."
+Candidate 'BDA1': ["Type A1 Brachydactyly", "Big Data Analytics"]
+Output: { "BDA1": "Type A1 Brachydactyly" }
+
+#### Example 2: Specialty Mismatch (Safety Fallback)
+Input Note: "Brachydactyly type A1 inheritance patterns studied in a large pedigree."
+Candidate 'A1': ["a1 segment of anterior cerebral artery", "Primary Auditory Cortex"]
+Output: { "A1": null }
+(Reason: The note is about skeletal genetics. 'Anterior cerebral artery' is neurovascular. Since the correct genetic term is missing from the list, return null.)
+
+#### Example 3: Missing Candidate (Contextual)
+Input Note: "Microsatellite analysis of (CA)n repeats was performed."
+Candidate 'CA': ["Cancer Antigen", "Carcinoma", "Chromosome Aberrations"]
+Output: { "CA": null }
+(Reason: Context implies 'Cytosine-Adenine' repeats. That term is not in the list. Do not force-fit 'Chromosome Aberrations'.)
+
+#### Example 4: Ambiguity Fallback
+Input Note: "Subject 45. History of TM."
+Candidate 'TM': ["Tympanic Membrane", "Thalassemia Major"]
+Output: { "TM": null }
+(Reason: Context is insufficient to distinguish between a hearing issue and a blood disorder.)
+
+#### Example 5: Correct Single-Letter Match
+Input Note: "X inactivation studies were performed on cloned fibroblasts."
+Candidate 'X': ["extraction of tooth", "X chromosome"]
+Output: { "X": "X chromosome" }
+(Reason: Note is about genetics. 'X chromosome' is the specialty-appropriate term.)
+
+#### Example 6: Single-Letter Safety Fallback
+Input Note: "X inactivation studies were performed."
+Candidate 'X': ["extraction of tooth", "X-ray"]
+Output: { "X": null }
+(Reason: Context implies 'X chromosome', but that is not in the list. 'extraction of tooth' is Dental and 'X-ray' is Radiology. Neither fits the genetic context. Return null.)
+
+#### Example 7: Semantic Role Mismatch (Location vs. Concept)
+Input Note: "Patient recovered in PAC."
+Candidate 'PAC': ["Premature Atrial Contraction", "Pulmonary Artery Catheter"]
+Output: { "PAC": null }
+(Reason: The preposition "in" implies PAC is a **Location** (e.g., Post-Anesthesia Care Unit). The candidates are a **Heart Rhythm** and a **Device**. You cannot recover "in" a contraction. Return null.)
+
+#### Example 8: Semantic Role Mismatch (Medication vs. Anatomy)
+Input Note: "Started on 10mg of PA daily."
+Candidate 'PA': ["Pulmonary Artery", "Psoriatic Arthritis", "Physician Assistant"]
+Output: { "PA": null }
+(Reason: Dosage ("10mg") implies a **Medication**. Candidates are Anatomy, Condition, and Professional Role. None fit the semantic slot. Return null.)
+2026-03-01 12:29:45 - INFO: Expanded (Soft Match): 'GTC' -> 'generalized tonic clonic seizure' (LLM output: 'generalized tonic-clonic seizure')
+2026-03-01 12:29:45 - INFO: Expanded: 'DS' -> 'Dravet syndrome'
+2026-03-01 12:29:45 - INFO: Augmented note post-expansion:
+A woman in her late adolescence with Dravet syndrome was planned for hysteroscopy, dilatation and curettage with Mirena insertion to manage her menstrual cycle and improve control of her catamenial epilepsy associated with Dravet syndrome. Catamenial epilepsy is a sex-specific seizure condition marked by the occurrence of seizure clusters during particular phases of the menstrual cycle due to hormonal fluctuations, largely occurring during the fall of progesterone levels from peak to steady state.12 It is likely that the perimenstrual increase in basal body temperature may also have been contributing to the patient’s seizure occurrences in the setting of Dravet syndrome. The patient was diagnosed with Dravet syndrome in a large tertiary hospital at the age of 5 following seizures since her first year of life, which were initially unilateral prior to becoming generalized tonic clonic seizure and were frequently triggered by temperature fluctuations. This clinical diagnosis was reinforced by an autosomal dominant pattern of SCN1A gene mutation. Neither of the patient’s parents had clinical Dravet syndrome nor were genetic carriers. She and her family have since relocated to a small regional town, where her ongoing follow-up has been conducted through telehealth with her treating neurologist. At baseline, she has limited verbal communication and severe intellectual impairment, relying on full-time care. Her Dravet syndrome is managed by avoiding all seizure triggers (including overexertion, hot water, and infection risk) and medication, including sodium valproate, stiripentol, clobazam, topiramate and cannabidiol. Her epilepsy control has improved over the years, with seizure frequency prior to Mirena insertion occurring approximately once per fortnight, typically generalized tonic clonic seizure in nature lasting around 30 s. Seizures were often associated with menstruation and were extremely distressing for the patient.
+2026-03-01 12:29:45 - INFO: *** LLM Call (Extraction) ***
+System Prompt: You are an expert clinical annotator specialized in the Human Phenotype Ontology (HPO). Your task is to extract specific phrases from clinical text that describe **phenotypic abnormalities**.
+
+### OBJECTIVE
+Identify and extract all phrases describing signs, symptoms, laboratory findings, imaging results, behavioral features, and their modifiers. You must distinguish between features present in the **primary patient(s)** versus those present in **family members/relatives**.
+
+### EXTRACTION GUIDELINES
+Target the following categories based on HPO standards:
+
+1. **Physical Abnormalities**: Malformations or morphological deviations (e.g., "Palpebral edema", "Long slender fingers", "Orofacial clefts").
+2. **Clinical Symptoms**: Patient complaints or observations (e.g., "Cyanosis", "Seizures", "Fatigue").
+3. **Laboratory & Test Findings**: Abnormal biochemical, hormonal, or immunological results (e.g., "Hypernatremia", "Hypotaurinemia", "Anti-nuclear antibody positivity").
+4. **Imaging & Electrophysiology**: Specific findings from MRI, CT, ultrasound, or EEG (e.g., "Hippocampal sclerosis", "Generalized spike-wave discharges").
+5. **Behavioral & Neurodevelopmental**: Delays in milestones, psychiatric features, or cognitive issues (e.g., "Global developmental delay", "Infantile spasms", "Aggressive behavior").
+6. **Inheritance Patterns**: Modes of genetic transmission (e.g., "Autosomal dominant inheritance", "Sporadic", "X-linked recessive").EXTRACT THESE even if they appear in definitions or descriptions of the syndrome.
+7. **Contextual Modifiers**: Terms describing severity, onset, laterality, or progression (e.g., "Severe", "Infantile onset", "Bilateral", "Quotidian", "Progressive").
+
+### HANDLING COMPLEX PHRASING
+- **Split Coordinated Phrases**: If phenotypes are linked by conjunctions ('and', 'or', '&', 'with') or listed in parentheses, UNPACK them into separate full phrases.
+ - *Example*: "bilateral talipes (fixed on right; positional on left)" -> "Bilateral talipes", "Talipes, right side (fixed)", "Talipes, left side (positional)"
+ - *Example*: "cortical and cerebellar atrophy" -> "cortical atrophy", "cerebellar atrophy"
+ - *Example*: "small hypoplastic fingernails on the hands and feet" -> "small hypoplastic fingernails on the hands", "small hypoplastic fingernails on the feet"
+ - *Example*: "renal failure with nephrocalcinosis" -> "renal failure", "nephrocalcinosis"
+ - *Example*: "sensorineural hearing loss with tinnitus" -> "sensorineural hearing loss", "tinnitus"
+- **Contextual Propagation (Anatomy & Modifiers)**: Phenotypic phrases might be separated from their defining context (anatomy, timing, triggers) by sentence boundaries. If this is the case, you must **retrieve this missing context** from the surrounding narrative and attach it to the extracted phrase using brackets `[]` or natural adjectives. This ensures the phrase contains all necessary information.
+  - **Scenario 1: Anatomy (The "Orphan Phrase")**: If a phrase describes a generic structure (e.g., 'cysts', 'stenosis', 'walls', etc.) without naming the organ, find the organ in the preceding sentence.
+    - *Example*: "Ultrasound of the kidneys was performed. It revealed multiple small cysts." -> Extract: "multiple small [kidney] cysts"
+  - **Scenario 2: Spatial & Laterality**: If the side (left/right) or body part is mentioned earlier, propagate it to the specific finding.
+    - *Example*: "Examination of the left hand showed severe malformation. The fingers were fused." -> Extract: "fused fingers [of left hand]"
+  - **Scenario 3: Temporal & Onset**: If the timing (e.g., 'at birth', 'since childhood') is separated from the finding, attach it.
+    - *Example*: "Problems were noted immediately after birth, including dense cataracts." -> Extract: "[Congenital] dense cataracts"
+  - **Scenario 4: Pattern & Distribution**: If the quality or pattern or any other feature of a finding is described in a separate sentence, link it back to the main feature.
+    - *Example*: "A rash was noted on the trunk. It was reticular and itchy." -> Extract: "reticular rash [on trunk]", "itchy rash [on trunk]"
+- **Distribute Shared Nouns**: When two adjectives share a single noun, apply the noun to both adjectives to create complete phrases. Treat ranges ('mild to moderate') as two separate adjectives.
+ - *Example*: "fracture of the tibia and fibula" -> "fracture of the tibia", "fracture of the fibula"
+ - *Example*: "middle or distal phalanges" -> "middle phalanges", "distal phalanges"
+ - *Example*: "mild to moderate global developmental delay" -> "mild global developmental delay", "moderate global developmental delay"
+- **Reconstruct Non-Contiguous Phrases**: Connect descriptive modifiers to their subject even if separated by text.
+ - *Example*: "multiple episodes of seizures including some atypical febrile seizures. one episode was prolonged." -> "multiple episodes of seizures", "atypical febrile seizures", "prolonged seizures"
+- **Spelling Correction**: If a word is misspelled but the meaning is unambiguous, extract the corrected version (e.g., "hyporonia" -> "hypotonia").
+- **Preserve Specificity**: Extract the phrase exactly as written but ensure it retains full descriptive modifiers (e.g., extract "frequent tonic seizures", not just "tonic").
+
+### EXCLUSION RULES (STRICT)
+Do **NOT** extract the following:
+- **Negated Findings**: Do NOT extract features explicitly described as absent (e.g., do not extract "fever" from "no fever" or "denies chest pain").
+- **Normal Findings**: Do NOT extract descriptions of normal function, preserved abilities, intact reflexes, or unremarkable results (e.g., "normal hearing", "cranial nerves intact", "facial function preserved", "useful hearing").
+- **Genetics & Cytogenetics**: Do NOT extract genotypes, chromosomal abnormalities, or molecular mechanisms, even if they are large-scale changes.
+   - *Exclude*: Specific gene mutations (e.g., "p.Arg506Gln").
+   - *Exclude*: Chromosomal findings (e.g., "Trisomy 15", "Monosomy", "Microdeletion", "Translocation", "15q11-13 deletion").
+- **Medical Actions/Outcomes**: Do not extract surgeries, medications, therapies, or treatment successes (e.g., "Deep brain stimulation", "Aspirin", "Tumor control", "Resection"). These belong to the Medical Action Ontology (MAXO).
+- **Disease Names**: Do NOT extract broad syndrome names if they are the diagnosis itself (e.g., "Prader-Willi syndrome", "Down syndrome"). Focus on the *features* of the disease (e.g., "Hyperphagia", "Hypotonia").
+- **Neutral Attributes**: Do not extract normal measurements (e.g., "Level of taurine"). Only extract if the value is abnormal (e.g., "High taurine level").
+- **Demographics**: Do NOT extract age, race, or gender unless part of a specific phenotype.
+
+### FORMATTING INSTRUCTIONS
+- Return a single JSON object with one key: **"phenotypes"**.
+- The value of "phenotypes" must be a list of objects, where each object has:
+  - **"phrase"**: The extracted phenotypic feature (string).
+  - **"category"**: Use **"Abnormal"** for features present in the primary patient. Use **"FamilyHistory"** for features present in relatives.
+- Output strictly valid JSON. Do not use markdown or conversational filler.
+
+### EXAMPLES
+
+**Example 1**
+Input: "Proband has urinary & faecal retention and hypotonia (central and peripheral). No fever or vomiting. MRI showed cortical and cerebellar atrophy. Mother has history of seizures."
+
+Output:
+{
+ "phenotypes": [
+  {"phrase": "urinary retention", "category": "Abnormal"},
+  {"phrase": "faecal retention", "category": "Abnormal"},
+  {"phrase": "central hypotonia", "category": "Abnormal"},
+  {"phrase": "peripheral hypotonia", "category": "Abnormal"},
+  {"phrase": "cortical atrophy", "category": "Abnormal"},
+  {"phrase": "cerebellar atrophy", "category": "Abnormal"},
+  {"phrase": "seizures", "category": "FamilyHistory"}
+ ]
+}
+
+**Example 2**
+Input: "Nevoid basal cell carcinoma syndrome is a hereditary condition transmitted as an autosomal dominant trait with complete penetrance and variable expressivity. The syndrome is characterised by numerous basal cell carcinomas, odontogenic keratocysts of the jaws, palmar and/or plantar pits, skeletal abnormalities and intracranial calcifications. In this paper, the clinical features of 37 Italian patients are reviewed. Jaw cysts and calcification of falx cerebri were the most frequently observed anomalies."
+
+Output:
+{
+ "phenotypes": [
+  {"phrase": "autosomal dominant trait", "category": "Abnormal"},
+  {"phrase": "complete penetrance", "category": "Abnormal"},
+  {"phrase": "variable expressivity", "category": "Abnormal"},
+  {"phrase": "numerous basal cell carcinomas", "category": "Abnormal"},
+  {"phrase": "odontogenic keratocysts of the jaws", "category": "Abnormal"},
+  {"phrase": "palmar pits", "category": "Abnormal"},
+  {"phrase": "plantar pits", "category": "Abnormal"},
+  {"phrase": "skeletal abnormalities", "category": "Abnormal"},
+  {"phrase": "intracranial calcifications", "category": "Abnormal"},
+  {"phrase": "Jaw cysts", "category": "Abnormal"},
+  {"phrase": "calcification of falx cerebri", "category": "Abnormal"}
+ ]
+}
+
+**Example 3**
+Input: "Significant devewlopmental regression; height dentile: 2nd; Weigh centile: >9th Head circum centile: >50th. renal failure with nephrocalcinosis. retro- and micrognathia with limited mouth opening; Brachydactyly; Arthrogryposis (bilateral fixed contractures of fingers and bilateral talipes); Primary refractory T-cell histiocyte-rich large B cell lymphoma; Known to have inherited 12q1.20 microduplication; GTF3C1 (Chr16:27499599G>A c.3649C>T p.R1217W) homozygous; Suggested R14 panel"
+
+Output:
+{
+ "phenotypes": [
+  {"phrase": "Significant developmental regression", "category": "Abnormal"},
+  {"phrase": "height dentile: 2nd", "category": "Abnormal"},
+  {"phrase": "renal failure", "category": "Abnormal"},
+  {"phrase": "nephrocalcinosis", "category": "Abnormal"},
+  {"phrase": "retrognathia", "category": "Abnormal"},
+  {"phrase": "micrognathia", "category": "Abnormal"},
+  {"phrase": "limited mouth opening", "category": "Abnormal"},
+ {"phrase": "Brachydactyly", "category": "Abnormal"},
+  {"phrase": "Arthrogryposis", "category": "Abnormal"},
+  {"phrase": "bilateral fixed contractures of fingers", "category": "Abnormal"},
+  {"phrase": "bilateral talipes", "category": "Abnormal"},
+  {"phrase": "Primary refractory T-cell histiocyte-rich large B cell lymphoma", "category": "Abnormal"}
+ ]
+}
+
+**Example 4**
+Input: "Patient presents with proximal and distal muscle weakness, and absence of some middle or distal phalanges."
+
+Output:
+{
+ "phenotypes": [
+  {"phrase": "proximal muscle weakness", "category": "Abnormal"},
+  {"phrase": "distal muscle weakness", "category": "Abnormal"},
+  {"phrase": "absence of some middle phalanges", "category": "Abnormal"},
+  {"phrase": "absence of some distal phalanges", "category": "Abnormal"}
+ ]
+}
+2026-03-01 12:29:55 - INFO: Processing findings. Phrases found: ['catamenial epilepsy', 'seizure clusters during menstrual cycle', 'perimenstrual increase in basal body temperature', 'unilateral seizures', 'generalized tonic clonic seizures', 'seizures triggered by temperature fluctuations', 'limited verbal communication', 'severe intellectual impairment', 'autosomal dominant pattern of SCN1A gene mutation']
+2026-03-01 12:29:55 - INFO: --- Phrase Search Results for 'catamenial epilepsy' ---
+2026-03-01 12:29:55 - INFO:   Rank 0: HP:0012847 ('epilepsia partialis continua') - Score: 0.6839
+2026-03-01 12:29:55 - INFO:   Rank 1: HP:0012847 ('Epilepsia partialis continua') - Score: 0.6839
+2026-03-01 12:29:55 - INFO:   Rank 2: HP:0001250 ('Epilepsy') - Score: 0.6503
+2026-03-01 12:29:55 - INFO:   Rank 3: HP:0033349 ('Cyclical seizures') - Score: 0.6357
+2026-03-01 12:29:55 - INFO:   Rank 4: HP:0033349 ('Seizure cluster') - Score: 0.6182
+2026-03-01 12:29:55 - INFO:   Rank 5: HP:0007335 ('Recurrent encephalopathy') - Score: 0.6177
+2026-03-01 12:29:55 - INFO:   Rank 6: HP:0001250 ('Epileptic seizure') - Score: 0.6176
+2026-03-01 12:29:55 - INFO:   Rank 7: HP:0002384 ('Complex partial seizure') - Score: 0.6142
+2026-03-01 12:29:55 - INFO:   Rank 8: HP:0002121 ('Petit mal seizure') - Score: 0.6131
+2026-03-01 12:29:55 - INFO:   Rank 9: HP:0032687 ('Amnestic seizure') - Score: 0.6088
+2026-03-01 12:29:55 - INFO:   Rank 10: HP:0002133 ('Repeated seizure without recovery') - Score: 0.6081
+2026-03-01 12:29:55 - INFO:   Rank 11: HP:0006813 ('hemiclonic seizure') - Score: 0.6074
+2026-03-01 12:29:55 - INFO:   Rank 12: HP:0006813 ('Hemiclonic seizure') - Score: 0.6074
+2026-03-01 12:29:55 - INFO:   Rank 13: HP:0001250 ('seizure') - Score: 0.6065
+2026-03-01 12:29:55 - INFO:   Rank 14: HP:0001250 ('Seizure') - Score: 0.6065
+2026-03-01 12:29:55 - INFO:   Rank 15: HP:0000612 ('Cat eye') - Score: 0.6055
+2026-03-01 12:29:55 - INFO:   Rank 16: HP:0033052 ('Functional seizure') - Score: 0.6034
+2026-03-01 12:29:55 - INFO:   Rank 17: HP:0002121 ('Absence seizure') - Score: 0.6029
+2026-03-01 12:29:55 - INFO:   Rank 18: HP:0020220 ('Segmental atonic seizure') - Score: 0.6028
+2026-03-01 12:29:55 - INFO:   Rank 19: HP:0011097 ('Epileptic spasms') - Score: 0.6026
+2026-03-01 12:29:55 - INFO:   Rank 20: HP:0033349 ('Seizure flurries') - Score: 0.6012
+2026-03-01 12:29:55 - INFO:   Rank 21: HP:0002121 ('Petit mal seizures') - Score: 0.6012
+2026-03-01 12:29:55 - INFO:   Rank 22: HP:0006813 ('Focal hemiclonic seizure') - Score: 0.6006
+2026-03-01 12:29:55 - INFO:   Rank 23: HP:0007359 ('Partial seizure') - Score: 0.5985
+2026-03-01 12:29:55 - INFO:   Rank 24: HP:0033052 ('Non-epileptic seizure') - Score: 0.5979
+2026-03-01 12:29:55 - INFO:   Rank 25: HP:0020221 ('Clonic seizure') - Score: 0.5977
+2026-03-01 12:29:55 - INFO:   Rank 26: HP:0006813 ('Hemiclonic seizures') - Score: 0.5974
+2026-03-01 12:29:55 - INFO:   Rank 27: HP:0010819 ('Atonic seizure') - Score: 0.5942
+2026-03-01 12:29:55 - INFO:   Rank 28: HP:0007098 ('Choreoathetosis, episodic') - Score: 0.5941
+2026-03-01 12:29:55 - INFO:   Rank 29: HP:0025613 ('Focal emotional seizure') - Score: 0.5940
+2026-03-01 12:29:55 - INFO:   Rank 30: HP:0025613 ('Affective seizure') - Score: 0.5939
+2026-03-01 12:29:55 - INFO:   Rank 31: HP:0025613 ('Emotional seizure') - Score: 0.5933
+2026-03-01 12:29:55 - INFO:   Rank 32: HP:0020220 ('Focal atonic seizure') - Score: 0.5930
+2026-03-01 12:29:55 - INFO:   Rank 33: HP:0200046 ('Cat cry') - Score: 0.5928
+2026-03-01 12:29:55 - INFO:   Rank 34: HP:0200046 ('Cat cry') - Score: 0.5928
+2026-03-01 12:29:55 - INFO:   Rank 35: HP:0025613 ('Partial emotional seizure') - Score: 0.5928
+2026-03-01 12:29:55 - INFO:   Rank 36: HP:0020220 ('Partial atonic seizure') - Score: 0.5921
+2026-03-01 12:29:55 - INFO:   Rank 37: HP:0011097 ('Epileptic spasm') - Score: 0.5920
+2026-03-01 12:29:55 - INFO:   Rank 38: HP:0010819 ('Atonic seizures') - Score: 0.5906
+2026-03-01 12:29:55 - INFO:   Rank 39: HP:0002133 ('Repeated seizures without recovery between them') - Score: 0.5897
+2026-03-01 12:29:55 - INFO:   Rank 40: HP:0001250 ('seizures') - Score: 0.5890
+2026-03-01 12:29:55 - INFO:   Rank 41: HP:0001250 ('Seizures') - Score: 0.5890
+2026-03-01 12:29:55 - INFO:   Rank 42: HP:0011147 ('Typical absence seizure') - Score: 0.5890
+2026-03-01 12:29:55 - INFO:   Rank 43: HP:0002121 ('Absence seizures') - Score: 0.5888
+2026-03-01 12:29:55 - INFO:   Rank 44: HP:0033349 ('Serial seizures') - Score: 0.5886
+2026-03-01 12:29:55 - INFO: --- Final Search Results for 'catamenial epilepsy' (Top 15) ---
+2026-03-01 12:29:55 - INFO:   Final Rank 0: HP:0012847 (Synonym: 'epilepsia partialis continua') - Score: 0.6839
+2026-03-01 12:29:55 - INFO:   Final Rank 1: HP:0001250 (Synonym: 'Epilepsy') - Score: 0.6503
+2026-03-01 12:29:55 - INFO:   Final Rank 2: HP:0033349 (Synonym: 'Cyclical seizures') - Score: 0.6357
+2026-03-01 12:29:55 - INFO:   Final Rank 3: HP:0007335 (Synonym: 'Recurrent encephalopathy') - Score: 0.6177
+2026-03-01 12:29:55 - INFO:   Final Rank 4: HP:0002384 (Synonym: 'Complex partial seizure') - Score: 0.6142
+2026-03-01 12:29:55 - INFO:   Final Rank 5: HP:0002121 (Synonym: 'Petit mal seizure') - Score: 0.6131
+2026-03-01 12:29:55 - INFO:   Final Rank 6: HP:0032687 (Synonym: 'Amnestic seizure') - Score: 0.6088
+2026-03-01 12:29:55 - INFO:   Final Rank 7: HP:0002133 (Synonym: 'Repeated seizure without recovery') - Score: 0.6081
+2026-03-01 12:29:55 - INFO:   Final Rank 8: HP:0006813 (Synonym: 'hemiclonic seizure') - Score: 0.6074
+2026-03-01 12:29:55 - INFO:   Final Rank 9: HP:0000612 (Synonym: 'Cat eye') - Score: 0.6055
+2026-03-01 12:29:55 - INFO:   Final Rank 10: HP:0033052 (Synonym: 'Functional seizure') - Score: 0.6034
+2026-03-01 12:29:55 - INFO:   Final Rank 11: HP:0020220 (Synonym: 'Segmental atonic seizure') - Score: 0.6028
+2026-03-01 12:29:55 - INFO:   Final Rank 12: HP:0011097 (Synonym: 'Epileptic spasms') - Score: 0.6026
+2026-03-01 12:29:55 - INFO:   Final Rank 13: HP:0007359 (Synonym: 'Partial seizure') - Score: 0.5985
+2026-03-01 12:29:55 - INFO:   Final Rank 14: HP:0020221 (Synonym: 'Clonic seizure') - Score: 0.5977
+2026-03-01 12:29:55 - INFO: For phrase 'catamenial epilepsy', matched context sentence: 'A woman in her late adolescence with Dravet syndrome was planned for hysteroscopy, dilatation and curettage with Mirena insertion to manage her menstrual cycle and improve control of her catamenial epilepsy associated with Dravet syndrome'
+2026-03-01 12:29:55 - INFO: --- Phrase Search Results for 'seizure clusters during menstrual cycle' ---
+2026-03-01 12:29:55 - INFO:   Rank 0: HP:0033349 ('Seizure cluster') - Score: 0.7719
+2026-03-01 12:29:55 - INFO:   Rank 1: HP:0033349 ('Cyclical seizures') - Score: 0.7516
+2026-03-01 12:29:55 - INFO:   Rank 2: HP:0000858 ('irregular menstrual cycle') - Score: 0.7505
+2026-03-01 12:29:55 - INFO:   Rank 3: HP:0000858 ('Irregular menses') - Score: 0.7457
+2026-03-01 12:29:55 - INFO:   Rank 4: HP:0000858 ('irregular menses') - Score: 0.7457
+2026-03-01 12:29:55 - INFO:   Rank 5: HP:0000858 ('irregular menstrual periods') - Score: 0.7247
+2026-03-01 12:29:55 - INFO:   Rank 6: HP:0000858 ('irregular menstrual period') - Score: 0.7172
+2026-03-01 12:29:55 - INFO:   Rank 7: HP:0000858 ('irregular menstrual bleeding') - Score: 0.7077
+2026-03-01 12:29:55 - INFO:   Rank 8: HP:0025220 ('Triggered by monthly period') - Score: 0.7047
+2026-03-01 12:29:55 - INFO:   Rank 9: HP:0000858 ('irregular menstruation') - Score: 0.7046
+2026-03-01 12:29:55 - INFO:   Rank 10: HP:0000858 ('Irregular menstruation') - Score: 0.7046
+2026-03-01 12:29:55 - INFO:   Rank 11: HP:0000858 ('Menstrual irregularities') - Score: 0.7008
+2026-03-01 12:29:55 - INFO:   Rank 12: HP:0000858 ('irregular period') - Score: 0.7006
+2026-03-01 12:29:55 - INFO:   Rank 13: HP:0000858 ('menstrual irregularity') - Score: 0.7002
+2026-03-01 12:29:55 - INFO:   Rank 14: HP:0000858 ('Menstrual irregularity') - Score: 0.7002
+2026-03-01 12:29:55 - INFO:   Rank 15: HP:0000858 ('irregular periods') - Score: 0.6954
+2026-03-01 12:29:55 - INFO:   Rank 16: HP:0000858 ('Irregular periods') - Score: 0.6954
+2026-03-01 12:29:55 - INFO:   Rank 17: HP:0000140 ('Abnormality of the menstrual cycle') - Score: 0.6947
+2026-03-01 12:29:55 - INFO:   Rank 18: HP:0000140 ('Abnormality of the menstrual cycle') - Score: 0.6947
+2026-03-01 12:29:55 - INFO:   Rank 19: HP:0000858 ('menstrual periods irregular') - Score: 0.6938
+2026-03-01 12:29:55 - INFO:   Rank 20: HP:0000858 ('irregular menstruations') - Score: 0.6924
+2026-03-01 12:29:55 - INFO:   Rank 21: HP:0033349 ('Seizure flurries') - Score: 0.6871
+2026-03-01 12:29:55 - INFO:   Rank 22: HP:0000140 ('Menstrual abnormalities') - Score: 0.6730
+2026-03-01 12:29:55 - INFO:   Rank 23: HP:0100608 ('Menstrual spotting') - Score: 0.6724
+2026-03-01 12:29:55 - INFO:   Rank 24: HP:0033349 ('Recurrent seizures') - Score: 0.6625
+2026-03-01 12:29:55 - INFO:   Rank 25: HP:0031165 ('Multifocal seizures') - Score: 0.6600
+2026-03-01 12:29:55 - INFO:   Rank 26: HP:0100607 ('painful menses') - Score: 0.6574
+2026-03-01 12:29:55 - INFO:   Rank 27: HP:0025220 ('Menstruation triggered symptoms') - Score: 0.6569
+2026-03-01 12:29:55 - INFO:   Rank 28: HP:0025220 ('Triggered by period') - Score: 0.6539
+2026-03-01 12:29:55 - INFO:   Rank 29: HP:0025220 ('Triggered by menstruation') - Score: 0.6527
+2026-03-01 12:29:55 - INFO:   Rank 30: HP:0011097 ('Epileptic spasms') - Score: 0.6495
+2026-03-01 12:29:55 - INFO:   Rank 31: HP:0031165 ('Multifocal onset seizures') - Score: 0.6423
+2026-03-01 12:29:55 - INFO:   Rank 32: HP:0100607 ('menstrual pain') - Score: 0.6418
+2026-03-01 12:29:55 - INFO:   Rank 33: HP:0032323 ('Periodic fever') - Score: 0.6402
+2026-03-01 12:29:55 - INFO:   Rank 34: HP:0100608 ('Intermenstrual bleeding') - Score: 0.6359
+2026-03-01 12:29:55 - INFO:   Rank 35: HP:0011097 ('Epileptic spasm') - Score: 0.6348
+2026-03-01 12:29:55 - INFO:   Rank 36: HP:0012199 ('headache cluster') - Score: 0.6330
+2026-03-01 12:29:55 - INFO:   Rank 37: HP:0001954 ('Recurrent fever') - Score: 0.6330
+2026-03-01 12:29:55 - INFO:   Rank 38: HP:0100607 ('menstrual pains') - Score: 0.6317
+2026-03-01 12:29:55 - INFO:   Rank 39: HP:0012199 ('clusters headache') - Score: 0.6307
+2026-03-01 12:29:55 - INFO:   Rank 40: HP:0400008 ('Menometrorrhagia') - Score: 0.6298
+2026-03-01 12:29:55 - INFO:   Rank 41: HP:0400008 ('menometrorrhagia') - Score: 0.6298
+2026-03-01 12:29:55 - INFO:   Rank 42: HP:0400007 ('polymenorrheas') - Score: 0.6292
+2026-03-01 12:29:55 - INFO:   Rank 43: HP:0033349 ('Serial seizures') - Score: 0.6287
+2026-03-01 12:29:55 - INFO:   Rank 44: HP:0032665 ('Repeated focal motor seizures') - Score: 0.6265
+2026-03-01 12:29:55 - INFO: --- Final Search Results for 'seizure clusters during menstrual cycle' (Top 14) ---
+2026-03-01 12:29:55 - INFO:   Final Rank 0: HP:0033349 (Synonym: 'Seizure cluster') - Score: 0.7719
+2026-03-01 12:29:55 - INFO:   Final Rank 1: HP:0000858 (Synonym: 'irregular menstrual cycle') - Score: 0.7505
+2026-03-01 12:29:55 - INFO:   Final Rank 2: HP:0025220 (Synonym: 'Triggered by monthly period') - Score: 0.7047
+2026-03-01 12:29:55 - INFO:   Final Rank 3: HP:0000140 (Synonym: 'Abnormality of the menstrual cycle') - Score: 0.6947
+2026-03-01 12:29:55 - INFO:   Final Rank 4: HP:0100608 (Synonym: 'Menstrual spotting') - Score: 0.6724
+2026-03-01 12:29:55 - INFO:   Final Rank 5: HP:0031165 (Synonym: 'Multifocal seizures') - Score: 0.6600
+2026-03-01 12:29:55 - INFO:   Final Rank 6: HP:0100607 (Synonym: 'painful menses') - Score: 0.6574
+2026-03-01 12:29:55 - INFO:   Final Rank 7: HP:0011097 (Synonym: 'Epileptic spasms') - Score: 0.6495
+2026-03-01 12:29:55 - INFO:   Final Rank 8: HP:0032323 (Synonym: 'Periodic fever') - Score: 0.6402
+2026-03-01 12:29:55 - INFO:   Final Rank 9: HP:0012199 (Synonym: 'headache cluster') - Score: 0.6330
+2026-03-01 12:29:55 - INFO:   Final Rank 10: HP:0001954 (Synonym: 'Recurrent fever') - Score: 0.6330
+2026-03-01 12:29:55 - INFO:   Final Rank 11: HP:0400008 (Synonym: 'Menometrorrhagia') - Score: 0.6298
+2026-03-01 12:29:55 - INFO:   Final Rank 12: HP:0400007 (Synonym: 'polymenorrheas') - Score: 0.6292
+2026-03-01 12:29:55 - INFO:   Final Rank 13: HP:0032665 (Synonym: 'Repeated focal motor seizures') - Score: 0.6265
+2026-03-01 12:29:55 - INFO: For phrase 'seizure clusters during menstrual cycle', matched context sentence: 'Catamenial epilepsy is a sex-specific seizure condition marked by the occurrence of seizure clusters during particular phases of the menstrual cycle due to hormonal fluctuations, largely occurring during the fall of progesterone levels from peak to steady state.12 It is likely that the perimenstrual increase in basal body temperature may also have been contributing to the patient’s seizure occurrences in the setting of Dravet syndrome'
+2026-03-01 12:29:55 - INFO: --- Phrase Search Results for 'perimenstrual increase in basal body temperature' ---
+2026-03-01 12:29:55 - INFO:   Rank 0: HP:0001954 ('Increased body temperature, episodic') - Score: 0.6750
+2026-03-01 12:29:55 - INFO:   Rank 1: HP:0002045 ('Abnormally low body temperature') - Score: 0.6696
+2026-03-01 12:29:55 - INFO:   Rank 2: HP:0005968 ('Body temperature instability') - Score: 0.6552
+2026-03-01 12:29:55 - INFO:   Rank 3: HP:0004370 ('body temperature changes') - Score: 0.6449
+2026-03-01 12:29:55 - INFO:   Rank 4: HP:0004370 ('Body temperature changes') - Score: 0.6449
+2026-03-01 12:29:55 - INFO:   Rank 5: HP:0004370 ('body changes temperatures') - Score: 0.6365
+2026-03-01 12:29:55 - INFO:   Rank 6: HP:0004370 ('body change temperature') - Score: 0.6354
+2026-03-01 12:29:55 - INFO:   Rank 7: HP:0004370 ('body changes temperature') - Score: 0.6263
+2026-03-01 12:29:55 - INFO:   Rank 8: HP:0030244 ('the occurence of an elevated body temperature of the mother during pregnancy.') - Score: 0.6179
+2026-03-01 12:29:55 - INFO:   Rank 9: HP:0005964 ('Intermittent abnormally low body temperature') - Score: 0.6139
+2026-03-01 12:29:55 - INFO:   Rank 10: HP:0031732 ('Increased basal tear production') - Score: 0.6064
+2026-03-01 12:29:55 - INFO:   Rank 11: HP:6000314 ('Perimenopausal onset') - Score: 0.6052
+2026-03-01 12:29:55 - INFO:   Rank 12: HP:0001945 ('Hyperthermia') - Score: 0.6038
+2026-03-01 12:29:55 - INFO:   Rank 13: HP:6000808 ('Periumbilical depression') - Score: 0.5838
+2026-03-01 12:29:55 - INFO:   Rank 14: HP:0033031 ('Hyperpyrexia') - Score: 0.5834
+2026-03-01 12:29:55 - INFO:   Rank 15: HP:0005968 ('Temperature instability') - Score: 0.5828
+2026-03-01 12:29:55 - INFO:   Rank 16: HP:0005968 ('Temperature instability') - Score: 0.5828
+2026-03-01 12:29:55 - INFO:   Rank 17: HP:0001954 ('Hyperthermia, episodic') - Score: 0.5816
+2026-03-01 12:29:55 - INFO:   Rank 18: HP:0004370 ('Poor temperature regulation') - Score: 0.5815
+2026-03-01 12:29:55 - INFO:   Rank 19: HP:0033399 ('Persistent fever') - Score: 0.5779
+2026-03-01 12:29:55 - INFO:   Rank 20: HP:0004370 ('Poor regulation of temperature') - Score: 0.5769
+2026-03-01 12:29:55 - INFO:   Rank 21: HP:0040406 ('Perimenopausal') - Score: 0.5768
+2026-03-01 12:29:55 - INFO:   Rank 22: HP:0000132 ('Hypermenorrhea') - Score: 0.5711
+2026-03-01 12:29:55 - INFO:   Rank 23: HP:0001945 ('fevers') - Score: 0.5673
+2026-03-01 12:29:55 - INFO:   Rank 24: HP:0001945 ('fever') - Score: 0.5672
+2026-03-01 12:29:55 - INFO:   Rank 25: HP:0001945 ('Fever') - Score: 0.5672
+2026-03-01 12:29:55 - INFO:   Rank 26: HP:0001945 ('Fever') - Score: 0.5672
+2026-03-01 12:29:55 - INFO:   Rank 27: HP:0000140 ('Menstrual abnormalities') - Score: 0.5641
+2026-03-01 12:29:55 - INFO:   Rank 28: HP:0004370 ('Poor temperature control') - Score: 0.5616
+2026-03-01 12:29:55 - INFO:   Rank 29: HP:0002047 ('Malignant hyperthermia') - Score: 0.5609
+2026-03-01 12:29:55 - INFO:   Rank 30: HP:0004370 ('Abnormality of temperature regulation') - Score: 0.5597
+2026-03-01 12:29:55 - INFO:   Rank 31: HP:0004370 ('Abnormality of temperature regulation') - Score: 0.5597
+2026-03-01 12:29:55 - INFO:   Rank 32: HP:0004370 ('Impaired temperature regulation') - Score: 0.5592
+2026-03-01 12:29:55 - INFO:   Rank 33: HP:0001544 ('Prominent belly button') - Score: 0.5577
+2026-03-01 12:29:55 - INFO:   Rank 34: HP:0034854 ('Periumbilical') - Score: 0.5571
+2026-03-01 12:29:55 - INFO:   Rank 35: HP:0000858 ('irregular menstrual period') - Score: 0.5555
+2026-03-01 12:29:55 - INFO:   Rank 36: HP:0032125 ('Increased unswitched memory B cell proportion') - Score: 0.5551
+2026-03-01 12:29:55 - INFO:   Rank 37: HP:0031418 ('Increased BMI') - Score: 0.5541
+2026-03-01 12:29:55 - INFO:   Rank 38: HP:0008209 ('Premature menopause') - Score: 0.5538
+2026-03-01 12:29:55 - INFO:   Rank 39: HP:0001945 ('fevered') - Score: 0.5536
+2026-03-01 12:29:55 - INFO:   Rank 40: HP:0011134 ('Mild fever') - Score: 0.5531
+2026-03-01 12:29:55 - INFO:   Rank 41: HP:0004370 ('Poor control of temperature') - Score: 0.5529
+2026-03-01 12:29:55 - INFO:   Rank 42: HP:0007468 ('Perifollicular hyperkeratosis') - Score: 0.5525
+2026-03-01 12:29:55 - INFO:   Rank 43: HP:0033542 ('Peribronchial thickening') - Score: 0.5520
+2026-03-01 12:29:55 - INFO:   Rank 44: HP:0002671 ('Basalioma') - Score: 0.5513
+2026-03-01 12:29:55 - INFO: --- Final Search Results for 'perimenstrual increase in basal body temperature' (Top 15) ---
+2026-03-01 12:29:55 - INFO:   Final Rank 0: HP:0001954 (Synonym: 'Increased body temperature, episodic') - Score: 0.6750
+2026-03-01 12:29:55 - INFO:   Final Rank 1: HP:0002045 (Synonym: 'Abnormally low body temperature') - Score: 0.6696
+2026-03-01 12:29:55 - INFO:   Final Rank 2: HP:0005968 (Synonym: 'Body temperature instability') - Score: 0.6552
+2026-03-01 12:29:55 - INFO:   Final Rank 3: HP:0004370 (Synonym: 'body temperature changes') - Score: 0.6449
+2026-03-01 12:29:55 - INFO:   Final Rank 4: HP:0030244 (Synonym: 'the occurence of an elevated body temperature of the mother during pregnancy.') - Score: 0.6179
+2026-03-01 12:29:55 - INFO:   Final Rank 5: HP:0005964 (Synonym: 'Intermittent abnormally low body temperature') - Score: 0.6139
+2026-03-01 12:29:55 - INFO:   Final Rank 6: HP:0031732 (Synonym: 'Increased basal tear production') - Score: 0.6064
+2026-03-01 12:29:55 - INFO:   Final Rank 7: HP:6000314 (Synonym: 'Perimenopausal onset') - Score: 0.6052
+2026-03-01 12:29:55 - INFO:   Final Rank 8: HP:0001945 (Synonym: 'Hyperthermia') - Score: 0.6038
+2026-03-01 12:29:55 - INFO:   Final Rank 9: HP:6000808 (Synonym: 'Periumbilical depression') - Score: 0.5838
+2026-03-01 12:29:55 - INFO:   Final Rank 10: HP:0033031 (Synonym: 'Hyperpyrexia') - Score: 0.5834
+2026-03-01 12:29:55 - INFO:   Final Rank 11: HP:0033399 (Synonym: 'Persistent fever') - Score: 0.5779
+2026-03-01 12:29:55 - INFO:   Final Rank 12: HP:0040406 (Synonym: 'Perimenopausal') - Score: 0.5768
+2026-03-01 12:29:55 - INFO:   Final Rank 13: HP:0000132 (Synonym: 'Hypermenorrhea') - Score: 0.5711
+2026-03-01 12:29:55 - INFO:   Final Rank 14: HP:0000140 (Synonym: 'Menstrual abnormalities') - Score: 0.5641
+2026-03-01 12:29:55 - INFO: For phrase 'perimenstrual increase in basal body temperature', matched context sentence: 'Catamenial epilepsy is a sex-specific seizure condition marked by the occurrence of seizure clusters during particular phases of the menstrual cycle due to hormonal fluctuations, largely occurring during the fall of progesterone levels from peak to steady state.12 It is likely that the perimenstrual increase in basal body temperature may also have been contributing to the patient’s seizure occurrences in the setting of Dravet syndrome'
+2026-03-01 12:29:55 - INFO: --- Phrase Search Results for 'unilateral seizures' ---
+2026-03-01 12:29:55 - INFO:   Rank 0: HP:0006813 ('Unilateral clonic seizures') - Score: 0.8279
+2026-03-01 12:29:55 - INFO:   Rank 1: HP:0032838 ('Neonatal unilateral epileptic spasm') - Score: 0.8214
+2026-03-01 12:29:55 - INFO:   Rank 2: HP:0006813 ('Unilateral clonic seizure') - Score: 0.8096
+2026-03-01 12:29:55 - INFO:   Rank 3: HP:0012833 ('unilateral') - Score: 0.8035
+2026-03-01 12:29:55 - INFO:   Rank 4: HP:0012833 ('Unilateral') - Score: 0.8035
+2026-03-01 12:29:55 - INFO:   Rank 5: HP:0002349 ('Simple partial seizures') - Score: 0.7613
+2026-03-01 12:29:55 - INFO:   Rank 6: HP:0002349 ('Simple partial seizure') - Score: 0.7586
+2026-03-01 12:29:55 - INFO:   Rank 7: HP:0007359 ('Partial seizures') - Score: 0.7459
+2026-03-01 12:29:55 - INFO:   Rank 8: HP:0011167 ('Local tonic seizures') - Score: 0.7447
+2026-03-01 12:29:55 - INFO:   Rank 9: HP:0011153 ('Localized motor seizures') - Score: 0.7424
+2026-03-01 12:29:55 - INFO:   Rank 10: HP:0007359 ('Focal seizures') - Score: 0.7417
+2026-03-01 12:29:55 - INFO:   Rank 11: HP:0011153 ('Localised motor seizures') - Score: 0.7392
+2026-03-01 12:29:55 - INFO:   Rank 12: HP:0001250 ('seizures') - Score: 0.7316
+2026-03-01 12:29:55 - INFO:   Rank 13: HP:0001250 ('Seizures') - Score: 0.7316
+2026-03-01 12:29:55 - INFO:   Rank 14: HP:0011167 ('Localised tonic seizure') - Score: 0.7242
+2026-03-01 12:29:55 - INFO:   Rank 15: HP:0011167 ('Localized tonic seizure') - Score: 0.7237
+2026-03-01 12:29:55 - INFO:   Rank 16: HP:0007359 ('Partial seizure') - Score: 0.7236
+2026-03-01 12:29:55 - INFO:   Rank 17: HP:0009900 ('unilateral deafness') - Score: 0.7153
+2026-03-01 12:29:55 - INFO:   Rank 18: HP:0009900 ('Unilateral deafness') - Score: 0.7153
+2026-03-01 12:29:55 - INFO:   Rank 19: HP:0007359 ('Focal seizure') - Score: 0.7136
+2026-03-01 12:29:55 - INFO:   Rank 20: HP:0009900 ('deafness unilateral') - Score: 0.7106
+2026-03-01 12:29:55 - INFO:   Rank 21: HP:0011153 ('Localized motor seizure') - Score: 0.7105
+2026-03-01 12:29:55 - INFO:   Rank 22: HP:0011153 ('Localised motor seizure') - Score: 0.7093
+2026-03-01 12:29:55 - INFO:   Rank 23: HP:6000914 ('Single lesion') - Score: 0.7036
+2026-03-01 12:29:55 - INFO:   Rank 24: HP:0009900 ('deafness, unilateral') - Score: 0.7002
+2026-03-01 12:29:55 - INFO:   Rank 25: HP:0009900 ('Deafness, unilateral') - Score: 0.7002
+2026-03-01 12:29:55 - INFO:   Rank 26: HP:0011171 ('Simple febrile seizures') - Score: 0.6995
+2026-03-01 12:29:55 - INFO:   Rank 27: HP:0007332 ('Hemifacial seizures') - Score: 0.6946
+2026-03-01 12:29:55 - INFO:   Rank 28: HP:0007359 ('Focal-onset seizures') - Score: 0.6936
+2026-03-01 12:29:55 - INFO:   Rank 29: HP:0001250 ('Epileptic seizure') - Score: 0.6882
+2026-03-01 12:29:55 - INFO:   Rank 30: HP:0001250 ('seizure') - Score: 0.6863
+2026-03-01 12:29:55 - INFO:   Rank 31: HP:0001250 ('Seizure') - Score: 0.6863
+2026-03-01 12:29:55 - INFO:   Rank 32: HP:0020220 ('Localized atonic seizure') - Score: 0.6859
+2026-03-01 12:29:55 - INFO:   Rank 33: HP:0032834 ('Neonatal seizure with unilateral automatism') - Score: 0.6847
+2026-03-01 12:29:55 - INFO:   Rank 34: HP:0011097 ('Epileptic spasm') - Score: 0.6844
+2026-03-01 12:29:55 - INFO:   Rank 35: HP:0020220 ('Localised atonic seizure') - Score: 0.6840
+2026-03-01 12:29:55 - INFO:   Rank 36: HP:0007359 ('Focal onset seizure') - Score: 0.6824
+2026-03-01 12:29:55 - INFO:   Rank 37: HP:0011167 ('Focal tonic seizures') - Score: 0.6818
+2026-03-01 12:29:55 - INFO:   Rank 38: HP:0020220 ('Localized hypotonic seizure') - Score: 0.6799
+2026-03-01 12:29:55 - INFO:   Rank 39: HP:0020220 ('Segmental hypotonic seizure') - Score: 0.6799
+2026-03-01 12:29:55 - INFO:   Rank 40: HP:0020220 ('Localised hypotonic seizure') - Score: 0.6797
+2026-03-01 12:29:55 - INFO:   Rank 41: HP:0011145 ('Symptomatic seizures') - Score: 0.6793
+2026-03-01 12:29:55 - INFO:   Rank 42: HP:0011171 ('simple febrile seizure') - Score: 0.6783
+2026-03-01 12:29:55 - INFO:   Rank 43: HP:0011171 ('Simple febrile seizure') - Score: 0.6783
+2026-03-01 12:29:55 - INFO:   Rank 44: HP:0011165 ('Simple partial occipital seizures') - Score: 0.6769
+2026-03-01 12:29:55 - INFO: --- Final Search Results for 'unilateral seizures' (Top 15) ---
+2026-03-01 12:29:55 - INFO:   Final Rank 0: HP:0006813 (Synonym: 'Unilateral clonic seizures') - Score: 0.8279
+2026-03-01 12:29:55 - INFO:   Final Rank 1: HP:0032838 (Synonym: 'Neonatal unilateral epileptic spasm') - Score: 0.8214
+2026-03-01 12:29:55 - INFO:   Final Rank 2: HP:0012833 (Synonym: 'unilateral') - Score: 0.8035
+2026-03-01 12:29:55 - INFO:   Final Rank 3: HP:0002349 (Synonym: 'Simple partial seizures') - Score: 0.7613
+2026-03-01 12:29:55 - INFO:   Final Rank 4: HP:0007359 (Synonym: 'Partial seizures') - Score: 0.7459
+2026-03-01 12:29:55 - INFO:   Final Rank 5: HP:0011167 (Synonym: 'Local tonic seizures') - Score: 0.7447
+2026-03-01 12:29:55 - INFO:   Final Rank 6: HP:0011153 (Synonym: 'Localized motor seizures') - Score: 0.7424
+2026-03-01 12:29:55 - INFO:   Final Rank 7: HP:0001250 (Synonym: 'seizures') - Score: 0.7316
+2026-03-01 12:29:55 - INFO:   Final Rank 8: HP:0009900 (Synonym: 'unilateral deafness') - Score: 0.7153
+2026-03-01 12:29:55 - INFO:   Final Rank 9: HP:6000914 (Synonym: 'Single lesion') - Score: 0.7036
+2026-03-01 12:29:55 - INFO:   Final Rank 10: HP:0011171 (Synonym: 'Simple febrile seizures') - Score: 0.6995
+2026-03-01 12:29:55 - INFO:   Final Rank 11: HP:0007332 (Synonym: 'Hemifacial seizures') - Score: 0.6946
+2026-03-01 12:29:55 - INFO:   Final Rank 12: HP:0020220 (Synonym: 'Localized atonic seizure') - Score: 0.6859
+2026-03-01 12:29:55 - INFO:   Final Rank 13: HP:0032834 (Synonym: 'Neonatal seizure with unilateral automatism') - Score: 0.6847
+2026-03-01 12:29:55 - INFO:   Final Rank 14: HP:0011097 (Synonym: 'Epileptic spasm') - Score: 0.6844
+2026-03-01 12:29:55 - INFO: For phrase 'unilateral seizures', matched context sentence: 'The patient was diagnosed with Dravet syndrome in a large tertiary hospital at the age of 5 following seizures since her first year of life, which were initially unilateral prior to becoming generalized tonic clonic seizure and were frequently triggered by temperature fluctuations'
+2026-03-01 12:29:55 - INFO: --- Phrase Search Results for 'generalized tonic clonic seizures' ---
+2026-03-01 12:29:55 - INFO:   Rank 0: HP:0025190 ('Primarily generalized tonic-clonic seizures') - Score: 0.9348
+2026-03-01 12:29:55 - INFO:   Rank 1: HP:0025190 ('Primarily generalised tonic-clonic seizures') - Score: 0.9285
+2026-03-01 12:29:55 - INFO:   Rank 2: HP:0011169 ('Generalized clonic seizures') - Score: 0.9112
+2026-03-01 12:29:55 - INFO:   Rank 3: HP:0002069 ('Seizures, tonic-clonic') - Score: 0.9034
+2026-03-01 12:29:55 - INFO:   Rank 4: HP:0011169 ('Generalised clonic seizures') - Score: 0.8946
+2026-03-01 12:29:55 - INFO:   Rank 5: HP:0002069 ('Generalized tonic-clonic seizure (without specification of onset)') - Score: 0.8938
+2026-03-01 12:29:55 - INFO:   Rank 6: HP:0011169 ('generalized clonic seizure') - Score: 0.8920
+2026-03-01 12:29:55 - INFO:   Rank 7: HP:0011169 ('Generalized clonic seizure') - Score: 0.8920
+2026-03-01 12:29:55 - INFO:   Rank 8: HP:0025190 ('Generalised-onset tonic-clonic seizure') - Score: 0.8903
+2026-03-01 12:29:55 - INFO:   Rank 9: HP:0025190 ('Generalized-onset tonic-clonic seizure') - Score: 0.8886
+2026-03-01 12:29:55 - INFO:   Rank 10: HP:0025190 ('Primary generalized tonic-clonic seizures') - Score: 0.8857
+2026-03-01 12:29:55 - INFO:   Rank 11: HP:0002069 ('Generalised tonic-clonic seizure (without specification of onset)') - Score: 0.8856
+2026-03-01 12:29:55 - INFO:   Rank 12: HP:0007334 ('Secondary generalized tonic clonic seizures') - Score: 0.8844
+2026-03-01 12:29:55 - INFO:   Rank 13: HP:0025190 ('Primary generalised tonic-clonic seizures') - Score: 0.8830
+2026-03-01 12:29:55 - INFO:   Rank 14: HP:0007334 ('Secondary generalised tonic clonic seizures') - Score: 0.8819
+2026-03-01 12:29:55 - INFO:   Rank 15: HP:0011169 ('generalised clonic seizure') - Score: 0.8808
+2026-03-01 12:29:55 - INFO:   Rank 16: HP:0011169 ('Generalised clonic seizure') - Score: 0.8808
+2026-03-01 12:29:55 - INFO:   Rank 17: HP:0032795 ('Generalized myoclonic-tonic-clonic seizure') - Score: 0.8731
+2026-03-01 12:29:55 - INFO:   Rank 18: HP:0007334 ('Secondary generalized tonic-clonic seizures') - Score: 0.8672
+2026-03-01 12:29:55 - INFO:   Rank 19: HP:0007334 ('Secondary generalised tonic-clonic seizures') - Score: 0.8670
+2026-03-01 12:29:55 - INFO:   Rank 20: HP:0002069 ('Tonic-clonic convulsions') - Score: 0.8665
+2026-03-01 12:29:55 - INFO:   Rank 21: HP:0032795 ('Generalised myoclonic-tonic-clonic seizure') - Score: 0.8654
+2026-03-01 12:29:55 - INFO:   Rank 22: HP:0025190 ('Primary generalized tonic-clonic seizure') - Score: 0.8646
+2026-03-01 12:29:55 - INFO:   Rank 23: HP:0025190 ('Primary generalised tonic-clonic seizure') - Score: 0.8618
+2026-03-01 12:29:55 - INFO:   Rank 24: HP:0011169 ('Generalised onset clonic seizure') - Score: 0.8611
+2026-03-01 12:29:55 - INFO:   Rank 25: HP:0011169 ('Generalized onset clonic seizure') - Score: 0.8604
+2026-03-01 12:29:55 - INFO:   Rank 26: HP:0011169 ('Generalised-onset clonic seizure') - Score: 0.8587
+2026-03-01 12:29:55 - INFO:   Rank 27: HP:0010818 ('Generalized tonic seizures') - Score: 0.8571
+2026-03-01 12:29:55 - INFO:   Rank 28: HP:0011169 ('generalised onset clonic epileptic seizure') - Score: 0.8564
+2026-03-01 12:29:55 - INFO:   Rank 29: HP:0011169 ('Generalized-onset clonic seizure') - Score: 0.8549
+2026-03-01 12:29:55 - INFO:   Rank 30: HP:0011169 ('generalized onset clonic epileptic seizure') - Score: 0.8543
+2026-03-01 12:29:55 - INFO:   Rank 31: HP:0007334 ('Secondarily generalized tonic-clonic seizures') - Score: 0.8543
+2026-03-01 12:29:55 - INFO:   Rank 32: HP:0025190 ('Bilateral tonic-clonic seizure with generalized onset') - Score: 0.8539
+2026-03-01 12:29:55 - INFO:   Rank 33: HP:0002069 ('Tonic-clonic convulsion') - Score: 0.8539
+2026-03-01 12:29:55 - INFO:   Rank 34: HP:0011169 ('generalised-onset clonic epileptic seizure') - Score: 0.8505
+2026-03-01 12:29:55 - INFO:   Rank 35: HP:0007334 ('Secondarily generalized tonic-clonic seizure') - Score: 0.8493
+2026-03-01 12:29:55 - INFO:   Rank 36: HP:0007334 ('Secondarily generalised tonic-clonic seizures') - Score: 0.8465
+2026-03-01 12:29:55 - INFO:   Rank 37: HP:0011169 ('generalized-onset clonic epileptic seizure') - Score: 0.8442
+2026-03-01 12:29:55 - INFO:   Rank 38: HP:0025190 ('Bilateral tonic-clonic seizure with generalised onset') - Score: 0.8424
+2026-03-01 12:29:55 - INFO:   Rank 39: HP:0007334 ('Secondarily generalised tonic-clonic seizure') - Score: 0.8405
+2026-03-01 12:29:55 - INFO:   Rank 40: HP:0025190 ('Generalised tonic-clonic seizures without focal onset') - Score: 0.8399
+2026-03-01 12:29:55 - INFO:   Rank 41: HP:0002069 ('Bilateral tonic-clonic seizure') - Score: 0.8382
+2026-03-01 12:29:55 - INFO:   Rank 42: HP:0010818 ('Generalised tonic seizures') - Score: 0.8376
+2026-03-01 12:29:55 - INFO:   Rank 43: HP:0025190 ('Generalized tonic-clonic seizures without focal onset') - Score: 0.8322
+2026-03-01 12:29:55 - INFO:   Rank 44: HP:0025190 ('Generalised tonic-clonic seizure without focal onset') - Score: 0.8319
+2026-03-01 12:29:55 - INFO: --- Final Search Results for 'generalized tonic clonic seizures' (Top 6) ---
+2026-03-01 12:29:55 - INFO:   Final Rank 0: HP:0025190 (Synonym: 'Primarily generalized tonic-clonic seizures') - Score: 0.9348
+2026-03-01 12:29:55 - INFO:   Final Rank 1: HP:0011169 (Synonym: 'Generalized clonic seizures') - Score: 0.9112
+2026-03-01 12:29:55 - INFO:   Final Rank 2: HP:0002069 (Synonym: 'Seizures, tonic-clonic') - Score: 0.9034
+2026-03-01 12:29:55 - INFO:   Final Rank 3: HP:0007334 (Synonym: 'Secondary generalized tonic clonic seizures') - Score: 0.8844
+2026-03-01 12:29:55 - INFO:   Final Rank 4: HP:0032795 (Synonym: 'Generalized myoclonic-tonic-clonic seizure') - Score: 0.8731
+2026-03-01 12:29:55 - INFO:   Final Rank 5: HP:0010818 (Synonym: 'Generalized tonic seizures') - Score: 0.8571
+2026-03-01 12:29:55 - INFO: For phrase 'generalized tonic clonic seizures', matched context sentence: 'The patient was diagnosed with Dravet syndrome in a large tertiary hospital at the age of 5 following seizures since her first year of life, which were initially unilateral prior to becoming generalized tonic clonic seizure and were frequently triggered by temperature fluctuations'
+2026-03-01 12:29:55 - INFO: --- Phrase Search Results for 'seizures triggered by temperature fluctuations' ---
+2026-03-01 12:29:55 - INFO:   Rank 0: HP:0032894 ('Fever induced seizure') - Score: 0.7662
+2026-03-01 12:29:55 - INFO:   Rank 1: HP:0002373 ('Fever induced seizures') - Score: 0.7606
+2026-03-01 12:29:55 - INFO:   Rank 2: HP:0025215 ('Triggered by fever') - Score: 0.7150
+2026-03-01 12:29:55 - INFO:   Rank 3: HP:0025206 ('Triggered by cold temperature') - Score: 0.7096
+2026-03-01 12:29:55 - INFO:   Rank 4: HP:0025214 ('Triggered by heat') - Score: 0.6950
+2026-03-01 12:29:55 - INFO:   Rank 5: HP:0025214 ('Triggered by heat') - Score: 0.6950
+2026-03-01 12:29:55 - INFO:   Rank 6: HP:0002373 ('Febrile seizures') - Score: 0.6914
+2026-03-01 12:29:55 - INFO:   Rank 7: HP:0020215 ('Thinking-induced seizure') - Score: 0.6896
+2026-03-01 12:29:55 - INFO:   Rank 8: HP:0004370 ('body changes temperatures') - Score: 0.6819
+2026-03-01 12:29:55 - INFO:   Rank 9: HP:0004370 ('body temperature changes') - Score: 0.6784
+2026-03-01 12:29:55 - INFO:   Rank 10: HP:0004370 ('Body temperature changes') - Score: 0.6784
+2026-03-01 12:29:55 - INFO:   Rank 11: HP:0004370 ('body changes temperature') - Score: 0.6753
+2026-03-01 12:29:55 - INFO:   Rank 12: HP:0001954 ('Increased body temperature, episodic') - Score: 0.6698
+2026-03-01 12:29:55 - INFO:   Rank 13: HP:0033349 ('Seizure cluster') - Score: 0.6680
+2026-03-01 12:29:55 - INFO:   Rank 14: HP:0004370 ('body change temperature') - Score: 0.6660
+2026-03-01 12:29:55 - INFO:   Rank 15: HP:0004370 ('Impaired temperature regulation') - Score: 0.6643
+2026-03-01 12:29:55 - INFO:   Rank 16: HP:0011782 ('thyroid storms') - Score: 0.6626
+2026-03-01 12:29:55 - INFO:   Rank 17: HP:0001250 ('seizures') - Score: 0.6615
+2026-03-01 12:29:55 - INFO:   Rank 18: HP:0001250 ('Seizures') - Score: 0.6615
+2026-03-01 12:29:55 - INFO:   Rank 19: HP:0011171 ('Simple fever fit') - Score: 0.6612
+2026-03-01 12:29:55 - INFO:   Rank 20: HP:0025206 ('Triggered by cold') - Score: 0.6607
+2026-03-01 12:29:55 - INFO:   Rank 21: HP:0033349 ('Seizure flurries') - Score: 0.6600
+2026-03-01 12:29:55 - INFO:   Rank 22: HP:0001250 ('seizure') - Score: 0.6578
+2026-03-01 12:29:55 - INFO:   Rank 23: HP:0001250 ('Seizure') - Score: 0.6578
+2026-03-01 12:29:55 - INFO:   Rank 24: HP:0011782 ('thyroid storm') - Score: 0.6577
+2026-03-01 12:29:55 - INFO:   Rank 25: HP:0025220 ('Triggered by period') - Score: 0.6560
+2026-03-01 12:29:55 - INFO:   Rank 26: HP:0032894 ('Seizure precipitated by febrile infection') - Score: 0.6552
+2026-03-01 12:29:55 - INFO:   Rank 27: HP:0025214 ('Heat triggered symptoms') - Score: 0.6542
+2026-03-01 12:29:55 - INFO:   Rank 28: HP:0025613 ('Focal emotional seizure') - Score: 0.6523
+2026-03-01 12:29:55 - INFO:   Rank 29: HP:0004370 ('Impaired temperature control') - Score: 0.6513
+2026-03-01 12:29:55 - INFO:   Rank 30: HP:0005968 ('Body temperature instability') - Score: 0.6512
+2026-03-01 12:29:55 - INFO:   Rank 31: HP:0025613 ('Emotional seizure') - Score: 0.6498
+2026-03-01 12:29:55 - INFO:   Rank 32: HP:0002373 ('Febrile convulsion') - Score: 0.6495
+2026-03-01 12:29:55 - INFO:   Rank 33: HP:0005968 ('Temperature instability') - Score: 0.6493
+2026-03-01 12:29:55 - INFO:   Rank 34: HP:0005968 ('Temperature instability') - Score: 0.6493
+2026-03-01 12:29:55 - INFO:   Rank 35: HP:0011171 ('Simple febrile seizures') - Score: 0.6473
+2026-03-01 12:29:55 - INFO:   Rank 36: HP:0025212 ('Fasting triggered attacks') - Score: 0.6462
+2026-03-01 12:29:55 - INFO:   Rank 37: HP:0032656 ('Fever-induced status epilepticus') - Score: 0.6439
+2026-03-01 12:29:55 - INFO:   Rank 38: HP:0001954 ('Hyperthermia, episodic') - Score: 0.6417
+2026-03-01 12:29:55 - INFO:   Rank 39: HP:0025229 ('Vestibular stimulation triggered attacks') - Score: 0.6415
+2026-03-01 12:29:55 - INFO:   Rank 40: HP:0011145 ('Symptomatic seizures') - Score: 0.6412
+2026-03-01 12:29:55 - INFO:   Rank 41: HP:0025613 ('Affective seizure') - Score: 0.6395
+2026-03-01 12:29:55 - INFO:   Rank 42: HP:0010819 ('Drop seizures') - Score: 0.6372
+2026-03-01 12:29:55 - INFO:   Rank 43: HP:0011167 ('Local tonic seizures') - Score: 0.6368
+2026-03-01 12:29:55 - INFO:   Rank 44: HP:0004370 ('Poor temperature regulation') - Score: 0.6367
+2026-03-01 12:29:55 - INFO: --- Final Search Results for 'seizures triggered by temperature fluctuations' (Top 15) ---
+2026-03-01 12:29:55 - INFO:   Final Rank 0: HP:0032894 (Synonym: 'Fever induced seizure') - Score: 0.7662
+2026-03-01 12:29:55 - INFO:   Final Rank 1: HP:0002373 (Synonym: 'Fever induced seizures') - Score: 0.7606
+2026-03-01 12:29:55 - INFO:   Final Rank 2: HP:0025215 (Synonym: 'Triggered by fever') - Score: 0.7150
+2026-03-01 12:29:55 - INFO:   Final Rank 3: HP:0025206 (Synonym: 'Triggered by cold temperature') - Score: 0.7096
+2026-03-01 12:29:55 - INFO:   Final Rank 4: HP:0025214 (Synonym: 'Triggered by heat') - Score: 0.6950
+2026-03-01 12:29:55 - INFO:   Final Rank 5: HP:0020215 (Synonym: 'Thinking-induced seizure') - Score: 0.6896
+2026-03-01 12:29:55 - INFO:   Final Rank 6: HP:0004370 (Synonym: 'body changes temperatures') - Score: 0.6819
+2026-03-01 12:29:55 - INFO:   Final Rank 7: HP:0001954 (Synonym: 'Increased body temperature, episodic') - Score: 0.6698
+2026-03-01 12:29:55 - INFO:   Final Rank 8: HP:0033349 (Synonym: 'Seizure cluster') - Score: 0.6680
+2026-03-01 12:29:55 - INFO:   Final Rank 9: HP:0011782 (Synonym: 'thyroid storms') - Score: 0.6626
+2026-03-01 12:29:55 - INFO:   Final Rank 10: HP:0001250 (Synonym: 'seizures') - Score: 0.6615
+2026-03-01 12:29:55 - INFO:   Final Rank 11: HP:0011171 (Synonym: 'Simple fever fit') - Score: 0.6612
+2026-03-01 12:29:55 - INFO:   Final Rank 12: HP:0025220 (Synonym: 'Triggered by period') - Score: 0.6560
+2026-03-01 12:29:55 - INFO:   Final Rank 13: HP:0025613 (Synonym: 'Focal emotional seizure') - Score: 0.6523
+2026-03-01 12:29:55 - INFO:   Final Rank 14: HP:0005968 (Synonym: 'Body temperature instability') - Score: 0.6512
+2026-03-01 12:29:55 - INFO: For phrase 'seizures triggered by temperature fluctuations', matched context sentence: 'The patient was diagnosed with Dravet syndrome in a large tertiary hospital at the age of 5 following seizures since her first year of life, which were initially unilateral prior to becoming generalized tonic clonic seizure and were frequently triggered by temperature fluctuations'
+2026-03-01 12:29:55 - INFO: --- Phrase Search Results for 'limited verbal communication' ---
+2026-03-01 12:29:55 - INFO:   Rank 0: HP:5200028 ('Reduced responsiveness to verbal cues') - Score: 0.7287
+2026-03-01 12:29:55 - INFO:   Rank 1: HP:5200101 ('Limited Repertoire of gestures') - Score: 0.7168
+2026-03-01 12:29:55 - INFO:   Rank 2: HP:0002474 ('Communication delay') - Score: 0.7094
+2026-03-01 12:29:55 - INFO:   Rank 3: HP:5200316 ('decreased interpersonal communication') - Score: 0.7084
+2026-03-01 12:29:55 - INFO:   Rank 4: HP:5200316 ('Decreased interpersonal communication') - Score: 0.7084
+2026-03-01 12:29:55 - INFO:   Rank 5: HP:5200240 ('Delayed verbal comprehension') - Score: 0.7009
+2026-03-01 12:29:55 - INFO:   Rank 6: HP:0000750 ('Language delay') - Score: 0.6949
+2026-03-01 12:29:55 - INFO:   Rank 7: HP:0002463 ('impairments language') - Score: 0.6732
+2026-03-01 12:29:55 - INFO:   Rank 8: HP:5200316 ('Diminishment of interpersonal communication') - Score: 0.6717
+2026-03-01 12:29:55 - INFO:   Rank 9: HP:0002463 ('language disability') - Score: 0.6697
+2026-03-01 12:29:55 - INFO:   Rank 10: HP:5200240 ('Delayed spoken language comprehension') - Score: 0.6644
+2026-03-01 12:29:55 - INFO:   Rank 11: HP:0002463 ('language impairment') - Score: 0.6638
+2026-03-01 12:29:55 - INFO:   Rank 12: HP:0002463 ('Language impairment') - Score: 0.6638
+2026-03-01 12:29:55 - INFO:   Rank 13: HP:0002463 ('impairment language') - Score: 0.6623
+2026-03-01 12:29:55 - INFO:   Rank 14: HP:0002474 ('Expressive language delay') - Score: 0.6556
+2026-03-01 12:29:55 - INFO:   Rank 15: HP:0002465 ('Difficulty speaking') - Score: 0.6536
+2026-03-01 12:29:55 - INFO:   Rank 16: HP:5200238 ('Vowel expressive impediment') - Score: 0.6533
+2026-03-01 12:29:55 - INFO:   Rank 17: HP:0000750 ('Poor language development') - Score: 0.6519
+2026-03-01 12:29:55 - INFO:   Rank 18: HP:0000750 ('Language delayed') - Score: 0.6518
+2026-03-01 12:29:55 - INFO:   Rank 19: HP:0000750 ('Speech difficulties') - Score: 0.6460
+2026-03-01 12:29:55 - INFO:   Rank 20: HP:0002463 ('disabilities language') - Score: 0.6454
+2026-03-01 12:29:55 - INFO:   Rank 21: HP:0002300 ('Inability to speak') - Score: 0.6447
+2026-03-01 12:29:55 - INFO:   Rank 22: HP:0001621 ('Weak voice') - Score: 0.6431
+2026-03-01 12:29:55 - INFO:   Rank 23: HP:0001621 ('Weak voice') - Score: 0.6431
+2026-03-01 12:29:55 - INFO:   Rank 24: HP:0000211 ('Limited mouth opening') - Score: 0.6407
+2026-03-01 12:29:55 - INFO:   Rank 25: HP:0001376 ('Limited joint motion') - Score: 0.6397
+2026-03-01 12:29:55 - INFO:   Rank 26: HP:0002465 ('Poor speech') - Score: 0.6396
+2026-03-01 12:29:55 - INFO:   Rank 27: HP:0002465 ('Poor speech') - Score: 0.6396
+2026-03-01 12:29:55 - INFO:   Rank 28: HP:0002474 ('Deficit in expressive language') - Score: 0.6393
+2026-03-01 12:29:55 - INFO:   Rank 29: HP:5200030 ('Diminished integration of verbal and non-verbal communicative behavior') - Score: 0.6388
+2026-03-01 12:29:55 - INFO:   Rank 30: HP:0000750 ('Language development deficit') - Score: 0.6386
+2026-03-01 12:29:55 - INFO:   Rank 31: HP:0000750 ('Speech and language difficulties') - Score: 0.6374
+2026-03-01 12:29:55 - INFO:   Rank 32: HP:4000092 ('Poor conversational reciprocity') - Score: 0.6366
+2026-03-01 12:29:55 - INFO:   Rank 33: HP:0000750 ('Speech delay') - Score: 0.6354
+2026-03-01 12:29:55 - INFO:   Rank 34: HP:5200028 ('Lack of response to verbal cues') - Score: 0.6354
+2026-03-01 12:29:55 - INFO:   Rank 35: HP:0011098 ('verbal dyspraxia') - Score: 0.6351
+2026-03-01 12:29:55 - INFO:   Rank 36: HP:0011098 ('Verbal dyspraxia') - Score: 0.6351
+2026-03-01 12:29:55 - INFO:   Rank 37: HP:0002371 ('speech loss') - Score: 0.6339
+2026-03-01 12:29:55 - INFO:   Rank 38: HP:0002381 ('Losing words') - Score: 0.6316
+2026-03-01 12:29:55 - INFO:   Rank 39: HP:0034434 ('Abnormal communication') - Score: 0.6315
+2026-03-01 12:29:55 - INFO:   Rank 40: HP:0001344 ('Lack of speech') - Score: 0.6307
+2026-03-01 12:29:55 - INFO:   Rank 41: HP:0012376 ('Small lens') - Score: 0.6279
+2026-03-01 12:29:55 - INFO:   Rank 42: HP:0000211 ('Limited mandibular opening') - Score: 0.6273
+2026-03-01 12:29:55 - INFO:   Rank 43: HP:0002381 ('Loss of words') - Score: 0.6260
+2026-03-01 12:29:55 - INFO:   Rank 44: HP:0000723 ('Restricted behavior') - Score: 0.6243
+2026-03-01 12:29:55 - INFO: --- Final Search Results for 'limited verbal communication' (Top 15) ---
+2026-03-01 12:29:55 - INFO:   Final Rank 0: HP:5200028 (Synonym: 'Reduced responsiveness to verbal cues') - Score: 0.7287
+2026-03-01 12:29:55 - INFO:   Final Rank 1: HP:5200101 (Synonym: 'Limited Repertoire of gestures') - Score: 0.7168
+2026-03-01 12:29:55 - INFO:   Final Rank 2: HP:0002474 (Synonym: 'Communication delay') - Score: 0.7094
+2026-03-01 12:29:55 - INFO:   Final Rank 3: HP:5200316 (Synonym: 'decreased interpersonal communication') - Score: 0.7084
+2026-03-01 12:29:55 - INFO:   Final Rank 4: HP:5200240 (Synonym: 'Delayed verbal comprehension') - Score: 0.7009
+2026-03-01 12:29:55 - INFO:   Final Rank 5: HP:0000750 (Synonym: 'Language delay') - Score: 0.6949
+2026-03-01 12:29:55 - INFO:   Final Rank 6: HP:0002463 (Synonym: 'impairments language') - Score: 0.6732
+2026-03-01 12:29:55 - INFO:   Final Rank 7: HP:0002465 (Synonym: 'Difficulty speaking') - Score: 0.6536
+2026-03-01 12:29:55 - INFO:   Final Rank 8: HP:5200238 (Synonym: 'Vowel expressive impediment') - Score: 0.6533
+2026-03-01 12:29:55 - INFO:   Final Rank 9: HP:0002300 (Synonym: 'Inability to speak') - Score: 0.6447
+2026-03-01 12:29:55 - INFO:   Final Rank 10: HP:0001621 (Synonym: 'Weak voice') - Score: 0.6431
+2026-03-01 12:29:55 - INFO:   Final Rank 11: HP:0000211 (Synonym: 'Limited mouth opening') - Score: 0.6407
+2026-03-01 12:29:55 - INFO:   Final Rank 12: HP:0001376 (Synonym: 'Limited joint motion') - Score: 0.6397
+2026-03-01 12:29:55 - INFO:   Final Rank 13: HP:5200030 (Synonym: 'Diminished integration of verbal and non-verbal communicative behavior') - Score: 0.6388
+2026-03-01 12:29:55 - INFO:   Final Rank 14: HP:4000092 (Synonym: 'Poor conversational reciprocity') - Score: 0.6366
+2026-03-01 12:29:55 - INFO: For phrase 'limited verbal communication', matched context sentence: 'At baseline, she has limited verbal communication and severe intellectual impairment, relying on full-time care'
+2026-03-01 12:29:55 - INFO: --- Phrase Search Results for 'severe intellectual impairment' ---
+2026-03-01 12:29:55 - INFO:   Rank 0: HP:0010864 ('severe intellectual disability') - Score: 0.9531
+2026-03-01 12:29:55 - INFO:   Rank 1: HP:0010864 ('Severe intellectual disability') - Score: 0.9531
+2026-03-01 12:29:55 - INFO:   Rank 2: HP:0010864 ('Intellectual disability, severe') - Score: 0.9078
+2026-03-01 12:29:55 - INFO:   Rank 3: HP:0010864 ('severe mental retardation') - Score: 0.8865
+2026-03-01 12:29:55 - INFO:   Rank 4: HP:0010864 ('Severe mental retardation') - Score: 0.8865
+2026-03-01 12:29:55 - INFO:   Rank 5: HP:0010864 ('severe intellectual development disorder') - Score: 0.8832
+2026-03-01 12:29:55 - INFO:   Rank 6: HP:0010864 ('Mental retardation, severe') - Score: 0.8450
+2026-03-01 12:29:55 - INFO:   Rank 7: HP:0100543 ('Intellectual impairment') - Score: 0.8351
+2026-03-01 12:29:55 - INFO:   Rank 8: HP:0011344 ('Severe psychomotor retardation') - Score: 0.8199
+2026-03-01 12:29:55 - INFO:   Rank 9: HP:0002187 ('Profound intellectual disability') - Score: 0.7936
+2026-03-01 12:29:55 - INFO:   Rank 10: HP:0001141 ('Severe visual impairment') - Score: 0.7884
+2026-03-01 12:29:55 - INFO:   Rank 11: HP:0001249 ('Intellectual disability') - Score: 0.7696
+2026-03-01 12:29:55 - INFO:   Rank 12: HP:0001249 ('Intellectual disability') - Score: 0.7696
+2026-03-01 12:29:55 - INFO:   Rank 13: HP:0002187 ('Profound mental retardation') - Score: 0.7682
+2026-03-01 12:29:55 - INFO:   Rank 14: HP:0001256 ('mild intellectual disability') - Score: 0.7661
+2026-03-01 12:29:55 - INFO:   Rank 15: HP:0001256 ('Mild intellectual disability') - Score: 0.7661
+2026-03-01 12:29:55 - INFO:   Rank 16: HP:0001249 ('Low intelligence') - Score: 0.7479
+2026-03-01 12:29:55 - INFO:   Rank 17: HP:0001268 ('Intellectual deterioration') - Score: 0.7476
+2026-03-01 12:29:55 - INFO:   Rank 18: HP:0002342 ('moderate intellectual disability') - Score: 0.7448
+2026-03-01 12:29:55 - INFO:   Rank 19: HP:0002342 ('Moderate intellectual disability') - Score: 0.7448
+2026-03-01 12:29:55 - INFO:   Rank 20: HP:0032169 ('Severe infection') - Score: 0.7434
+2026-03-01 12:29:55 - INFO:   Rank 21: HP:0010864 ('Early and severe mental retardation') - Score: 0.7414
+2026-03-01 12:29:55 - INFO:   Rank 22: HP:0008846 ('Severe intrauterine growth retardation') - Score: 0.7399
+2026-03-01 12:29:55 - INFO:   Rank 23: HP:0002187 ('Intellectual disability, profound') - Score: 0.7367
+2026-03-01 12:29:55 - INFO:   Rank 24: HP:0001256 ('Intellectual disability, mild') - Score: 0.7348
+2026-03-01 12:29:55 - INFO:   Rank 25: HP:0012714 ('Severe hearing impairment') - Score: 0.7293
+2026-03-01 12:29:55 - INFO:   Rank 26: HP:0012714 ('Severe hearing impairment') - Score: 0.7293
+2026-03-01 12:29:55 - INFO:   Rank 27: HP:0001141 ('Severe visual loss') - Score: 0.7273
+2026-03-01 12:29:55 - INFO:   Rank 28: HP:0001256 ('mild mental retardation') - Score: 0.7237
+2026-03-01 12:29:55 - INFO:   Rank 29: HP:0001256 ('Mild mental retardation') - Score: 0.7237
+2026-03-01 12:29:55 - INFO:   Rank 30: HP:0001256 ('mild intellectual development disorder') - Score: 0.7183
+2026-03-01 12:29:55 - INFO:   Rank 31: HP:0001263 ('Delayed intellectual development') - Score: 0.7165
+2026-03-01 12:29:55 - INFO:   Rank 32: HP:0001141 ('Severe vision loss') - Score: 0.7152
+2026-03-01 12:29:55 - INFO:   Rank 33: HP:0006889 ('borderline intellectual disability') - Score: 0.7138
+2026-03-01 12:29:55 - INFO:   Rank 34: HP:0006889 ('Borderline intellectual disability') - Score: 0.7138
+2026-03-01 12:29:55 - INFO:   Rank 35: HP:0001141 ('Severely impaired vision') - Score: 0.7113
+2026-03-01 12:29:55 - INFO:   Rank 36: HP:0010864 ('severe mental retardation (i.q. 20-34)') - Score: 0.7110
+2026-03-01 12:29:55 - INFO:   Rank 37: HP:0033667 ('Mental impairment') - Score: 0.7097
+2026-03-01 12:29:55 - INFO:   Rank 38: HP:0001256 ('mental retardation mild') - Score: 0.7091
+2026-03-01 12:29:55 - INFO:   Rank 39: HP:0002342 ('Moderate mental retardation') - Score: 0.7081
+2026-03-01 12:29:55 - INFO:   Rank 40: HP:0002342 ('Intellectual disability, moderate') - Score: 0.7073
+2026-03-01 12:29:55 - INFO:   Rank 41: HP:0001249 ('mental retardation') - Score: 0.7068
+2026-03-01 12:29:55 - INFO:   Rank 42: HP:0001249 ('Mental retardation') - Score: 0.7068
+2026-03-01 12:29:55 - INFO:   Rank 43: HP:0001249 ('mental retardations') - Score: 0.7050
+2026-03-01 12:29:55 - INFO:   Rank 44: HP:0011344 ('Severe global developmental delay') - Score: 0.7045
+2026-03-01 12:29:55 - INFO: --- Final Search Results for 'severe intellectual impairment' (Top 15) ---
+2026-03-01 12:29:55 - INFO:   Final Rank 0: HP:0010864 (Synonym: 'severe intellectual disability') - Score: 0.9531
+2026-03-01 12:29:55 - INFO:   Final Rank 1: HP:0100543 (Synonym: 'Intellectual impairment') - Score: 0.8351
+2026-03-01 12:29:55 - INFO:   Final Rank 2: HP:0011344 (Synonym: 'Severe psychomotor retardation') - Score: 0.8199
+2026-03-01 12:29:55 - INFO:   Final Rank 3: HP:0002187 (Synonym: 'Profound intellectual disability') - Score: 0.7936
+2026-03-01 12:29:55 - INFO:   Final Rank 4: HP:0001141 (Synonym: 'Severe visual impairment') - Score: 0.7884
+2026-03-01 12:29:55 - INFO:   Final Rank 5: HP:0001249 (Synonym: 'Intellectual disability') - Score: 0.7696
+2026-03-01 12:29:55 - INFO:   Final Rank 6: HP:0001256 (Synonym: 'mild intellectual disability') - Score: 0.7661
+2026-03-01 12:29:55 - INFO:   Final Rank 7: HP:0001268 (Synonym: 'Intellectual deterioration') - Score: 0.7476
+2026-03-01 12:29:55 - INFO:   Final Rank 8: HP:0002342 (Synonym: 'moderate intellectual disability') - Score: 0.7448
+2026-03-01 12:29:55 - INFO:   Final Rank 9: HP:0032169 (Synonym: 'Severe infection') - Score: 0.7434
+2026-03-01 12:29:55 - INFO:   Final Rank 10: HP:0008846 (Synonym: 'Severe intrauterine growth retardation') - Score: 0.7399
+2026-03-01 12:29:55 - INFO:   Final Rank 11: HP:0012714 (Synonym: 'Severe hearing impairment') - Score: 0.7293
+2026-03-01 12:29:55 - INFO:   Final Rank 12: HP:0001263 (Synonym: 'Delayed intellectual development') - Score: 0.7165
+2026-03-01 12:29:55 - INFO:   Final Rank 13: HP:0006889 (Synonym: 'borderline intellectual disability') - Score: 0.7138
+2026-03-01 12:29:55 - INFO:   Final Rank 14: HP:0033667 (Synonym: 'Mental impairment') - Score: 0.7097
+2026-03-01 12:29:55 - INFO: For phrase 'severe intellectual impairment', matched context sentence: 'At baseline, she has limited verbal communication and severe intellectual impairment, relying on full-time care'
+2026-03-01 12:29:55 - INFO: --- Phrase Search Results for 'autosomal dominant pattern of SCN1A gene mutation' ---
+2026-03-01 12:29:55 - INFO:   Rank 0: HP:0000006 ('Autosomal dominant form') - Score: 0.7054
+2026-03-01 12:29:55 - INFO:   Rank 1: HP:0000006 ('Autosomal dominant type') - Score: 0.6973
+2026-03-01 12:29:55 - INFO:   Rank 2: HP:0000006 ('autosomal dominant inheritance') - Score: 0.6913
+2026-03-01 12:29:55 - INFO:   Rank 3: HP:0000006 ('Autosomal dominant inheritance') - Score: 0.6913
+2026-03-01 12:29:55 - INFO:   Rank 4: HP:0000006 ('autosomal dominant') - Score: 0.6780
+2026-03-01 12:29:55 - INFO:   Rank 5: HP:0000006 ('Autosomal dominant') - Score: 0.6780
+2026-03-01 12:29:55 - INFO:   Rank 6: HP:0000006 ('ad - autosomal dominant') - Score: 0.6699
+2026-03-01 12:29:55 - INFO:   Rank 7: HP:0032113 ('Semidominant inheritance') - Score: 0.6479
+2026-03-01 12:29:55 - INFO:   Rank 8: HP:0032113 ('Semidominant mode of inheritance') - Score: 0.6459
+2026-03-01 12:29:55 - INFO:   Rank 9: HP:0001442 ('Autosomal dominant somatic cell mutation') - Score: 0.6393
+2026-03-01 12:29:55 - INFO:   Rank 10: HP:0003743 ('Autosomal dominant with genetic anticipation') - Score: 0.6139
+2026-03-01 12:29:55 - INFO:   Rank 11: HP:0001423 ('X-linked dominant inheritance') - Score: 0.5973
+2026-03-01 12:29:55 - INFO:   Rank 12: HP:0000007 ('Autosomal recessive form') - Score: 0.5932
+2026-03-01 12:29:55 - INFO:   Rank 13: HP:0034340 ('Pseudoautosomal dominant inheritance') - Score: 0.5866
+2026-03-01 12:29:55 - INFO:   Rank 14: HP:0000007 ('autosomal recessive inheritance') - Score: 0.5839
+2026-03-01 12:29:55 - INFO:   Rank 15: HP:0000007 ('Autosomal recessive inheritance') - Score: 0.5839
+2026-03-01 12:29:55 - INFO:   Rank 16: HP:0000007 ('recessive autosomal inheritance') - Score: 0.5837
+2026-03-01 12:29:55 - INFO:   Rank 17: HP:0034345 ('Mendelian inheritance') - Score: 0.5694
+2026-03-01 12:29:55 - INFO:   Rank 18: HP:0001423 ('X-linked dominant') - Score: 0.5667
+2026-03-01 12:29:55 - INFO:   Rank 19: HP:0000007 ('autosomal recessives') - Score: 0.5618
+2026-03-01 12:29:55 - INFO:   Rank 20: HP:0000007 ('autosomal inheritance recessive') - Score: 0.5601
+2026-03-01 12:29:55 - INFO:   Rank 21: HP:0000007 ('autosomal recessive') - Score: 0.5565
+2026-03-01 12:29:55 - INFO:   Rank 22: HP:0000007 ('Autosomal recessive') - Score: 0.5565
+2026-03-01 12:29:55 - INFO:   Rank 23: HP:0012275 ('Autosomal dominant inheritance with maternal imprinting') - Score: 0.5558
+2026-03-01 12:29:55 - INFO:   Rank 24: HP:0011704 ('Sinoatrial node disease') - Score: 0.5530
+2026-03-01 12:29:55 - INFO:   Rank 25: HP:0025352 ('Autosomal dominant germline de novo mutation') - Score: 0.5524
+2026-03-01 12:29:55 - INFO:   Rank 26: HP:0000005 ('Mode of inheritance') - Score: 0.5467
+2026-03-01 12:29:55 - INFO:   Rank 27: HP:0000005 ('inheritance pattern') - Score: 0.5457
+2026-03-01 12:29:55 - INFO:   Rank 28: HP:0000007 ('Autosomal recessive predisposition') - Score: 0.5354
+2026-03-01 12:29:55 - INFO:   Rank 29: HP:0001426 ('Non-Mendelian inheritance') - Score: 0.5353
+2026-03-01 12:29:55 - INFO:   Rank 30: HP:0000005 ('inheritance patterns') - Score: 0.5351
+2026-03-01 12:29:55 - INFO:   Rank 31: HP:0006699 ('atrial premature depolarization') - Score: 0.5323
+2026-03-01 12:29:55 - INFO:   Rank 32: HP:0003434 ('Sensory ataxic neuropathy') - Score: 0.5315
+2026-03-01 12:29:55 - INFO:   Rank 33: HP:0012333 ('Sudomotor sympathetic dysfunction') - Score: 0.5301
+2026-03-01 12:29:55 - INFO:   Rank 34: HP:0032382 ('Uniparental disomy') - Score: 0.5288
+2026-03-01 12:29:55 - INFO:   Rank 35: HP:0010984 ('Digenic inheritance') - Score: 0.5278
+2026-03-01 12:29:55 - INFO:   Rank 36: HP:0001450 ('Y-linked inheritance') - Score: 0.5276
+2026-03-01 12:29:55 - INFO:   Rank 37: HP:0001631 ('atrioseptal defect') - Score: 0.5261
+2026-03-01 12:29:55 - INFO:   Rank 38: HP:0001631 ('Atrioseptal defect') - Score: 0.5261
+2026-03-01 12:29:55 - INFO:   Rank 39: HP:0011807 ('progressive type 1 muscle fiber atrophy') - Score: 0.5260
+2026-03-01 12:29:55 - INFO:   Rank 40: HP:0025078 ('Electrical alternans') - Score: 0.5259
+2026-03-01 12:29:55 - INFO:   Rank 41: HP:5200298 ('Abnormal sleep architecture') - Score: 0.5253
+2026-03-01 12:29:55 - INFO:   Rank 42: HP:6001230 ('Salzmann nodular corneal dystrophy') - Score: 0.5252
+2026-03-01 12:29:55 - INFO:   Rank 43: HP:0000376 ('Mondini defect') - Score: 0.5252
+2026-03-01 12:29:55 - INFO:   Rank 44: HP:0000006 ('monoallelic_autosomal') - Score: 0.5248
+2026-03-01 12:29:55 - INFO: --- Final Search Results for 'autosomal dominant pattern of SCN1A gene mutation' (Top 15) ---
+2026-03-01 12:29:55 - INFO:   Final Rank 0: HP:0000006 (Synonym: 'Autosomal dominant form') - Score: 0.7054
+2026-03-01 12:29:55 - INFO:   Final Rank 1: HP:0032113 (Synonym: 'Semidominant inheritance') - Score: 0.6479
+2026-03-01 12:29:55 - INFO:   Final Rank 2: HP:0001442 (Synonym: 'Autosomal dominant somatic cell mutation') - Score: 0.6393
+2026-03-01 12:29:55 - INFO:   Final Rank 3: HP:0003743 (Synonym: 'Autosomal dominant with genetic anticipation') - Score: 0.6139
+2026-03-01 12:29:55 - INFO:   Final Rank 4: HP:0001423 (Synonym: 'X-linked dominant inheritance') - Score: 0.5973
+2026-03-01 12:29:55 - INFO:   Final Rank 5: HP:0000007 (Synonym: 'Autosomal recessive form') - Score: 0.5932
+2026-03-01 12:29:55 - INFO:   Final Rank 6: HP:0034340 (Synonym: 'Pseudoautosomal dominant inheritance') - Score: 0.5866
+2026-03-01 12:29:55 - INFO:   Final Rank 7: HP:0034345 (Synonym: 'Mendelian inheritance') - Score: 0.5694
+2026-03-01 12:29:55 - INFO:   Final Rank 8: HP:0012275 (Synonym: 'Autosomal dominant inheritance with maternal imprinting') - Score: 0.5558
+2026-03-01 12:29:55 - INFO:   Final Rank 9: HP:0011704 (Synonym: 'Sinoatrial node disease') - Score: 0.5530
+2026-03-01 12:29:55 - INFO:   Final Rank 10: HP:0025352 (Synonym: 'Autosomal dominant germline de novo mutation') - Score: 0.5524
+2026-03-01 12:29:55 - INFO:   Final Rank 11: HP:0000005 (Synonym: 'Mode of inheritance') - Score: 0.5467
+2026-03-01 12:29:55 - INFO:   Final Rank 12: HP:0001426 (Synonym: 'Non-Mendelian inheritance') - Score: 0.5353
+2026-03-01 12:29:55 - INFO:   Final Rank 13: HP:0006699 (Synonym: 'atrial premature depolarization') - Score: 0.5323
+2026-03-01 12:29:55 - INFO:   Final Rank 14: HP:0003434 (Synonym: 'Sensory ataxic neuropathy') - Score: 0.5315
+2026-03-01 12:29:55 - INFO: For phrase 'autosomal dominant pattern of SCN1A gene mutation', matched context sentence: 'This clinical diagnosis was reinforced by an autosomal dominant pattern of SCN1A gene mutation'
+Processing Log for Patient ID: 83
+============================================================
+2026-03-01 13:37:13 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'catamenial epilepsy'
+2026-03-01 13:37:16 - INFO: Mapping Result: Phrase='catamenial epilepsy' -> HPO='None' (Reason: no_hpo_found)
+2026-03-01 13:37:16 - INFO: Generated HPO Term for index 1476: None
+Processing Log for Patient ID: 83
+============================================================
+2026-03-01 13:37:16 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'seizure clusters during menstrual cycle'
+2026-03-01 13:37:19 - INFO: Mapping Result: Phrase='seizure clusters during menstrual cycle' -> HPO='HP:0025220' (Reason: ok)
+2026-03-01 13:37:19 - INFO: Generated HPO Term for index 1477: HP:0025220
+Processing Log for Patient ID: 83
+============================================================
+2026-03-01 13:37:19 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'perimenstrual increase in basal body temperature'
+2026-03-01 13:37:21 - INFO: Mapping Result: Phrase='perimenstrual increase in basal body temperature' -> HPO='None' (Reason: no_hpo_found)
+2026-03-01 13:37:21 - INFO: Generated HPO Term for index 1478: None
+Processing Log for Patient ID: 83
+============================================================
+2026-03-01 13:37:21 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'unilateral seizures'
+2026-03-01 13:37:24 - INFO: Mapping Result: Phrase='unilateral seizures' -> HPO='HP:0007359' (Reason: ok)
+2026-03-01 13:37:24 - INFO: Generated HPO Term for index 1479: HP:0007359
+Processing Log for Patient ID: 83
+============================================================
+2026-03-01 13:37:24 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'generalized tonic clonic seizures'
+2026-03-01 13:37:26 - INFO: Mapping Result: Phrase='generalized tonic clonic seizures' -> HPO='HP:0025190' (Reason: ok)
+2026-03-01 13:37:26 - INFO: Generated HPO Term for index 1480: HP:0025190
+Processing Log for Patient ID: 83
+============================================================
+2026-03-01 13:37:26 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'seizures triggered by temperature fluctuations'
+2026-03-01 13:37:29 - INFO: Mapping Result: Phrase='seizures triggered by temperature fluctuations' -> HPO='HP:0025214' (Reason: ok)
+2026-03-01 13:37:29 - INFO: Generated HPO Term for index 1481: HP:0025214
+Processing Log for Patient ID: 83
+============================================================
+2026-03-01 13:37:29 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'limited verbal communication'
+2026-03-01 13:37:32 - INFO: Mapping Result: Phrase='limited verbal communication' -> HPO='HP:0002463' (Reason: ok)
+2026-03-01 13:37:32 - INFO: Generated HPO Term for index 1482: HP:0002463
+Processing Log for Patient ID: 83
+============================================================
+2026-03-01 13:37:32 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'severe intellectual impairment'
+2026-03-01 13:37:35 - INFO: Mapping Result: Phrase='severe intellectual impairment' -> HPO='HP:0010864' (Reason: ok)
+2026-03-01 13:37:35 - INFO: Generated HPO Term for index 1483: HP:0010864
+Processing Log for Patient ID: 83
+============================================================
+2026-03-01 13:37:35 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'autosomal dominant pattern of SCN1A gene mutation'
+2026-03-01 13:37:38 - INFO: Mapping Result: Phrase='autosomal dominant pattern of SCN1A gene mutation' -> HPO='HP:0000006' (Reason: ok)
+2026-03-01 13:37:38 - INFO: Generated HPO Term for index 1484: HP:0000006

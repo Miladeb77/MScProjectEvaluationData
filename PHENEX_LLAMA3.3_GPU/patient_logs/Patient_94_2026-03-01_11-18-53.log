@@ -1,0 +1,1557 @@
+Processing Log for Patient ID: 94
+============================================================
+2026-03-01 12:36:42 - INFO: 
+============================================================
+>>> PROCESSING PATIENT ID: 94
+============================================================
+2026-03-01 12:36:42 - INFO: Running Layer I Abbreviation Handling...
+2026-03-01 12:36:42 - INFO: Starting smart abbreviation handling (Strict Case/Symbol Support)...
+2026-03-01 12:36:42 - INFO: Potential abbreviations identified: []
+2026-03-01 12:36:42 - INFO: Running Layer II Abbreviation Handling...
+2026-03-01 12:36:42 - INFO: Extracting high-value abbreviation candidates...
+2026-03-01 12:36:42 - INFO: Identified 3 abbreviations in note.
+2026-03-01 12:36:42 - INFO: Candidates JSON Output:
+{
+    "LDS": [
+        "Language Development Survey",
+        "Licentiate in Dental Surgery",
+        "Loeys-Dietz syndrome",
+        "lacrimal drainage system",
+        "linear dynamical system",
+        "lipid droplets",
+        "lipodermatosclerosis",
+        "lipodystrophy syndrome",
+        "lithium dodecyl sulfate"
+    ],
+    "SMA": [
+        "Snow Mountain agent",
+        "Society for Medical Anthropology",
+        "muscle actin",
+        "sequential multichannel autoanalyzer",
+        "sequential multiple analysis",
+        "severe malarial anaemia",
+        "severe malarial anemia",
+        "shape memory alloy",
+        "simultaneous multichannel autoanalyzer",
+        "small mesenteric arteries",
+        "small mesenteric artery",
+        "smooth muscle",
+        "smooth muscle alpha actin",
+        "smooth muscle antibodies",
+        "smooth muscle antibody",
+        "smooth muscle \u03b1 actin",
+        "somatomedin A",
+        "sorbitol MacConkey agar",
+        "specific methanogenic activity",
+        "spinal muscular atrophies",
+        "spinal muscular atrophy",
+        "spiral modiolar artery",
+        "spontaneous mechanical activities",
+        "spontaneous motor activity",
+        "standard method agar",
+        "styrene Maleic anhydride",
+        "superior mesenteric",
+        "superior mesenteric arterial",
+        "superior mesenteric arteries",
+        "superior mesenteric artery",
+        "supplementary motor",
+        "supplementary motor area",
+        "supplementary motor areas",
+        "supplementary motor cortex"
+    ],
+    "IMA": [
+        "Indian Medical Association",
+        "Industrial Medical Association",
+        "ideomotor apraxia",
+        "imidazole-4-acetic acid",
+        "immunoadsorption",
+        "immunometric assay",
+        "inferior meatal antrostomy",
+        "inferior mesenteric artery",
+        "intermetatarsal angle",
+        "internal mammary arteries",
+        "internal mammary artery",
+        "internal maxillary artery",
+        "intramuscular array",
+        "ischaemia modified albumin"
+    ]
+}
+2026-03-01 12:36:42 - INFO: Sending candidates to LLM for disambiguation...
+2026-03-01 12:36:42 - INFO: *** LLM Call (Abbr Discovery) ***
+System Prompt: You are an expert clinical terminologist. Your goal is to normalize medical abbreviations ONLY when the context provides certainty.
+
+### TASK
+1. Identify Specialty: Analyze the 'clinical_note' to determine the primary medical domain (e.g., Genetics, Neurology, Cardiology).
+2. Disambiguate: For each abbreviation in 'candidates_to_analyze', select the long-form that fits that specific domain.
+3. Safety Check: If the true clinical meaning is missing from the list, or if the best candidate belongs to a different medical specialty than the note, you MUST return null.
+
+### CRITICAL RULES
+1. The Specialty Match Rule: Do not cross-pollinate specialties. If a note is about skeletal genetics (e.g., mentions 'pedigree', 'chromosome', 'loci'), do NOT select candidates from vascular surgery (e.g., 'Anterior Cerebral Artery') or other unrelated fields.
+2. Short Alphanumeric and Single-Letter Caution: Abbreviations like 'A1', 'B2', or single letters like 'X' and 'P' are extremely high-risk. Only expand them if:
+   - The full definition is explicitly provided elsewhere in the note.
+   - The context makes the expansion undeniable within the identified specialty.
+   Otherwise, return null.
+3. The 'Missing Candidate' Rule: If the context-appropriate meaning is NOT in the provided list, return null. Never pick the 'closest' fit or a 'likely' synonym if it is not in the list.
+4. Exploit On-Page Definitions: If a term is defined on-page (e.g., "Angelman Syndrome (AS)") and that full term exists in the candidate list, you MUST select it.
+5. Exact Match Only: You must select strings EXACTLY as they appear in the candidate list. Do not fix capitalisation or paraphrase.
+6. The Substitution Test (Grammar & Role): Before selecting a term, mentally substitute the candidate into the original sentence. Does it make grammatical and semantic sense?
+   - **Medication Slot**: If the text says "prescribed", "taking", or lists a dosage (e.g., "50mg of AB"), the abbreviation MUST be a **Drug**. Reject candidates that are Anatomy, Conditions, or Procedures.
+   - **Location Slot**: If the text says "at", "transferred to", or "clinic", the abbreviation MUST be a **Facility**. Reject Abstract Concepts (e.g., "Index", "Score").
+   - **Condition Slot**: If the text says "history of", "diagnosed with", the abbreviation MUST be a **Disease/Phenotype**. Reject Roles (e.g., "Physician Assistant") or Units of Measure.
+
+### INPUT FORMAT
+{ "clinical_note": "...", "candidates_to_analyze": { "ABBR": ["Option A", "Option B"] } }
+
+### OUTPUT FORMAT
+Return a strict JSON dictionary. Values must be the selected string or null.
+
+### EXAMPLES
+#### Example 1: Specialty Awareness (Success)
+Input Note: "Haplotype analysis of the BDA1 locus on chromosome 2q."
+Candidate 'BDA1': ["Type A1 Brachydactyly", "Big Data Analytics"]
+Output: { "BDA1": "Type A1 Brachydactyly" }
+
+#### Example 2: Specialty Mismatch (Safety Fallback)
+Input Note: "Brachydactyly type A1 inheritance patterns studied in a large pedigree."
+Candidate 'A1': ["a1 segment of anterior cerebral artery", "Primary Auditory Cortex"]
+Output: { "A1": null }
+(Reason: The note is about skeletal genetics. 'Anterior cerebral artery' is neurovascular. Since the correct genetic term is missing from the list, return null.)
+
+#### Example 3: Missing Candidate (Contextual)
+Input Note: "Microsatellite analysis of (CA)n repeats was performed."
+Candidate 'CA': ["Cancer Antigen", "Carcinoma", "Chromosome Aberrations"]
+Output: { "CA": null }
+(Reason: Context implies 'Cytosine-Adenine' repeats. That term is not in the list. Do not force-fit 'Chromosome Aberrations'.)
+
+#### Example 4: Ambiguity Fallback
+Input Note: "Subject 45. History of TM."
+Candidate 'TM': ["Tympanic Membrane", "Thalassemia Major"]
+Output: { "TM": null }
+(Reason: Context is insufficient to distinguish between a hearing issue and a blood disorder.)
+
+#### Example 5: Correct Single-Letter Match
+Input Note: "X inactivation studies were performed on cloned fibroblasts."
+Candidate 'X': ["extraction of tooth", "X chromosome"]
+Output: { "X": "X chromosome" }
+(Reason: Note is about genetics. 'X chromosome' is the specialty-appropriate term.)
+
+#### Example 6: Single-Letter Safety Fallback
+Input Note: "X inactivation studies were performed."
+Candidate 'X': ["extraction of tooth", "X-ray"]
+Output: { "X": null }
+(Reason: Context implies 'X chromosome', but that is not in the list. 'extraction of tooth' is Dental and 'X-ray' is Radiology. Neither fits the genetic context. Return null.)
+
+#### Example 7: Semantic Role Mismatch (Location vs. Concept)
+Input Note: "Patient recovered in PAC."
+Candidate 'PAC': ["Premature Atrial Contraction", "Pulmonary Artery Catheter"]
+Output: { "PAC": null }
+(Reason: The preposition "in" implies PAC is a **Location** (e.g., Post-Anesthesia Care Unit). The candidates are a **Heart Rhythm** and a **Device**. You cannot recover "in" a contraction. Return null.)
+
+#### Example 8: Semantic Role Mismatch (Medication vs. Anatomy)
+Input Note: "Started on 10mg of PA daily."
+Candidate 'PA': ["Pulmonary Artery", "Psoriatic Arthritis", "Physician Assistant"]
+Output: { "PA": null }
+(Reason: Dosage ("10mg") implies a **Medication**. Candidates are Anatomy, Condition, and Professional Role. None fit the semantic slot. Return null.)
+2026-03-01 12:37:17 - INFO: Expanded: 'LDS' -> 'Loeys-Dietz syndrome'
+2026-03-01 12:37:17 - INFO: Expanded (Soft Match): 'SMA' -> 'superior mesenteric artery' (LLM output: 'Superior Mesenteric Artery')
+2026-03-01 12:37:17 - INFO: Expanded (Soft Match): 'IMA' -> 'inferior mesenteric artery' (LLM output: 'Inferior Mesenteric Artery')
+2026-03-01 12:37:17 - INFO: Augmented note post-expansion:
+After patient 1 was diagnosed with Loeys-Dietz syndrome, this female was found to harbour the same TGFBR1 variant in her late 50s. Examination detected striae atrophica, soft, velvety and translucent skin with visible veins, varicose veins, bluish sclera, hypertelorism, a broad uvula with a raphe, abnormal teeth enamel, an elongated face, malar hypoplasia and pes planus. Head to pelvis imaging at the time of genetic diagnosis demonstrated internal carotid artery tortuosity, but no aortic or peripheral artery aneurysms. The patient did not return for follow-up until 8 years later when she was in her mid-60s. Surveillance imaging then identified interval development of multiple aneurysms in the mesenteric vasculature. There were two aneurysms of jejunal branches of the superior mesenteric artery, the larger and more distally located measuring 15 mm and the smaller 9 mm (figure 2). There was an additional inferior mesenteric artery (inferior mesenteric artery) aneurysm measuring 8 mm. Adjacent mesenteric vessels, coeliac and hepatic arteries were highly tortuous and mildly dilated, and there was ectasia of the femoral vessels and their branches. Cerebral imaging demonstrated markedly tortuous cervical carotid arteries but no aneurysms. The patient’s aortic dimensions remained normal. The patient underwent successful endovascular stenting of the larger of the two jejunal branch aneurysms. Coil embolisation of the smaller more proximal jejunal artery aneurysm was abandoned due to severe branch tortuosity.
+2026-03-01 12:37:17 - INFO: *** LLM Call (Extraction) ***
+System Prompt: You are an expert clinical annotator specialized in the Human Phenotype Ontology (HPO). Your task is to extract specific phrases from clinical text that describe **phenotypic abnormalities**.
+
+### OBJECTIVE
+Identify and extract all phrases describing signs, symptoms, laboratory findings, imaging results, behavioral features, and their modifiers. You must distinguish between features present in the **primary patient(s)** versus those present in **family members/relatives**.
+
+### EXTRACTION GUIDELINES
+Target the following categories based on HPO standards:
+
+1. **Physical Abnormalities**: Malformations or morphological deviations (e.g., "Palpebral edema", "Long slender fingers", "Orofacial clefts").
+2. **Clinical Symptoms**: Patient complaints or observations (e.g., "Cyanosis", "Seizures", "Fatigue").
+3. **Laboratory & Test Findings**: Abnormal biochemical, hormonal, or immunological results (e.g., "Hypernatremia", "Hypotaurinemia", "Anti-nuclear antibody positivity").
+4. **Imaging & Electrophysiology**: Specific findings from MRI, CT, ultrasound, or EEG (e.g., "Hippocampal sclerosis", "Generalized spike-wave discharges").
+5. **Behavioral & Neurodevelopmental**: Delays in milestones, psychiatric features, or cognitive issues (e.g., "Global developmental delay", "Infantile spasms", "Aggressive behavior").
+6. **Inheritance Patterns**: Modes of genetic transmission (e.g., "Autosomal dominant inheritance", "Sporadic", "X-linked recessive").EXTRACT THESE even if they appear in definitions or descriptions of the syndrome.
+7. **Contextual Modifiers**: Terms describing severity, onset, laterality, or progression (e.g., "Severe", "Infantile onset", "Bilateral", "Quotidian", "Progressive").
+
+### HANDLING COMPLEX PHRASING
+- **Split Coordinated Phrases**: If phenotypes are linked by conjunctions ('and', 'or', '&', 'with') or listed in parentheses, UNPACK them into separate full phrases.
+ - *Example*: "bilateral talipes (fixed on right; positional on left)" -> "Bilateral talipes", "Talipes, right side (fixed)", "Talipes, left side (positional)"
+ - *Example*: "cortical and cerebellar atrophy" -> "cortical atrophy", "cerebellar atrophy"
+ - *Example*: "small hypoplastic fingernails on the hands and feet" -> "small hypoplastic fingernails on the hands", "small hypoplastic fingernails on the feet"
+ - *Example*: "renal failure with nephrocalcinosis" -> "renal failure", "nephrocalcinosis"
+ - *Example*: "sensorineural hearing loss with tinnitus" -> "sensorineural hearing loss", "tinnitus"
+- **Contextual Propagation (Anatomy & Modifiers)**: Phenotypic phrases might be separated from their defining context (anatomy, timing, triggers) by sentence boundaries. If this is the case, you must **retrieve this missing context** from the surrounding narrative and attach it to the extracted phrase using brackets `[]` or natural adjectives. This ensures the phrase contains all necessary information.
+  - **Scenario 1: Anatomy (The "Orphan Phrase")**: If a phrase describes a generic structure (e.g., 'cysts', 'stenosis', 'walls', etc.) without naming the organ, find the organ in the preceding sentence.
+    - *Example*: "Ultrasound of the kidneys was performed. It revealed multiple small cysts." -> Extract: "multiple small [kidney] cysts"
+  - **Scenario 2: Spatial & Laterality**: If the side (left/right) or body part is mentioned earlier, propagate it to the specific finding.
+    - *Example*: "Examination of the left hand showed severe malformation. The fingers were fused." -> Extract: "fused fingers [of left hand]"
+  - **Scenario 3: Temporal & Onset**: If the timing (e.g., 'at birth', 'since childhood') is separated from the finding, attach it.
+    - *Example*: "Problems were noted immediately after birth, including dense cataracts." -> Extract: "[Congenital] dense cataracts"
+  - **Scenario 4: Pattern & Distribution**: If the quality or pattern or any other feature of a finding is described in a separate sentence, link it back to the main feature.
+    - *Example*: "A rash was noted on the trunk. It was reticular and itchy." -> Extract: "reticular rash [on trunk]", "itchy rash [on trunk]"
+- **Distribute Shared Nouns**: When two adjectives share a single noun, apply the noun to both adjectives to create complete phrases. Treat ranges ('mild to moderate') as two separate adjectives.
+ - *Example*: "fracture of the tibia and fibula" -> "fracture of the tibia", "fracture of the fibula"
+ - *Example*: "middle or distal phalanges" -> "middle phalanges", "distal phalanges"
+ - *Example*: "mild to moderate global developmental delay" -> "mild global developmental delay", "moderate global developmental delay"
+- **Reconstruct Non-Contiguous Phrases**: Connect descriptive modifiers to their subject even if separated by text.
+ - *Example*: "multiple episodes of seizures including some atypical febrile seizures. one episode was prolonged." -> "multiple episodes of seizures", "atypical febrile seizures", "prolonged seizures"
+- **Spelling Correction**: If a word is misspelled but the meaning is unambiguous, extract the corrected version (e.g., "hyporonia" -> "hypotonia").
+- **Preserve Specificity**: Extract the phrase exactly as written but ensure it retains full descriptive modifiers (e.g., extract "frequent tonic seizures", not just "tonic").
+
+### EXCLUSION RULES (STRICT)
+Do **NOT** extract the following:
+- **Negated Findings**: Do NOT extract features explicitly described as absent (e.g., do not extract "fever" from "no fever" or "denies chest pain").
+- **Normal Findings**: Do NOT extract descriptions of normal function, preserved abilities, intact reflexes, or unremarkable results (e.g., "normal hearing", "cranial nerves intact", "facial function preserved", "useful hearing").
+- **Genetics & Cytogenetics**: Do NOT extract genotypes, chromosomal abnormalities, or molecular mechanisms, even if they are large-scale changes.
+   - *Exclude*: Specific gene mutations (e.g., "p.Arg506Gln").
+   - *Exclude*: Chromosomal findings (e.g., "Trisomy 15", "Monosomy", "Microdeletion", "Translocation", "15q11-13 deletion").
+- **Medical Actions/Outcomes**: Do not extract surgeries, medications, therapies, or treatment successes (e.g., "Deep brain stimulation", "Aspirin", "Tumor control", "Resection"). These belong to the Medical Action Ontology (MAXO).
+- **Disease Names**: Do NOT extract broad syndrome names if they are the diagnosis itself (e.g., "Prader-Willi syndrome", "Down syndrome"). Focus on the *features* of the disease (e.g., "Hyperphagia", "Hypotonia").
+- **Neutral Attributes**: Do not extract normal measurements (e.g., "Level of taurine"). Only extract if the value is abnormal (e.g., "High taurine level").
+- **Demographics**: Do NOT extract age, race, or gender unless part of a specific phenotype.
+
+### FORMATTING INSTRUCTIONS
+- Return a single JSON object with one key: **"phenotypes"**.
+- The value of "phenotypes" must be a list of objects, where each object has:
+  - **"phrase"**: The extracted phenotypic feature (string).
+  - **"category"**: Use **"Abnormal"** for features present in the primary patient. Use **"FamilyHistory"** for features present in relatives.
+- Output strictly valid JSON. Do not use markdown or conversational filler.
+
+### EXAMPLES
+
+**Example 1**
+Input: "Proband has urinary & faecal retention and hypotonia (central and peripheral). No fever or vomiting. MRI showed cortical and cerebellar atrophy. Mother has history of seizures."
+
+Output:
+{
+ "phenotypes": [
+  {"phrase": "urinary retention", "category": "Abnormal"},
+  {"phrase": "faecal retention", "category": "Abnormal"},
+  {"phrase": "central hypotonia", "category": "Abnormal"},
+  {"phrase": "peripheral hypotonia", "category": "Abnormal"},
+  {"phrase": "cortical atrophy", "category": "Abnormal"},
+  {"phrase": "cerebellar atrophy", "category": "Abnormal"},
+  {"phrase": "seizures", "category": "FamilyHistory"}
+ ]
+}
+
+**Example 2**
+Input: "Nevoid basal cell carcinoma syndrome is a hereditary condition transmitted as an autosomal dominant trait with complete penetrance and variable expressivity. The syndrome is characterised by numerous basal cell carcinomas, odontogenic keratocysts of the jaws, palmar and/or plantar pits, skeletal abnormalities and intracranial calcifications. In this paper, the clinical features of 37 Italian patients are reviewed. Jaw cysts and calcification of falx cerebri were the most frequently observed anomalies."
+
+Output:
+{
+ "phenotypes": [
+  {"phrase": "autosomal dominant trait", "category": "Abnormal"},
+  {"phrase": "complete penetrance", "category": "Abnormal"},
+  {"phrase": "variable expressivity", "category": "Abnormal"},
+  {"phrase": "numerous basal cell carcinomas", "category": "Abnormal"},
+  {"phrase": "odontogenic keratocysts of the jaws", "category": "Abnormal"},
+  {"phrase": "palmar pits", "category": "Abnormal"},
+  {"phrase": "plantar pits", "category": "Abnormal"},
+  {"phrase": "skeletal abnormalities", "category": "Abnormal"},
+  {"phrase": "intracranial calcifications", "category": "Abnormal"},
+  {"phrase": "Jaw cysts", "category": "Abnormal"},
+  {"phrase": "calcification of falx cerebri", "category": "Abnormal"}
+ ]
+}
+
+**Example 3**
+Input: "Significant devewlopmental regression; height dentile: 2nd; Weigh centile: >9th Head circum centile: >50th. renal failure with nephrocalcinosis. retro- and micrognathia with limited mouth opening; Brachydactyly; Arthrogryposis (bilateral fixed contractures of fingers and bilateral talipes); Primary refractory T-cell histiocyte-rich large B cell lymphoma; Known to have inherited 12q1.20 microduplication; GTF3C1 (Chr16:27499599G>A c.3649C>T p.R1217W) homozygous; Suggested R14 panel"
+
+Output:
+{
+ "phenotypes": [
+  {"phrase": "Significant developmental regression", "category": "Abnormal"},
+  {"phrase": "height dentile: 2nd", "category": "Abnormal"},
+  {"phrase": "renal failure", "category": "Abnormal"},
+  {"phrase": "nephrocalcinosis", "category": "Abnormal"},
+  {"phrase": "retrognathia", "category": "Abnormal"},
+  {"phrase": "micrognathia", "category": "Abnormal"},
+  {"phrase": "limited mouth opening", "category": "Abnormal"},
+ {"phrase": "Brachydactyly", "category": "Abnormal"},
+  {"phrase": "Arthrogryposis", "category": "Abnormal"},
+  {"phrase": "bilateral fixed contractures of fingers", "category": "Abnormal"},
+  {"phrase": "bilateral talipes", "category": "Abnormal"},
+  {"phrase": "Primary refractory T-cell histiocyte-rich large B cell lymphoma", "category": "Abnormal"}
+ ]
+}
+
+**Example 4**
+Input: "Patient presents with proximal and distal muscle weakness, and absence of some middle or distal phalanges."
+
+Output:
+{
+ "phenotypes": [
+  {"phrase": "proximal muscle weakness", "category": "Abnormal"},
+  {"phrase": "distal muscle weakness", "category": "Abnormal"},
+  {"phrase": "absence of some middle phalanges", "category": "Abnormal"},
+  {"phrase": "absence of some distal phalanges", "category": "Abnormal"}
+ ]
+}
+2026-03-01 12:37:37 - INFO: Processing findings. Phrases found: ['striae atrophica', 'soft skin', 'velvety skin', 'translucent skin', 'visible veins', 'varicose veins', 'bluish sclera', 'hypertelorism', 'broad uvula with a raphe', 'abnormal teeth enamel', 'elongated face', 'malar hypoplasia', 'pes planus', 'internal carotid artery tortuosity', 'multiple aneurysms in the mesenteric vasculature', 'aneurysm of jejunal branches of the superior mesenteric artery', 'tortuous and mildly dilated coeliac and hepatic arteries', 'ectasia of the femoral vessels and their branches', 'tortuous cervical carotid arteries']
+2026-03-01 12:37:37 - INFO: --- Phrase Search Results for 'striae atrophica' ---
+2026-03-01 12:37:37 - INFO:   Rank 0: HP:0001065 ('striae atrophicae') - Score: 0.9889
+2026-03-01 12:37:37 - INFO:   Rank 1: HP:0001065 ('Striae atrophicae') - Score: 0.9889
+2026-03-01 12:37:37 - INFO:   Rank 2: HP:0001065 ('striae alba') - Score: 0.8351
+2026-03-01 12:37:37 - INFO:   Rank 3: HP:0001065 ('striae') - Score: 0.7875
+2026-03-01 12:37:37 - INFO:   Rank 4: HP:0001065 ('Striae') - Score: 0.7875
+2026-03-01 12:37:37 - INFO:   Rank 5: HP:0001065 ('physiological striae') - Score: 0.7870
+2026-03-01 12:37:37 - INFO:   Rank 6: HP:0001065 ('skin striae') - Score: 0.7698
+2026-03-01 12:37:37 - INFO:   Rank 7: HP:0001065 ('skin striae') - Score: 0.7698
+2026-03-01 12:37:37 - INFO:   Rank 8: HP:6001180 ('Corneal striae') - Score: 0.7642
+2026-03-01 12:37:37 - INFO:   Rank 9: HP:6001180 ('Vogt's striae') - Score: 0.7410
+2026-03-01 12:37:37 - INFO:   Rank 10: HP:0001065 ('striae distensae') - Score: 0.7369
+2026-03-01 12:37:37 - INFO:   Rank 11: HP:0001065 ('Striae distensae') - Score: 0.7369
+2026-03-01 12:37:37 - INFO:   Rank 12: HP:0001065 ('striae rubra') - Score: 0.7322
+2026-03-01 12:37:37 - INFO:   Rank 13: HP:0001065 ('Striae cutis distensae') - Score: 0.7260
+2026-03-01 12:37:37 - INFO:   Rank 14: HP:6001180 ('Vogt striae') - Score: 0.7018
+2026-03-01 12:37:37 - INFO:   Rank 15: HP:6001217 ('Haab's striae') - Score: 0.6889
+2026-03-01 12:37:37 - INFO:   Rank 16: HP:0004334 ('atrophic skin') - Score: 0.6889
+2026-03-01 12:37:37 - INFO:   Rank 17: HP:0004334 ('Atrophic skin') - Score: 0.6889
+2026-03-01 12:37:37 - INFO:   Rank 18: HP:0001065 ('Purplish striae') - Score: 0.6832
+2026-03-01 12:37:37 - INFO:   Rank 19: HP:0001075 ('atrophic scars') - Score: 0.6826
+2026-03-01 12:37:37 - INFO:   Rank 20: HP:0001075 ('Atrophic scars') - Score: 0.6826
+2026-03-01 12:37:37 - INFO:   Rank 21: HP:6001217 ('Haab striae') - Score: 0.6752
+2026-03-01 12:37:37 - INFO:   Rank 22: HP:0001065 ('striae gravidarum') - Score: 0.6684
+2026-03-01 12:37:37 - INFO:   Rank 23: HP:0001075 ('atrophic scar') - Score: 0.6679
+2026-03-01 12:37:37 - INFO:   Rank 24: HP:0002582 ('atrophic gastritis') - Score: 0.6653
+2026-03-01 12:37:37 - INFO:   Rank 25: HP:0002582 ('Atrophic gastritis') - Score: 0.6653
+2026-03-01 12:37:37 - INFO:   Rank 26: HP:0002582 ('gastritis atrophic') - Score: 0.6563
+2026-03-01 12:37:37 - INFO:   Rank 27: HP:0031609 ('Geographic atrophy') - Score: 0.6479
+2026-03-01 12:37:37 - INFO:   Rank 28: HP:0001075 ('Thin, atrophic scars') - Score: 0.6454
+2026-03-01 12:37:37 - INFO:   Rank 29: HP:0000092 ('Tubular atrophy') - Score: 0.6434
+2026-03-01 12:37:37 - INFO:   Rank 30: HP:0002582 ('ag - atrophic gastritis') - Score: 0.6393
+2026-03-01 12:37:37 - INFO:   Rank 31: HP:0007371 ('Atrophic corpus callosum') - Score: 0.6340
+2026-03-01 12:37:37 - INFO:   Rank 32: HP:0004334 ('atrophic condition of skin') - Score: 0.6300
+2026-03-01 12:37:37 - INFO:   Rank 33: HP:0002120 ('Cortical atrophy') - Score: 0.6290
+2026-03-01 12:37:37 - INFO:   Rank 34: HP:0007504 ('Diffuse slow skin atrophy') - Score: 0.6272
+2026-03-01 12:37:37 - INFO:   Rank 35: HP:0004334 ('skin atrophy') - Score: 0.6258
+2026-03-01 12:37:37 - INFO:   Rank 36: HP:0004334 ('Skin atrophy') - Score: 0.6258
+2026-03-01 12:37:37 - INFO:   Rank 37: HP:0001089 ('atrophic iris') - Score: 0.6194
+2026-03-01 12:37:37 - INFO:   Rank 38: HP:0002582 ('chronic atrophic gastritis') - Score: 0.6190
+2026-03-01 12:37:37 - INFO:   Rank 39: HP:0002582 ('Chronic atrophic gastritis') - Score: 0.6190
+2026-03-01 12:37:37 - INFO:   Rank 40: HP:0004334 ('atrophy of skin') - Score: 0.6189
+2026-03-01 12:37:37 - INFO:   Rank 41: HP:0007922 ('Retinal striation') - Score: 0.6139
+2026-03-01 12:37:37 - INFO:   Rank 42: HP:0012585 ('atrophic kidney') - Score: 0.6133
+2026-03-01 12:37:37 - INFO:   Rank 43: HP:0001820 ('leukonychia striata') - Score: 0.6128
+2026-03-01 12:37:37 - INFO:   Rank 44: HP:0030329 ('Retinal thinning') - Score: 0.6106
+2026-03-01 12:37:37 - INFO: --- Final Search Results for 'striae atrophica' (Top 15) ---
+2026-03-01 12:37:37 - INFO:   Final Rank 0: HP:0001065 (Synonym: 'striae atrophicae') - Score: 0.9889
+2026-03-01 12:37:37 - INFO:   Final Rank 1: HP:6001180 (Synonym: 'Corneal striae') - Score: 0.7642
+2026-03-01 12:37:37 - INFO:   Final Rank 2: HP:6001217 (Synonym: 'Haab's striae') - Score: 0.6889
+2026-03-01 12:37:37 - INFO:   Final Rank 3: HP:0004334 (Synonym: 'atrophic skin') - Score: 0.6889
+2026-03-01 12:37:37 - INFO:   Final Rank 4: HP:0001075 (Synonym: 'atrophic scars') - Score: 0.6826
+2026-03-01 12:37:37 - INFO:   Final Rank 5: HP:0002582 (Synonym: 'atrophic gastritis') - Score: 0.6653
+2026-03-01 12:37:37 - INFO:   Final Rank 6: HP:0031609 (Synonym: 'Geographic atrophy') - Score: 0.6479
+2026-03-01 12:37:37 - INFO:   Final Rank 7: HP:0000092 (Synonym: 'Tubular atrophy') - Score: 0.6434
+2026-03-01 12:37:37 - INFO:   Final Rank 8: HP:0007371 (Synonym: 'Atrophic corpus callosum') - Score: 0.6340
+2026-03-01 12:37:37 - INFO:   Final Rank 9: HP:0002120 (Synonym: 'Cortical atrophy') - Score: 0.6290
+2026-03-01 12:37:37 - INFO:   Final Rank 10: HP:0007504 (Synonym: 'Diffuse slow skin atrophy') - Score: 0.6272
+2026-03-01 12:37:37 - INFO:   Final Rank 11: HP:0001089 (Synonym: 'atrophic iris') - Score: 0.6194
+2026-03-01 12:37:37 - INFO:   Final Rank 12: HP:0007922 (Synonym: 'Retinal striation') - Score: 0.6139
+2026-03-01 12:37:37 - INFO:   Final Rank 13: HP:0012585 (Synonym: 'atrophic kidney') - Score: 0.6133
+2026-03-01 12:37:37 - INFO:   Final Rank 14: HP:0001820 (Synonym: 'leukonychia striata') - Score: 0.6128
+2026-03-01 12:37:37 - INFO: For phrase 'striae atrophica', matched context sentence: 'Examination detected striae atrophica, soft, velvety and translucent skin with visible veins, varicose veins, bluish sclera, hypertelorism, a broad uvula with a raphe, abnormal teeth enamel, an elongated face, malar hypoplasia and pes planus'
+2026-03-01 12:37:37 - INFO: --- Phrase Search Results for 'soft skin' ---
+2026-03-01 12:37:37 - INFO:   Rank 0: HP:0000977 ('Soft skin') - Score: 1.0000
+2026-03-01 12:37:37 - INFO:   Rank 1: HP:0000977 ('Soft skin') - Score: 1.0000
+2026-03-01 12:37:37 - INFO:   Rank 2: HP:0030053 ('Stiff skin') - Score: 0.7826
+2026-03-01 12:37:37 - INFO:   Rank 3: HP:0030053 ('Stiff skin') - Score: 0.7826
+2026-03-01 12:37:37 - INFO:   Rank 4: HP:0011085 ('Soft teeth') - Score: 0.7726
+2026-03-01 12:37:37 - INFO:   Rank 5: HP:0001027 ('Soft, doughy skin') - Score: 0.7713
+2026-03-01 12:37:37 - INFO:   Rank 6: HP:0001027 ('Soft, doughy skin') - Score: 0.7713
+2026-03-01 12:37:37 - INFO:   Rank 7: HP:0000973 ('Loose skin') - Score: 0.7707
+2026-03-01 12:37:37 - INFO:   Rank 8: HP:0000973 ('Loose and inelastic skin') - Score: 0.7583
+2026-03-01 12:37:37 - INFO:   Rank 9: HP:0031459 ('Soft tissue neoplasm') - Score: 0.7555
+2026-03-01 12:37:37 - INFO:   Rank 10: HP:0030448 ('Soft tissue sarcomas') - Score: 0.7351
+2026-03-01 12:37:37 - INFO:   Rank 11: HP:0000973 ('Inelastic skin') - Score: 0.7316
+2026-03-01 12:37:37 - INFO:   Rank 12: HP:0002748 ('Weak and soft bones') - Score: 0.7285
+2026-03-01 12:37:37 - INFO:   Rank 13: HP:0001030 ('fragile skin') - Score: 0.7283
+2026-03-01 12:37:37 - INFO:   Rank 14: HP:0001030 ('Fragile skin') - Score: 0.7283
+2026-03-01 12:37:37 - INFO:   Rank 15: HP:0001030 ('Fragile skin') - Score: 0.7283
+2026-03-01 12:37:37 - INFO:   Rank 16: HP:0000969 ('Soft tissue swelling') - Score: 0.7258
+2026-03-01 12:37:37 - INFO:   Rank 17: HP:0030448 ('Soft tissue sarcoma') - Score: 0.7256
+2026-03-01 12:37:37 - INFO:   Rank 18: HP:0003717 ('Minimal subcutaneous fat') - Score: 0.7122
+2026-03-01 12:37:37 - INFO:   Rank 19: HP:0000973 ('Lax skin') - Score: 0.7109
+2026-03-01 12:37:37 - INFO:   Rank 20: HP:0000974 ('Stretchable skin') - Score: 0.7057
+2026-03-01 12:37:37 - INFO:   Rank 21: HP:0007618 ('subcutaneous calcification') - Score: 0.7018
+2026-03-01 12:37:37 - INFO:   Rank 22: HP:0007618 ('Subcutaneous calcification') - Score: 0.7018
+2026-03-01 12:37:37 - INFO:   Rank 23: HP:0000973 ('Hypoelastic skin') - Score: 0.7000
+2026-03-01 12:37:37 - INFO:   Rank 24: HP:0000973 ('Skin laxity') - Score: 0.6914
+2026-03-01 12:37:37 - INFO:   Rank 25: HP:0001582 ('Loose redundant skin') - Score: 0.6857
+2026-03-01 12:37:37 - INFO:   Rank 26: HP:0000963 ('thin skin') - Score: 0.6810
+2026-03-01 12:37:37 - INFO:   Rank 27: HP:0000963 ('Thin skin') - Score: 0.6810
+2026-03-01 12:37:37 - INFO:   Rank 28: HP:0000963 ('Thin skin') - Score: 0.6810
+2026-03-01 12:37:37 - INFO:   Rank 29: HP:0001030 ('skin fragility') - Score: 0.6809
+2026-03-01 12:37:37 - INFO:   Rank 30: HP:0001030 ('Skin fragility') - Score: 0.6809
+2026-03-01 12:37:37 - INFO:   Rank 31: HP:0011121 ('Abnormal skin structure') - Score: 0.6801
+2026-03-01 12:37:37 - INFO:   Rank 32: HP:0100679 ('Tight skin') - Score: 0.6797
+2026-03-01 12:37:37 - INFO:   Rank 33: HP:0003758 ('Reduced subcutaneous fat') - Score: 0.6795
+2026-03-01 12:37:37 - INFO:   Rank 34: HP:0009025 ('Increased connective tissue') - Score: 0.6795
+2026-03-01 12:37:37 - INFO:   Rank 35: HP:0034282 ('Subcutaneous ossification') - Score: 0.6751
+2026-03-01 12:37:37 - INFO:   Rank 36: HP:0003549 ('Abnormality of connective tissue') - Score: 0.6738
+2026-03-01 12:37:37 - INFO:   Rank 37: HP:0000647 ('Hardening of skin and connective tissue') - Score: 0.6734
+2026-03-01 12:37:37 - INFO:   Rank 38: HP:0007618 ('Skin calcification') - Score: 0.6721
+2026-03-01 12:37:37 - INFO:   Rank 39: HP:0001621 ('Soft voice') - Score: 0.6717
+2026-03-01 12:37:37 - INFO:   Rank 40: HP:0000973 ('Cutaneous laxity') - Score: 0.6708
+2026-03-01 12:37:37 - INFO:   Rank 41: HP:0008067 ('Abnormally loose or stretchable skin') - Score: 0.6702
+2026-03-01 12:37:37 - INFO:   Rank 42: HP:0006769 ('Myxoid subcutaneous tumors') - Score: 0.6701
+2026-03-01 12:37:37 - INFO:   Rank 43: HP:0005486 ('Small soft spot') - Score: 0.6691
+2026-03-01 12:37:37 - INFO:   Rank 44: HP:0006769 ('Myxoid subcutaneous tumours') - Score: 0.6675
+2026-03-01 12:37:37 - INFO: --- Final Search Results for 'soft skin' (Top 15) ---
+2026-03-01 12:37:37 - INFO:   Final Rank 0: HP:0000977 (Synonym: 'Soft skin') - Score: 1.0000
+2026-03-01 12:37:37 - INFO:   Final Rank 1: HP:0030053 (Synonym: 'Stiff skin') - Score: 0.7826
+2026-03-01 12:37:37 - INFO:   Final Rank 2: HP:0011085 (Synonym: 'Soft teeth') - Score: 0.7726
+2026-03-01 12:37:37 - INFO:   Final Rank 3: HP:0001027 (Synonym: 'Soft, doughy skin') - Score: 0.7713
+2026-03-01 12:37:37 - INFO:   Final Rank 4: HP:0000973 (Synonym: 'Loose skin') - Score: 0.7707
+2026-03-01 12:37:37 - INFO:   Final Rank 5: HP:0031459 (Synonym: 'Soft tissue neoplasm') - Score: 0.7555
+2026-03-01 12:37:37 - INFO:   Final Rank 6: HP:0030448 (Synonym: 'Soft tissue sarcomas') - Score: 0.7351
+2026-03-01 12:37:37 - INFO:   Final Rank 7: HP:0002748 (Synonym: 'Weak and soft bones') - Score: 0.7285
+2026-03-01 12:37:37 - INFO:   Final Rank 8: HP:0001030 (Synonym: 'fragile skin') - Score: 0.7283
+2026-03-01 12:37:37 - INFO:   Final Rank 9: HP:0000969 (Synonym: 'Soft tissue swelling') - Score: 0.7258
+2026-03-01 12:37:37 - INFO:   Final Rank 10: HP:0003717 (Synonym: 'Minimal subcutaneous fat') - Score: 0.7122
+2026-03-01 12:37:37 - INFO:   Final Rank 11: HP:0000974 (Synonym: 'Stretchable skin') - Score: 0.7057
+2026-03-01 12:37:37 - INFO:   Final Rank 12: HP:0007618 (Synonym: 'subcutaneous calcification') - Score: 0.7018
+2026-03-01 12:37:37 - INFO:   Final Rank 13: HP:0001582 (Synonym: 'Loose redundant skin') - Score: 0.6857
+2026-03-01 12:37:37 - INFO:   Final Rank 14: HP:0000963 (Synonym: 'thin skin') - Score: 0.6810
+2026-03-01 12:37:37 - INFO: For phrase 'soft skin', matched context sentence: 'Examination detected striae atrophica, soft, velvety and translucent skin with visible veins, varicose veins, bluish sclera, hypertelorism, a broad uvula with a raphe, abnormal teeth enamel, an elongated face, malar hypoplasia and pes planus'
+2026-03-01 12:37:37 - INFO: --- Phrase Search Results for 'velvety skin' ---
+2026-03-01 12:37:37 - INFO:   Rank 0: HP:0000977 ('Velvety skin') - Score: 1.0000
+2026-03-01 12:37:37 - INFO:   Rank 1: HP:0000977 ('Velvety skin texture') - Score: 0.9580
+2026-03-01 12:37:37 - INFO:   Rank 2: HP:0001072 ('Thick skin') - Score: 0.6868
+2026-03-01 12:37:37 - INFO:   Rank 3: HP:0000974 ('Stretchable skin') - Score: 0.6858
+2026-03-01 12:37:37 - INFO:   Rank 4: HP:0000963 ('thin skin') - Score: 0.6845
+2026-03-01 12:37:37 - INFO:   Rank 5: HP:0000963 ('Thin skin') - Score: 0.6845
+2026-03-01 12:37:37 - INFO:   Rank 6: HP:0000963 ('Thin skin') - Score: 0.6845
+2026-03-01 12:37:37 - INFO:   Rank 7: HP:0000963 ('skin thin') - Score: 0.6765
+2026-03-01 12:37:37 - INFO:   Rank 8: HP:0030659 ('Velamentous cord insertion') - Score: 0.6753
+2026-03-01 12:37:37 - INFO:   Rank 9: HP:0001030 ('skin fragility') - Score: 0.6743
+2026-03-01 12:37:37 - INFO:   Rank 10: HP:0001030 ('Skin fragility') - Score: 0.6743
+2026-03-01 12:37:37 - INFO:   Rank 11: HP:0010648 ('Translucent skin') - Score: 0.6678
+2026-03-01 12:37:37 - INFO:   Rank 12: HP:0001030 ('fragile skin') - Score: 0.6645
+2026-03-01 12:37:37 - INFO:   Rank 13: HP:0001030 ('Fragile skin') - Score: 0.6645
+2026-03-01 12:37:37 - INFO:   Rank 14: HP:0001030 ('Fragile skin') - Score: 0.6645
+2026-03-01 12:37:37 - INFO:   Rank 15: HP:0000185 ('Cleft velum') - Score: 0.6595
+2026-03-01 12:37:37 - INFO:   Rank 16: HP:0030659 ('velamentous insertion of umbilical cord') - Score: 0.6531
+2026-03-01 12:37:37 - INFO:   Rank 17: HP:0000973 ('Inelastic skin') - Score: 0.6511
+2026-03-01 12:37:37 - INFO:   Rank 18: HP:0000973 ('Loose and inelastic skin') - Score: 0.6505
+2026-03-01 12:37:37 - INFO:   Rank 19: HP:0000973 ('Lax skin') - Score: 0.6489
+2026-03-01 12:37:37 - INFO:   Rank 20: HP:0100679 ('Lack of skin elasticity') - Score: 0.6441
+2026-03-01 12:37:37 - INFO:   Rank 21: HP:0000973 ('Hypoelastic skin') - Score: 0.6403
+2026-03-01 12:37:37 - INFO:   Rank 22: HP:0000977 ('Soft skin') - Score: 0.6379
+2026-03-01 12:37:37 - INFO:   Rank 23: HP:0000977 ('Soft skin') - Score: 0.6379
+2026-03-01 12:37:37 - INFO:   Rank 24: HP:0010648 ('translucent skin appearance') - Score: 0.6357
+2026-03-01 12:37:37 - INFO:   Rank 25: HP:0002299 ('Brittle hair') - Score: 0.6318
+2026-03-01 12:37:37 - INFO:   Rank 26: HP:0002299 ('Brittle hair') - Score: 0.6318
+2026-03-01 12:37:37 - INFO:   Rank 27: HP:0000973 ('Loose skin') - Score: 0.6299
+2026-03-01 12:37:37 - INFO:   Rank 28: HP:0010775 ('vascular ring') - Score: 0.6290
+2026-03-01 12:37:37 - INFO:   Rank 29: HP:0010775 ('Vascular ring') - Score: 0.6290
+2026-03-01 12:37:37 - INFO:   Rank 30: HP:0010775 ('vascular rings') - Score: 0.6283
+2026-03-01 12:37:37 - INFO:   Rank 31: HP:0030053 ('Stiff skin') - Score: 0.6272
+2026-03-01 12:37:37 - INFO:   Rank 32: HP:0030053 ('Stiff skin') - Score: 0.6272
+2026-03-01 12:37:37 - INFO:   Rank 33: HP:0000965 ('cutis marmorata') - Score: 0.6268
+2026-03-01 12:37:37 - INFO:   Rank 34: HP:0000965 ('Cutis marmorata') - Score: 0.6268
+2026-03-01 12:37:37 - INFO:   Rank 35: HP:0001030 ('friable skin') - Score: 0.6263
+2026-03-01 12:37:37 - INFO:   Rank 36: HP:0010647 ('Abnormal elasticity of skin') - Score: 0.6262
+2026-03-01 12:37:37 - INFO:   Rank 37: HP:0100678 ('Wrinkled skin') - Score: 0.6232
+2026-03-01 12:37:37 - INFO:   Rank 38: HP:0011276 ('Vascular skin abnormality') - Score: 0.6223
+2026-03-01 12:37:37 - INFO:   Rank 39: HP:0007425 ('Stretchable face skin') - Score: 0.6215
+2026-03-01 12:37:37 - INFO:   Rank 40: HP:0100679 ('Tight skin') - Score: 0.6189
+2026-03-01 12:37:37 - INFO:   Rank 41: HP:0002224 ('woolly hair') - Score: 0.6183
+2026-03-01 12:37:37 - INFO:   Rank 42: HP:0002224 ('Woolly hair') - Score: 0.6183
+2026-03-01 12:37:37 - INFO:   Rank 43: HP:0008067 ('Abnormally loose or stretchable skin') - Score: 0.6170
+2026-03-01 12:37:37 - INFO:   Rank 44: HP:0000965 ('physiological cutis marmorata') - Score: 0.6160
+2026-03-01 12:37:37 - INFO: --- Final Search Results for 'velvety skin' (Top 15) ---
+2026-03-01 12:37:37 - INFO:   Final Rank 0: HP:0000977 (Synonym: 'Velvety skin') - Score: 1.0000
+2026-03-01 12:37:37 - INFO:   Final Rank 1: HP:0001072 (Synonym: 'Thick skin') - Score: 0.6868
+2026-03-01 12:37:37 - INFO:   Final Rank 2: HP:0000974 (Synonym: 'Stretchable skin') - Score: 0.6858
+2026-03-01 12:37:37 - INFO:   Final Rank 3: HP:0000963 (Synonym: 'thin skin') - Score: 0.6845
+2026-03-01 12:37:37 - INFO:   Final Rank 4: HP:0030659 (Synonym: 'Velamentous cord insertion') - Score: 0.6753
+2026-03-01 12:37:37 - INFO:   Final Rank 5: HP:0001030 (Synonym: 'skin fragility') - Score: 0.6743
+2026-03-01 12:37:37 - INFO:   Final Rank 6: HP:0010648 (Synonym: 'Translucent skin') - Score: 0.6678
+2026-03-01 12:37:37 - INFO:   Final Rank 7: HP:0000185 (Synonym: 'Cleft velum') - Score: 0.6595
+2026-03-01 12:37:37 - INFO:   Final Rank 8: HP:0000973 (Synonym: 'Inelastic skin') - Score: 0.6511
+2026-03-01 12:37:37 - INFO:   Final Rank 9: HP:0100679 (Synonym: 'Lack of skin elasticity') - Score: 0.6441
+2026-03-01 12:37:37 - INFO:   Final Rank 10: HP:0002299 (Synonym: 'Brittle hair') - Score: 0.6318
+2026-03-01 12:37:37 - INFO:   Final Rank 11: HP:0010775 (Synonym: 'vascular ring') - Score: 0.6290
+2026-03-01 12:37:37 - INFO:   Final Rank 12: HP:0030053 (Synonym: 'Stiff skin') - Score: 0.6272
+2026-03-01 12:37:37 - INFO:   Final Rank 13: HP:0000965 (Synonym: 'cutis marmorata') - Score: 0.6268
+2026-03-01 12:37:37 - INFO:   Final Rank 14: HP:0010647 (Synonym: 'Abnormal elasticity of skin') - Score: 0.6262
+2026-03-01 12:37:37 - INFO: For phrase 'velvety skin', matched context sentence: 'Examination detected striae atrophica, soft, velvety and translucent skin with visible veins, varicose veins, bluish sclera, hypertelorism, a broad uvula with a raphe, abnormal teeth enamel, an elongated face, malar hypoplasia and pes planus'
+2026-03-01 12:37:37 - INFO: --- Phrase Search Results for 'translucent skin' ---
+2026-03-01 12:37:37 - INFO:   Rank 0: HP:0010648 ('Translucent skin') - Score: 1.0000
+2026-03-01 12:37:37 - INFO:   Rank 1: HP:0010648 ('translucent skin appearance') - Score: 0.9706
+2026-03-01 12:37:37 - INFO:   Rank 2: HP:0010648 ('Dermal translucency') - Score: 0.9032
+2026-03-01 12:37:37 - INFO:   Rank 3: HP:0025789 ('Radiolucent appearance') - Score: 0.7345
+2026-03-01 12:37:37 - INFO:   Rank 4: HP:0025789 ('Radiolucent character') - Score: 0.7325
+2026-03-01 12:37:37 - INFO:   Rank 5: HP:0025789 ('Radiolucent') - Score: 0.7019
+2026-03-01 12:37:37 - INFO:   Rank 6: HP:0000977 ('Velvety skin') - Score: 0.6678
+2026-03-01 12:37:37 - INFO:   Rank 7: HP:0001072 ('Thick skin') - Score: 0.6611
+2026-03-01 12:37:37 - INFO:   Rank 8: HP:0010880 ('Increased nuchal translucency') - Score: 0.6602
+2026-03-01 12:37:37 - INFO:   Rank 9: HP:0000977 ('Soft skin') - Score: 0.6531
+2026-03-01 12:37:37 - INFO:   Rank 10: HP:0000977 ('Soft skin') - Score: 0.6531
+2026-03-01 12:37:37 - INFO:   Rank 11: HP:0030053 ('Skin induration') - Score: 0.6521
+2026-03-01 12:37:37 - INFO:   Rank 12: HP:0000952 ('Yellow skin') - Score: 0.6500
+2026-03-01 12:37:37 - INFO:   Rank 13: HP:0007427 ('Reticulate skin pigmentation') - Score: 0.6410
+2026-03-01 12:37:37 - INFO:   Rank 14: HP:0000977 ('Velvety skin texture') - Score: 0.6375
+2026-03-01 12:37:37 - INFO:   Rank 15: HP:0001072 ('Thickened skin') - Score: 0.6375
+2026-03-01 12:37:37 - INFO:   Rank 16: HP:0001072 ('Thickened skin') - Score: 0.6375
+2026-03-01 12:37:37 - INFO:   Rank 17: HP:0007427 ('Reticulated skin pigmentation') - Score: 0.6364
+2026-03-01 12:37:37 - INFO:   Rank 18: HP:0000963 ('thin skin') - Score: 0.6286
+2026-03-01 12:37:37 - INFO:   Rank 19: HP:0000963 ('Thin skin') - Score: 0.6286
+2026-03-01 12:37:37 - INFO:   Rank 20: HP:0000963 ('Thin skin') - Score: 0.6286
+2026-03-01 12:37:37 - INFO:   Rank 21: HP:6001424 ('Bright transillumination') - Score: 0.6266
+2026-03-01 12:37:37 - INFO:   Rank 22: HP:0007617 ('Fine, reticulate skin pigmentation') - Score: 0.6252
+2026-03-01 12:37:37 - INFO:   Rank 23: HP:0010647 ('Abnormal elasticity of skin') - Score: 0.6178
+2026-03-01 12:37:37 - INFO:   Rank 24: HP:0100679 ('Lack of skin elasticity') - Score: 0.6143
+2026-03-01 12:37:37 - INFO:   Rank 25: HP:0000963 ('skin thin') - Score: 0.6137
+2026-03-01 12:37:37 - INFO:   Rank 26: HP:0001027 ('Soft, doughy skin') - Score: 0.6131
+2026-03-01 12:37:37 - INFO:   Rank 27: HP:0001027 ('Soft, doughy skin') - Score: 0.6131
+2026-03-01 12:37:37 - INFO:   Rank 28: HP:0000974 ('Stretchable skin') - Score: 0.6127
+2026-03-01 12:37:37 - INFO:   Rank 29: HP:0000988 ('skin rash') - Score: 0.6117
+2026-03-01 12:37:37 - INFO:   Rank 30: HP:0000988 ('Skin rash') - Score: 0.6117
+2026-03-01 12:37:37 - INFO:   Rank 31: HP:0000988 ('Skin rash') - Score: 0.6117
+2026-03-01 12:37:37 - INFO:   Rank 32: HP:0000956 ('Darkened and thickened skin') - Score: 0.6115
+2026-03-01 12:37:37 - INFO:   Rank 33: HP:0000973 ('Skin laxity') - Score: 0.6113
+2026-03-01 12:37:37 - INFO:   Rank 34: HP:0000952 ('Yellowing of the skin') - Score: 0.6099
+2026-03-01 12:37:37 - INFO:   Rank 35: HP:0001072 ('Diffusely thickened skin') - Score: 0.6097
+2026-03-01 12:37:37 - INFO:   Rank 36: HP:0000973 ('Inelastic skin') - Score: 0.6091
+2026-03-01 12:37:37 - INFO:   Rank 37: HP:0030053 ('Indurated skin') - Score: 0.6063
+2026-03-01 12:37:37 - INFO:   Rank 38: HP:0001533 ('Thin build') - Score: 0.6036
+2026-03-01 12:37:37 - INFO:   Rank 39: HP:0010609 ('skin tags') - Score: 0.6029
+2026-03-01 12:37:37 - INFO:   Rank 40: HP:0010609 ('Skin tags') - Score: 0.6029
+2026-03-01 12:37:37 - INFO:   Rank 41: HP:0001114 ('Xanthoma') - Score: 0.5995
+2026-03-01 12:37:37 - INFO:   Rank 42: HP:0000973 ('Lax skin') - Score: 0.5991
+2026-03-01 12:37:37 - INFO:   Rank 43: HP:0012733 ('Flat, discoloured area of skin') - Score: 0.5990
+2026-03-01 12:37:37 - INFO:   Rank 44: HP:6000538 ('Poorly demarcated skin lesion') - Score: 0.5988
+2026-03-01 12:37:37 - INFO: --- Final Search Results for 'translucent skin' (Top 15) ---
+2026-03-01 12:37:37 - INFO:   Final Rank 0: HP:0010648 (Synonym: 'Translucent skin') - Score: 1.0000
+2026-03-01 12:37:37 - INFO:   Final Rank 1: HP:0025789 (Synonym: 'Radiolucent appearance') - Score: 0.7345
+2026-03-01 12:37:37 - INFO:   Final Rank 2: HP:0000977 (Synonym: 'Velvety skin') - Score: 0.6678
+2026-03-01 12:37:37 - INFO:   Final Rank 3: HP:0001072 (Synonym: 'Thick skin') - Score: 0.6611
+2026-03-01 12:37:37 - INFO:   Final Rank 4: HP:0010880 (Synonym: 'Increased nuchal translucency') - Score: 0.6602
+2026-03-01 12:37:37 - INFO:   Final Rank 5: HP:0030053 (Synonym: 'Skin induration') - Score: 0.6521
+2026-03-01 12:37:37 - INFO:   Final Rank 6: HP:0000952 (Synonym: 'Yellow skin') - Score: 0.6500
+2026-03-01 12:37:37 - INFO:   Final Rank 7: HP:0007427 (Synonym: 'Reticulate skin pigmentation') - Score: 0.6410
+2026-03-01 12:37:37 - INFO:   Final Rank 8: HP:0000963 (Synonym: 'thin skin') - Score: 0.6286
+2026-03-01 12:37:37 - INFO:   Final Rank 9: HP:6001424 (Synonym: 'Bright transillumination') - Score: 0.6266
+2026-03-01 12:37:37 - INFO:   Final Rank 10: HP:0007617 (Synonym: 'Fine, reticulate skin pigmentation') - Score: 0.6252
+2026-03-01 12:37:37 - INFO:   Final Rank 11: HP:0010647 (Synonym: 'Abnormal elasticity of skin') - Score: 0.6178
+2026-03-01 12:37:37 - INFO:   Final Rank 12: HP:0100679 (Synonym: 'Lack of skin elasticity') - Score: 0.6143
+2026-03-01 12:37:37 - INFO:   Final Rank 13: HP:0001027 (Synonym: 'Soft, doughy skin') - Score: 0.6131
+2026-03-01 12:37:37 - INFO:   Final Rank 14: HP:0000974 (Synonym: 'Stretchable skin') - Score: 0.6127
+2026-03-01 12:37:37 - INFO: For phrase 'translucent skin', matched context sentence: 'Examination detected striae atrophica, soft, velvety and translucent skin with visible veins, varicose veins, bluish sclera, hypertelorism, a broad uvula with a raphe, abnormal teeth enamel, an elongated face, malar hypoplasia and pes planus'
+2026-03-01 12:37:37 - INFO: --- Phrase Search Results for 'visible veins' ---
+2026-03-01 12:37:37 - INFO:   Rank 0: HP:0001015 ('Prominent veins') - Score: 0.7559
+2026-03-01 12:37:37 - INFO:   Rank 1: HP:0012721 ('Venous malformations') - Score: 0.7200
+2026-03-01 12:37:37 - INFO:   Rank 2: HP:0002624 ('Abnormal vein') - Score: 0.7170
+2026-03-01 12:37:37 - INFO:   Rank 3: HP:0002619 ('venous varices') - Score: 0.7119
+2026-03-01 12:37:37 - INFO:   Rank 4: HP:0012721 ('malformations venous') - Score: 0.7103
+2026-03-01 12:37:37 - INFO:   Rank 5: HP:0012721 ('venous malformation') - Score: 0.7096
+2026-03-01 12:37:37 - INFO:   Rank 6: HP:0012721 ('Venous malformation') - Score: 0.7096
+2026-03-01 12:37:37 - INFO:   Rank 7: HP:0012721 ('malformation venous') - Score: 0.7068
+2026-03-01 12:37:37 - INFO:   Rank 8: HP:0004756 ('vt') - Score: 0.7038
+2026-03-01 12:37:37 - INFO:   Rank 9: HP:0001015 ('Prominent superficial veins') - Score: 0.6994
+2026-03-01 12:37:37 - INFO:   Rank 10: HP:0001015 ('Marked subcutaneous veins') - Score: 0.6983
+2026-03-01 12:37:37 - INFO:   Rank 11: HP:0002619 ('varicose vein') - Score: 0.6954
+2026-03-01 12:37:37 - INFO:   Rank 12: HP:0002619 ('varicose veins') - Score: 0.6906
+2026-03-01 12:37:37 - INFO:   Rank 13: HP:0002619 ('Varicose veins') - Score: 0.6906
+2026-03-01 12:37:37 - INFO:   Rank 14: HP:0002619 ('varicosities') - Score: 0.6902
+2026-03-01 12:37:37 - INFO:   Rank 15: HP:0005293 ('Poorly functioning veins') - Score: 0.6890
+2026-03-01 12:37:37 - INFO:   Rank 16: HP:0002619 ('varices') - Score: 0.6823
+2026-03-01 12:37:37 - INFO:   Rank 17: HP:0002633 ('vasculitis') - Score: 0.6756
+2026-03-01 12:37:37 - INFO:   Rank 18: HP:0002633 ('Vasculitis') - Score: 0.6756
+2026-03-01 12:37:37 - INFO:   Rank 19: HP:3000043 ('Abnormal vein of face') - Score: 0.6750
+2026-03-01 12:37:37 - INFO:   Rank 20: HP:0020071 ('Viremia') - Score: 0.6723
+2026-03-01 12:37:37 - INFO:   Rank 21: HP:0012721 ('soft blue cutaneous venous malformation') - Score: 0.6720
+2026-03-01 12:37:37 - INFO:   Rank 22: HP:0002624 ('Venous abnormality') - Score: 0.6717
+2026-03-01 12:37:37 - INFO:   Rank 23: HP:0005293 ('insufficiency venous') - Score: 0.6717
+2026-03-01 12:37:37 - INFO:   Rank 24: HP:0005293 ('venous insufficiency') - Score: 0.6659
+2026-03-01 12:37:37 - INFO:   Rank 25: HP:0005293 ('Venous insufficiency') - Score: 0.6659
+2026-03-01 12:37:37 - INFO:   Rank 26: HP:6001165 ('Abnormal retinal vein morphology') - Score: 0.6657
+2026-03-01 12:37:37 - INFO:   Rank 27: HP:0002624 ('Abnormal venous morphology') - Score: 0.6630
+2026-03-01 12:37:37 - INFO:   Rank 28: HP:0012636 ('retinal vein occlusion') - Score: 0.6624
+2026-03-01 12:37:37 - INFO:   Rank 29: HP:0012636 ('Retinal vein occlusion') - Score: 0.6624
+2026-03-01 12:37:37 - INFO:   Rank 30: HP:0025491 ('Venous stenosis') - Score: 0.6603
+2026-03-01 12:37:37 - INFO:   Rank 31: HP:0007902 ('vitreous haemorrhage') - Score: 0.6587
+2026-03-01 12:37:37 - INFO:   Rank 32: HP:0007902 ('Vitreous haemorrhage') - Score: 0.6587
+2026-03-01 12:37:37 - INFO:   Rank 33: HP:0011506 ('Choroidal neovascularization') - Score: 0.6560
+2026-03-01 12:37:37 - INFO:   Rank 34: HP:0012481 ('Developmental Venous Anomaly') - Score: 0.6556
+2026-03-01 12:37:37 - INFO:   Rank 35: HP:0007902 ('vitreous hemorrhage') - Score: 0.6541
+2026-03-01 12:37:37 - INFO:   Rank 36: HP:0007902 ('Vitreous hemorrhage') - Score: 0.6541
+2026-03-01 12:37:37 - INFO:   Rank 37: HP:0100832 ('Vitreous veils') - Score: 0.6529
+2026-03-01 12:37:37 - INFO:   Rank 38: HP:0004936 ('Blood clot in vein') - Score: 0.6523
+2026-03-01 12:37:37 - INFO:   Rank 39: HP:0031153 ('membranous vitreous delineation') - Score: 0.6516
+2026-03-01 12:37:37 - INFO:   Rank 40: HP:0012721 ('slow-flow venous malformation') - Score: 0.6513
+2026-03-01 12:37:37 - INFO:   Rank 41: HP:0007394 ('Prominent superficial blood vessels') - Score: 0.6497
+2026-03-01 12:37:37 - INFO:   Rank 42: HP:0007394 ('Prominent superficial blood vessels') - Score: 0.6497
+2026-03-01 12:37:37 - INFO:   Rank 43: HP:0030746 ('ventricular hemorrhage') - Score: 0.6492
+2026-03-01 12:37:37 - INFO:   Rank 44: HP:0025322 ('Venous occlusion') - Score: 0.6487
+2026-03-01 12:37:37 - INFO: --- Final Search Results for 'visible veins' (Top 15) ---
+2026-03-01 12:37:37 - INFO:   Final Rank 0: HP:0001015 (Synonym: 'Prominent veins') - Score: 0.7559
+2026-03-01 12:37:37 - INFO:   Final Rank 1: HP:0012721 (Synonym: 'Venous malformations') - Score: 0.7200
+2026-03-01 12:37:37 - INFO:   Final Rank 2: HP:0002624 (Synonym: 'Abnormal vein') - Score: 0.7170
+2026-03-01 12:37:37 - INFO:   Final Rank 3: HP:0002619 (Synonym: 'venous varices') - Score: 0.7119
+2026-03-01 12:37:37 - INFO:   Final Rank 4: HP:0004756 (Synonym: 'vt') - Score: 0.7038
+2026-03-01 12:37:37 - INFO:   Final Rank 5: HP:0005293 (Synonym: 'Poorly functioning veins') - Score: 0.6890
+2026-03-01 12:37:37 - INFO:   Final Rank 6: HP:0002633 (Synonym: 'vasculitis') - Score: 0.6756
+2026-03-01 12:37:37 - INFO:   Final Rank 7: HP:3000043 (Synonym: 'Abnormal vein of face') - Score: 0.6750
+2026-03-01 12:37:37 - INFO:   Final Rank 8: HP:0020071 (Synonym: 'Viremia') - Score: 0.6723
+2026-03-01 12:37:37 - INFO:   Final Rank 9: HP:6001165 (Synonym: 'Abnormal retinal vein morphology') - Score: 0.6657
+2026-03-01 12:37:37 - INFO:   Final Rank 10: HP:0012636 (Synonym: 'retinal vein occlusion') - Score: 0.6624
+2026-03-01 12:37:37 - INFO:   Final Rank 11: HP:0025491 (Synonym: 'Venous stenosis') - Score: 0.6603
+2026-03-01 12:37:37 - INFO:   Final Rank 12: HP:0007902 (Synonym: 'vitreous haemorrhage') - Score: 0.6587
+2026-03-01 12:37:37 - INFO:   Final Rank 13: HP:0011506 (Synonym: 'Choroidal neovascularization') - Score: 0.6560
+2026-03-01 12:37:37 - INFO:   Final Rank 14: HP:0012481 (Synonym: 'Developmental Venous Anomaly') - Score: 0.6556
+2026-03-01 12:37:37 - INFO: For phrase 'visible veins', matched context sentence: 'Examination detected striae atrophica, soft, velvety and translucent skin with visible veins, varicose veins, bluish sclera, hypertelorism, a broad uvula with a raphe, abnormal teeth enamel, an elongated face, malar hypoplasia and pes planus'
+2026-03-01 12:37:37 - INFO: --- Phrase Search Results for 'varicose veins' ---
+2026-03-01 12:37:37 - INFO:   Rank 0: HP:0002619 ('varicose veins') - Score: 1.0000
+2026-03-01 12:37:37 - INFO:   Rank 1: HP:0002619 ('Varicose veins') - Score: 1.0000
+2026-03-01 12:37:37 - INFO:   Rank 2: HP:0002619 ('varicose vein') - Score: 0.9929
+2026-03-01 12:37:37 - INFO:   Rank 3: HP:0002619 ('venous varices') - Score: 0.9453
+2026-03-01 12:37:37 - INFO:   Rank 4: HP:0002619 ('varices') - Score: 0.9057
+2026-03-01 12:37:37 - INFO:   Rank 5: HP:0002619 ('varicosities') - Score: 0.8909
+2026-03-01 12:37:37 - INFO:   Rank 6: HP:0012871 ('varicocele') - Score: 0.8332
+2026-03-01 12:37:37 - INFO:   Rank 7: HP:0012871 ('Varicocele') - Score: 0.8332
+2026-03-01 12:37:37 - INFO:   Rank 8: HP:0012871 ('varicoceles') - Score: 0.8252
+2026-03-01 12:37:37 - INFO:   Rank 9: HP:0002040 ('Esophageal varices') - Score: 0.8116
+2026-03-01 12:37:37 - INFO:   Rank 10: HP:0033564 ('Varicose eczema') - Score: 0.8099
+2026-03-01 12:37:37 - INFO:   Rank 11: HP:0012550 ('Colonic varices') - Score: 0.8005
+2026-03-01 12:37:37 - INFO:   Rank 12: HP:0012871 ('varicocoele') - Score: 0.7982
+2026-03-01 12:37:37 - INFO:   Rank 13: HP:0012871 ('Vaginal varicocele') - Score: 0.7924
+2026-03-01 12:37:37 - INFO:   Rank 14: HP:0100677 ('varicose veins vulval') - Score: 0.7905
+2026-03-01 12:37:37 - INFO:   Rank 15: HP:0012871 ('scrotal varices') - Score: 0.7868
+2026-03-01 12:37:37 - INFO:   Rank 16: HP:0100677 ('Vulval varicose vein') - Score: 0.7690
+2026-03-01 12:37:37 - INFO:   Rank 17: HP:0100677 ('vulval varices') - Score: 0.7607
+2026-03-01 12:37:37 - INFO:   Rank 18: HP:0100677 ('varicose veins of vulva') - Score: 0.7594
+2026-03-01 12:37:37 - INFO:   Rank 19: HP:0030169 ('Gastric varices') - Score: 0.7587
+2026-03-01 12:37:37 - INFO:   Rank 20: HP:0002040 ('oesophageal varix') - Score: 0.7056
+2026-03-01 12:37:37 - INFO:   Rank 21: HP:0002040 ('varix esophagus') - Score: 0.7044
+2026-03-01 12:37:37 - INFO:   Rank 22: HP:0002040 ('esophageal varix') - Score: 0.7001
+2026-03-01 12:37:37 - INFO:   Rank 23: HP:0002040 ('Esophageal varix') - Score: 0.7001
+2026-03-01 12:37:37 - INFO:   Rank 24: HP:0030656 ('varix of umbilical vein') - Score: 0.6834
+2026-03-01 12:37:37 - INFO:   Rank 25: HP:0030656 ('umbilical vein varix') - Score: 0.6798
+2026-03-01 12:37:37 - INFO:   Rank 26: HP:0030656 ('Umbilical vein varix') - Score: 0.6798
+2026-03-01 12:37:37 - INFO:   Rank 27: HP:0025491 ('Venous stenosis') - Score: 0.6742
+2026-03-01 12:37:37 - INFO:   Rank 28: HP:0001015 ('Prominent veins') - Score: 0.6733
+2026-03-01 12:37:37 - INFO:   Rank 29: HP:0002624 ('Abnormal vein') - Score: 0.6733
+2026-03-01 12:37:37 - INFO:   Rank 30: HP:0033564 ('Venous eczema') - Score: 0.6711
+2026-03-01 12:37:37 - INFO:   Rank 31: HP:0030169 ('gastric varix') - Score: 0.6650
+2026-03-01 12:37:37 - INFO:   Rank 32: HP:0030169 ('Gastric varix') - Score: 0.6650
+2026-03-01 12:37:37 - INFO:   Rank 33: HP:0012721 ('venous malformation') - Score: 0.6640
+2026-03-01 12:37:37 - INFO:   Rank 34: HP:0012721 ('Venous malformation') - Score: 0.6640
+2026-03-01 12:37:37 - INFO:   Rank 35: HP:0034389 ('Pulmonary vein varix') - Score: 0.6624
+2026-03-01 12:37:37 - INFO:   Rank 36: HP:0012721 ('Venous malformations') - Score: 0.6619
+2026-03-01 12:37:37 - INFO:   Rank 37: HP:0012721 ('malformation venous') - Score: 0.6595
+2026-03-01 12:37:37 - INFO:   Rank 38: HP:0012721 ('malformations venous') - Score: 0.6572
+2026-03-01 12:37:37 - INFO:   Rank 39: HP:0002626 ('Venous varicosities of celiac and mesenteric vessels') - Score: 0.6541
+2026-03-01 12:37:37 - INFO:   Rank 40: HP:0002624 ('Venous abnormality') - Score: 0.6540
+2026-03-01 12:37:37 - INFO:   Rank 41: HP:0005293 ('Poorly functioning veins') - Score: 0.6521
+2026-03-01 12:37:37 - INFO:   Rank 42: HP:0002040 ('the patient presented with an enlarged vein in the esophagus, a condition known as esophageal varices.') - Score: 0.6475
+2026-03-01 12:37:37 - INFO:   Rank 43: HP:0005293 ('insufficiency venous') - Score: 0.6446
+2026-03-01 12:37:37 - INFO:   Rank 44: HP:0001015 ('Prominent superficial veins') - Score: 0.6428
+2026-03-01 12:37:37 - INFO: --- Final Search Results for 'varicose veins' (Top 15) ---
+2026-03-01 12:37:37 - INFO:   Final Rank 0: HP:0002619 (Synonym: 'varicose veins') - Score: 1.0000
+2026-03-01 12:37:37 - INFO:   Final Rank 1: HP:0012871 (Synonym: 'varicocele') - Score: 0.8332
+2026-03-01 12:37:37 - INFO:   Final Rank 2: HP:0002040 (Synonym: 'Esophageal varices') - Score: 0.8116
+2026-03-01 12:37:37 - INFO:   Final Rank 3: HP:0033564 (Synonym: 'Varicose eczema') - Score: 0.8099
+2026-03-01 12:37:37 - INFO:   Final Rank 4: HP:0012550 (Synonym: 'Colonic varices') - Score: 0.8005
+2026-03-01 12:37:37 - INFO:   Final Rank 5: HP:0100677 (Synonym: 'varicose veins vulval') - Score: 0.7905
+2026-03-01 12:37:37 - INFO:   Final Rank 6: HP:0030169 (Synonym: 'Gastric varices') - Score: 0.7587
+2026-03-01 12:37:37 - INFO:   Final Rank 7: HP:0030656 (Synonym: 'varix of umbilical vein') - Score: 0.6834
+2026-03-01 12:37:37 - INFO:   Final Rank 8: HP:0025491 (Synonym: 'Venous stenosis') - Score: 0.6742
+2026-03-01 12:37:37 - INFO:   Final Rank 9: HP:0001015 (Synonym: 'Prominent veins') - Score: 0.6733
+2026-03-01 12:37:37 - INFO:   Final Rank 10: HP:0002624 (Synonym: 'Abnormal vein') - Score: 0.6733
+2026-03-01 12:37:37 - INFO:   Final Rank 11: HP:0012721 (Synonym: 'venous malformation') - Score: 0.6640
+2026-03-01 12:37:37 - INFO:   Final Rank 12: HP:0034389 (Synonym: 'Pulmonary vein varix') - Score: 0.6624
+2026-03-01 12:37:37 - INFO:   Final Rank 13: HP:0002626 (Synonym: 'Venous varicosities of celiac and mesenteric vessels') - Score: 0.6541
+2026-03-01 12:37:37 - INFO:   Final Rank 14: HP:0005293 (Synonym: 'Poorly functioning veins') - Score: 0.6521
+2026-03-01 12:37:37 - INFO: For phrase 'varicose veins', matched context sentence: 'Examination detected striae atrophica, soft, velvety and translucent skin with visible veins, varicose veins, bluish sclera, hypertelorism, a broad uvula with a raphe, abnormal teeth enamel, an elongated face, malar hypoplasia and pes planus'
+2026-03-01 12:37:37 - INFO: --- Phrase Search Results for 'bluish sclera' ---
+2026-03-01 12:37:37 - INFO:   Rank 0: HP:0000592 ('Bluish sclerae') - Score: 0.9902
+2026-03-01 12:37:37 - INFO:   Rank 1: HP:0000592 ('blue sclera') - Score: 0.8634
+2026-03-01 12:37:37 - INFO:   Rank 2: HP:0000592 ('Blue sclera') - Score: 0.8634
+2026-03-01 12:37:37 - INFO:   Rank 3: HP:0000592 ('blue sclerae') - Score: 0.8540
+2026-03-01 12:37:37 - INFO:   Rank 4: HP:0000592 ('Blue sclerae') - Score: 0.8540
+2026-03-01 12:37:37 - INFO:   Rank 5: HP:0000592 ('blueing sclera') - Score: 0.8532
+2026-03-01 12:37:37 - INFO:   Rank 6: HP:0000592 ('blue scleras') - Score: 0.8510
+2026-03-01 12:37:37 - INFO:   Rank 7: HP:0032106 ('Yellow sclera') - Score: 0.8322
+2026-03-01 12:37:37 - INFO:   Rank 8: HP:0000592 ('abnormal blue sclerae') - Score: 0.8157
+2026-03-01 12:37:37 - INFO:   Rank 9: HP:0000592 ('blues sclerae') - Score: 0.8036
+2026-03-01 12:37:37 - INFO:   Rank 10: HP:0000592 ('thin, blue sclerae') - Score: 0.7948
+2026-03-01 12:37:37 - INFO:   Rank 11: HP:0000592 ('Whites of eyes are a bluish-gray color') - Score: 0.7853
+2026-03-01 12:37:37 - INFO:   Rank 12: HP:0034030 ('Bluish lips') - Score: 0.7851
+2026-03-01 12:37:37 - INFO:   Rank 13: HP:0034031 ('Bluish face') - Score: 0.7766
+2026-03-01 12:37:37 - INFO:   Rank 14: HP:0000592 ('Whites of eyes are a bluish-gray colour') - Score: 0.7729
+2026-03-01 12:37:37 - INFO:   Rank 15: HP:0000622 ('blur eyes') - Score: 0.7517
+2026-03-01 12:37:37 - INFO:   Rank 16: HP:0000592 ('Gray sclerae') - Score: 0.7513
+2026-03-01 12:37:37 - INFO:   Rank 17: HP:0000592 ('Grey sclerae') - Score: 0.7494
+2026-03-01 12:37:37 - INFO:   Rank 18: HP:0000622 ('eye blur') - Score: 0.7485
+2026-03-01 12:37:37 - INFO:   Rank 19: HP:0007832 ('Pigmentation of the sclera') - Score: 0.7437
+2026-03-01 12:37:37 - INFO:   Rank 20: HP:0000592 ('Blue outer white part of eyeball') - Score: 0.7315
+2026-03-01 12:37:37 - INFO:   Rank 21: HP:0032556 ('Bluish around mouth') - Score: 0.7309
+2026-03-01 12:37:37 - INFO:   Rank 22: HP:0000622 ('vision blur') - Score: 0.7039
+2026-03-01 12:37:37 - INFO:   Rank 23: HP:0000961 ('Blue discoloration of the skin') - Score: 0.7009
+2026-03-01 12:37:37 - INFO:   Rank 24: HP:0000622 ('blurred eye') - Score: 0.6978
+2026-03-01 12:37:37 - INFO:   Rank 25: HP:0000622 ('blurred eyes') - Score: 0.6966
+2026-03-01 12:37:37 - INFO:   Rank 26: HP:0000635 ('Blue eyes') - Score: 0.6953
+2026-03-01 12:37:37 - INFO:   Rank 27: HP:0032106 ('Yellowing of the whites of the eyes') - Score: 0.6882
+2026-03-01 12:37:37 - INFO:   Rank 28: HP:0000622 ('blur vision') - Score: 0.6872
+2026-03-01 12:37:37 - INFO:   Rank 29: HP:0032106 ('Scleral icterus') - Score: 0.6774
+2026-03-01 12:37:37 - INFO:   Rank 30: HP:0000635 ('blue iris') - Score: 0.6758
+2026-03-01 12:37:37 - INFO:   Rank 31: HP:0000622 ('blurry vision') - Score: 0.6752
+2026-03-01 12:37:37 - INFO:   Rank 32: HP:6000365 ('Brown pigmentation of the conjunctiva') - Score: 0.6739
+2026-03-01 12:37:37 - INFO:   Rank 33: HP:0007730 ('Light eye colour') - Score: 0.6735
+2026-03-01 12:37:37 - INFO:   Rank 34: HP:0000622 ('vision blurry') - Score: 0.6733
+2026-03-01 12:37:37 - INFO:   Rank 35: HP:0007730 ('Light eye color') - Score: 0.6716
+2026-03-01 12:37:37 - INFO:   Rank 36: HP:6001234 ('Pigmented conjunctiva') - Score: 0.6693
+2026-03-01 12:37:37 - INFO:   Rank 37: HP:0032106 ('Yellow conjunctiva') - Score: 0.6647
+2026-03-01 12:37:37 - INFO:   Rank 38: HP:0001106 ('Darkening around the eyes') - Score: 0.6626
+2026-03-01 12:37:37 - INFO:   Rank 39: HP:0000961 ('cyanosis') - Score: 0.6602
+2026-03-01 12:37:37 - INFO:   Rank 40: HP:0000961 ('Cyanosis') - Score: 0.6602
+2026-03-01 12:37:37 - INFO:   Rank 41: HP:0000635 ('Blue irides') - Score: 0.6585
+2026-03-01 12:37:37 - INFO:   Rank 42: HP:0007406 ('Brown eyelids') - Score: 0.6499
+2026-03-01 12:37:37 - INFO:   Rank 43: HP:0001106 ('Dark circles under the eyes') - Score: 0.6457
+2026-03-01 12:37:37 - INFO:   Rank 44: HP:0034030 ('Lip cyanosis') - Score: 0.6447
+2026-03-01 12:37:37 - INFO: --- Final Search Results for 'bluish sclera' (Top 14) ---
+2026-03-01 12:37:37 - INFO:   Final Rank 0: HP:0000592 (Synonym: 'Bluish sclerae') - Score: 0.9902
+2026-03-01 12:37:37 - INFO:   Final Rank 1: HP:0032106 (Synonym: 'Yellow sclera') - Score: 0.8322
+2026-03-01 12:37:37 - INFO:   Final Rank 2: HP:0034030 (Synonym: 'Bluish lips') - Score: 0.7851
+2026-03-01 12:37:37 - INFO:   Final Rank 3: HP:0034031 (Synonym: 'Bluish face') - Score: 0.7766
+2026-03-01 12:37:37 - INFO:   Final Rank 4: HP:0000622 (Synonym: 'blur eyes') - Score: 0.7517
+2026-03-01 12:37:37 - INFO:   Final Rank 5: HP:0007832 (Synonym: 'Pigmentation of the sclera') - Score: 0.7437
+2026-03-01 12:37:37 - INFO:   Final Rank 6: HP:0032556 (Synonym: 'Bluish around mouth') - Score: 0.7309
+2026-03-01 12:37:37 - INFO:   Final Rank 7: HP:0000961 (Synonym: 'Blue discoloration of the skin') - Score: 0.7009
+2026-03-01 12:37:37 - INFO:   Final Rank 8: HP:0000635 (Synonym: 'Blue eyes') - Score: 0.6953
+2026-03-01 12:37:37 - INFO:   Final Rank 9: HP:6000365 (Synonym: 'Brown pigmentation of the conjunctiva') - Score: 0.6739
+2026-03-01 12:37:37 - INFO:   Final Rank 10: HP:0007730 (Synonym: 'Light eye colour') - Score: 0.6735
+2026-03-01 12:37:37 - INFO:   Final Rank 11: HP:6001234 (Synonym: 'Pigmented conjunctiva') - Score: 0.6693
+2026-03-01 12:37:37 - INFO:   Final Rank 12: HP:0001106 (Synonym: 'Darkening around the eyes') - Score: 0.6626
+2026-03-01 12:37:37 - INFO:   Final Rank 13: HP:0007406 (Synonym: 'Brown eyelids') - Score: 0.6499
+2026-03-01 12:37:37 - INFO: For phrase 'bluish sclera', matched context sentence: 'Examination detected striae atrophica, soft, velvety and translucent skin with visible veins, varicose veins, bluish sclera, hypertelorism, a broad uvula with a raphe, abnormal teeth enamel, an elongated face, malar hypoplasia and pes planus'
+2026-03-01 12:37:37 - INFO: --- Phrase Search Results for 'hypertelorism' ---
+2026-03-01 12:37:37 - INFO:   Rank 0: HP:0000316 ('hypertelorism') - Score: 1.0000
+2026-03-01 12:37:37 - INFO:   Rank 1: HP:0000316 ('Hypertelorism') - Score: 1.0000
+2026-03-01 12:37:37 - INFO:   Rank 2: HP:0000316 ('ocular hypertelorism') - Score: 0.9630
+2026-03-01 12:37:37 - INFO:   Rank 3: HP:0000316 ('Ocular hypertelorism') - Score: 0.9630
+2026-03-01 12:37:37 - INFO:   Rank 4: HP:0000316 ('orbital hypertelorism') - Score: 0.9363
+2026-03-01 12:37:37 - INFO:   Rank 5: HP:0025586 ('Hypertropia') - Score: 0.8108
+2026-03-01 12:37:37 - INFO:   Rank 6: HP:0000601 ('hypotelorism') - Score: 0.8033
+2026-03-01 12:37:37 - INFO:   Rank 7: HP:0000601 ('Hypotelorism') - Score: 0.8033
+2026-03-01 12:37:37 - INFO:   Rank 8: HP:0000601 ('Ocular hypotelorism') - Score: 0.7687
+2026-03-01 12:37:37 - INFO:   Rank 9: HP:0001090 ('Abnormally large globe') - Score: 0.7559
+2026-03-01 12:37:37 - INFO:   Rank 10: HP:0001090 ('Large eyes') - Score: 0.7552
+2026-03-01 12:37:37 - INFO:   Rank 11: HP:0000601 ('hypotelorism of orbit') - Score: 0.7466
+2026-03-01 12:37:37 - INFO:   Rank 12: HP:0001090 ('globe of eye large') - Score: 0.7216
+2026-03-01 12:37:37 - INFO:   Rank 13: HP:0001090 ('Increased size of eyes') - Score: 0.7156
+2026-03-01 12:37:37 - INFO:   Rank 14: HP:0000520 ('Prominent eyes') - Score: 0.7139
+2026-03-01 12:37:37 - INFO:   Rank 15: HP:0000520 ('Prominent globes') - Score: 0.7106
+2026-03-01 12:37:37 - INFO:   Rank 16: HP:0002003 ('Large forehead') - Score: 0.7105
+2026-03-01 12:37:37 - INFO:   Rank 17: HP:0002003 ('Large forehead') - Score: 0.7105
+2026-03-01 12:37:37 - INFO:   Rank 18: HP:0002003 ('Hypertrophy of forehead') - Score: 0.7022
+2026-03-01 12:37:37 - INFO:   Rank 19: HP:0000337 ('Wide forehead') - Score: 0.7011
+2026-03-01 12:37:37 - INFO:   Rank 20: HP:0000316 ('Excessive orbital separation') - Score: 0.6963
+2026-03-01 12:37:37 - INFO:   Rank 21: HP:0001090 ('large eyeball') - Score: 0.6959
+2026-03-01 12:37:37 - INFO:   Rank 22: HP:0000337 ('Broad forehead') - Score: 0.6956
+2026-03-01 12:37:37 - INFO:   Rank 23: HP:0000337 ('Broad forehead') - Score: 0.6956
+2026-03-01 12:37:37 - INFO:   Rank 24: HP:0000574 ('Hypertrichosis of the eyebrow') - Score: 0.6934
+2026-03-01 12:37:37 - INFO:   Rank 25: HP:0000316 ('Wide-set eyes') - Score: 0.6913
+2026-03-01 12:37:37 - INFO:   Rank 26: HP:0011220 ('Pronounced forehead') - Score: 0.6913
+2026-03-01 12:37:37 - INFO:   Rank 27: HP:0001090 ('Large eyeballs') - Score: 0.6911
+2026-03-01 12:37:37 - INFO:   Rank 28: HP:0000574 ('Heavy eyebrows') - Score: 0.6900
+2026-03-01 12:37:37 - INFO:   Rank 29: HP:0000998 ('hypertrichiasis') - Score: 0.6865
+2026-03-01 12:37:37 - INFO:   Rank 30: HP:0002003 ('Increased size of forehead') - Score: 0.6858
+2026-03-01 12:37:37 - INFO:   Rank 31: HP:0000574 ('Hypertrichosis of the eyebrows') - Score: 0.6850
+2026-03-01 12:37:37 - INFO:   Rank 32: HP:0000540 ('hyperopia') - Score: 0.6836
+2026-03-01 12:37:37 - INFO:   Rank 33: HP:0000540 ('Hyperopia') - Score: 0.6836
+2026-03-01 12:37:37 - INFO:   Rank 34: HP:0100729 ('Big face') - Score: 0.6832
+2026-03-01 12:37:37 - INFO:   Rank 35: HP:0000574 ('Thick eyebrow') - Score: 0.6818
+2026-03-01 12:37:37 - INFO:   Rank 36: HP:0000574 ('Thick eyebrow') - Score: 0.6818
+2026-03-01 12:37:37 - INFO:   Rank 37: HP:0040309 ('Large jaw') - Score: 0.6814
+2026-03-01 12:37:37 - INFO:   Rank 38: HP:0001276 ('hypertonus') - Score: 0.6806
+2026-03-01 12:37:37 - INFO:   Rank 39: HP:0008499 ('High hyperopia') - Score: 0.6778
+2026-03-01 12:37:37 - INFO:   Rank 40: HP:0030939 ('Thick eyelids') - Score: 0.6773
+2026-03-01 12:37:37 - INFO:   Rank 41: HP:0007800 ('Globe elongated') - Score: 0.6755
+2026-03-01 12:37:37 - INFO:   Rank 42: HP:0002003 ('Hyperplasia of forehead') - Score: 0.6753
+2026-03-01 12:37:37 - INFO:   Rank 43: HP:0000557 ('Enlarged eyeball') - Score: 0.6748
+2026-03-01 12:37:37 - INFO:   Rank 44: HP:0000574 ('Thick eyebrows') - Score: 0.6744
+2026-03-01 12:37:37 - INFO: --- Final Search Results for 'hypertelorism' (Top 15) ---
+2026-03-01 12:37:37 - INFO:   Final Rank 0: HP:0000316 (Synonym: 'hypertelorism') - Score: 1.0000
+2026-03-01 12:37:37 - INFO:   Final Rank 1: HP:0025586 (Synonym: 'Hypertropia') - Score: 0.8108
+2026-03-01 12:37:37 - INFO:   Final Rank 2: HP:0000601 (Synonym: 'hypotelorism') - Score: 0.8033
+2026-03-01 12:37:37 - INFO:   Final Rank 3: HP:0001090 (Synonym: 'Abnormally large globe') - Score: 0.7559
+2026-03-01 12:37:37 - INFO:   Final Rank 4: HP:0000520 (Synonym: 'Prominent eyes') - Score: 0.7139
+2026-03-01 12:37:37 - INFO:   Final Rank 5: HP:0002003 (Synonym: 'Large forehead') - Score: 0.7105
+2026-03-01 12:37:37 - INFO:   Final Rank 6: HP:0000337 (Synonym: 'Wide forehead') - Score: 0.7011
+2026-03-01 12:37:37 - INFO:   Final Rank 7: HP:0000574 (Synonym: 'Hypertrichosis of the eyebrow') - Score: 0.6934
+2026-03-01 12:37:37 - INFO:   Final Rank 8: HP:0011220 (Synonym: 'Pronounced forehead') - Score: 0.6913
+2026-03-01 12:37:37 - INFO:   Final Rank 9: HP:0000998 (Synonym: 'hypertrichiasis') - Score: 0.6865
+2026-03-01 12:37:37 - INFO:   Final Rank 10: HP:0000540 (Synonym: 'hyperopia') - Score: 0.6836
+2026-03-01 12:37:37 - INFO:   Final Rank 11: HP:0100729 (Synonym: 'Big face') - Score: 0.6832
+2026-03-01 12:37:37 - INFO:   Final Rank 12: HP:0040309 (Synonym: 'Large jaw') - Score: 0.6814
+2026-03-01 12:37:37 - INFO:   Final Rank 13: HP:0001276 (Synonym: 'hypertonus') - Score: 0.6806
+2026-03-01 12:37:37 - INFO:   Final Rank 14: HP:0008499 (Synonym: 'High hyperopia') - Score: 0.6778
+2026-03-01 12:37:37 - INFO: For phrase 'hypertelorism', matched context sentence: 'Examination detected striae atrophica, soft, velvety and translucent skin with visible veins, varicose veins, bluish sclera, hypertelorism, a broad uvula with a raphe, abnormal teeth enamel, an elongated face, malar hypoplasia and pes planus'
+2026-03-01 12:37:37 - INFO: --- Phrase Search Results for 'broad uvula with a raphe' ---
+2026-03-01 12:37:37 - INFO:   Rank 0: HP:0010809 ('Broad uvula') - Score: 0.8146
+2026-03-01 12:37:37 - INFO:   Rank 1: HP:0010809 ('Wide uvula') - Score: 0.7942
+2026-03-01 12:37:37 - INFO:   Rank 2: HP:0010810 ('overly long uvula') - Score: 0.7681
+2026-03-01 12:37:37 - INFO:   Rank 3: HP:0010810 ('markedly long uvula') - Score: 0.7599
+2026-03-01 12:37:37 - INFO:   Rank 4: HP:0010810 ('Long uvula') - Score: 0.7531
+2026-03-01 12:37:37 - INFO:   Rank 5: HP:0000193 ('Cleft uvula') - Score: 0.7210
+2026-03-01 12:37:37 - INFO:   Rank 6: HP:0010810 ('Elongated uvula') - Score: 0.7179
+2026-03-01 12:37:37 - INFO:   Rank 7: HP:0000193 ('Bifid uvula') - Score: 0.7127
+2026-03-01 12:37:37 - INFO:   Rank 8: HP:0010810 ('Long palatine uvula') - Score: 0.7010
+2026-03-01 12:37:37 - INFO:   Rank 9: HP:0000193 ('Cleft of uvula') - Score: 0.7003
+2026-03-01 12:37:37 - INFO:   Rank 10: HP:0000193 ('Forked uvula') - Score: 0.7000
+2026-03-01 12:37:37 - INFO:   Rank 11: HP:0010812 ('Short uvula') - Score: 0.6974
+2026-03-01 12:37:37 - INFO:   Rank 12: HP:0010811 ('Narrow uvula') - Score: 0.6972
+2026-03-01 12:37:37 - INFO:   Rank 13: HP:0003993 ('Broad ulna') - Score: 0.6967
+2026-03-01 12:37:37 - INFO:   Rank 14: HP:0000193 ('Split uvula') - Score: 0.6842
+2026-03-01 12:37:37 - INFO:   Rank 15: HP:0003993 ('Wide ulna') - Score: 0.6812
+2026-03-01 12:37:37 - INFO:   Rank 16: HP:0010812 ('Blunt uvula') - Score: 0.6802
+2026-03-01 12:37:37 - INFO:   Rank 17: HP:0010811 ('Thin uvula') - Score: 0.6785
+2026-03-01 12:37:37 - INFO:   Rank 18: HP:0000193 ('Bifid palatine uvula') - Score: 0.6706
+2026-03-01 12:37:37 - INFO:   Rank 19: HP:0010292 ('Uvula aplasia') - Score: 0.6685
+2026-03-01 12:37:37 - INFO:   Rank 20: HP:0010810 ('Hyperplasia of uvula') - Score: 0.6683
+2026-03-01 12:37:37 - INFO:   Rank 21: HP:0010811 ('Narrow palatine uvula') - Score: 0.6651
+2026-03-01 12:37:37 - INFO:   Rank 22: HP:0010812 ('Short palatine uvula') - Score: 0.6621
+2026-03-01 12:37:37 - INFO:   Rank 23: HP:0010292 ('Absent uvula') - Score: 0.6613
+2026-03-01 12:37:37 - INFO:   Rank 24: HP:0003981 ('Broad radius') - Score: 0.6582
+2026-03-01 12:37:37 - INFO:   Rank 25: HP:0012811 ('Broad nasal ridge') - Score: 0.6563
+2026-03-01 12:37:37 - INFO:   Rank 26: HP:0000431 ('Broad nasal root') - Score: 0.6542
+2026-03-01 12:37:37 - INFO:   Rank 27: HP:0000193 ('Uvula bifida') - Score: 0.6505
+2026-03-01 12:37:37 - INFO:   Rank 28: HP:0002708 ('Prominent median palatal raphe') - Score: 0.6472
+2026-03-01 12:37:37 - INFO:   Rank 29: HP:0010292 ('Missing uvula') - Score: 0.6463
+2026-03-01 12:37:37 - INFO:   Rank 30: HP:0010292 ('congenital absence of uvula') - Score: 0.6435
+2026-03-01 12:37:37 - INFO:   Rank 31: HP:0010292 ('Congenital absence of uvula') - Score: 0.6435
+2026-03-01 12:37:37 - INFO:   Rank 32: HP:0010812 ('Hypoplastic uvula') - Score: 0.6381
+2026-03-01 12:37:37 - INFO:   Rank 33: HP:0011826 ('Philtrum with midline raphe') - Score: 0.6366
+2026-03-01 12:37:37 - INFO:   Rank 34: HP:0012811 ('Wide nasal ridge') - Score: 0.6361
+2026-03-01 12:37:37 - INFO:   Rank 35: HP:0012811 ('Wide nasal ridge') - Score: 0.6361
+2026-03-01 12:37:37 - INFO:   Rank 36: HP:0003981 ('Wide radius') - Score: 0.6336
+2026-03-01 12:37:37 - INFO:   Rank 37: HP:0012811 ('Nasal ridge, wide') - Score: 0.6335
+2026-03-01 12:37:37 - INFO:   Rank 38: HP:0000172 ('Abnormal uvula morphology') - Score: 0.6323
+2026-03-01 12:37:37 - INFO:   Rank 39: HP:0010292 ('Absent palatine uvula') - Score: 0.6310
+2026-03-01 12:37:37 - INFO:   Rank 40: HP:0000072 ('Wide ureter') - Score: 0.6267
+2026-03-01 12:37:37 - INFO:   Rank 41: HP:0009931 ('Naris, broad') - Score: 0.6249
+2026-03-01 12:37:37 - INFO:   Rank 42: HP:0000455 ('Broad, upturned nose') - Score: 0.6174
+2026-03-01 12:37:37 - INFO:   Rank 43: HP:0000154 ('Broad mouth') - Score: 0.6156
+2026-03-01 12:37:37 - INFO:   Rank 44: HP:0011826 ('Philtrum with central raphe') - Score: 0.6152
+2026-03-01 12:37:37 - INFO: --- Final Search Results for 'broad uvula with a raphe' (Top 15) ---
+2026-03-01 12:37:37 - INFO:   Final Rank 0: HP:0010809 (Synonym: 'Broad uvula') - Score: 0.8146
+2026-03-01 12:37:37 - INFO:   Final Rank 1: HP:0010810 (Synonym: 'overly long uvula') - Score: 0.7681
+2026-03-01 12:37:37 - INFO:   Final Rank 2: HP:0000193 (Synonym: 'Cleft uvula') - Score: 0.7210
+2026-03-01 12:37:37 - INFO:   Final Rank 3: HP:0010812 (Synonym: 'Short uvula') - Score: 0.6974
+2026-03-01 12:37:37 - INFO:   Final Rank 4: HP:0010811 (Synonym: 'Narrow uvula') - Score: 0.6972
+2026-03-01 12:37:37 - INFO:   Final Rank 5: HP:0003993 (Synonym: 'Broad ulna') - Score: 0.6967
+2026-03-01 12:37:37 - INFO:   Final Rank 6: HP:0010292 (Synonym: 'Uvula aplasia') - Score: 0.6685
+2026-03-01 12:37:37 - INFO:   Final Rank 7: HP:0003981 (Synonym: 'Broad radius') - Score: 0.6582
+2026-03-01 12:37:37 - INFO:   Final Rank 8: HP:0012811 (Synonym: 'Broad nasal ridge') - Score: 0.6563
+2026-03-01 12:37:37 - INFO:   Final Rank 9: HP:0000431 (Synonym: 'Broad nasal root') - Score: 0.6542
+2026-03-01 12:37:37 - INFO:   Final Rank 10: HP:0002708 (Synonym: 'Prominent median palatal raphe') - Score: 0.6472
+2026-03-01 12:37:37 - INFO:   Final Rank 11: HP:0011826 (Synonym: 'Philtrum with midline raphe') - Score: 0.6366
+2026-03-01 12:37:37 - INFO:   Final Rank 12: HP:0000172 (Synonym: 'Abnormal uvula morphology') - Score: 0.6323
+2026-03-01 12:37:37 - INFO:   Final Rank 13: HP:0000072 (Synonym: 'Wide ureter') - Score: 0.6267
+2026-03-01 12:37:37 - INFO:   Final Rank 14: HP:0009931 (Synonym: 'Naris, broad') - Score: 0.6249
+2026-03-01 12:37:37 - INFO: For phrase 'broad uvula with a raphe', matched context sentence: 'Examination detected striae atrophica, soft, velvety and translucent skin with visible veins, varicose veins, bluish sclera, hypertelorism, a broad uvula with a raphe, abnormal teeth enamel, an elongated face, malar hypoplasia and pes planus'
+2026-03-01 12:37:37 - INFO: --- Phrase Search Results for 'abnormal teeth enamel' ---
+2026-03-01 12:37:37 - INFO:   Rank 0: HP:0000682 ('Abnormal tooth enamel') - Score: 0.9905
+2026-03-01 12:37:37 - INFO:   Rank 1: HP:0000682 ('Abnormality of dental enamel') - Score: 0.9404
+2026-03-01 12:37:37 - INFO:   Rank 2: HP:0000682 ('Abnormal dental enamel morphology') - Score: 0.9402
+2026-03-01 12:37:37 - INFO:   Rank 3: HP:0000682 ('Defective tooth enamel') - Score: 0.9168
+2026-03-01 12:37:37 - INFO:   Rank 4: HP:0000682 ('Enamel abnormality') - Score: 0.9121
+2026-03-01 12:37:37 - INFO:   Rank 5: HP:0000682 ('Enamel abnormalities') - Score: 0.9108
+2026-03-01 12:37:37 - INFO:   Rank 6: HP:0000682 ('Malformation of tooth enamel') - Score: 0.9023
+2026-03-01 12:37:37 - INFO:   Rank 7: HP:0000682 ('Malformation of dental enamel') - Score: 0.8931
+2026-03-01 12:37:37 - INFO:   Rank 8: HP:0006297 ('Dysplasia of tooth enamel') - Score: 0.8557
+2026-03-01 12:37:37 - INFO:   Rank 9: HP:0000682 ('Dystrophic tooth enamel') - Score: 0.8552
+2026-03-01 12:37:37 - INFO:   Rank 10: HP:0006297 ('Defective enamel matrix') - Score: 0.8306
+2026-03-01 12:37:37 - INFO:   Rank 11: HP:0006297 ('Enamel dysplasia') - Score: 0.8225
+2026-03-01 12:37:37 - INFO:   Rank 12: HP:0006285 ('Poorly mineralized tooth enamel') - Score: 0.8106
+2026-03-01 12:37:37 - INFO:   Rank 13: HP:0000164 ('Abnormal teeth') - Score: 0.8099
+2026-03-01 12:37:37 - INFO:   Rank 14: HP:0000164 ('Tooth abnormalities') - Score: 0.7966
+2026-03-01 12:37:37 - INFO:   Rank 15: HP:0006297 ('Underdeveloped teeth enamel') - Score: 0.7929
+2026-03-01 12:37:37 - INFO:   Rank 16: HP:0011074 ('Localised dysplasia of tooth enamel') - Score: 0.7928
+2026-03-01 12:37:37 - INFO:   Rank 17: HP:0011074 ('Localized dysplasia of tooth enamel') - Score: 0.7905
+2026-03-01 12:37:37 - INFO:   Rank 18: HP:0011084 ('Poorly calcified tooth enamel') - Score: 0.7861
+2026-03-01 12:37:37 - INFO:   Rank 19: HP:0000164 ('Abnormal dentition') - Score: 0.7841
+2026-03-01 12:37:37 - INFO:   Rank 20: HP:0006297 ('dental enamel hypoplasia') - Score: 0.7722
+2026-03-01 12:37:37 - INFO:   Rank 21: HP:0006297 ('Dental enamel hypoplasia') - Score: 0.7722
+2026-03-01 12:37:37 - INFO:   Rank 22: HP:0011063 ('Abnormal incisor morphology') - Score: 0.7676
+2026-03-01 12:37:37 - INFO:   Rank 23: HP:0033786 ('Hypomature enamel') - Score: 0.7671
+2026-03-01 12:37:37 - INFO:   Rank 24: HP:0011078 ('Abnormality of eye tooth') - Score: 0.7655
+2026-03-01 12:37:37 - INFO:   Rank 25: HP:0000164 ('Dental abnormalities') - Score: 0.7640
+2026-03-01 12:37:37 - INFO:   Rank 26: HP:0010299 ('Abnormal dentin') - Score: 0.7635
+2026-03-01 12:37:37 - INFO:   Rank 27: HP:0006297 ('Hypoplasia of tooth enamel') - Score: 0.7627
+2026-03-01 12:37:37 - INFO:   Rank 28: HP:0006297 ('Enamel, underdeveloped') - Score: 0.7607
+2026-03-01 12:37:37 - INFO:   Rank 29: HP:0006481 ('Abnormality of milk teeth') - Score: 0.7596
+2026-03-01 12:37:37 - INFO:   Rank 30: HP:0011085 ('Soft tooth enamel') - Score: 0.7592
+2026-03-01 12:37:37 - INFO:   Rank 31: HP:0011085 ('Immature tooth enamel') - Score: 0.7584
+2026-03-01 12:37:37 - INFO:   Rank 32: HP:0006297 ('Hypoplasia of dental enamel') - Score: 0.7574
+2026-03-01 12:37:37 - INFO:   Rank 33: HP:0006297 ('enamel hypoplasia') - Score: 0.7571
+2026-03-01 12:37:37 - INFO:   Rank 34: HP:0006297 ('Enamel hypoplasia') - Score: 0.7571
+2026-03-01 12:37:37 - INFO:   Rank 35: HP:0000164 ('Dental abnormality') - Score: 0.7560
+2026-03-01 12:37:37 - INFO:   Rank 36: HP:0006282 ('Generalised dysplasia of tooth enamel') - Score: 0.7554
+2026-03-01 12:37:37 - INFO:   Rank 37: HP:0011085 ('Hypomature dental enamel') - Score: 0.7554
+2026-03-01 12:37:37 - INFO:   Rank 38: HP:0006482 ('Abnormal dental morphology') - Score: 0.7515
+2026-03-01 12:37:37 - INFO:   Rank 39: HP:0006297 ('Thin tooth enamel') - Score: 0.7506
+2026-03-01 12:37:37 - INFO:   Rank 40: HP:0006282 ('Generalized dysplasia of tooth enamel') - Score: 0.7505
+2026-03-01 12:37:37 - INFO:   Rank 41: HP:0011061 ('Abnormality of tooth structure') - Score: 0.7486
+2026-03-01 12:37:37 - INFO:   Rank 42: HP:0011073 ('Abnormality of tooth shade') - Score: 0.7477
+2026-03-01 12:37:37 - INFO:   Rank 43: HP:0006482 ('Abnormally shaped teeth') - Score: 0.7467
+2026-03-01 12:37:37 - INFO:   Rank 44: HP:0006481 ('Abnormality of deciduous teeth') - Score: 0.7466
+2026-03-01 12:37:37 - INFO: --- Final Search Results for 'abnormal teeth enamel' (Top 15) ---
+2026-03-01 12:37:37 - INFO:   Final Rank 0: HP:0000682 (Synonym: 'Abnormal tooth enamel') - Score: 0.9905
+2026-03-01 12:37:37 - INFO:   Final Rank 1: HP:0006297 (Synonym: 'Dysplasia of tooth enamel') - Score: 0.8557
+2026-03-01 12:37:37 - INFO:   Final Rank 2: HP:0006285 (Synonym: 'Poorly mineralized tooth enamel') - Score: 0.8106
+2026-03-01 12:37:37 - INFO:   Final Rank 3: HP:0000164 (Synonym: 'Abnormal teeth') - Score: 0.8099
+2026-03-01 12:37:37 - INFO:   Final Rank 4: HP:0011074 (Synonym: 'Localised dysplasia of tooth enamel') - Score: 0.7928
+2026-03-01 12:37:37 - INFO:   Final Rank 5: HP:0011084 (Synonym: 'Poorly calcified tooth enamel') - Score: 0.7861
+2026-03-01 12:37:37 - INFO:   Final Rank 6: HP:0011063 (Synonym: 'Abnormal incisor morphology') - Score: 0.7676
+2026-03-01 12:37:37 - INFO:   Final Rank 7: HP:0033786 (Synonym: 'Hypomature enamel') - Score: 0.7671
+2026-03-01 12:37:37 - INFO:   Final Rank 8: HP:0011078 (Synonym: 'Abnormality of eye tooth') - Score: 0.7655
+2026-03-01 12:37:37 - INFO:   Final Rank 9: HP:0010299 (Synonym: 'Abnormal dentin') - Score: 0.7635
+2026-03-01 12:37:37 - INFO:   Final Rank 10: HP:0006481 (Synonym: 'Abnormality of milk teeth') - Score: 0.7596
+2026-03-01 12:37:37 - INFO:   Final Rank 11: HP:0011085 (Synonym: 'Soft tooth enamel') - Score: 0.7592
+2026-03-01 12:37:37 - INFO:   Final Rank 12: HP:0006282 (Synonym: 'Generalised dysplasia of tooth enamel') - Score: 0.7554
+2026-03-01 12:37:37 - INFO:   Final Rank 13: HP:0006482 (Synonym: 'Abnormal dental morphology') - Score: 0.7515
+2026-03-01 12:37:37 - INFO:   Final Rank 14: HP:0011061 (Synonym: 'Abnormality of tooth structure') - Score: 0.7486
+2026-03-01 12:37:37 - INFO: For phrase 'abnormal teeth enamel', matched context sentence: 'Examination detected striae atrophica, soft, velvety and translucent skin with visible veins, varicose veins, bluish sclera, hypertelorism, a broad uvula with a raphe, abnormal teeth enamel, an elongated face, malar hypoplasia and pes planus'
+2026-03-01 12:37:37 - INFO: --- Phrase Search Results for 'elongated face' ---
+2026-03-01 12:37:37 - INFO:   Rank 0: HP:0000276 ('Elongation of face') - Score: 0.9093
+2026-03-01 12:37:37 - INFO:   Rank 1: HP:0000276 ('Long face') - Score: 0.8798
+2026-03-01 12:37:37 - INFO:   Rank 2: HP:0000276 ('Long face') - Score: 0.8798
+2026-03-01 12:37:37 - INFO:   Rank 3: HP:0100729 ('Large face') - Score: 0.8451
+2026-03-01 12:37:37 - INFO:   Rank 4: HP:0100729 ('Large face') - Score: 0.8451
+2026-03-01 12:37:37 - INFO:   Rank 5: HP:0000276 ('Increased length of face') - Score: 0.8390
+2026-03-01 12:37:37 - INFO:   Rank 6: HP:0100729 ('Big face') - Score: 0.8303
+2026-03-01 12:37:37 - INFO:   Rank 7: HP:0000276 ('prolonged facial length') - Score: 0.8143
+2026-03-01 12:37:37 - INFO:   Rank 8: HP:0000276 ('Vertical elongation of face') - Score: 0.8129
+2026-03-01 12:37:37 - INFO:   Rank 9: HP:0000276 ('Long facies') - Score: 0.8092
+2026-03-01 12:37:37 - INFO:   Rank 10: HP:0011219 ('Short face') - Score: 0.7920
+2026-03-01 12:37:37 - INFO:   Rank 11: HP:0011219 ('Short face') - Score: 0.7920
+2026-03-01 12:37:37 - INFO:   Rank 12: HP:0100729 ('Large facies') - Score: 0.7894
+2026-03-01 12:37:37 - INFO:   Rank 13: HP:0000283 ('Wide face') - Score: 0.7877
+2026-03-01 12:37:37 - INFO:   Rank 14: HP:0000283 ('Transverse excess of face') - Score: 0.7873
+2026-03-01 12:37:37 - INFO:   Rank 15: HP:0000283 ('Broad face') - Score: 0.7862
+2026-03-01 12:37:37 - INFO:   Rank 16: HP:0000283 ('Broad face') - Score: 0.7862
+2026-03-01 12:37:37 - INFO:   Rank 17: HP:0000276 ('Increased height of face') - Score: 0.7766
+2026-03-01 12:37:37 - INFO:   Rank 18: HP:0000300 ('Oval face') - Score: 0.7756
+2026-03-01 12:37:37 - INFO:   Rank 19: HP:0000300 ('Oval face') - Score: 0.7756
+2026-03-01 12:37:37 - INFO:   Rank 20: HP:0000276 ('Vertical enlargement of face') - Score: 0.7710
+2026-03-01 12:37:37 - INFO:   Rank 21: HP:0000325 ('Triangular face') - Score: 0.7689
+2026-03-01 12:37:37 - INFO:   Rank 22: HP:0000325 ('Triangular face') - Score: 0.7689
+2026-03-01 12:37:37 - INFO:   Rank 23: HP:0000283 ('Increased width of face') - Score: 0.7678
+2026-03-01 12:37:37 - INFO:   Rank 24: HP:0011219 ('Decreased length of face') - Score: 0.7633
+2026-03-01 12:37:37 - INFO:   Rank 25: HP:0003189 ('Elongated nose') - Score: 0.7628
+2026-03-01 12:37:37 - INFO:   Rank 26: HP:0000276 ('Vertical Facial Excess') - Score: 0.7598
+2026-03-01 12:37:37 - INFO:   Rank 27: HP:0000283 ('Increased breadth of face') - Score: 0.7589
+2026-03-01 12:37:37 - INFO:   Rank 28: HP:0007800 ('Globe elongated') - Score: 0.7586
+2026-03-01 12:37:37 - INFO:   Rank 29: HP:0000283 ('Wide facies') - Score: 0.7550
+2026-03-01 12:37:37 - INFO:   Rank 30: HP:0000274 ('Hypoplasia of face') - Score: 0.7544
+2026-03-01 12:37:37 - INFO:   Rank 31: HP:0000274 ('Small face') - Score: 0.7536
+2026-03-01 12:37:37 - INFO:   Rank 32: HP:0000274 ('Small face') - Score: 0.7536
+2026-03-01 12:37:37 - INFO:   Rank 33: HP:0000283 ('Broad facies') - Score: 0.7516
+2026-03-01 12:37:37 - INFO:   Rank 34: HP:0000275 ('Narrow face') - Score: 0.7501
+2026-03-01 12:37:37 - INFO:   Rank 35: HP:0000275 ('Narrow face') - Score: 0.7501
+2026-03-01 12:37:37 - INFO:   Rank 36: HP:0000283 ('Transverse hyperplasia of face') - Score: 0.7499
+2026-03-01 12:37:37 - INFO:   Rank 37: HP:0000276 ('Vertical overgrowth of face') - Score: 0.7489
+2026-03-01 12:37:37 - INFO:   Rank 38: HP:0000311 ('round face') - Score: 0.7431
+2026-03-01 12:37:37 - INFO:   Rank 39: HP:0000311 ('Round face') - Score: 0.7431
+2026-03-01 12:37:37 - INFO:   Rank 40: HP:0000311 ('Round face') - Score: 0.7431
+2026-03-01 12:37:37 - INFO:   Rank 41: HP:0001041 ('Ruddy face') - Score: 0.7424
+2026-03-01 12:37:37 - INFO:   Rank 42: HP:0000276 ('Vertical excess of face') - Score: 0.7417
+2026-03-01 12:37:37 - INFO:   Rank 43: HP:0000283 ('Increased transverse dimension of face') - Score: 0.7407
+2026-03-01 12:37:37 - INFO:   Rank 44: HP:0000283 ('Horizontal excess of face') - Score: 0.7402
+2026-03-01 12:37:37 - INFO: --- Final Search Results for 'elongated face' (Top 12) ---
+2026-03-01 12:37:37 - INFO:   Final Rank 0: HP:0000276 (Synonym: 'Elongation of face') - Score: 0.9093
+2026-03-01 12:37:37 - INFO:   Final Rank 1: HP:0100729 (Synonym: 'Large face') - Score: 0.8451
+2026-03-01 12:37:37 - INFO:   Final Rank 2: HP:0011219 (Synonym: 'Short face') - Score: 0.7920
+2026-03-01 12:37:37 - INFO:   Final Rank 3: HP:0000283 (Synonym: 'Wide face') - Score: 0.7877
+2026-03-01 12:37:37 - INFO:   Final Rank 4: HP:0000300 (Synonym: 'Oval face') - Score: 0.7756
+2026-03-01 12:37:37 - INFO:   Final Rank 5: HP:0000325 (Synonym: 'Triangular face') - Score: 0.7689
+2026-03-01 12:37:37 - INFO:   Final Rank 6: HP:0003189 (Synonym: 'Elongated nose') - Score: 0.7628
+2026-03-01 12:37:37 - INFO:   Final Rank 7: HP:0007800 (Synonym: 'Globe elongated') - Score: 0.7586
+2026-03-01 12:37:37 - INFO:   Final Rank 8: HP:0000274 (Synonym: 'Hypoplasia of face') - Score: 0.7544
+2026-03-01 12:37:37 - INFO:   Final Rank 9: HP:0000275 (Synonym: 'Narrow face') - Score: 0.7501
+2026-03-01 12:37:37 - INFO:   Final Rank 10: HP:0000311 (Synonym: 'round face') - Score: 0.7431
+2026-03-01 12:37:37 - INFO:   Final Rank 11: HP:0001041 (Synonym: 'Ruddy face') - Score: 0.7424
+2026-03-01 12:37:37 - INFO: For phrase 'elongated face', matched context sentence: 'Examination detected striae atrophica, soft, velvety and translucent skin with visible veins, varicose veins, bluish sclera, hypertelorism, a broad uvula with a raphe, abnormal teeth enamel, an elongated face, malar hypoplasia and pes planus'
+2026-03-01 12:37:37 - INFO: --- Phrase Search Results for 'malar hypoplasia' ---
+2026-03-01 12:37:37 - INFO:   Rank 0: HP:0000272 ('Malar hypoplasia') - Score: 1.0000
+2026-03-01 12:37:37 - INFO:   Rank 1: HP:0005439 ('Hypoplasia of malar bone complex') - Score: 0.9033
+2026-03-01 12:37:37 - INFO:   Rank 2: HP:0010669 ('Small malar bone') - Score: 0.8843
+2026-03-01 12:37:37 - INFO:   Rank 3: HP:0000272 ('Hypotrophic malar bone') - Score: 0.8691
+2026-03-01 12:37:37 - INFO:   Rank 4: HP:0000272 ('Underdevelopment of malar bone') - Score: 0.8596
+2026-03-01 12:37:37 - INFO:   Rank 5: HP:0000272 ('Decreased size of malar bone') - Score: 0.8474
+2026-03-01 12:37:37 - INFO:   Rank 6: HP:0000272 ('Malar flattening') - Score: 0.8342
+2026-03-01 12:37:37 - INFO:   Rank 7: HP:0010620 ('Malar excess') - Score: 0.8308
+2026-03-01 12:37:37 - INFO:   Rank 8: HP:0000272 ('Depressed malar region') - Score: 0.8304
+2026-03-01 12:37:37 - INFO:   Rank 9: HP:0012370 ('Malar hypertrophy') - Score: 0.8288
+2026-03-01 12:37:37 - INFO:   Rank 10: HP:0010620 ('Malar hyperplasia') - Score: 0.8105
+2026-03-01 12:37:37 - INFO:   Rank 11: HP:0010620 ('Prominent malar region') - Score: 0.7911
+2026-03-01 12:37:37 - INFO:   Rank 12: HP:0010668 ('Abnormal malar bone morphology') - Score: 0.7864
+2026-03-01 12:37:37 - INFO:   Rank 13: HP:0011800 ('Midface hypoplasia') - Score: 0.7805
+2026-03-01 12:37:37 - INFO:   Rank 14: HP:0005557 ('Malformation of the malar arch') - Score: 0.7709
+2026-03-01 12:37:37 - INFO:   Rank 15: HP:0000274 ('Facial hypoplasia') - Score: 0.7669
+2026-03-01 12:37:37 - INFO:   Rank 16: HP:0010620 ('Malar prominence') - Score: 0.7635
+2026-03-01 12:37:37 - INFO:   Rank 17: HP:0005557 ('Anomaly of the malar arch') - Score: 0.7603
+2026-03-01 12:37:37 - INFO:   Rank 18: HP:0005439 ('Maxillozygomatic hypoplasia') - Score: 0.7573
+2026-03-01 12:37:37 - INFO:   Rank 19: HP:0005557 ('Deformity of the malar arch') - Score: 0.7496
+2026-03-01 12:37:37 - INFO:   Rank 20: HP:0005557 ('Abnormality of the malar arch') - Score: 0.7464
+2026-03-01 12:37:37 - INFO:   Rank 21: HP:0000327 ('maxillary hypoplasia') - Score: 0.7440
+2026-03-01 12:37:37 - INFO:   Rank 22: HP:0000327 ('Maxillary hypoplasia') - Score: 0.7440
+2026-03-01 12:37:37 - INFO:   Rank 23: HP:0010620 ('malar prominence observation') - Score: 0.7420
+2026-03-01 12:37:37 - INFO:   Rank 24: HP:0010620 ('malar prominence diagnosis') - Score: 0.7389
+2026-03-01 12:37:37 - INFO:   Rank 25: HP:0010620 ('malar prominence prognosis') - Score: 0.7339
+2026-03-01 12:37:37 - INFO:   Rank 26: HP:0025300 ('Malar rash') - Score: 0.7317
+2026-03-01 12:37:37 - INFO:   Rank 27: HP:0000347 ('Mandibular hypoplasia') - Score: 0.7310
+2026-03-01 12:37:37 - INFO:   Rank 28: HP:0000327 ('hypoplasia maxillary') - Score: 0.7253
+2026-03-01 12:37:37 - INFO:   Rank 29: HP:0000347 ('Lower jaw hypoplasia') - Score: 0.7232
+2026-03-01 12:37:37 - INFO:   Rank 30: HP:0011800 ('Hypoplasia of midface') - Score: 0.7206
+2026-03-01 12:37:37 - INFO:   Rank 31: HP:0000327 ('Hypotrophic maxilla') - Score: 0.7187
+2026-03-01 12:37:37 - INFO:   Rank 32: HP:0000274 ('Hypoplasia of face') - Score: 0.7186
+2026-03-01 12:37:37 - INFO:   Rank 33: HP:0010620 ('malar prominence pathology') - Score: 0.7170
+2026-03-01 12:37:37 - INFO:   Rank 34: HP:0011800 ('Midface deficiency') - Score: 0.7156
+2026-03-01 12:37:37 - INFO:   Rank 35: HP:0004660 ('Hypoplasia of facial musculature') - Score: 0.7142
+2026-03-01 12:37:37 - INFO:   Rank 36: HP:0000327 ('Maxillary deficiency') - Score: 0.7125
+2026-03-01 12:37:37 - INFO:   Rank 37: HP:0000066 ('Labial hypoplasia') - Score: 0.7103
+2026-03-01 12:37:37 - INFO:   Rank 38: HP:0000272 ('Zygomatic flattening') - Score: 0.7089
+2026-03-01 12:37:37 - INFO:   Rank 39: HP:0010620 ('Hyperplasia of malar bones') - Score: 0.7076
+2026-03-01 12:37:37 - INFO:   Rank 40: HP:0010669 ('Small zygomatic bone') - Score: 0.7065
+2026-03-01 12:37:37 - INFO:   Rank 41: HP:0010669 ('Hypoplasia of the zygomatic bone') - Score: 0.7031
+2026-03-01 12:37:37 - INFO:   Rank 42: HP:0012368 ('Flat facial shape') - Score: 0.7027
+2026-03-01 12:37:37 - INFO:   Rank 43: HP:0000327 ('Small maxilla') - Score: 0.7000
+2026-03-01 12:37:37 - INFO:   Rank 44: HP:0002692 ('Hypoplasia of facial skeleton') - Score: 0.6995
+2026-03-01 12:37:37 - INFO: --- Final Search Results for 'malar hypoplasia' (Top 15) ---
+2026-03-01 12:37:37 - INFO:   Final Rank 0: HP:0000272 (Synonym: 'Malar hypoplasia') - Score: 1.0000
+2026-03-01 12:37:37 - INFO:   Final Rank 1: HP:0005439 (Synonym: 'Hypoplasia of malar bone complex') - Score: 0.9033
+2026-03-01 12:37:37 - INFO:   Final Rank 2: HP:0010669 (Synonym: 'Small malar bone') - Score: 0.8843
+2026-03-01 12:37:37 - INFO:   Final Rank 3: HP:0010620 (Synonym: 'Malar excess') - Score: 0.8308
+2026-03-01 12:37:37 - INFO:   Final Rank 4: HP:0012370 (Synonym: 'Malar hypertrophy') - Score: 0.8288
+2026-03-01 12:37:37 - INFO:   Final Rank 5: HP:0010668 (Synonym: 'Abnormal malar bone morphology') - Score: 0.7864
+2026-03-01 12:37:37 - INFO:   Final Rank 6: HP:0011800 (Synonym: 'Midface hypoplasia') - Score: 0.7805
+2026-03-01 12:37:37 - INFO:   Final Rank 7: HP:0005557 (Synonym: 'Malformation of the malar arch') - Score: 0.7709
+2026-03-01 12:37:37 - INFO:   Final Rank 8: HP:0000274 (Synonym: 'Facial hypoplasia') - Score: 0.7669
+2026-03-01 12:37:37 - INFO:   Final Rank 9: HP:0000327 (Synonym: 'maxillary hypoplasia') - Score: 0.7440
+2026-03-01 12:37:37 - INFO:   Final Rank 10: HP:0025300 (Synonym: 'Malar rash') - Score: 0.7317
+2026-03-01 12:37:37 - INFO:   Final Rank 11: HP:0000347 (Synonym: 'Mandibular hypoplasia') - Score: 0.7310
+2026-03-01 12:37:37 - INFO:   Final Rank 12: HP:0004660 (Synonym: 'Hypoplasia of facial musculature') - Score: 0.7142
+2026-03-01 12:37:37 - INFO:   Final Rank 13: HP:0000066 (Synonym: 'Labial hypoplasia') - Score: 0.7103
+2026-03-01 12:37:37 - INFO:   Final Rank 14: HP:0012368 (Synonym: 'Flat facial shape') - Score: 0.7027
+2026-03-01 12:37:37 - INFO: For phrase 'malar hypoplasia', matched context sentence: 'Examination detected striae atrophica, soft, velvety and translucent skin with visible veins, varicose veins, bluish sclera, hypertelorism, a broad uvula with a raphe, abnormal teeth enamel, an elongated face, malar hypoplasia and pes planus'
+2026-03-01 12:37:37 - INFO: --- Phrase Search Results for 'pes planus' ---
+2026-03-01 12:37:37 - INFO:   Rank 0: HP:0001763 ('pes planus') - Score: 1.0000
+2026-03-01 12:37:37 - INFO:   Rank 1: HP:0001763 ('Pes planus') - Score: 1.0000
+2026-03-01 12:37:37 - INFO:   Rank 2: HP:0001763 ('acquired pes planus') - Score: 0.9219
+2026-03-01 12:37:37 - INFO:   Rank 3: HP:0001763 ('Flat foot') - Score: 0.7244
+2026-03-01 12:37:37 - INFO:   Rank 4: HP:0001763 ('Flat feet') - Score: 0.7225
+2026-03-01 12:37:37 - INFO:   Rank 5: HP:6001053 ('Vertebra plana') - Score: 0.7196
+2026-03-01 12:37:37 - INFO:   Rank 6: HP:0001762 ('Pes equinus') - Score: 0.6993
+2026-03-01 12:37:37 - INFO:   Rank 7: HP:0001761 ('pes cavus') - Score: 0.6932
+2026-03-01 12:37:37 - INFO:   Rank 8: HP:0001761 ('Pes cavus') - Score: 0.6932
+2026-03-01 12:37:37 - INFO:   Rank 9: HP:0001761 ('congenital pes cavus') - Score: 0.6832
+2026-03-01 12:37:37 - INFO:   Rank 10: HP:0007720 ('Cornea plana') - Score: 0.6825
+2026-03-01 12:37:37 - INFO:   Rank 11: HP:0005743 ('Coxa plana') - Score: 0.6698
+2026-03-01 12:37:37 - INFO:   Rank 12: HP:0001838 ('Congenital vertical talus') - Score: 0.6609
+2026-03-01 12:37:37 - INFO:   Rank 13: HP:0025802 ('Pes adductus') - Score: 0.6578
+2026-03-01 12:37:37 - INFO:   Rank 14: HP:0025802 ('Pes varus') - Score: 0.6564
+2026-03-01 12:37:37 - INFO:   Rank 15: HP:0001762 ('Pes equinovarus') - Score: 0.6452
+2026-03-01 12:37:37 - INFO:   Rank 16: HP:6001411 ('Flat palate') - Score: 0.6349
+2026-03-01 12:37:37 - INFO:   Rank 17: HP:0001883 ('Talipes') - Score: 0.6326
+2026-03-01 12:37:37 - INFO:   Rank 18: HP:0008081 ('Pes valgus') - Score: 0.6315
+2026-03-01 12:37:37 - INFO:   Rank 19: HP:0012368 ('Flat facial profile') - Score: 0.6304
+2026-03-01 12:37:37 - INFO:   Rank 20: HP:0012368 ('Flat face') - Score: 0.6264
+2026-03-01 12:37:37 - INFO:   Rank 21: HP:0012368 ('Flat face') - Score: 0.6264
+2026-03-01 12:37:37 - INFO:   Rank 22: HP:0001884 ('Pes calcaneovarus') - Score: 0.6243
+2026-03-01 12:37:37 - INFO:   Rank 23: HP:0012368 ('Flat facies') - Score: 0.6238
+2026-03-01 12:37:37 - INFO:   Rank 24: HP:0001763 ('Dropped arches') - Score: 0.6198
+2026-03-01 12:37:37 - INFO:   Rank 25: HP:0550004 ('Verruca plana') - Score: 0.6183
+2026-03-01 12:37:37 - INFO:   Rank 26: HP:0033977 ('Absent talus') - Score: 0.6182
+2026-03-01 12:37:37 - INFO:   Rank 27: HP:0001763 ('Fallen arches') - Score: 0.6150
+2026-03-01 12:37:37 - INFO:   Rank 28: HP:0012368 ('Flat facial shape') - Score: 0.6055
+2026-03-01 12:37:37 - INFO:   Rank 29: HP:6001298 ('Tailor's bunion') - Score: 0.6023
+2026-03-01 12:37:37 - INFO:   Rank 30: HP:0041164 ('bone talus') - Score: 0.6005
+2026-03-01 12:37:37 - INFO:   Rank 31: HP:0010612 ('congenital plantar pits') - Score: 0.5951
+2026-03-01 12:37:37 - INFO:   Rank 32: HP:0001762 ('Club feet') - Score: 0.5944
+2026-03-01 12:37:37 - INFO:   Rank 33: HP:0010612 ('Plantar pits') - Score: 0.5929
+2026-03-01 12:37:37 - INFO:   Rank 34: HP:0011303 ('Convex contour of sole') - Score: 0.5911
+2026-03-01 12:37:37 - INFO:   Rank 35: HP:0030213 ('Flat Affect') - Score: 0.5906
+2026-03-01 12:37:37 - INFO:   Rank 36: HP:6000327 ('Flat chest') - Score: 0.5892
+2026-03-01 12:37:37 - INFO:   Rank 37: HP:0032649 ('Skewfoot') - Score: 0.5872
+2026-03-01 12:37:37 - INFO:   Rank 38: HP:5200015 ('Flat facial expression') - Score: 0.5843
+2026-03-01 12:37:37 - INFO:   Rank 39: HP:0033977 ('Talus aplasia') - Score: 0.5842
+2026-03-01 12:37:37 - INFO:   Rank 40: HP:0007720 ('Flat cornea') - Score: 0.5826
+2026-03-01 12:37:37 - INFO:   Rank 41: HP:0005469 ('Flat posterior cranium') - Score: 0.5800
+2026-03-01 12:37:37 - INFO:   Rank 42: HP:0000311 ('Round facies') - Score: 0.5776
+2026-03-01 12:37:37 - INFO:   Rank 43: HP:0005469 ('Flat posterior head') - Score: 0.5765
+2026-03-01 12:37:37 - INFO:   Rank 44: HP:0003071 ('Flat end part of bone') - Score: 0.5758
+2026-03-01 12:37:37 - INFO: --- Final Search Results for 'pes planus' (Top 15) ---
+2026-03-01 12:37:37 - INFO:   Final Rank 0: HP:0001763 (Synonym: 'pes planus') - Score: 1.0000
+2026-03-01 12:37:37 - INFO:   Final Rank 1: HP:6001053 (Synonym: 'Vertebra plana') - Score: 0.7196
+2026-03-01 12:37:37 - INFO:   Final Rank 2: HP:0001762 (Synonym: 'Pes equinus') - Score: 0.6993
+2026-03-01 12:37:37 - INFO:   Final Rank 3: HP:0001761 (Synonym: 'pes cavus') - Score: 0.6932
+2026-03-01 12:37:37 - INFO:   Final Rank 4: HP:0007720 (Synonym: 'Cornea plana') - Score: 0.6825
+2026-03-01 12:37:37 - INFO:   Final Rank 5: HP:0005743 (Synonym: 'Coxa plana') - Score: 0.6698
+2026-03-01 12:37:37 - INFO:   Final Rank 6: HP:0001838 (Synonym: 'Congenital vertical talus') - Score: 0.6609
+2026-03-01 12:37:37 - INFO:   Final Rank 7: HP:0025802 (Synonym: 'Pes adductus') - Score: 0.6578
+2026-03-01 12:37:37 - INFO:   Final Rank 8: HP:6001411 (Synonym: 'Flat palate') - Score: 0.6349
+2026-03-01 12:37:37 - INFO:   Final Rank 9: HP:0001883 (Synonym: 'Talipes') - Score: 0.6326
+2026-03-01 12:37:37 - INFO:   Final Rank 10: HP:0008081 (Synonym: 'Pes valgus') - Score: 0.6315
+2026-03-01 12:37:37 - INFO:   Final Rank 11: HP:0012368 (Synonym: 'Flat facial profile') - Score: 0.6304
+2026-03-01 12:37:37 - INFO:   Final Rank 12: HP:0001884 (Synonym: 'Pes calcaneovarus') - Score: 0.6243
+2026-03-01 12:37:37 - INFO:   Final Rank 13: HP:0550004 (Synonym: 'Verruca plana') - Score: 0.6183
+2026-03-01 12:37:37 - INFO:   Final Rank 14: HP:0033977 (Synonym: 'Absent talus') - Score: 0.6182
+2026-03-01 12:37:37 - INFO: For phrase 'pes planus', matched context sentence: 'Examination detected striae atrophica, soft, velvety and translucent skin with visible veins, varicose veins, bluish sclera, hypertelorism, a broad uvula with a raphe, abnormal teeth enamel, an elongated face, malar hypoplasia and pes planus'
+2026-03-01 12:37:37 - INFO: --- Phrase Search Results for 'internal carotid artery tortuosity' ---
+2026-03-01 12:37:37 - INFO:   Rank 0: HP:0005302 ('Carotid artery tortuosity') - Score: 0.9640
+2026-03-01 12:37:37 - INFO:   Rank 1: HP:0005302 ('tortuous carotid artery') - Score: 0.9000
+2026-03-01 12:37:37 - INFO:   Rank 2: HP:0005302 ('Tortuous carotid arteries') - Score: 0.8991
+2026-03-01 12:37:37 - INFO:   Rank 3: HP:0005116 ('Arterial tortuosity') - Score: 0.8686
+2026-03-01 12:37:37 - INFO:   Rank 4: HP:0030165 ('Temporal artery tortuosity') - Score: 0.8555
+2026-03-01 12:37:37 - INFO:   Rank 5: HP:0004948 ('Vascular tortuosity') - Score: 0.8431
+2026-03-01 12:37:37 - INFO:   Rank 6: HP:0004938 ('Tortuous cerebral arteries') - Score: 0.8303
+2026-03-01 12:37:37 - INFO:   Rank 7: HP:0006687 ('Aortic tortuosity') - Score: 0.8278
+2026-03-01 12:37:37 - INFO:   Rank 8: HP:0033981 ('Vertebral artery tortuosity') - Score: 0.8228
+2026-03-01 12:37:37 - INFO:   Rank 9: HP:0000631 ('retinal arteries, tortuosity of') - Score: 0.8105
+2026-03-01 12:37:37 - INFO:   Rank 10: HP:0000631 ('retinal arterial tortuosity') - Score: 0.8104
+2026-03-01 12:37:37 - INFO:   Rank 11: HP:0000631 ('Retinal arterial tortuosity') - Score: 0.8104
+2026-03-01 12:37:37 - INFO:   Rank 12: HP:0004955 ('Arterial tortuosity, general') - Score: 0.8033
+2026-03-01 12:37:37 - INFO:   Rank 13: HP:0001136 ('Retinal arteriolar tortuosity') - Score: 0.8009
+2026-03-01 12:37:37 - INFO:   Rank 14: HP:0004955 ('Generalized arterial tortuosity') - Score: 0.8006
+2026-03-01 12:37:37 - INFO:   Rank 15: HP:0004955 ('Generalised arterial tortuosity') - Score: 0.7971
+2026-03-01 12:37:37 - INFO:   Rank 16: HP:0007768 ('Tortuosity of main retinal vessels') - Score: 0.7952
+2026-03-01 12:37:37 - INFO:   Rank 17: HP:0000631 ('Retinal artery tortuousity') - Score: 0.7950
+2026-03-01 12:37:37 - INFO:   Rank 18: HP:0007768 ('Central retinal vessel vascular tortuosity') - Score: 0.7902
+2026-03-01 12:37:37 - INFO:   Rank 19: HP:0000503 ('Tortuosity of conjunctival vessels') - Score: 0.7882
+2026-03-01 12:37:37 - INFO:   Rank 20: HP:0012841 ('Retinal vascular tortuosity') - Score: 0.7863
+2026-03-01 12:37:37 - INFO:   Rank 21: HP:0033981 ('Tortuous vertebral arteries') - Score: 0.7724
+2026-03-01 12:37:37 - INFO:   Rank 22: HP:0004955 ('Arterial tortuosity, generalized') - Score: 0.7704
+2026-03-01 12:37:37 - INFO:   Rank 23: HP:0001136 ('Tortuous retinal arterioles') - Score: 0.7685
+2026-03-01 12:37:37 - INFO:   Rank 24: HP:0004955 ('Arterial tortuosity, generalised') - Score: 0.7641
+2026-03-01 12:37:37 - INFO:   Rank 25: HP:0004955 ('arterial tortuosity generalised') - Score: 0.7609
+2026-03-01 12:37:37 - INFO:   Rank 26: HP:0012841 ('Tortuous retinal vessels') - Score: 0.7457
+2026-03-01 12:37:37 - INFO:   Rank 27: HP:0033986 ('Tortuous lymphatic vessels') - Score: 0.7063
+2026-03-01 12:37:37 - INFO:   Rank 28: HP:0033986 ('Tortuous lymphatics') - Score: 0.7046
+2026-03-01 12:37:37 - INFO:   Rank 29: HP:6000987 ('Tortuous appearance of the stomach') - Score: 0.6943
+2026-03-01 12:37:37 - INFO:   Rank 30: HP:0004955 ('the patient was diagnosed with generalized arterial tortuosity, characterized by abnormal curvature of the arteries throughout the body.') - Score: 0.6764
+2026-03-01 12:37:37 - INFO:   Rank 31: HP:0012163 ('Carotid artery dilatation') - Score: 0.6596
+2026-03-01 12:37:37 - INFO:   Rank 32: HP:0005290 ('Small internal carotid artery') - Score: 0.6591
+2026-03-01 12:37:37 - INFO:   Rank 33: HP:0005988 ('Torticollis, congenital') - Score: 0.6532
+2026-03-01 12:37:37 - INFO:   Rank 34: HP:0012474 ('carotid artery obstruction') - Score: 0.6460
+2026-03-01 12:37:37 - INFO:   Rank 35: HP:3000062 ('Abnormal internal carotid artery morphology') - Score: 0.6457
+2026-03-01 12:37:37 - INFO:   Rank 36: HP:0033250 ('Nailfold capillary tortuosity') - Score: 0.6455
+2026-03-01 12:37:37 - INFO:   Rank 37: HP:0011686 ('abnormal coronary artery course') - Score: 0.6434
+2026-03-01 12:37:37 - INFO:   Rank 38: HP:0011686 ('Abnormal coronary artery course') - Score: 0.6434
+2026-03-01 12:37:37 - INFO:   Rank 39: HP:3000062 ('Abnormality of internal carotid artery') - Score: 0.6427
+2026-03-01 12:37:37 - INFO:   Rank 40: HP:0012474 ('artery carotid obstruction') - Score: 0.6371
+2026-03-01 12:37:37 - INFO:   Rank 41: HP:0004938 ('Twisted cerebral arteries') - Score: 0.6349
+2026-03-01 12:37:37 - INFO:   Rank 42: HP:0005290 ('Deficiency of internal carotid artery') - Score: 0.6332
+2026-03-01 12:37:37 - INFO:   Rank 43: HP:0005290 ('Internal carotid artery hypoplasia') - Score: 0.6324
+2026-03-01 12:37:37 - INFO:   Rank 44: HP:0012273 ('Increased carotid artery intimal medial thickness') - Score: 0.6304
+2026-03-01 12:37:37 - INFO: --- Final Search Results for 'internal carotid artery tortuosity' (Top 15) ---
+2026-03-01 12:37:37 - INFO:   Final Rank 0: HP:0005302 (Synonym: 'Carotid artery tortuosity') - Score: 0.9640
+2026-03-01 12:37:37 - INFO:   Final Rank 1: HP:0005116 (Synonym: 'Arterial tortuosity') - Score: 0.8686
+2026-03-01 12:37:37 - INFO:   Final Rank 2: HP:0030165 (Synonym: 'Temporal artery tortuosity') - Score: 0.8555
+2026-03-01 12:37:37 - INFO:   Final Rank 3: HP:0004948 (Synonym: 'Vascular tortuosity') - Score: 0.8431
+2026-03-01 12:37:37 - INFO:   Final Rank 4: HP:0004938 (Synonym: 'Tortuous cerebral arteries') - Score: 0.8303
+2026-03-01 12:37:37 - INFO:   Final Rank 5: HP:0006687 (Synonym: 'Aortic tortuosity') - Score: 0.8278
+2026-03-01 12:37:37 - INFO:   Final Rank 6: HP:0033981 (Synonym: 'Vertebral artery tortuosity') - Score: 0.8228
+2026-03-01 12:37:37 - INFO:   Final Rank 7: HP:0000631 (Synonym: 'retinal arteries, tortuosity of') - Score: 0.8105
+2026-03-01 12:37:37 - INFO:   Final Rank 8: HP:0004955 (Synonym: 'Arterial tortuosity, general') - Score: 0.8033
+2026-03-01 12:37:37 - INFO:   Final Rank 9: HP:0001136 (Synonym: 'Retinal arteriolar tortuosity') - Score: 0.8009
+2026-03-01 12:37:37 - INFO:   Final Rank 10: HP:0007768 (Synonym: 'Tortuosity of main retinal vessels') - Score: 0.7952
+2026-03-01 12:37:37 - INFO:   Final Rank 11: HP:0000503 (Synonym: 'Tortuosity of conjunctival vessels') - Score: 0.7882
+2026-03-01 12:37:37 - INFO:   Final Rank 12: HP:0012841 (Synonym: 'Retinal vascular tortuosity') - Score: 0.7863
+2026-03-01 12:37:37 - INFO:   Final Rank 13: HP:0033986 (Synonym: 'Tortuous lymphatic vessels') - Score: 0.7063
+2026-03-01 12:37:37 - INFO:   Final Rank 14: HP:6000987 (Synonym: 'Tortuous appearance of the stomach') - Score: 0.6943
+2026-03-01 12:37:37 - INFO: For phrase 'internal carotid artery tortuosity', matched context sentence: 'Head to pelvis imaging at the time of genetic diagnosis demonstrated internal carotid artery tortuosity, but no aortic or peripheral artery aneurysms'
+2026-03-01 12:37:37 - INFO: --- Phrase Search Results for 'multiple aneurysms in the mesenteric vasculature' ---
+2026-03-01 12:37:37 - INFO:   Rank 0: HP:0011934 ('mesenteric artery aneurysm') - Score: 0.8206
+2026-03-01 12:37:37 - INFO:   Rank 1: HP:0011934 ('Mesenteric artery aneurysm') - Score: 0.8206
+2026-03-01 12:37:37 - INFO:   Rank 2: HP:0100860 ('inferior mesenteric aneurysm') - Score: 0.7908
+2026-03-01 12:37:37 - INFO:   Rank 3: HP:0100859 ('superior mesenteric aneurysm') - Score: 0.7843
+2026-03-01 12:37:37 - INFO:   Rank 4: HP:0100860 ('inferior mesenteric artery aneurysm') - Score: 0.7667
+2026-03-01 12:37:37 - INFO:   Rank 5: HP:0100860 ('Inferior mesenteric artery aneurysm') - Score: 0.7667
+2026-03-01 12:37:37 - INFO:   Rank 6: HP:0100860 ('aneurysm of inferior mesenteric artery') - Score: 0.7523
+2026-03-01 12:37:37 - INFO:   Rank 7: HP:0100859 ('Superior mesenteric artery aneurysm') - Score: 0.7488
+2026-03-01 12:37:37 - INFO:   Rank 8: HP:0011934 ('Dilatation of mesenteric artery') - Score: 0.7418
+2026-03-01 12:37:37 - INFO:   Rank 9: HP:0100859 ('aneurysm of superior mesenteric artery') - Score: 0.7329
+2026-03-01 12:37:37 - INFO:   Rank 10: HP:0100860 ('Dilatation of Inferior mesenteric artery') - Score: 0.7178
+2026-03-01 12:37:37 - INFO:   Rank 11: HP:0100860 ('abnormal dilatation of inferior mesenteric artery') - Score: 0.7089
+2026-03-01 12:37:37 - INFO:   Rank 12: HP:0030248 ('thrombosis mesenteric') - Score: 0.6953
+2026-03-01 12:37:37 - INFO:   Rank 13: HP:0030248 ('thrombosis mesenteric vessel') - Score: 0.6925
+2026-03-01 12:37:37 - INFO:   Rank 14: HP:0100859 ('Dilatation of superior mesenteric artery') - Score: 0.6922
+2026-03-01 12:37:37 - INFO:   Rank 15: HP:0030248 ('mesenteric thrombosis') - Score: 0.6880
+2026-03-01 12:37:37 - INFO:   Rank 16: HP:0100859 ('aneurismal dilatation of superior mesenteric artery') - Score: 0.6839
+2026-03-01 12:37:37 - INFO:   Rank 17: HP:0030248 ('mesenteric thrombus') - Score: 0.6785
+2026-03-01 12:37:37 - INFO:   Rank 18: HP:0002617 ('Aneurysms') - Score: 0.6713
+2026-03-01 12:37:37 - INFO:   Rank 19: HP:0002642 ('Arteriovenous fistulas of celiac and mesenteric vessels') - Score: 0.6696
+2026-03-01 12:37:37 - INFO:   Rank 20: HP:0030248 ('mesenteric venous thrombosis') - Score: 0.6694
+2026-03-01 12:37:37 - INFO:   Rank 21: HP:0030248 ('Mesenteric venous thrombosis') - Score: 0.6694
+2026-03-01 12:37:37 - INFO:   Rank 22: HP:6000658 ('Medium vessel vasculitis') - Score: 0.6640
+2026-03-01 12:37:37 - INFO:   Rank 23: HP:0002642 ('Arteriovenous fistulas of coeliac and mesenteric vessels') - Score: 0.6631
+2026-03-01 12:37:37 - INFO:   Rank 24: HP:0030248 ('mesenteric vein thrombosis') - Score: 0.6500
+2026-03-01 12:37:37 - INFO:   Rank 25: HP:0030248 ('thrombosis of mesenteric vein') - Score: 0.6500
+2026-03-01 12:37:37 - INFO:   Rank 26: HP:0002617 ('Aneurysm') - Score: 0.6488
+2026-03-01 12:37:37 - INFO:   Rank 27: HP:0030451 ('mesenteric cysts') - Score: 0.6473
+2026-03-01 12:37:37 - INFO:   Rank 28: HP:0033918 ('Medial hypertrophy within arterioles') - Score: 0.6423
+2026-03-01 12:37:37 - INFO:   Rank 29: HP:0004944 ('Intracranial aneurysm') - Score: 0.6418
+2026-03-01 12:37:37 - INFO:   Rank 30: HP:0002626 ('Venous varicosities of celiac and mesenteric vessels') - Score: 0.6357
+2026-03-01 12:37:37 - INFO:   Rank 31: HP:0031345 ('Colonic arteriovenous malformation') - Score: 0.6348
+2026-03-01 12:37:37 - INFO:   Rank 32: HP:0002629 ('GI arteriovenous malformation') - Score: 0.6322
+2026-03-01 12:37:37 - INFO:   Rank 33: HP:0002629 ('gastrointestinal arteriovenous malformation') - Score: 0.6305
+2026-03-01 12:37:37 - INFO:   Rank 34: HP:0002629 ('Gastrointestinal arteriovenous malformation') - Score: 0.6305
+2026-03-01 12:37:37 - INFO:   Rank 35: HP:0002626 ('Venous varicosities of coeliac and mesenteric vessels') - Score: 0.6298
+2026-03-01 12:37:37 - INFO:   Rank 36: HP:0002617 ('Aneurysmal disease') - Score: 0.6276
+2026-03-01 12:37:37 - INFO:   Rank 37: HP:0030713 ('Vein of Galen aneurysmal malformation') - Score: 0.6252
+2026-03-01 12:37:37 - INFO:   Rank 38: HP:0030713 ('vein of galen aneurysmal malformation') - Score: 0.6252
+2026-03-01 12:37:37 - INFO:   Rank 39: HP:0004944 ('Cerebral aneurysm') - Score: 0.6233
+2026-03-01 12:37:37 - INFO:   Rank 40: HP:6000658 ('Medium-size-vessel vasculitis') - Score: 0.6233
+2026-03-01 12:37:37 - INFO:   Rank 41: HP:0025355 ('Retinal arterial macroaneurysms') - Score: 0.6213
+2026-03-01 12:37:37 - INFO:   Rank 42: HP:0025043 ('Enlarged mesenteric lymph node') - Score: 0.6204
+2026-03-01 12:37:37 - INFO:   Rank 43: HP:0033926 ('Renal arteriole intimal/medial multilamellation') - Score: 0.6201
+2026-03-01 12:37:37 - INFO:   Rank 44: HP:0004944 ('Cerebral artery aneurysm') - Score: 0.6163
+2026-03-01 12:37:37 - INFO: --- Final Search Results for 'multiple aneurysms in the mesenteric vasculature' (Top 15) ---
+2026-03-01 12:37:37 - INFO:   Final Rank 0: HP:0011934 (Synonym: 'mesenteric artery aneurysm') - Score: 0.8206
+2026-03-01 12:37:37 - INFO:   Final Rank 1: HP:0100860 (Synonym: 'inferior mesenteric aneurysm') - Score: 0.7908
+2026-03-01 12:37:37 - INFO:   Final Rank 2: HP:0100859 (Synonym: 'superior mesenteric aneurysm') - Score: 0.7843
+2026-03-01 12:37:37 - INFO:   Final Rank 3: HP:0030248 (Synonym: 'thrombosis mesenteric') - Score: 0.6953
+2026-03-01 12:37:37 - INFO:   Final Rank 4: HP:0002617 (Synonym: 'Aneurysms') - Score: 0.6713
+2026-03-01 12:37:37 - INFO:   Final Rank 5: HP:0002642 (Synonym: 'Arteriovenous fistulas of celiac and mesenteric vessels') - Score: 0.6696
+2026-03-01 12:37:37 - INFO:   Final Rank 6: HP:6000658 (Synonym: 'Medium vessel vasculitis') - Score: 0.6640
+2026-03-01 12:37:37 - INFO:   Final Rank 7: HP:0030451 (Synonym: 'mesenteric cysts') - Score: 0.6473
+2026-03-01 12:37:37 - INFO:   Final Rank 8: HP:0033918 (Synonym: 'Medial hypertrophy within arterioles') - Score: 0.6423
+2026-03-01 12:37:37 - INFO:   Final Rank 9: HP:0004944 (Synonym: 'Intracranial aneurysm') - Score: 0.6418
+2026-03-01 12:37:37 - INFO:   Final Rank 10: HP:0002626 (Synonym: 'Venous varicosities of celiac and mesenteric vessels') - Score: 0.6357
+2026-03-01 12:37:37 - INFO:   Final Rank 11: HP:0031345 (Synonym: 'Colonic arteriovenous malformation') - Score: 0.6348
+2026-03-01 12:37:37 - INFO:   Final Rank 12: HP:0002629 (Synonym: 'GI arteriovenous malformation') - Score: 0.6322
+2026-03-01 12:37:37 - INFO:   Final Rank 13: HP:0030713 (Synonym: 'Vein of Galen aneurysmal malformation') - Score: 0.6252
+2026-03-01 12:37:37 - INFO:   Final Rank 14: HP:0025355 (Synonym: 'Retinal arterial macroaneurysms') - Score: 0.6213
+2026-03-01 12:37:37 - INFO: For phrase 'multiple aneurysms in the mesenteric vasculature', matched context sentence: 'Surveillance imaging then identified interval development of multiple aneurysms in the mesenteric vasculature'
+2026-03-01 12:37:37 - INFO: --- Phrase Search Results for 'aneurysm of jejunal branches of the superior mesenteric artery' ---
+2026-03-01 12:37:37 - INFO:   Rank 0: HP:0100859 ('aneurysm of superior mesenteric artery') - Score: 0.8436
+2026-03-01 12:37:37 - INFO:   Rank 1: HP:0100859 ('Superior mesenteric artery aneurysm') - Score: 0.8398
+2026-03-01 12:37:37 - INFO:   Rank 2: HP:0100859 ('superior mesenteric aneurysm') - Score: 0.8275
+2026-03-01 12:37:37 - INFO:   Rank 3: HP:0100860 ('aneurysm of inferior mesenteric artery') - Score: 0.7918
+2026-03-01 12:37:37 - INFO:   Rank 4: HP:0100860 ('inferior mesenteric artery aneurysm') - Score: 0.7891
+2026-03-01 12:37:37 - INFO:   Rank 5: HP:0100860 ('Inferior mesenteric artery aneurysm') - Score: 0.7891
+2026-03-01 12:37:37 - INFO:   Rank 6: HP:0011934 ('mesenteric artery aneurysm') - Score: 0.7799
+2026-03-01 12:37:37 - INFO:   Rank 7: HP:0011934 ('Mesenteric artery aneurysm') - Score: 0.7799
+2026-03-01 12:37:37 - INFO:   Rank 8: HP:0100859 ('aneurismal dilatation of superior mesenteric artery') - Score: 0.7773
+2026-03-01 12:37:37 - INFO:   Rank 9: HP:0100860 ('inferior mesenteric aneurysm') - Score: 0.7746
+2026-03-01 12:37:37 - INFO:   Rank 10: HP:0100859 ('Dilatation of superior mesenteric artery') - Score: 0.7335
+2026-03-01 12:37:37 - INFO:   Rank 11: HP:0100860 ('Dilatation of Inferior mesenteric artery') - Score: 0.6803
+2026-03-01 12:37:37 - INFO:   Rank 12: HP:0002636 ('Aneurysm of an abdominal artery') - Score: 0.6761
+2026-03-01 12:37:37 - INFO:   Rank 13: HP:0031343 ('Jejunal arteriovenous malformation') - Score: 0.6735
+2026-03-01 12:37:37 - INFO:   Rank 14: HP:0030713 ('Vein of Galen aneurysm') - Score: 0.6673
+2026-03-01 12:37:37 - INFO:   Rank 15: HP:0100860 ('abnormal dilatation of inferior mesenteric artery') - Score: 0.6651
+2026-03-01 12:37:37 - INFO:   Rank 16: HP:0030713 ('vein of galen aneurysmal malformation') - Score: 0.6579
+2026-03-01 12:37:37 - INFO:   Rank 17: HP:0030713 ('Vein of Galen aneurysmal malformation') - Score: 0.6579
+2026-03-01 12:37:37 - INFO:   Rank 18: HP:0011934 ('Dilatation of mesenteric artery') - Score: 0.6568
+2026-03-01 12:37:37 - INFO:   Rank 19: HP:4000067 ('Iliac artery aneurysm') - Score: 0.6563
+2026-03-01 12:37:37 - INFO:   Rank 20: HP:0004786 ('Jejunal diverticula') - Score: 0.6540
+2026-03-01 12:37:37 - INFO:   Rank 21: HP:0100858 ('Coeliac artery aneurysm') - Score: 0.6537
+2026-03-01 12:37:37 - INFO:   Rank 22: HP:0030745 ('Aneurysm of the ductus arteriosus') - Score: 0.6529
+2026-03-01 12:37:37 - INFO:   Rank 23: HP:0030745 ('Ductus arteriosus aneurysm') - Score: 0.6506
+2026-03-01 12:37:37 - INFO:   Rank 24: HP:0034324 ('Innominate artery aneurysm') - Score: 0.6471
+2026-03-01 12:37:37 - INFO:   Rank 25: HP:0030713 ('aneurysm of the vein of galen') - Score: 0.6455
+2026-03-01 12:37:37 - INFO:   Rank 26: HP:0005235 ('atresia of jejunum') - Score: 0.6364
+2026-03-01 12:37:37 - INFO:   Rank 27: HP:0005235 ('jejunal atresia') - Score: 0.6289
+2026-03-01 12:37:37 - INFO:   Rank 28: HP:0005235 ('Jejunal atresia') - Score: 0.6289
+2026-03-01 12:37:37 - INFO:   Rank 29: HP:0004942 ('aa - aortic aneurysm') - Score: 0.6257
+2026-03-01 12:37:37 - INFO:   Rank 30: HP:0004944 ('Cerebral artery aneurysm') - Score: 0.6243
+2026-03-01 12:37:37 - INFO:   Rank 31: HP:0030745 ('dilated ductus arteriosus aneurysm') - Score: 0.6215
+2026-03-01 12:37:37 - INFO:   Rank 32: HP:0100858 ('Celiac artery aneurysm') - Score: 0.6200
+2026-03-01 12:37:37 - INFO:   Rank 33: HP:0030882 ('Coronary artery aneurysm') - Score: 0.6180
+2026-03-01 12:37:37 - INFO:   Rank 34: HP:0007029 ('Cerebral berry aneurysm') - Score: 0.6168
+2026-03-01 12:37:37 - INFO:   Rank 35: HP:0030713 ('aneurysm galen vein') - Score: 0.6161
+2026-03-01 12:37:37 - INFO:   Rank 36: HP:0011645 ('Aneurysm of the aortic sinus') - Score: 0.6149
+2026-03-01 12:37:37 - INFO:   Rank 37: HP:0005294 ('artery dissecting aneurysm') - Score: 0.6148
+2026-03-01 12:37:37 - INFO:   Rank 38: HP:0030713 ('persistent trigeminal arterial system with vein of galen aneurysm') - Score: 0.6125
+2026-03-01 12:37:37 - INFO:   Rank 39: HP:0011645 ('sinus of valsalva aneurysm') - Score: 0.6123
+2026-03-01 12:37:37 - INFO:   Rank 40: HP:0011645 ('Sinus of Valsalva aneurysm') - Score: 0.6123
+2026-03-01 12:37:37 - INFO:   Rank 41: HP:0031645 ('Saccular abdominal aortic aneurysm') - Score: 0.6120
+2026-03-01 12:37:37 - INFO:   Rank 42: HP:0031647 ('Saccular aortic arch aneurysm') - Score: 0.6095
+2026-03-01 12:37:37 - INFO:   Rank 43: HP:0005235 ('congenital atresia of jejunum') - Score: 0.6090
+2026-03-01 12:37:37 - INFO:   Rank 44: HP:0005113 ('Aortic arch aneurysm') - Score: 0.6089
+2026-03-01 12:37:37 - INFO: --- Final Search Results for 'aneurysm of jejunal branches of the superior mesenteric artery' (Top 15) ---
+2026-03-01 12:37:37 - INFO:   Final Rank 0: HP:0100859 (Synonym: 'aneurysm of superior mesenteric artery') - Score: 0.8436
+2026-03-01 12:37:37 - INFO:   Final Rank 1: HP:0100860 (Synonym: 'aneurysm of inferior mesenteric artery') - Score: 0.7918
+2026-03-01 12:37:37 - INFO:   Final Rank 2: HP:0011934 (Synonym: 'mesenteric artery aneurysm') - Score: 0.7799
+2026-03-01 12:37:37 - INFO:   Final Rank 3: HP:0002636 (Synonym: 'Aneurysm of an abdominal artery') - Score: 0.6761
+2026-03-01 12:37:37 - INFO:   Final Rank 4: HP:0031343 (Synonym: 'Jejunal arteriovenous malformation') - Score: 0.6735
+2026-03-01 12:37:37 - INFO:   Final Rank 5: HP:0030713 (Synonym: 'Vein of Galen aneurysm') - Score: 0.6673
+2026-03-01 12:37:37 - INFO:   Final Rank 6: HP:4000067 (Synonym: 'Iliac artery aneurysm') - Score: 0.6563
+2026-03-01 12:37:37 - INFO:   Final Rank 7: HP:0004786 (Synonym: 'Jejunal diverticula') - Score: 0.6540
+2026-03-01 12:37:37 - INFO:   Final Rank 8: HP:0100858 (Synonym: 'Coeliac artery aneurysm') - Score: 0.6537
+2026-03-01 12:37:37 - INFO:   Final Rank 9: HP:0030745 (Synonym: 'Aneurysm of the ductus arteriosus') - Score: 0.6529
+2026-03-01 12:37:37 - INFO:   Final Rank 10: HP:0034324 (Synonym: 'Innominate artery aneurysm') - Score: 0.6471
+2026-03-01 12:37:37 - INFO:   Final Rank 11: HP:0005235 (Synonym: 'atresia of jejunum') - Score: 0.6364
+2026-03-01 12:37:37 - INFO:   Final Rank 12: HP:0004942 (Synonym: 'aa - aortic aneurysm') - Score: 0.6257
+2026-03-01 12:37:37 - INFO:   Final Rank 13: HP:0004944 (Synonym: 'Cerebral artery aneurysm') - Score: 0.6243
+2026-03-01 12:37:37 - INFO:   Final Rank 14: HP:0030882 (Synonym: 'Coronary artery aneurysm') - Score: 0.6180
+2026-03-01 12:37:37 - INFO: For phrase 'aneurysm of jejunal branches of the superior mesenteric artery', matched context sentence: 'There were two aneurysms of jejunal branches of the superior mesenteric artery, the larger and more distally located measuring 15 mm and the smaller 9 mm (figure 2)'
+2026-03-01 12:37:37 - INFO: --- Phrase Search Results for 'tortuous and mildly dilated coeliac and hepatic arteries' ---
+2026-03-01 12:37:37 - INFO:   Rank 0: HP:0004938 ('Tortuous cerebral arteries') - Score: 0.7275
+2026-03-01 12:37:37 - INFO:   Rank 1: HP:0100858 ('Dilatation of coeliac artery') - Score: 0.7207
+2026-03-01 12:37:37 - INFO:   Rank 2: HP:0012326 ('Abnormal coeliac artery morphology') - Score: 0.7134
+2026-03-01 12:37:37 - INFO:   Rank 3: HP:0005302 ('tortuous carotid artery') - Score: 0.7042
+2026-03-01 12:37:37 - INFO:   Rank 4: HP:0005302 ('Tortuous carotid arteries') - Score: 0.6980
+2026-03-01 12:37:37 - INFO:   Rank 5: HP:0001136 ('Tortuous retinal arterioles') - Score: 0.6916
+2026-03-01 12:37:37 - INFO:   Rank 6: HP:0012326 ('Abnormality of the coeliac artery') - Score: 0.6816
+2026-03-01 12:37:37 - INFO:   Rank 7: HP:0004955 ('Generalized arterial tortuosity') - Score: 0.6737
+2026-03-01 12:37:37 - INFO:   Rank 8: HP:0004955 ('Arterial tortuosity, generalized') - Score: 0.6725
+2026-03-01 12:37:37 - INFO:   Rank 9: HP:0005116 ('Arterial tortuosity') - Score: 0.6691
+2026-03-01 12:37:37 - INFO:   Rank 10: HP:0012326 ('Abnormal celiac artery morphology') - Score: 0.6673
+2026-03-01 12:37:37 - INFO:   Rank 11: HP:0100858 ('Dilatation of celiac artery') - Score: 0.6649
+2026-03-01 12:37:37 - INFO:   Rank 12: HP:0006687 ('Aortic tortuosity') - Score: 0.6637
+2026-03-01 12:37:37 - INFO:   Rank 13: HP:0004955 ('Generalised arterial tortuosity') - Score: 0.6609
+2026-03-01 12:37:37 - INFO:   Rank 14: HP:0100858 ('Coeliac artery aneurysm') - Score: 0.6593
+2026-03-01 12:37:37 - INFO:   Rank 15: HP:0004955 ('Arterial tortuosity, generalised') - Score: 0.6576
+2026-03-01 12:37:37 - INFO:   Rank 16: HP:0030165 ('Temporal artery tortuosity') - Score: 0.6571
+2026-03-01 12:37:37 - INFO:   Rank 17: HP:0005302 ('Carotid artery tortuosity') - Score: 0.6556
+2026-03-01 12:37:37 - INFO:   Rank 18: HP:0004955 ('Arterial tortuosity, general') - Score: 0.6522
+2026-03-01 12:37:37 - INFO:   Rank 19: HP:0033981 ('Tortuous vertebral arteries') - Score: 0.6473
+2026-03-01 12:37:37 - INFO:   Rank 20: HP:0033986 ('Tortuous lymphatics') - Score: 0.6432
+2026-03-01 12:37:37 - INFO:   Rank 21: HP:0001136 ('Retinal arteriolar tortuosity') - Score: 0.6428
+2026-03-01 12:37:37 - INFO:   Rank 22: HP:0004948 ('Vascular tortuosity') - Score: 0.6421
+2026-03-01 12:37:37 - INFO:   Rank 23: HP:0004955 ('arterial tortuosity generalised') - Score: 0.6408
+2026-03-01 12:37:37 - INFO:   Rank 24: HP:0033986 ('Tortuous lymphatic vessels') - Score: 0.6384
+2026-03-01 12:37:37 - INFO:   Rank 25: HP:0100858 ('Celiac artery aneurysm') - Score: 0.6364
+2026-03-01 12:37:37 - INFO:   Rank 26: HP:0000631 ('retinal arteries, tortuosity of') - Score: 0.6334
+2026-03-01 12:37:37 - INFO:   Rank 27: HP:0012326 ('Abnormality of the celiac artery') - Score: 0.6311
+2026-03-01 12:37:37 - INFO:   Rank 28: HP:0004955 ('the patient was diagnosed with generalized arterial tortuosity, characterized by abnormal curvature of the arteries throughout the body.') - Score: 0.6291
+2026-03-01 12:37:37 - INFO:   Rank 29: HP:0000631 ('Retinal artery tortuousity') - Score: 0.6274
+2026-03-01 12:37:37 - INFO:   Rank 30: HP:0002642 ('Arteriovenous fistulas of coeliac and mesenteric vessels') - Score: 0.6251
+2026-03-01 12:37:37 - INFO:   Rank 31: HP:6000987 ('Tortuous appearance of the stomach') - Score: 0.6247
+2026-03-01 12:37:37 - INFO:   Rank 32: HP:4000147 ('Abnormal hepatic artery morphology') - Score: 0.6208
+2026-03-01 12:37:37 - INFO:   Rank 33: HP:0030745 ('Congenital ductus arteriosus aneurysm') - Score: 0.6190
+2026-03-01 12:37:37 - INFO:   Rank 34: HP:0012841 ('Tortuous retinal vessels') - Score: 0.6186
+2026-03-01 12:37:37 - INFO:   Rank 35: HP:0007768 ('Central retinal vessel vascular tortuosity') - Score: 0.6153
+2026-03-01 12:37:37 - INFO:   Rank 36: HP:0007768 ('Tortuosity of main retinal vessels') - Score: 0.6146
+2026-03-01 12:37:37 - INFO:   Rank 37: HP:0011686 ('abnormal coronary artery course') - Score: 0.6116
+2026-03-01 12:37:37 - INFO:   Rank 38: HP:0011686 ('Abnormal coronary artery course') - Score: 0.6116
+2026-03-01 12:37:37 - INFO:   Rank 39: HP:0000631 ('retinal arterial tortuosity') - Score: 0.6109
+2026-03-01 12:37:37 - INFO:   Rank 40: HP:0000631 ('Retinal arterial tortuosity') - Score: 0.6109
+2026-03-01 12:37:37 - INFO:   Rank 41: HP:0000503 ('Tortuosity of conjunctival vessels') - Score: 0.6067
+2026-03-01 12:37:37 - INFO:   Rank 42: HP:0002604 ('GI telangiectasia') - Score: 0.6016
+2026-03-01 12:37:37 - INFO:   Rank 43: HP:0004955 ('Generalized twisted arteries') - Score: 0.6015
+2026-03-01 12:37:37 - INFO:   Rank 44: HP:0030745 ('Dilatation of the ductus arteriosus') - Score: 0.6008
+2026-03-01 12:37:37 - INFO: --- Final Search Results for 'tortuous and mildly dilated coeliac and hepatic arteries' (Top 15) ---
+2026-03-01 12:37:37 - INFO:   Final Rank 0: HP:0004938 (Synonym: 'Tortuous cerebral arteries') - Score: 0.7275
+2026-03-01 12:37:37 - INFO:   Final Rank 1: HP:0100858 (Synonym: 'Dilatation of coeliac artery') - Score: 0.7207
+2026-03-01 12:37:37 - INFO:   Final Rank 2: HP:0012326 (Synonym: 'Abnormal coeliac artery morphology') - Score: 0.7134
+2026-03-01 12:37:37 - INFO:   Final Rank 3: HP:0005302 (Synonym: 'tortuous carotid artery') - Score: 0.7042
+2026-03-01 12:37:37 - INFO:   Final Rank 4: HP:0001136 (Synonym: 'Tortuous retinal arterioles') - Score: 0.6916
+2026-03-01 12:37:37 - INFO:   Final Rank 5: HP:0004955 (Synonym: 'Generalized arterial tortuosity') - Score: 0.6737
+2026-03-01 12:37:37 - INFO:   Final Rank 6: HP:0005116 (Synonym: 'Arterial tortuosity') - Score: 0.6691
+2026-03-01 12:37:37 - INFO:   Final Rank 7: HP:0006687 (Synonym: 'Aortic tortuosity') - Score: 0.6637
+2026-03-01 12:37:37 - INFO:   Final Rank 8: HP:0030165 (Synonym: 'Temporal artery tortuosity') - Score: 0.6571
+2026-03-01 12:37:37 - INFO:   Final Rank 9: HP:0033981 (Synonym: 'Tortuous vertebral arteries') - Score: 0.6473
+2026-03-01 12:37:37 - INFO:   Final Rank 10: HP:0033986 (Synonym: 'Tortuous lymphatics') - Score: 0.6432
+2026-03-01 12:37:37 - INFO:   Final Rank 11: HP:0004948 (Synonym: 'Vascular tortuosity') - Score: 0.6421
+2026-03-01 12:37:37 - INFO:   Final Rank 12: HP:0000631 (Synonym: 'retinal arteries, tortuosity of') - Score: 0.6334
+2026-03-01 12:37:37 - INFO:   Final Rank 13: HP:0002642 (Synonym: 'Arteriovenous fistulas of coeliac and mesenteric vessels') - Score: 0.6251
+2026-03-01 12:37:37 - INFO:   Final Rank 14: HP:6000987 (Synonym: 'Tortuous appearance of the stomach') - Score: 0.6247
+2026-03-01 12:37:37 - INFO: For phrase 'tortuous and mildly dilated coeliac and hepatic arteries', matched context sentence: 'Adjacent mesenteric vessels, coeliac and hepatic arteries were highly tortuous and mildly dilated, and there was ectasia of the femoral vessels and their branches'
+2026-03-01 12:37:37 - INFO: --- Phrase Search Results for 'ectasia of the femoral vessels and their branches' ---
+2026-03-01 12:37:37 - INFO:   Rank 0: HP:0035012 ('Abnormal femoral artery morphology') - Score: 0.6998
+2026-03-01 12:37:37 - INFO:   Rank 1: HP:0012744 ('Femoral aplasia') - Score: 0.6372
+2026-03-01 12:37:37 - INFO:   Rank 2: HP:3000024 ('Abnormal facial artery morphology') - Score: 0.6307
+2026-03-01 12:37:37 - INFO:   Rank 3: HP:0034998 ('Femoral artery duplication') - Score: 0.6273
+2026-03-01 12:37:37 - INFO:   Rank 4: HP:0006489 ('Abnormality of the wide portion of the femoral bone') - Score: 0.6244
+2026-03-01 12:37:37 - INFO:   Rank 5: HP:0007380 ('Facial telangiectatic vessels') - Score: 0.6178
+2026-03-01 12:37:37 - INFO:   Rank 6: HP:0007380 ('Facial telangiectasia') - Score: 0.6160
+2026-03-01 12:37:37 - INFO:   Rank 7: HP:0030882 ('Coronary artery ectasia') - Score: 0.6131
+2026-03-01 12:37:37 - INFO:   Rank 8: HP:3000024 ('Abnormality of facial artery') - Score: 0.6039
+2026-03-01 12:37:37 - INFO:   Rank 9: HP:0007380 ('Telangiectasia, facial') - Score: 0.6009
+2026-03-01 12:37:37 - INFO:   Rank 10: HP:0031303 ('Femoral arterial calcification') - Score: 0.5953
+2026-03-01 12:37:37 - INFO:   Rank 11: HP:0031171 ('Femoral spur') - Score: 0.5924
+2026-03-01 12:37:37 - INFO:   Rank 12: HP:0031488 ('Atypical connection between arteries and veins') - Score: 0.5871
+2026-03-01 12:37:37 - INFO:   Rank 13: HP:0003097 ('Femoral hypoplasia') - Score: 0.5847
+2026-03-01 12:37:37 - INFO:   Rank 14: HP:0002823 ('Abnormal femur morphology') - Score: 0.5840
+2026-03-01 12:37:37 - INFO:   Rank 15: HP:0033390 ('Bronchial artery enlargement') - Score: 0.5816
+2026-03-01 12:37:37 - INFO:   Rank 16: HP:3000043 ('Abnormal facial vein morphology') - Score: 0.5795
+2026-03-01 12:37:37 - INFO:   Rank 17: HP:3000043 ('Abnormal vein of face') - Score: 0.5759
+2026-03-01 12:37:37 - INFO:   Rank 18: HP:0002823 ('Abnormality of the femora') - Score: 0.5720
+2026-03-01 12:37:37 - INFO:   Rank 19: HP:0033388 ('Abnormal bronchial artery morphology') - Score: 0.5719
+2026-03-01 12:37:37 - INFO:   Rank 20: HP:0032622 ('Tubular ectasia') - Score: 0.5715
+2026-03-01 12:37:37 - INFO:   Rank 21: HP:0000329 ('Facial hemangiomata') - Score: 0.5702
+2026-03-01 12:37:37 - INFO:   Rank 22: HP:0005003 ('Aplasia/Hypoplasia of the capital femoral epiphysis') - Score: 0.5691
+2026-03-01 12:37:37 - INFO:   Rank 23: HP:0010443 ('Bifid femur') - Score: 0.5690
+2026-03-01 12:37:37 - INFO:   Rank 24: HP:0020224 ('Mammary duct ectasia') - Score: 0.5685
+2026-03-01 12:37:37 - INFO:   Rank 25: HP:0100862 ('Aplasia of the femoral head') - Score: 0.5679
+2026-03-01 12:37:37 - INFO:   Rank 26: HP:0100863 ('Aplasia of the femoral neck') - Score: 0.5656
+2026-03-01 12:37:37 - INFO:   Rank 27: HP:0005613 ('Hypoplastic to absent femora') - Score: 0.5646
+2026-03-01 12:37:37 - INFO:   Rank 28: HP:3000043 ('Abnormality of facial vein') - Score: 0.5628
+2026-03-01 12:37:37 - INFO:   Rank 29: HP:0005613 ('Aplasia/hypoplasia of the femur') - Score: 0.5623
+2026-03-01 12:37:37 - INFO:   Rank 30: HP:6000708 ('Femoral osteosclerosis') - Score: 0.5617
+2026-03-01 12:37:37 - INFO:   Rank 31: HP:0100862 ('aplasia of femoral head') - Score: 0.5612
+2026-03-01 12:37:37 - INFO:   Rank 32: HP:0031171 ('inferior femoral spur') - Score: 0.5599
+2026-03-01 12:37:37 - INFO:   Rank 33: HP:0100863 ('aplasia of femoral neck') - Score: 0.5585
+2026-03-01 12:37:37 - INFO:   Rank 34: HP:0007621 ('Telangiectasia of extensor surfaces') - Score: 0.5571
+2026-03-01 12:37:37 - INFO:   Rank 35: HP:0012427 ('Increased femoral anteversion') - Score: 0.5570
+2026-03-01 12:37:37 - INFO:   Rank 36: HP:0005613 ('Hypoplastic/aplastic femora') - Score: 0.5565
+2026-03-01 12:37:37 - INFO:   Rank 37: HP:0000214 ('Labial angioectasias') - Score: 0.5564
+2026-03-01 12:37:37 - INFO:   Rank 38: HP:0002822 ('Hyperplasia of the femoral trochanters') - Score: 0.5551
+2026-03-01 12:37:37 - INFO:   Rank 39: HP:0012744 ('Aplasia of the femur') - Score: 0.5538
+2026-03-01 12:37:37 - INFO:   Rank 40: HP:0006499 ('Abnormality of femoral epiphysis') - Score: 0.5531
+2026-03-01 12:37:37 - INFO:   Rank 41: HP:0003097 ('Short femurs') - Score: 0.5528
+2026-03-01 12:37:37 - INFO:   Rank 42: HP:0001028 ('haemangiomas') - Score: 0.5527
+2026-03-01 12:37:37 - INFO:   Rank 43: HP:0002822 ('Hyperplastic femoral trochanters') - Score: 0.5521
+2026-03-01 12:37:37 - INFO:   Rank 44: HP:0011641 ('coronary arterial fistula') - Score: 0.5521
+2026-03-01 12:37:37 - INFO: --- Final Search Results for 'ectasia of the femoral vessels and their branches' (Top 15) ---
+2026-03-01 12:37:37 - INFO:   Final Rank 0: HP:0035012 (Synonym: 'Abnormal femoral artery morphology') - Score: 0.6998
+2026-03-01 12:37:37 - INFO:   Final Rank 1: HP:0012744 (Synonym: 'Femoral aplasia') - Score: 0.6372
+2026-03-01 12:37:37 - INFO:   Final Rank 2: HP:3000024 (Synonym: 'Abnormal facial artery morphology') - Score: 0.6307
+2026-03-01 12:37:37 - INFO:   Final Rank 3: HP:0034998 (Synonym: 'Femoral artery duplication') - Score: 0.6273
+2026-03-01 12:37:37 - INFO:   Final Rank 4: HP:0006489 (Synonym: 'Abnormality of the wide portion of the femoral bone') - Score: 0.6244
+2026-03-01 12:37:37 - INFO:   Final Rank 5: HP:0007380 (Synonym: 'Facial telangiectatic vessels') - Score: 0.6178
+2026-03-01 12:37:37 - INFO:   Final Rank 6: HP:0030882 (Synonym: 'Coronary artery ectasia') - Score: 0.6131
+2026-03-01 12:37:37 - INFO:   Final Rank 7: HP:0031303 (Synonym: 'Femoral arterial calcification') - Score: 0.5953
+2026-03-01 12:37:37 - INFO:   Final Rank 8: HP:0031171 (Synonym: 'Femoral spur') - Score: 0.5924
+2026-03-01 12:37:37 - INFO:   Final Rank 9: HP:0031488 (Synonym: 'Atypical connection between arteries and veins') - Score: 0.5871
+2026-03-01 12:37:37 - INFO:   Final Rank 10: HP:0003097 (Synonym: 'Femoral hypoplasia') - Score: 0.5847
+2026-03-01 12:37:37 - INFO:   Final Rank 11: HP:0002823 (Synonym: 'Abnormal femur morphology') - Score: 0.5840
+2026-03-01 12:37:37 - INFO:   Final Rank 12: HP:0033390 (Synonym: 'Bronchial artery enlargement') - Score: 0.5816
+2026-03-01 12:37:37 - INFO:   Final Rank 13: HP:3000043 (Synonym: 'Abnormal facial vein morphology') - Score: 0.5795
+2026-03-01 12:37:37 - INFO:   Final Rank 14: HP:0033388 (Synonym: 'Abnormal bronchial artery morphology') - Score: 0.5719
+2026-03-01 12:37:37 - INFO: For phrase 'ectasia of the femoral vessels and their branches', matched context sentence: 'Adjacent mesenteric vessels, coeliac and hepatic arteries were highly tortuous and mildly dilated, and there was ectasia of the femoral vessels and their branches'
+2026-03-01 12:37:37 - INFO: --- Phrase Search Results for 'tortuous cervical carotid arteries' ---
+2026-03-01 12:37:37 - INFO:   Rank 0: HP:0005302 ('Tortuous carotid arteries') - Score: 0.9596
+2026-03-01 12:37:37 - INFO:   Rank 1: HP:0005302 ('tortuous carotid artery') - Score: 0.9470
+2026-03-01 12:37:37 - INFO:   Rank 2: HP:0005302 ('Carotid artery tortuosity') - Score: 0.8912
+2026-03-01 12:37:37 - INFO:   Rank 3: HP:0004938 ('Tortuous cerebral arteries') - Score: 0.8527
+2026-03-01 12:37:37 - INFO:   Rank 4: HP:0033981 ('Tortuous vertebral arteries') - Score: 0.7844
+2026-03-01 12:37:37 - INFO:   Rank 5: HP:0005116 ('Arterial tortuosity') - Score: 0.7686
+2026-03-01 12:37:37 - INFO:   Rank 6: HP:0006687 ('Aortic tortuosity') - Score: 0.7613
+2026-03-01 12:37:37 - INFO:   Rank 7: HP:0001136 ('Tortuous retinal arterioles') - Score: 0.7566
+2026-03-01 12:37:37 - INFO:   Rank 8: HP:0004948 ('Vascular tortuosity') - Score: 0.7535
+2026-03-01 12:37:37 - INFO:   Rank 9: HP:0000503 ('Tortuosity of conjunctival vessels') - Score: 0.7482
+2026-03-01 12:37:37 - INFO:   Rank 10: HP:0030165 ('Temporal artery tortuosity') - Score: 0.7375
+2026-03-01 12:37:37 - INFO:   Rank 11: HP:0012841 ('Tortuous retinal vessels') - Score: 0.7355
+2026-03-01 12:37:37 - INFO:   Rank 12: HP:0000631 ('retinal arteries, tortuosity of') - Score: 0.7333
+2026-03-01 12:37:37 - INFO:   Rank 13: HP:0004955 ('Generalized arterial tortuosity') - Score: 0.7270
+2026-03-01 12:37:37 - INFO:   Rank 14: HP:0004955 ('Arterial tortuosity, general') - Score: 0.7249
+2026-03-01 12:37:37 - INFO:   Rank 15: HP:0004955 ('Generalised arterial tortuosity') - Score: 0.7240
+2026-03-01 12:37:37 - INFO:   Rank 16: HP:0000631 ('Retinal artery tortuousity') - Score: 0.7233
+2026-03-01 12:37:37 - INFO:   Rank 17: HP:0033981 ('Vertebral artery tortuosity') - Score: 0.7179
+2026-03-01 12:37:37 - INFO:   Rank 18: HP:0004955 ('Arterial tortuosity, generalized') - Score: 0.7158
+2026-03-01 12:37:37 - INFO:   Rank 19: HP:0033986 ('Tortuous lymphatics') - Score: 0.7155
+2026-03-01 12:37:37 - INFO:   Rank 20: HP:0007768 ('Tortuosity of main retinal vessels') - Score: 0.7154
+2026-03-01 12:37:37 - INFO:   Rank 21: HP:0033986 ('Tortuous lymphatic vessels') - Score: 0.7061
+2026-03-01 12:37:37 - INFO:   Rank 22: HP:0004955 ('Arterial tortuosity, generalised') - Score: 0.7060
+2026-03-01 12:37:37 - INFO:   Rank 23: HP:0000631 ('retinal arterial tortuosity') - Score: 0.7054
+2026-03-01 12:37:37 - INFO:   Rank 24: HP:0000631 ('Retinal arterial tortuosity') - Score: 0.7054
+2026-03-01 12:37:37 - INFO:   Rank 25: HP:0001136 ('Retinal arteriolar tortuosity') - Score: 0.7018
+2026-03-01 12:37:37 - INFO:   Rank 26: HP:0005988 ('Torticollis, congenital') - Score: 0.7015
+2026-03-01 12:37:37 - INFO:   Rank 27: HP:0012163 ('Carotid artery dilatation') - Score: 0.6979
+2026-03-01 12:37:37 - INFO:   Rank 28: HP:0007768 ('Central retinal vessel vascular tortuosity') - Score: 0.6977
+2026-03-01 12:37:37 - INFO:   Rank 29: HP:0004955 ('arterial tortuosity generalised') - Score: 0.6939
+2026-03-01 12:37:37 - INFO:   Rank 30: HP:0012841 ('Retinal vascular tortuosity') - Score: 0.6907
+2026-03-01 12:37:37 - INFO:   Rank 31: HP:0100546 ('Narrowing of carotid artery') - Score: 0.6872
+2026-03-01 12:37:37 - INFO:   Rank 32: HP:6000987 ('Tortuous appearance of the stomach') - Score: 0.6849
+2026-03-01 12:37:37 - INFO:   Rank 33: HP:0005344 ('Abnormal carotid artery morphology') - Score: 0.6537
+2026-03-01 12:37:37 - INFO:   Rank 34: HP:0005905 ('Abnormal cervical curvature') - Score: 0.6500
+2026-03-01 12:37:37 - INFO:   Rank 35: HP:0005344 ('Abnormality of the carotid arteries') - Score: 0.6466
+2026-03-01 12:37:37 - INFO:   Rank 36: HP:0100546 ('artery carotid stenosi') - Score: 0.6461
+2026-03-01 12:37:37 - INFO:   Rank 37: HP:0100546 ('carotid stenoses') - Score: 0.6442
+2026-03-01 12:37:37 - INFO:   Rank 38: HP:0000472 ('Elongated neck') - Score: 0.6437
+2026-03-01 12:37:37 - INFO:   Rank 39: HP:3000041 ('Abnormality of carotid artery') - Score: 0.6433
+2026-03-01 12:37:37 - INFO:   Rank 40: HP:0005290 ('Small internal carotid artery') - Score: 0.6433
+2026-03-01 12:37:37 - INFO:   Rank 41: HP:0012474 ('carotid artery obstruction') - Score: 0.6431
+2026-03-01 12:37:37 - INFO:   Rank 42: HP:0012158 ('dissection carotid artery') - Score: 0.6429
+2026-03-01 12:37:37 - INFO:   Rank 43: HP:0000473 ('Torticollis') - Score: 0.6421
+2026-03-01 12:37:37 - INFO:   Rank 44: HP:0025258 ('Stiff neck') - Score: 0.6418
+2026-03-01 12:37:37 - INFO: --- Final Search Results for 'tortuous cervical carotid arteries' (Top 15) ---
+2026-03-01 12:37:37 - INFO:   Final Rank 0: HP:0005302 (Synonym: 'Tortuous carotid arteries') - Score: 0.9596
+2026-03-01 12:37:37 - INFO:   Final Rank 1: HP:0004938 (Synonym: 'Tortuous cerebral arteries') - Score: 0.8527
+2026-03-01 12:37:37 - INFO:   Final Rank 2: HP:0033981 (Synonym: 'Tortuous vertebral arteries') - Score: 0.7844
+2026-03-01 12:37:37 - INFO:   Final Rank 3: HP:0005116 (Synonym: 'Arterial tortuosity') - Score: 0.7686
+2026-03-01 12:37:37 - INFO:   Final Rank 4: HP:0006687 (Synonym: 'Aortic tortuosity') - Score: 0.7613
+2026-03-01 12:37:37 - INFO:   Final Rank 5: HP:0001136 (Synonym: 'Tortuous retinal arterioles') - Score: 0.7566
+2026-03-01 12:37:37 - INFO:   Final Rank 6: HP:0004948 (Synonym: 'Vascular tortuosity') - Score: 0.7535
+2026-03-01 12:37:37 - INFO:   Final Rank 7: HP:0000503 (Synonym: 'Tortuosity of conjunctival vessels') - Score: 0.7482
+2026-03-01 12:37:37 - INFO:   Final Rank 8: HP:0030165 (Synonym: 'Temporal artery tortuosity') - Score: 0.7375
+2026-03-01 12:37:37 - INFO:   Final Rank 9: HP:0012841 (Synonym: 'Tortuous retinal vessels') - Score: 0.7355
+2026-03-01 12:37:37 - INFO:   Final Rank 10: HP:0000631 (Synonym: 'retinal arteries, tortuosity of') - Score: 0.7333
+2026-03-01 12:37:37 - INFO:   Final Rank 11: HP:0004955 (Synonym: 'Generalized arterial tortuosity') - Score: 0.7270
+2026-03-01 12:37:37 - INFO:   Final Rank 12: HP:0033986 (Synonym: 'Tortuous lymphatics') - Score: 0.7155
+2026-03-01 12:37:37 - INFO:   Final Rank 13: HP:0007768 (Synonym: 'Tortuosity of main retinal vessels') - Score: 0.7154
+2026-03-01 12:37:37 - INFO:   Final Rank 14: HP:0005988 (Synonym: 'Torticollis, congenital') - Score: 0.7015
+2026-03-01 12:37:37 - INFO: For phrase 'tortuous cervical carotid arteries', matched context sentence: 'Cerebral imaging demonstrated markedly tortuous cervical carotid arteries but no aneurysms'
+Processing Log for Patient ID: 94
+============================================================
+2026-03-01 13:42:57 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'striae atrophica'
+2026-03-01 13:43:00 - INFO: Mapping Result: Phrase='striae atrophica' -> HPO='HP:0001065' (Reason: ok)
+2026-03-01 13:43:00 - INFO: Generated HPO Term for index 1640: HP:0001065
+Processing Log for Patient ID: 94
+============================================================
+2026-03-01 13:43:00 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'visible veins'
+2026-03-01 13:43:03 - INFO: Mapping Result: Phrase='visible veins' -> HPO='HP:0001015' (Reason: ok)
+2026-03-01 13:43:03 - INFO: Generated HPO Term for index 1644: HP:0001015
+Processing Log for Patient ID: 94
+============================================================
+2026-03-01 13:43:03 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'bluish sclera'
+2026-03-01 13:43:05 - INFO: Mapping Result: Phrase='bluish sclera' -> HPO='HP:0000592' (Reason: ok)
+2026-03-01 13:43:05 - INFO: Generated HPO Term for index 1646: HP:0000592
+Processing Log for Patient ID: 94
+============================================================
+2026-03-01 13:43:05 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'broad uvula with a raphe'
+2026-03-01 13:43:07 - INFO: Mapping Result: Phrase='broad uvula with a raphe' -> HPO='HP:0010809' (Reason: ok)
+2026-03-01 13:43:07 - INFO: Generated HPO Term for index 1648: HP:0010809
+Processing Log for Patient ID: 94
+============================================================
+2026-03-01 13:43:07 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'abnormal teeth enamel'
+2026-03-01 13:43:10 - INFO: Mapping Result: Phrase='abnormal teeth enamel' -> HPO='HP:0000682' (Reason: ok)
+2026-03-01 13:43:10 - INFO: Generated HPO Term for index 1649: HP:0000682
+Processing Log for Patient ID: 94
+============================================================
+2026-03-01 13:43:10 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'elongated face'
+2026-03-01 13:43:13 - INFO: Mapping Result: Phrase='elongated face' -> HPO='HP:0000276' (Reason: ok)
+2026-03-01 13:43:13 - INFO: Generated HPO Term for index 1650: HP:0000276
+Processing Log for Patient ID: 94
+============================================================
+2026-03-01 13:43:13 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'internal carotid artery tortuosity'
+2026-03-01 13:43:15 - INFO: Mapping Result: Phrase='internal carotid artery tortuosity' -> HPO='HP:0005302' (Reason: ok)
+2026-03-01 13:43:15 - INFO: Generated HPO Term for index 1653: HP:0005302
+Processing Log for Patient ID: 94
+============================================================
+2026-03-01 13:43:15 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'multiple aneurysms in the mesenteric vasculature'
+2026-03-01 13:43:18 - INFO: Mapping Result: Phrase='multiple aneurysms in the mesenteric vasculature' -> HPO='HP:0011934' (Reason: ok)
+2026-03-01 13:43:18 - INFO: Generated HPO Term for index 1654: HP:0011934
+Processing Log for Patient ID: 94
+============================================================
+2026-03-01 13:43:18 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'aneurysm of jejunal branches of the superior mesenteric artery'
+2026-03-01 13:43:21 - INFO: Mapping Result: Phrase='aneurysm of jejunal branches of the superior mesenteric artery' -> HPO='HP:0011934' (Reason: ok)
+2026-03-01 13:43:21 - INFO: Generated HPO Term for index 1655: HP:0011934
+Processing Log for Patient ID: 94
+============================================================
+2026-03-01 13:43:21 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'tortuous and mildly dilated coeliac and hepatic arteries'
+2026-03-01 13:43:23 - INFO: Mapping Result: Phrase='tortuous and mildly dilated coeliac and hepatic arteries' -> HPO='HP:0012326' (Reason: ok)
+2026-03-01 13:43:23 - INFO: Generated HPO Term for index 1656: HP:0012326
+Processing Log for Patient ID: 94
+============================================================
+2026-03-01 13:43:23 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'ectasia of the femoral vessels and their branches'
+2026-03-01 13:43:26 - INFO: Mapping Result: Phrase='ectasia of the femoral vessels and their branches' -> HPO='HP:0035012' (Reason: ok)
+2026-03-01 13:43:26 - INFO: Generated HPO Term for index 1657: HP:0035012
+Processing Log for Patient ID: 94
+============================================================
+2026-03-01 13:43:26 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'tortuous cervical carotid arteries'
+2026-03-01 13:43:28 - INFO: Mapping Result: Phrase='tortuous cervical carotid arteries' -> HPO='HP:0005302' (Reason: ok)
+2026-03-01 13:43:28 - INFO: Generated HPO Term for index 1658: HP:0005302

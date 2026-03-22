@@ -1,0 +1,977 @@
+Processing Log for Patient ID: 36
+============================================================
+2026-03-01 11:48:39 - INFO: 
+============================================================
+>>> PROCESSING PATIENT ID: 36
+============================================================
+2026-03-01 11:48:39 - INFO: Running Layer I Abbreviation Handling...
+2026-03-01 11:48:39 - INFO: Starting smart abbreviation handling (Strict Case/Symbol Support)...
+2026-03-01 11:48:39 - INFO: Potential abbreviations identified: []
+2026-03-01 11:48:39 - INFO: Running Layer II Abbreviation Handling...
+2026-03-01 11:48:39 - INFO: Extracting high-value abbreviation candidates...
+2026-03-01 11:48:39 - INFO: Identified 2 abbreviations in note.
+2026-03-01 11:48:39 - INFO: Candidates JSON Output:
+{
+    "ECG": [
+        "Electrocardiographically",
+        "electrocardiogram",
+        "electrocardiograms",
+        "electrocardiograph",
+        "electrocardiographic",
+        "epicatechin gallate",
+        "equine CG",
+        "equine chorionic gonadotrophin",
+        "equine chorionic gonadotropin",
+        "exercise electrocardiography"
+    ],
+    "QT": [
+        "cardiac output",
+        "electrical systole",
+        "qt interval (ecg)",
+        "quantity",
+        "quart",
+        "quiet"
+    ]
+}
+2026-03-01 11:48:39 - INFO: Sending candidates to LLM for disambiguation...
+2026-03-01 11:48:39 - INFO: *** LLM Call (Abbr Discovery) ***
+System Prompt: You are an expert clinical terminologist. Your goal is to normalize medical abbreviations ONLY when the context provides certainty.
+
+### TASK
+1. Identify Specialty: Analyze the 'clinical_note' to determine the primary medical domain (e.g., Genetics, Neurology, Cardiology).
+2. Disambiguate: For each abbreviation in 'candidates_to_analyze', select the long-form that fits that specific domain.
+3. Safety Check: If the true clinical meaning is missing from the list, or if the best candidate belongs to a different medical specialty than the note, you MUST return null.
+
+### CRITICAL RULES
+1. The Specialty Match Rule: Do not cross-pollinate specialties. If a note is about skeletal genetics (e.g., mentions 'pedigree', 'chromosome', 'loci'), do NOT select candidates from vascular surgery (e.g., 'Anterior Cerebral Artery') or other unrelated fields.
+2. Short Alphanumeric and Single-Letter Caution: Abbreviations like 'A1', 'B2', or single letters like 'X' and 'P' are extremely high-risk. Only expand them if:
+   - The full definition is explicitly provided elsewhere in the note.
+   - The context makes the expansion undeniable within the identified specialty.
+   Otherwise, return null.
+3. The 'Missing Candidate' Rule: If the context-appropriate meaning is NOT in the provided list, return null. Never pick the 'closest' fit or a 'likely' synonym if it is not in the list.
+4. Exploit On-Page Definitions: If a term is defined on-page (e.g., "Angelman Syndrome (AS)") and that full term exists in the candidate list, you MUST select it.
+5. Exact Match Only: You must select strings EXACTLY as they appear in the candidate list. Do not fix capitalisation or paraphrase.
+6. The Substitution Test (Grammar & Role): Before selecting a term, mentally substitute the candidate into the original sentence. Does it make grammatical and semantic sense?
+   - **Medication Slot**: If the text says "prescribed", "taking", or lists a dosage (e.g., "50mg of AB"), the abbreviation MUST be a **Drug**. Reject candidates that are Anatomy, Conditions, or Procedures.
+   - **Location Slot**: If the text says "at", "transferred to", or "clinic", the abbreviation MUST be a **Facility**. Reject Abstract Concepts (e.g., "Index", "Score").
+   - **Condition Slot**: If the text says "history of", "diagnosed with", the abbreviation MUST be a **Disease/Phenotype**. Reject Roles (e.g., "Physician Assistant") or Units of Measure.
+
+### INPUT FORMAT
+{ "clinical_note": "...", "candidates_to_analyze": { "ABBR": ["Option A", "Option B"] } }
+
+### OUTPUT FORMAT
+Return a strict JSON dictionary. Values must be the selected string or null.
+
+### EXAMPLES
+#### Example 1: Specialty Awareness (Success)
+Input Note: "Haplotype analysis of the BDA1 locus on chromosome 2q."
+Candidate 'BDA1': ["Type A1 Brachydactyly", "Big Data Analytics"]
+Output: { "BDA1": "Type A1 Brachydactyly" }
+
+#### Example 2: Specialty Mismatch (Safety Fallback)
+Input Note: "Brachydactyly type A1 inheritance patterns studied in a large pedigree."
+Candidate 'A1': ["a1 segment of anterior cerebral artery", "Primary Auditory Cortex"]
+Output: { "A1": null }
+(Reason: The note is about skeletal genetics. 'Anterior cerebral artery' is neurovascular. Since the correct genetic term is missing from the list, return null.)
+
+#### Example 3: Missing Candidate (Contextual)
+Input Note: "Microsatellite analysis of (CA)n repeats was performed."
+Candidate 'CA': ["Cancer Antigen", "Carcinoma", "Chromosome Aberrations"]
+Output: { "CA": null }
+(Reason: Context implies 'Cytosine-Adenine' repeats. That term is not in the list. Do not force-fit 'Chromosome Aberrations'.)
+
+#### Example 4: Ambiguity Fallback
+Input Note: "Subject 45. History of TM."
+Candidate 'TM': ["Tympanic Membrane", "Thalassemia Major"]
+Output: { "TM": null }
+(Reason: Context is insufficient to distinguish between a hearing issue and a blood disorder.)
+
+#### Example 5: Correct Single-Letter Match
+Input Note: "X inactivation studies were performed on cloned fibroblasts."
+Candidate 'X': ["extraction of tooth", "X chromosome"]
+Output: { "X": "X chromosome" }
+(Reason: Note is about genetics. 'X chromosome' is the specialty-appropriate term.)
+
+#### Example 6: Single-Letter Safety Fallback
+Input Note: "X inactivation studies were performed."
+Candidate 'X': ["extraction of tooth", "X-ray"]
+Output: { "X": null }
+(Reason: Context implies 'X chromosome', but that is not in the list. 'extraction of tooth' is Dental and 'X-ray' is Radiology. Neither fits the genetic context. Return null.)
+
+#### Example 7: Semantic Role Mismatch (Location vs. Concept)
+Input Note: "Patient recovered in PAC."
+Candidate 'PAC': ["Premature Atrial Contraction", "Pulmonary Artery Catheter"]
+Output: { "PAC": null }
+(Reason: The preposition "in" implies PAC is a **Location** (e.g., Post-Anesthesia Care Unit). The candidates are a **Heart Rhythm** and a **Device**. You cannot recover "in" a contraction. Return null.)
+
+#### Example 8: Semantic Role Mismatch (Medication vs. Anatomy)
+Input Note: "Started on 10mg of PA daily."
+Candidate 'PA': ["Pulmonary Artery", "Psoriatic Arthritis", "Physician Assistant"]
+Output: { "PA": null }
+(Reason: Dosage ("10mg") implies a **Medication**. Candidates are Anatomy, Condition, and Professional Role. None fit the semantic slot. Return null.)
+2026-03-01 11:48:57 - INFO: Expanded: 'ECG' -> 'electrocardiogram'
+2026-03-01 11:48:57 - INFO: Expanded: 'QT' -> 'qt interval (ecg)'
+2026-03-01 11:48:57 - INFO: Augmented note post-expansion:
+Case 1: a female newborn was delivered at 38 weeks’ gestation. Pregnancy and labour were uneventful. The newborn was evaluated on day 1 of life for asymptomatic sinus bradycardia observed in the nursery. electrocardiogram recording showed a prolonged qt interval (ecg) interval (QTc of 555 ms) and was otherwise normal (figure 1). The newborn had a short period of supraventricular tachycardia during the first week of life with spontaneous resolution. Oral propranolol was initiated and titrated to 3 mg/kg/day. Otoacoustic emissions excluded neurosensorial deafness. Genetic testing revealed an heterozygous variant in the KCNH2 gene NM_000238.4: c.772C>T, p.(Pro241Leu) in exon 4 which has been reported in individuals with LQTS. First-degree relatives were asymptomatic and had normal QTc on electrocardiogram recording. Their genetic testing is underway.
+2026-03-01 11:48:57 - INFO: *** LLM Call (Extraction) ***
+System Prompt: You are an expert clinical annotator specialized in the Human Phenotype Ontology (HPO). Your task is to extract specific phrases from clinical text that describe **phenotypic abnormalities**.
+
+### OBJECTIVE
+Identify and extract all phrases describing signs, symptoms, laboratory findings, imaging results, behavioral features, and their modifiers. You must distinguish between features present in the **primary patient(s)** versus those present in **family members/relatives**.
+
+### EXTRACTION GUIDELINES
+Target the following categories based on HPO standards:
+
+1. **Physical Abnormalities**: Malformations or morphological deviations (e.g., "Palpebral edema", "Long slender fingers", "Orofacial clefts").
+2. **Clinical Symptoms**: Patient complaints or observations (e.g., "Cyanosis", "Seizures", "Fatigue").
+3. **Laboratory & Test Findings**: Abnormal biochemical, hormonal, or immunological results (e.g., "Hypernatremia", "Hypotaurinemia", "Anti-nuclear antibody positivity").
+4. **Imaging & Electrophysiology**: Specific findings from MRI, CT, ultrasound, or EEG (e.g., "Hippocampal sclerosis", "Generalized spike-wave discharges").
+5. **Behavioral & Neurodevelopmental**: Delays in milestones, psychiatric features, or cognitive issues (e.g., "Global developmental delay", "Infantile spasms", "Aggressive behavior").
+6. **Inheritance Patterns**: Modes of genetic transmission (e.g., "Autosomal dominant inheritance", "Sporadic", "X-linked recessive").EXTRACT THESE even if they appear in definitions or descriptions of the syndrome.
+7. **Contextual Modifiers**: Terms describing severity, onset, laterality, or progression (e.g., "Severe", "Infantile onset", "Bilateral", "Quotidian", "Progressive").
+
+### HANDLING COMPLEX PHRASING
+- **Split Coordinated Phrases**: If phenotypes are linked by conjunctions ('and', 'or', '&', 'with') or listed in parentheses, UNPACK them into separate full phrases.
+ - *Example*: "bilateral talipes (fixed on right; positional on left)" -> "Bilateral talipes", "Talipes, right side (fixed)", "Talipes, left side (positional)"
+ - *Example*: "cortical and cerebellar atrophy" -> "cortical atrophy", "cerebellar atrophy"
+ - *Example*: "small hypoplastic fingernails on the hands and feet" -> "small hypoplastic fingernails on the hands", "small hypoplastic fingernails on the feet"
+ - *Example*: "renal failure with nephrocalcinosis" -> "renal failure", "nephrocalcinosis"
+ - *Example*: "sensorineural hearing loss with tinnitus" -> "sensorineural hearing loss", "tinnitus"
+- **Contextual Propagation (Anatomy & Modifiers)**: Phenotypic phrases might be separated from their defining context (anatomy, timing, triggers) by sentence boundaries. If this is the case, you must **retrieve this missing context** from the surrounding narrative and attach it to the extracted phrase using brackets `[]` or natural adjectives. This ensures the phrase contains all necessary information.
+  - **Scenario 1: Anatomy (The "Orphan Phrase")**: If a phrase describes a generic structure (e.g., 'cysts', 'stenosis', 'walls', etc.) without naming the organ, find the organ in the preceding sentence.
+    - *Example*: "Ultrasound of the kidneys was performed. It revealed multiple small cysts." -> Extract: "multiple small [kidney] cysts"
+  - **Scenario 2: Spatial & Laterality**: If the side (left/right) or body part is mentioned earlier, propagate it to the specific finding.
+    - *Example*: "Examination of the left hand showed severe malformation. The fingers were fused." -> Extract: "fused fingers [of left hand]"
+  - **Scenario 3: Temporal & Onset**: If the timing (e.g., 'at birth', 'since childhood') is separated from the finding, attach it.
+    - *Example*: "Problems were noted immediately after birth, including dense cataracts." -> Extract: "[Congenital] dense cataracts"
+  - **Scenario 4: Pattern & Distribution**: If the quality or pattern or any other feature of a finding is described in a separate sentence, link it back to the main feature.
+    - *Example*: "A rash was noted on the trunk. It was reticular and itchy." -> Extract: "reticular rash [on trunk]", "itchy rash [on trunk]"
+- **Distribute Shared Nouns**: When two adjectives share a single noun, apply the noun to both adjectives to create complete phrases. Treat ranges ('mild to moderate') as two separate adjectives.
+ - *Example*: "fracture of the tibia and fibula" -> "fracture of the tibia", "fracture of the fibula"
+ - *Example*: "middle or distal phalanges" -> "middle phalanges", "distal phalanges"
+ - *Example*: "mild to moderate global developmental delay" -> "mild global developmental delay", "moderate global developmental delay"
+- **Reconstruct Non-Contiguous Phrases**: Connect descriptive modifiers to their subject even if separated by text.
+ - *Example*: "multiple episodes of seizures including some atypical febrile seizures. one episode was prolonged." -> "multiple episodes of seizures", "atypical febrile seizures", "prolonged seizures"
+- **Spelling Correction**: If a word is misspelled but the meaning is unambiguous, extract the corrected version (e.g., "hyporonia" -> "hypotonia").
+- **Preserve Specificity**: Extract the phrase exactly as written but ensure it retains full descriptive modifiers (e.g., extract "frequent tonic seizures", not just "tonic").
+
+### EXCLUSION RULES (STRICT)
+Do **NOT** extract the following:
+- **Negated Findings**: Do NOT extract features explicitly described as absent (e.g., do not extract "fever" from "no fever" or "denies chest pain").
+- **Normal Findings**: Do NOT extract descriptions of normal function, preserved abilities, intact reflexes, or unremarkable results (e.g., "normal hearing", "cranial nerves intact", "facial function preserved", "useful hearing").
+- **Genetics & Cytogenetics**: Do NOT extract genotypes, chromosomal abnormalities, or molecular mechanisms, even if they are large-scale changes.
+   - *Exclude*: Specific gene mutations (e.g., "p.Arg506Gln").
+   - *Exclude*: Chromosomal findings (e.g., "Trisomy 15", "Monosomy", "Microdeletion", "Translocation", "15q11-13 deletion").
+- **Medical Actions/Outcomes**: Do not extract surgeries, medications, therapies, or treatment successes (e.g., "Deep brain stimulation", "Aspirin", "Tumor control", "Resection"). These belong to the Medical Action Ontology (MAXO).
+- **Disease Names**: Do NOT extract broad syndrome names if they are the diagnosis itself (e.g., "Prader-Willi syndrome", "Down syndrome"). Focus on the *features* of the disease (e.g., "Hyperphagia", "Hypotonia").
+- **Neutral Attributes**: Do not extract normal measurements (e.g., "Level of taurine"). Only extract if the value is abnormal (e.g., "High taurine level").
+- **Demographics**: Do NOT extract age, race, or gender unless part of a specific phenotype.
+
+### FORMATTING INSTRUCTIONS
+- Return a single JSON object with one key: **"phenotypes"**.
+- The value of "phenotypes" must be a list of objects, where each object has:
+  - **"phrase"**: The extracted phenotypic feature (string).
+  - **"category"**: Use **"Abnormal"** for features present in the primary patient. Use **"FamilyHistory"** for features present in relatives.
+- Output strictly valid JSON. Do not use markdown or conversational filler.
+
+### EXAMPLES
+
+**Example 1**
+Input: "Proband has urinary & faecal retention and hypotonia (central and peripheral). No fever or vomiting. MRI showed cortical and cerebellar atrophy. Mother has history of seizures."
+
+Output:
+{
+ "phenotypes": [
+  {"phrase": "urinary retention", "category": "Abnormal"},
+  {"phrase": "faecal retention", "category": "Abnormal"},
+  {"phrase": "central hypotonia", "category": "Abnormal"},
+  {"phrase": "peripheral hypotonia", "category": "Abnormal"},
+  {"phrase": "cortical atrophy", "category": "Abnormal"},
+  {"phrase": "cerebellar atrophy", "category": "Abnormal"},
+  {"phrase": "seizures", "category": "FamilyHistory"}
+ ]
+}
+
+**Example 2**
+Input: "Nevoid basal cell carcinoma syndrome is a hereditary condition transmitted as an autosomal dominant trait with complete penetrance and variable expressivity. The syndrome is characterised by numerous basal cell carcinomas, odontogenic keratocysts of the jaws, palmar and/or plantar pits, skeletal abnormalities and intracranial calcifications. In this paper, the clinical features of 37 Italian patients are reviewed. Jaw cysts and calcification of falx cerebri were the most frequently observed anomalies."
+
+Output:
+{
+ "phenotypes": [
+  {"phrase": "autosomal dominant trait", "category": "Abnormal"},
+  {"phrase": "complete penetrance", "category": "Abnormal"},
+  {"phrase": "variable expressivity", "category": "Abnormal"},
+  {"phrase": "numerous basal cell carcinomas", "category": "Abnormal"},
+  {"phrase": "odontogenic keratocysts of the jaws", "category": "Abnormal"},
+  {"phrase": "palmar pits", "category": "Abnormal"},
+  {"phrase": "plantar pits", "category": "Abnormal"},
+  {"phrase": "skeletal abnormalities", "category": "Abnormal"},
+  {"phrase": "intracranial calcifications", "category": "Abnormal"},
+  {"phrase": "Jaw cysts", "category": "Abnormal"},
+  {"phrase": "calcification of falx cerebri", "category": "Abnormal"}
+ ]
+}
+
+**Example 3**
+Input: "Significant devewlopmental regression; height dentile: 2nd; Weigh centile: >9th Head circum centile: >50th. renal failure with nephrocalcinosis. retro- and micrognathia with limited mouth opening; Brachydactyly; Arthrogryposis (bilateral fixed contractures of fingers and bilateral talipes); Primary refractory T-cell histiocyte-rich large B cell lymphoma; Known to have inherited 12q1.20 microduplication; GTF3C1 (Chr16:27499599G>A c.3649C>T p.R1217W) homozygous; Suggested R14 panel"
+
+Output:
+{
+ "phenotypes": [
+  {"phrase": "Significant developmental regression", "category": "Abnormal"},
+  {"phrase": "height dentile: 2nd", "category": "Abnormal"},
+  {"phrase": "renal failure", "category": "Abnormal"},
+  {"phrase": "nephrocalcinosis", "category": "Abnormal"},
+  {"phrase": "retrognathia", "category": "Abnormal"},
+  {"phrase": "micrognathia", "category": "Abnormal"},
+  {"phrase": "limited mouth opening", "category": "Abnormal"},
+ {"phrase": "Brachydactyly", "category": "Abnormal"},
+  {"phrase": "Arthrogryposis", "category": "Abnormal"},
+  {"phrase": "bilateral fixed contractures of fingers", "category": "Abnormal"},
+  {"phrase": "bilateral talipes", "category": "Abnormal"},
+  {"phrase": "Primary refractory T-cell histiocyte-rich large B cell lymphoma", "category": "Abnormal"}
+ ]
+}
+
+**Example 4**
+Input: "Patient presents with proximal and distal muscle weakness, and absence of some middle or distal phalanges."
+
+Output:
+{
+ "phenotypes": [
+  {"phrase": "proximal muscle weakness", "category": "Abnormal"},
+  {"phrase": "distal muscle weakness", "category": "Abnormal"},
+  {"phrase": "absence of some middle phalanges", "category": "Abnormal"},
+  {"phrase": "absence of some distal phalanges", "category": "Abnormal"}
+ ]
+}
+2026-03-01 11:49:24 - INFO: Processing findings. Phrases found: ['prolonged QT interval', 'QTc of 555 ms', 'supraventricular tachycardia', 'spontaneous resolution of supraventricular tachycardia', 'normal otoacoustic emissions', 'heterozygous variant in the KCNH2 gene', 'NM_000238.4: c.772C>T, p.(Pro241Leu) in exon 4', 'prolonged QT interval', 'QTc of 555 ms', 'supraventricular tachycardia', 'spontaneous resolution of supraventricular tachycardia']
+2026-03-01 11:49:24 - INFO: --- Phrase Search Results for 'prolonged QT interval' ---
+2026-03-01 11:49:24 - INFO:   Rank 0: HP:0001657 ('prolonged qt interval') - Score: 1.0000
+2026-03-01 11:49:24 - INFO:   Rank 1: HP:0001657 ('Prolonged QT interval') - Score: 1.0000
+2026-03-01 11:49:24 - INFO:   Rank 2: HP:0001657 ('interval prolonged qt') - Score: 0.9807
+2026-03-01 11:49:24 - INFO:   Rank 3: HP:0001657 ('intervals prolonged qt') - Score: 0.9734
+2026-03-01 11:49:24 - INFO:   Rank 4: HP:0001657 ('qt interval prolonged') - Score: 0.9710
+2026-03-01 11:49:24 - INFO:   Rank 5: HP:0001657 ('increased qt interval') - Score: 0.9590
+2026-03-01 11:49:24 - INFO:   Rank 6: HP:0001657 ('prolonged qt') - Score: 0.9570
+2026-03-01 11:49:24 - INFO:   Rank 7: HP:0001657 ('intervals prolong qt') - Score: 0.9420
+2026-03-01 11:49:24 - INFO:   Rank 8: HP:0001657 ('interval prolong qt') - Score: 0.9393
+2026-03-01 11:49:24 - INFO:   Rank 9: HP:0001657 ('qt prolonged') - Score: 0.9294
+2026-03-01 11:49:24 - INFO:   Rank 10: HP:0001657 ('electrocardiogram qt prolonged') - Score: 0.9109
+2026-03-01 11:49:24 - INFO:   Rank 11: HP:0001657 ('Prolong qt interval on ekg') - Score: 0.8997
+2026-03-01 11:49:24 - INFO:   Rank 12: HP:0001657 ('prolong qt') - Score: 0.8943
+2026-03-01 11:49:24 - INFO:   Rank 13: HP:0005184 ('Prolonged QTc interval') - Score: 0.8902
+2026-03-01 11:49:24 - INFO:   Rank 14: HP:0001657 ('long qt') - Score: 0.8755
+2026-03-01 11:49:24 - INFO:   Rank 15: HP:0001657 ('Long QT syndrome') - Score: 0.8113
+2026-03-01 11:49:24 - INFO:   Rank 16: HP:0005184 ('extended qtc interval') - Score: 0.8099
+2026-03-01 11:49:24 - INFO:   Rank 17: HP:0012232 ('shortened qt interval') - Score: 0.7890
+2026-03-01 11:49:24 - INFO:   Rank 18: HP:0012232 ('Shortened QT interval') - Score: 0.7890
+2026-03-01 11:49:24 - INFO:   Rank 19: HP:0012248 ('prolonged pr interval') - Score: 0.7723
+2026-03-01 11:49:24 - INFO:   Rank 20: HP:0012248 ('Prolonged PR interval') - Score: 0.7723
+2026-03-01 11:49:24 - INFO:   Rank 21: HP:0031547 ('Abnormal QT interval') - Score: 0.7636
+2026-03-01 11:49:24 - INFO:   Rank 22: HP:0006677 ('prolonged qrs complex') - Score: 0.7525
+2026-03-01 11:49:24 - INFO:   Rank 23: HP:0006677 ('Prolonged QRS complex') - Score: 0.7525
+2026-03-01 11:49:24 - INFO:   Rank 24: HP:0012232 ('short qt') - Score: 0.7516
+2026-03-01 11:49:24 - INFO:   Rank 25: HP:0012248 ('prolonged p-r interval') - Score: 0.7113
+2026-03-01 11:49:24 - INFO:   Rank 26: HP:0012232 ('electrocardiogram qt shortened') - Score: 0.7059
+2026-03-01 11:49:24 - INFO:   Rank 27: HP:0012248 ('Electrocardiographic long PR interval') - Score: 0.7053
+2026-03-01 11:49:24 - INFO:   Rank 28: HP:0012248 ('electrocardiogram pr prolongation') - Score: 0.6989
+2026-03-01 11:49:24 - INFO:   Rank 29: HP:0008151 ('prolonged prothrombin time') - Score: 0.6986
+2026-03-01 11:49:24 - INFO:   Rank 30: HP:0008151 ('Prolonged prothrombin time') - Score: 0.6986
+2026-03-01 11:49:24 - INFO:   Rank 31: HP:0006677 ('ekg prolonged qrs') - Score: 0.6944
+2026-03-01 11:49:24 - INFO:   Rank 32: HP:0008151 ('prothrombin time prolonged') - Score: 0.6930
+2026-03-01 11:49:24 - INFO:   Rank 33: HP:0003645 ('prolonged ptt') - Score: 0.6889
+2026-03-01 11:49:24 - INFO:   Rank 34: HP:0003645 ('Prolonged PTT') - Score: 0.6889
+2026-03-01 11:49:24 - INFO:   Rank 35: HP:0012248 ('Lengthened PR interval on EKG') - Score: 0.6867
+2026-03-01 11:49:24 - INFO:   Rank 36: HP:0031597 ('PR interval elevation') - Score: 0.6851
+2026-03-01 11:49:24 - INFO:   Rank 37: HP:0006677 ('Prolonged QRS complex on EKG') - Score: 0.6843
+2026-03-01 11:49:24 - INFO:   Rank 38: HP:0006677 ('electrocardiogram qrs complex prolonged') - Score: 0.6829
+2026-03-01 11:49:24 - INFO:   Rank 39: HP:0025075 ('Increased QRS voltage') - Score: 0.6824
+2026-03-01 11:49:24 - INFO:   Rank 40: HP:0005542 ('Prolonged clotting time') - Score: 0.6709
+2026-03-01 11:49:24 - INFO:   Rank 41: HP:0034308 ('Prolonged P wave') - Score: 0.6671
+2026-03-01 11:49:24 - INFO:   Rank 42: HP:0006677 ('qrs widen') - Score: 0.6669
+2026-03-01 11:49:24 - INFO:   Rank 43: HP:0008151 ('Prolonged PT') - Score: 0.6643
+2026-03-01 11:49:24 - INFO:   Rank 44: HP:0003645 ('ptt prolonged') - Score: 0.6623
+2026-03-01 11:49:24 - INFO: --- Final Search Results for 'prolonged QT interval' (Top 12) ---
+2026-03-01 11:49:24 - INFO:   Final Rank 0: HP:0001657 (Synonym: 'prolonged qt interval') - Score: 1.0000
+2026-03-01 11:49:24 - INFO:   Final Rank 1: HP:0005184 (Synonym: 'Prolonged QTc interval') - Score: 0.8902
+2026-03-01 11:49:24 - INFO:   Final Rank 2: HP:0012232 (Synonym: 'shortened qt interval') - Score: 0.7890
+2026-03-01 11:49:24 - INFO:   Final Rank 3: HP:0012248 (Synonym: 'prolonged pr interval') - Score: 0.7723
+2026-03-01 11:49:24 - INFO:   Final Rank 4: HP:0031547 (Synonym: 'Abnormal QT interval') - Score: 0.7636
+2026-03-01 11:49:24 - INFO:   Final Rank 5: HP:0006677 (Synonym: 'prolonged qrs complex') - Score: 0.7525
+2026-03-01 11:49:24 - INFO:   Final Rank 6: HP:0008151 (Synonym: 'prolonged prothrombin time') - Score: 0.6986
+2026-03-01 11:49:24 - INFO:   Final Rank 7: HP:0003645 (Synonym: 'prolonged ptt') - Score: 0.6889
+2026-03-01 11:49:24 - INFO:   Final Rank 8: HP:0031597 (Synonym: 'PR interval elevation') - Score: 0.6851
+2026-03-01 11:49:24 - INFO:   Final Rank 9: HP:0025075 (Synonym: 'Increased QRS voltage') - Score: 0.6824
+2026-03-01 11:49:24 - INFO:   Final Rank 10: HP:0005542 (Synonym: 'Prolonged clotting time') - Score: 0.6709
+2026-03-01 11:49:24 - INFO:   Final Rank 11: HP:0034308 (Synonym: 'Prolonged P wave') - Score: 0.6671
+2026-03-01 11:49:24 - INFO: For phrase 'prolonged QT interval', matched context sentence: 'electrocardiogram recording showed a prolonged qt interval (ecg) interval (QTc of 555 ms) and was otherwise normal (figure 1)'
+2026-03-01 11:49:24 - INFO: --- Phrase Search Results for 'QTc of 555 ms' ---
+2026-03-01 11:49:24 - INFO:   Rank 0: HP:0005184 ('extended qtc interval') - Score: 0.7082
+2026-03-01 11:49:24 - INFO:   Rank 1: HP:0005184 ('Prolonged QTc interval') - Score: 0.6710
+2026-03-01 11:49:24 - INFO:   Rank 2: HP:0001657 ('prolong qt') - Score: 0.6326
+2026-03-01 11:49:24 - INFO:   Rank 3: HP:0001657 ('long qt') - Score: 0.6076
+2026-03-01 11:49:24 - INFO:   Rank 4: HP:0001657 ('qt prolonged') - Score: 0.5985
+2026-03-01 11:49:24 - INFO:   Rank 5: HP:0001657 ('interval prolong qt') - Score: 0.5930
+2026-03-01 11:49:24 - INFO:   Rank 6: HP:0012232 ('electrocardiogram qt shortened') - Score: 0.5921
+2026-03-01 11:49:24 - INFO:   Rank 7: HP:0001657 ('intervals prolong qt') - Score: 0.5896
+2026-03-01 11:49:24 - INFO:   Rank 8: HP:0012232 ('short qt') - Score: 0.5887
+2026-03-01 11:49:24 - INFO:   Rank 9: HP:0012232 ('shortened qt interval') - Score: 0.5887
+2026-03-01 11:49:24 - INFO:   Rank 10: HP:0012232 ('Shortened QT interval') - Score: 0.5887
+2026-03-01 11:49:24 - INFO:   Rank 11: HP:0001657 ('prolonged qt') - Score: 0.5827
+2026-03-01 11:49:24 - INFO:   Rank 12: HP:0001657 ('increased qt interval') - Score: 0.5748
+2026-03-01 11:49:24 - INFO:   Rank 13: HP:0001657 ('electrocardiogram qt prolonged') - Score: 0.5713
+2026-03-01 11:49:24 - INFO:   Rank 14: HP:0005184 ('the patient, a 65-year-old woman, was diagnosed with a prolonged qtc interval, a cardiac condition that increases the risk of abnormal heart rhythms.') - Score: 0.5644
+2026-03-01 11:49:24 - INFO:   Rank 15: HP:0001657 ('Long QT syndrome') - Score: 0.5618
+2026-03-01 11:49:24 - INFO:   Rank 16: HP:0001657 ('qt interval prolonged') - Score: 0.5549
+2026-03-01 11:49:24 - INFO:   Rank 17: HP:0001657 ('intervals prolonged qt') - Score: 0.5546
+2026-03-01 11:49:24 - INFO:   Rank 18: HP:0001657 ('prolonged qt interval') - Score: 0.5538
+2026-03-01 11:49:24 - INFO:   Rank 19: HP:0001657 ('Prolonged QT interval') - Score: 0.5538
+2026-03-01 11:49:24 - INFO:   Rank 20: HP:0001657 ('interval prolonged qt') - Score: 0.5492
+2026-03-01 11:49:24 - INFO:   Rank 21: HP:0031547 ('Abnormal QT interval') - Score: 0.5306
+2026-03-01 11:49:24 - INFO:   Rank 22: HP:0001657 ('Prolong qt interval on ekg') - Score: 0.5305
+2026-03-01 11:49:24 - INFO:   Rank 23: HP:0001622 ('Shortened gestation time') - Score: 0.5221
+2026-03-01 11:49:24 - INFO:   Rank 24: HP:0033431 ('CMV colitis') - Score: 0.5130
+2026-03-01 11:49:24 - INFO:   Rank 25: HP:0034399 ('Prolonged central motor conduction time') - Score: 0.5054
+2026-03-01 11:49:24 - INFO:   Rank 26: HP:0025434 ('Reduced CH50') - Score: 0.5050
+2026-03-01 11:49:24 - INFO:   Rank 27: HP:0034063 ('ICA512') - Score: 0.5027
+2026-03-01 11:49:24 - INFO:   Rank 28: HP:0410204 ('Increased intestinal transit time') - Score: 0.5016
+2026-03-01 11:49:24 - INFO:   Rank 29: HP:0033431 ('Cytomegalovirus colitis') - Score: 0.4986
+2026-03-01 11:49:24 - INFO:   Rank 30: HP:5200403 ('Time agnosia') - Score: 0.4977
+2026-03-01 11:49:24 - INFO:   Rank 31: HP:0005542 ('Prolonged clotting time') - Score: 0.4970
+2026-03-01 11:49:24 - INFO:   Rank 32: HP:0020193 ('Prolonged reptilase time') - Score: 0.4966
+2026-03-01 11:49:24 - INFO:   Rank 33: HP:0031912 ('Trigeminal anaesthesia') - Score: 0.4940
+2026-03-01 11:49:24 - INFO:   Rank 34: HP:0031912 ('Trigeminal anesthesia') - Score: 0.4938
+2026-03-01 11:49:24 - INFO:   Rank 35: HP:0030896 ('Abnormal gastrointestinal transit time') - Score: 0.4903
+2026-03-01 11:49:24 - INFO:   Rank 36: HP:0025297 ('Prolonged') - Score: 0.4899
+2026-03-01 11:49:24 - INFO:   Rank 37: HP:0007074 ('Thick corpus callosum') - Score: 0.4876
+2026-03-01 11:49:24 - INFO:   Rank 38: HP:0007112 ('Temporal cortical atrophy') - Score: 0.4870
+2026-03-01 11:49:24 - INFO:   Rank 39: HP:0011540 ('cTGA') - Score: 0.4850
+2026-03-01 11:49:24 - INFO:   Rank 40: HP:0031332 ('Cardiomyocyte degeneration') - Score: 0.4826
+2026-03-01 11:49:24 - INFO:   Rank 41: HP:0031196 ('Thin myocardium compact layer') - Score: 0.4823
+2026-03-01 11:49:24 - INFO:   Rank 42: HP:0012819 ('myocarditis') - Score: 0.4819
+2026-03-01 11:49:24 - INFO:   Rank 43: HP:0012819 ('Myocarditis') - Score: 0.4819
+2026-03-01 11:49:24 - INFO:   Rank 44: HP:0006677 ('prolonged qrs complex') - Score: 0.4815
+2026-03-01 11:49:24 - INFO: --- Final Search Results for 'QTc of 555 ms' (Top 15) ---
+2026-03-01 11:49:24 - INFO:   Final Rank 0: HP:0005184 (Synonym: 'extended qtc interval') - Score: 0.7082
+2026-03-01 11:49:24 - INFO:   Final Rank 1: HP:0001657 (Synonym: 'prolong qt') - Score: 0.6326
+2026-03-01 11:49:24 - INFO:   Final Rank 2: HP:0012232 (Synonym: 'electrocardiogram qt shortened') - Score: 0.5921
+2026-03-01 11:49:24 - INFO:   Final Rank 3: HP:0031547 (Synonym: 'Abnormal QT interval') - Score: 0.5306
+2026-03-01 11:49:24 - INFO:   Final Rank 4: HP:0001622 (Synonym: 'Shortened gestation time') - Score: 0.5221
+2026-03-01 11:49:24 - INFO:   Final Rank 5: HP:0033431 (Synonym: 'CMV colitis') - Score: 0.5130
+2026-03-01 11:49:24 - INFO:   Final Rank 6: HP:0034399 (Synonym: 'Prolonged central motor conduction time') - Score: 0.5054
+2026-03-01 11:49:24 - INFO:   Final Rank 7: HP:0025434 (Synonym: 'Reduced CH50') - Score: 0.5050
+2026-03-01 11:49:24 - INFO:   Final Rank 8: HP:0034063 (Synonym: 'ICA512') - Score: 0.5027
+2026-03-01 11:49:24 - INFO:   Final Rank 9: HP:0410204 (Synonym: 'Increased intestinal transit time') - Score: 0.5016
+2026-03-01 11:49:24 - INFO:   Final Rank 10: HP:5200403 (Synonym: 'Time agnosia') - Score: 0.4977
+2026-03-01 11:49:24 - INFO:   Final Rank 11: HP:0005542 (Synonym: 'Prolonged clotting time') - Score: 0.4970
+2026-03-01 11:49:24 - INFO:   Final Rank 12: HP:0020193 (Synonym: 'Prolonged reptilase time') - Score: 0.4966
+2026-03-01 11:49:24 - INFO:   Final Rank 13: HP:0031912 (Synonym: 'Trigeminal anaesthesia') - Score: 0.4940
+2026-03-01 11:49:24 - INFO:   Final Rank 14: HP:0030896 (Synonym: 'Abnormal gastrointestinal transit time') - Score: 0.4903
+2026-03-01 11:49:24 - INFO: For phrase 'QTc of 555 ms', matched context sentence: 'electrocardiogram recording showed a prolonged qt interval (ecg) interval (QTc of 555 ms) and was otherwise normal (figure 1)'
+2026-03-01 11:49:24 - INFO: --- Phrase Search Results for 'supraventricular tachycardia' ---
+2026-03-01 11:49:24 - INFO:   Rank 0: HP:0004755 ('Supraventricular tachycardia') - Score: 1.0000
+2026-03-01 11:49:24 - INFO:   Rank 1: HP:0004763 ('Episodic supraventricular tachycardia') - Score: 0.8791
+2026-03-01 11:49:24 - INFO:   Rank 2: HP:0004755 ('Supraventricular tachyarrhythmia') - Score: 0.8674
+2026-03-01 11:49:24 - INFO:   Rank 3: HP:0011703 ('sinus tachycardia') - Score: 0.8481
+2026-03-01 11:49:24 - INFO:   Rank 4: HP:0011703 ('Sinus tachycardia') - Score: 0.8481
+2026-03-01 11:49:24 - INFO:   Rank 5: HP:0004763 ('paroxysmal supraventricular tachycardia') - Score: 0.8321
+2026-03-01 11:49:24 - INFO:   Rank 6: HP:0004763 ('Paroxysmal supraventricular tachycardia') - Score: 0.8321
+2026-03-01 11:49:24 - INFO:   Rank 7: HP:0004755 ('SVT') - Score: 0.8191
+2026-03-01 11:49:24 - INFO:   Rank 8: HP:0011703 ('tachycardia sinus') - Score: 0.8122
+2026-03-01 11:49:24 - INFO:   Rank 9: HP:0004756 ('ventricular tachycardia') - Score: 0.8103
+2026-03-01 11:49:24 - INFO:   Rank 10: HP:0004756 ('Ventricular tachycardia') - Score: 0.8103
+2026-03-01 11:49:24 - INFO:   Rank 11: HP:0005115 ('supraventricular arrhythmias') - Score: 0.8049
+2026-03-01 11:49:24 - INFO:   Rank 12: HP:0005115 ('Supraventricular arrhythmias') - Score: 0.8049
+2026-03-01 11:49:24 - INFO:   Rank 13: HP:0004763 ('paroxysmal supraventricular tachycardia (psvt)') - Score: 0.7982
+2026-03-01 11:49:24 - INFO:   Rank 14: HP:0040182 ('inappropriate sinus tachycardia') - Score: 0.7952
+2026-03-01 11:49:24 - INFO:   Rank 15: HP:0040182 ('Inappropriate sinus tachycardia') - Score: 0.7952
+2026-03-01 11:49:24 - INFO:   Rank 16: HP:0004756 ('vt - ventricular tachycardia') - Score: 0.7931
+2026-03-01 11:49:24 - INFO:   Rank 17: HP:0004756 ('ventricular tachycardia (v-tach)') - Score: 0.7869
+2026-03-01 11:49:24 - INFO:   Rank 18: HP:0005115 ('supraventricular arrhythmia') - Score: 0.7820
+2026-03-01 11:49:24 - INFO:   Rank 19: HP:0005115 ('Supraventricular arrhythmia') - Score: 0.7820
+2026-03-01 11:49:24 - INFO:   Rank 20: HP:0005115 ('arrhythmia supraventricular') - Score: 0.7688
+2026-03-01 11:49:24 - INFO:   Rank 21: HP:0004751 ('Episodes of ventricular tachycardia') - Score: 0.7558
+2026-03-01 11:49:24 - INFO:   Rank 22: HP:0004763 ('PSVT') - Score: 0.7428
+2026-03-01 11:49:24 - INFO:   Rank 23: HP:0001649 ('Tachycardia') - Score: 0.7401
+2026-03-01 11:49:24 - INFO:   Rank 24: HP:0011703 ('Sinus tach') - Score: 0.7344
+2026-03-01 11:49:24 - INFO:   Rank 25: HP:0011703 ('Sinus tachy') - Score: 0.7290
+2026-03-01 11:49:24 - INFO:   Rank 26: HP:0006699 ('Ectopic supraventricular rhythms') - Score: 0.7268
+2026-03-01 11:49:24 - INFO:   Rank 27: HP:0031677 ('Polymorphic ventricular tachycardia') - Score: 0.7239
+2026-03-01 11:49:24 - INFO:   Rank 28: HP:0031676 ('Monomorphic ventricular tachycardia') - Score: 0.7191
+2026-03-01 11:49:24 - INFO:   Rank 29: HP:0004751 ('paroxysmal ventricular tachycardia') - Score: 0.7176
+2026-03-01 11:49:24 - INFO:   Rank 30: HP:0004751 ('Paroxysmal ventricular tachycardia') - Score: 0.7176
+2026-03-01 11:49:24 - INFO:   Rank 31: HP:0011688 ('Supraventricular tachycardia with an accessory connection mediated pathway') - Score: 0.7058
+2026-03-01 11:49:24 - INFO:   Rank 32: HP:0011701 ('Ectopic atrial tachycardia') - Score: 0.6989
+2026-03-01 11:49:24 - INFO:   Rank 33: HP:0011700 ('Automatic atrial tachycardia') - Score: 0.6886
+2026-03-01 11:49:24 - INFO:   Rank 34: HP:0011716 ('junctional tachycardia') - Score: 0.6857
+2026-03-01 11:49:24 - INFO:   Rank 35: HP:0006688 ('paroxysmal tachycardia') - Score: 0.6835
+2026-03-01 11:49:24 - INFO:   Rank 36: HP:0006688 ('Paroxysmal tachycardia') - Score: 0.6835
+2026-03-01 11:49:24 - INFO:   Rank 37: HP:0006688 ('episodic tachycardia') - Score: 0.6807
+2026-03-01 11:49:24 - INFO:   Rank 38: HP:0006699 ('Premature supraventricular beats') - Score: 0.6790
+2026-03-01 11:49:24 - INFO:   Rank 39: HP:0011694 ('Supraventricular tachycardia with a manifest accessory pathway') - Score: 0.6774
+2026-03-01 11:49:24 - INFO:   Rank 40: HP:0006671 ('atrial paroxysmal tachycardia') - Score: 0.6753
+2026-03-01 11:49:24 - INFO:   Rank 41: HP:0030247 ('svt - splanchnic vein thrombosis') - Score: 0.6725
+2026-03-01 11:49:24 - INFO:   Rank 42: HP:0006688 ('essential paroxysmal tachycardia') - Score: 0.6699
+2026-03-01 11:49:24 - INFO:   Rank 43: HP:0012173 ('Postural tachycardia') - Score: 0.6667
+2026-03-01 11:49:24 - INFO:   Rank 44: HP:0011687 ('Atrioventricular nodal tachycardia') - Score: 0.6642
+2026-03-01 11:49:24 - INFO: --- Final Search Results for 'supraventricular tachycardia' (Top 15) ---
+2026-03-01 11:49:24 - INFO:   Final Rank 0: HP:0004755 (Synonym: 'Supraventricular tachycardia') - Score: 1.0000
+2026-03-01 11:49:24 - INFO:   Final Rank 1: HP:0004763 (Synonym: 'Episodic supraventricular tachycardia') - Score: 0.8791
+2026-03-01 11:49:24 - INFO:   Final Rank 2: HP:0011703 (Synonym: 'sinus tachycardia') - Score: 0.8481
+2026-03-01 11:49:24 - INFO:   Final Rank 3: HP:0004756 (Synonym: 'ventricular tachycardia') - Score: 0.8103
+2026-03-01 11:49:24 - INFO:   Final Rank 4: HP:0005115 (Synonym: 'supraventricular arrhythmias') - Score: 0.8049
+2026-03-01 11:49:24 - INFO:   Final Rank 5: HP:0040182 (Synonym: 'inappropriate sinus tachycardia') - Score: 0.7952
+2026-03-01 11:49:24 - INFO:   Final Rank 6: HP:0004751 (Synonym: 'Episodes of ventricular tachycardia') - Score: 0.7558
+2026-03-01 11:49:24 - INFO:   Final Rank 7: HP:0001649 (Synonym: 'Tachycardia') - Score: 0.7401
+2026-03-01 11:49:24 - INFO:   Final Rank 8: HP:0006699 (Synonym: 'Ectopic supraventricular rhythms') - Score: 0.7268
+2026-03-01 11:49:24 - INFO:   Final Rank 9: HP:0031677 (Synonym: 'Polymorphic ventricular tachycardia') - Score: 0.7239
+2026-03-01 11:49:24 - INFO:   Final Rank 10: HP:0031676 (Synonym: 'Monomorphic ventricular tachycardia') - Score: 0.7191
+2026-03-01 11:49:24 - INFO:   Final Rank 11: HP:0011688 (Synonym: 'Supraventricular tachycardia with an accessory connection mediated pathway') - Score: 0.7058
+2026-03-01 11:49:24 - INFO:   Final Rank 12: HP:0011701 (Synonym: 'Ectopic atrial tachycardia') - Score: 0.6989
+2026-03-01 11:49:24 - INFO:   Final Rank 13: HP:0011700 (Synonym: 'Automatic atrial tachycardia') - Score: 0.6886
+2026-03-01 11:49:24 - INFO:   Final Rank 14: HP:0011716 (Synonym: 'junctional tachycardia') - Score: 0.6857
+2026-03-01 11:49:24 - INFO: For phrase 'supraventricular tachycardia', matched context sentence: 'The newborn had a short period of supraventricular tachycardia during the first week of life with spontaneous resolution'
+2026-03-01 11:49:24 - INFO: --- Phrase Search Results for 'spontaneous resolution of supraventricular tachycardia' ---
+2026-03-01 11:49:24 - INFO:   Rank 0: HP:0004755 ('Supraventricular tachycardia') - Score: 0.7839
+2026-03-01 11:49:24 - INFO:   Rank 1: HP:0004763 ('Episodic supraventricular tachycardia') - Score: 0.7316
+2026-03-01 11:49:24 - INFO:   Rank 2: HP:0004755 ('Supraventricular tachyarrhythmia') - Score: 0.7290
+2026-03-01 11:49:24 - INFO:   Rank 3: HP:0011703 ('sinus tachycardia') - Score: 0.7078
+2026-03-01 11:49:24 - INFO:   Rank 4: HP:0011703 ('Sinus tachycardia') - Score: 0.7078
+2026-03-01 11:49:24 - INFO:   Rank 5: HP:0040182 ('inappropriate sinus tachycardia') - Score: 0.6933
+2026-03-01 11:49:24 - INFO:   Rank 6: HP:0040182 ('Inappropriate sinus tachycardia') - Score: 0.6933
+2026-03-01 11:49:24 - INFO:   Rank 7: HP:0011703 ('tachycardia sinus') - Score: 0.6831
+2026-03-01 11:49:24 - INFO:   Rank 8: HP:0011688 ('Atrioventricular re-entry tachycardia') - Score: 0.6825
+2026-03-01 11:49:24 - INFO:   Rank 9: HP:0004763 ('paroxysmal supraventricular tachycardia') - Score: 0.6757
+2026-03-01 11:49:24 - INFO:   Rank 10: HP:0004763 ('Paroxysmal supraventricular tachycardia') - Score: 0.6757
+2026-03-01 11:49:24 - INFO:   Rank 11: HP:0031673 ('Orthodromic atrioventricular reentrant tachycardia') - Score: 0.6708
+2026-03-01 11:49:24 - INFO:   Rank 12: HP:0011699 ('Atrial reentry tachycardia') - Score: 0.6654
+2026-03-01 11:49:24 - INFO:   Rank 13: HP:0005115 ('supraventricular arrhythmias') - Score: 0.6640
+2026-03-01 11:49:24 - INFO:   Rank 14: HP:0005115 ('Supraventricular arrhythmias') - Score: 0.6640
+2026-03-01 11:49:24 - INFO:   Rank 15: HP:0031672 ('Reverse typical atrial flutter') - Score: 0.6611
+2026-03-01 11:49:24 - INFO:   Rank 16: HP:0004755 ('SVT') - Score: 0.6595
+2026-03-01 11:49:24 - INFO:   Rank 17: HP:0011699 ('intra-atrial reentry tachycardia') - Score: 0.6578
+2026-03-01 11:49:24 - INFO:   Rank 18: HP:0011703 ('Sinus tach') - Score: 0.6578
+2026-03-01 11:49:24 - INFO:   Rank 19: HP:0004763 ('paroxysmal supraventricular tachycardia (psvt)') - Score: 0.6535
+2026-03-01 11:49:24 - INFO:   Rank 20: HP:0004751 ('Episodes of ventricular tachycardia') - Score: 0.6526
+2026-03-01 11:49:24 - INFO:   Rank 21: HP:0004756 ('ventricular tachycardia (v-tach)') - Score: 0.6478
+2026-03-01 11:49:24 - INFO:   Rank 22: HP:0011717 ('Atrioventricular reentrant tachycardia') - Score: 0.6468
+2026-03-01 11:49:24 - INFO:   Rank 23: HP:0005115 ('supraventricular arrhythmia') - Score: 0.6431
+2026-03-01 11:49:24 - INFO:   Rank 24: HP:0005115 ('Supraventricular arrhythmia') - Score: 0.6431
+2026-03-01 11:49:24 - INFO:   Rank 25: HP:0011703 ('Sinus tachy') - Score: 0.6377
+2026-03-01 11:49:24 - INFO:   Rank 26: HP:0011700 ('Automatic atrial tachycardia') - Score: 0.6370
+2026-03-01 11:49:24 - INFO:   Rank 27: HP:0004756 ('ventricular tachycardia') - Score: 0.6363
+2026-03-01 11:49:24 - INFO:   Rank 28: HP:0004756 ('Ventricular tachycardia') - Score: 0.6363
+2026-03-01 11:49:24 - INFO:   Rank 29: HP:0031676 ('Monomorphic ventricular tachycardia') - Score: 0.6281
+2026-03-01 11:49:24 - INFO:   Rank 30: HP:0005115 ('arrhythmia supraventricular') - Score: 0.6248
+2026-03-01 11:49:24 - INFO:   Rank 31: HP:0004756 ('vt - ventricular tachycardia') - Score: 0.6218
+2026-03-01 11:49:24 - INFO:   Rank 32: HP:0004850 ('Recurrent venous thrombosis') - Score: 0.6202
+2026-03-01 11:49:24 - INFO:   Rank 33: HP:0011701 ('Ectopic atrial tachycardia') - Score: 0.6201
+2026-03-01 11:49:24 - INFO:   Rank 34: HP:0011701 ('Chaotic atrial tachycardia') - Score: 0.6186
+2026-03-01 11:49:24 - INFO:   Rank 35: HP:0006688 ('episodic tachycardia') - Score: 0.6183
+2026-03-01 11:49:24 - INFO:   Rank 36: HP:0031674 ('Antidromic atrioventricular reentrant tachycardia') - Score: 0.6112
+2026-03-01 11:49:24 - INFO:   Rank 37: HP:0006699 ('Ectopic supraventricular rhythms') - Score: 0.6085
+2026-03-01 11:49:24 - INFO:   Rank 38: HP:0031673 ('Orthodromic AVRT') - Score: 0.6072
+2026-03-01 11:49:24 - INFO:   Rank 39: HP:0011688 ('Supraventricular tachycardia with an accessory connection mediated pathway') - Score: 0.6064
+2026-03-01 11:49:24 - INFO:   Rank 40: HP:0004419 ('Recurrent thrombosis') - Score: 0.6056
+2026-03-01 11:49:24 - INFO:   Rank 41: HP:0011717 ('AV nodal reentry tachycardia') - Score: 0.6052
+2026-03-01 11:49:24 - INFO:   Rank 42: HP:0006671 ('atrial paroxysmal tachycardia') - Score: 0.6050
+2026-03-01 11:49:24 - INFO:   Rank 43: HP:0200067 ('Spontaneous abortion, recurrent') - Score: 0.6026
+2026-03-01 11:49:24 - INFO:   Rank 44: HP:0200067 ('Recurrent spontaneous abortion') - Score: 0.6013
+2026-03-01 11:49:24 - INFO: --- Final Search Results for 'spontaneous resolution of supraventricular tachycardia' (Top 15) ---
+2026-03-01 11:49:24 - INFO:   Final Rank 0: HP:0004755 (Synonym: 'Supraventricular tachycardia') - Score: 0.7839
+2026-03-01 11:49:24 - INFO:   Final Rank 1: HP:0004763 (Synonym: 'Episodic supraventricular tachycardia') - Score: 0.7316
+2026-03-01 11:49:24 - INFO:   Final Rank 2: HP:0011703 (Synonym: 'sinus tachycardia') - Score: 0.7078
+2026-03-01 11:49:24 - INFO:   Final Rank 3: HP:0040182 (Synonym: 'inappropriate sinus tachycardia') - Score: 0.6933
+2026-03-01 11:49:24 - INFO:   Final Rank 4: HP:0011688 (Synonym: 'Atrioventricular re-entry tachycardia') - Score: 0.6825
+2026-03-01 11:49:24 - INFO:   Final Rank 5: HP:0031673 (Synonym: 'Orthodromic atrioventricular reentrant tachycardia') - Score: 0.6708
+2026-03-01 11:49:24 - INFO:   Final Rank 6: HP:0011699 (Synonym: 'Atrial reentry tachycardia') - Score: 0.6654
+2026-03-01 11:49:24 - INFO:   Final Rank 7: HP:0005115 (Synonym: 'supraventricular arrhythmias') - Score: 0.6640
+2026-03-01 11:49:24 - INFO:   Final Rank 8: HP:0031672 (Synonym: 'Reverse typical atrial flutter') - Score: 0.6611
+2026-03-01 11:49:24 - INFO:   Final Rank 9: HP:0004751 (Synonym: 'Episodes of ventricular tachycardia') - Score: 0.6526
+2026-03-01 11:49:24 - INFO:   Final Rank 10: HP:0004756 (Synonym: 'ventricular tachycardia (v-tach)') - Score: 0.6478
+2026-03-01 11:49:24 - INFO:   Final Rank 11: HP:0011717 (Synonym: 'Atrioventricular reentrant tachycardia') - Score: 0.6468
+2026-03-01 11:49:24 - INFO:   Final Rank 12: HP:0011700 (Synonym: 'Automatic atrial tachycardia') - Score: 0.6370
+2026-03-01 11:49:24 - INFO:   Final Rank 13: HP:0031676 (Synonym: 'Monomorphic ventricular tachycardia') - Score: 0.6281
+2026-03-01 11:49:24 - INFO:   Final Rank 14: HP:0004850 (Synonym: 'Recurrent venous thrombosis') - Score: 0.6202
+2026-03-01 11:49:24 - INFO: For phrase 'spontaneous resolution of supraventricular tachycardia', matched context sentence: 'The newborn had a short period of supraventricular tachycardia during the first week of life with spontaneous resolution'
+2026-03-01 11:49:24 - INFO: --- Phrase Search Results for 'normal otoacoustic emissions' ---
+2026-03-01 11:49:24 - INFO:   Rank 0: HP:6000182 ('Absent otoacoustic emissions') - Score: 0.8453
+2026-03-01 11:49:24 - INFO:   Rank 1: HP:0020206 ('Simple ear') - Score: 0.6056
+2026-03-01 11:49:24 - INFO:   Rank 2: HP:0009892 ('Absent ear') - Score: 0.5963
+2026-03-01 11:49:24 - INFO:   Rank 3: HP:0000413 ('Absent external auditory canals') - Score: 0.5932
+2026-03-01 11:49:24 - INFO:   Rank 4: HP:0008529 ('Absence of acoustic middle ear muscle reflexes') - Score: 0.5855
+2026-03-01 11:49:24 - INFO:   Rank 5: HP:0011372 ('Absent inner ear') - Score: 0.5855
+2026-03-01 11:49:24 - INFO:   Rank 6: HP:0040103 ('Obliterative otitis externa') - Score: 0.5838
+2026-03-01 11:49:24 - INFO:   Rank 7: HP:0008773 ('Absent/small middle ear') - Score: 0.5836
+2026-03-01 11:49:24 - INFO:   Rank 8: HP:0011161 ('Olfactory aura') - Score: 0.5813
+2026-03-01 11:49:24 - INFO:   Rank 9: HP:0040116 ('Absent eustachian tube') - Score: 0.5804
+2026-03-01 11:49:24 - INFO:   Rank 10: HP:0000413 ('Absent ear canal') - Score: 0.5801
+2026-03-01 11:49:24 - INFO:   Rank 11: HP:0011161 ('Olfactory auras') - Score: 0.5795
+2026-03-01 11:49:24 - INFO:   Rank 12: HP:0009892 ('Absent ears') - Score: 0.5783
+2026-03-01 11:49:24 - INFO:   Rank 13: HP:0009892 ('Congenital absence of external ear') - Score: 0.5759
+2026-03-01 11:49:24 - INFO:   Rank 14: HP:0008529 ('Absent middle ear reflexes') - Score: 0.5745
+2026-03-01 11:49:24 - INFO:   Rank 15: HP:0008774 ('Absent/small inner ear') - Score: 0.5744
+2026-03-01 11:49:24 - INFO:   Rank 16: HP:0008771 ('Absent/small ear') - Score: 0.5724
+2026-03-01 11:49:24 - INFO:   Rank 17: HP:0040115 ('eustachian tube anomalies') - Score: 0.5704
+2026-03-01 11:49:24 - INFO:   Rank 18: HP:0000356 ('Outer ear abnormality') - Score: 0.5663
+2026-03-01 11:49:24 - INFO:   Rank 19: HP:0000362 ('otosclerosis') - Score: 0.5663
+2026-03-01 11:49:24 - INFO:   Rank 20: HP:0000362 ('Otosclerosis') - Score: 0.5663
+2026-03-01 11:49:24 - INFO:   Rank 21: HP:0007965 ('Undetectable visual evoked potentials') - Score: 0.5662
+2026-03-01 11:49:24 - INFO:   Rank 22: HP:0011252 ('Hidden ear') - Score: 0.5655
+2026-03-01 11:49:24 - INFO:   Rank 23: HP:0000413 ('Absent auditory canals') - Score: 0.5652
+2026-03-01 11:49:24 - INFO:   Rank 24: HP:0004459 ('external auditory canal exostosis') - Score: 0.5640
+2026-03-01 11:49:24 - INFO:   Rank 25: HP:0000394 ('lop ear') - Score: 0.5632
+2026-03-01 11:49:24 - INFO:   Rank 26: HP:0000394 ('Lop ear') - Score: 0.5632
+2026-03-01 11:49:24 - INFO:   Rank 27: HP:0030677 ('Mozart ear') - Score: 0.5630
+2026-03-01 11:49:24 - INFO:   Rank 28: HP:0006958 ('abnormal auditory evoked potential') - Score: 0.5618
+2026-03-01 11:49:24 - INFO:   Rank 29: HP:0000413 ('External acoustic meatus atresia') - Score: 0.5611
+2026-03-01 11:49:24 - INFO:   Rank 30: HP:0006958 ('Abnormal auditory evoked potentials') - Score: 0.5585
+2026-03-01 11:49:24 - INFO:   Rank 31: HP:0008569 ('Mini ear') - Score: 0.5584
+2026-03-01 11:49:24 - INFO:   Rank 32: HP:0007965 ('Absence of visual evoked potentials') - Score: 0.5579
+2026-03-01 11:49:24 - INFO:   Rank 33: HP:0032759 ('Vestibular aura') - Score: 0.5577
+2026-03-01 11:49:24 - INFO:   Rank 34: HP:0008772 ('Absent/small external ear') - Score: 0.5574
+2026-03-01 11:49:24 - INFO:   Rank 35: HP:0400003 ('Focal absence of the external ear') - Score: 0.5542
+2026-03-01 11:49:24 - INFO:   Rank 36: HP:0004463 ('No auditory brainstem response') - Score: 0.5540
+2026-03-01 11:49:24 - INFO:   Rank 37: HP:0004459 ('External auditory canal exostoses') - Score: 0.5530
+2026-03-01 11:49:24 - INFO:   Rank 38: HP:0008569 ('Snail ear') - Score: 0.5526
+2026-03-01 11:49:24 - INFO:   Rank 39: HP:0000550 ('Undetectable electroretinogram') - Score: 0.5525
+2026-03-01 11:49:24 - INFO:   Rank 40: HP:0009910 ('Absent middle ear bones') - Score: 0.5519
+2026-03-01 11:49:24 - INFO:   Rank 41: HP:0011388 ('Enlarged cochlear aqueduct') - Score: 0.5511
+2026-03-01 11:49:24 - INFO:   Rank 42: HP:0040269 ('pathologically blocked eustachian tube') - Score: 0.5500
+2026-03-01 11:49:24 - INFO:   Rank 43: HP:0040115 ('congenital eustachian tube anomaly') - Score: 0.5500
+2026-03-01 11:49:24 - INFO:   Rank 44: HP:0410017 ('Otitis externa') - Score: 0.5492
+2026-03-01 11:49:24 - INFO: --- Final Search Results for 'normal otoacoustic emissions' (Top 15) ---
+2026-03-01 11:49:24 - INFO:   Final Rank 0: HP:6000182 (Synonym: 'Absent otoacoustic emissions') - Score: 0.8453
+2026-03-01 11:49:24 - INFO:   Final Rank 1: HP:0020206 (Synonym: 'Simple ear') - Score: 0.6056
+2026-03-01 11:49:24 - INFO:   Final Rank 2: HP:0009892 (Synonym: 'Absent ear') - Score: 0.5963
+2026-03-01 11:49:24 - INFO:   Final Rank 3: HP:0000413 (Synonym: 'Absent external auditory canals') - Score: 0.5932
+2026-03-01 11:49:24 - INFO:   Final Rank 4: HP:0008529 (Synonym: 'Absence of acoustic middle ear muscle reflexes') - Score: 0.5855
+2026-03-01 11:49:24 - INFO:   Final Rank 5: HP:0011372 (Synonym: 'Absent inner ear') - Score: 0.5855
+2026-03-01 11:49:24 - INFO:   Final Rank 6: HP:0040103 (Synonym: 'Obliterative otitis externa') - Score: 0.5838
+2026-03-01 11:49:24 - INFO:   Final Rank 7: HP:0008773 (Synonym: 'Absent/small middle ear') - Score: 0.5836
+2026-03-01 11:49:24 - INFO:   Final Rank 8: HP:0011161 (Synonym: 'Olfactory aura') - Score: 0.5813
+2026-03-01 11:49:24 - INFO:   Final Rank 9: HP:0040116 (Synonym: 'Absent eustachian tube') - Score: 0.5804
+2026-03-01 11:49:24 - INFO:   Final Rank 10: HP:0008774 (Synonym: 'Absent/small inner ear') - Score: 0.5744
+2026-03-01 11:49:24 - INFO:   Final Rank 11: HP:0008771 (Synonym: 'Absent/small ear') - Score: 0.5724
+2026-03-01 11:49:24 - INFO:   Final Rank 12: HP:0040115 (Synonym: 'eustachian tube anomalies') - Score: 0.5704
+2026-03-01 11:49:24 - INFO:   Final Rank 13: HP:0000356 (Synonym: 'Outer ear abnormality') - Score: 0.5663
+2026-03-01 11:49:24 - INFO:   Final Rank 14: HP:0000362 (Synonym: 'otosclerosis') - Score: 0.5663
+2026-03-01 11:49:24 - INFO: For phrase 'normal otoacoustic emissions', matched context sentence: 'Otoacoustic emissions excluded neurosensorial deafness'
+2026-03-01 11:49:24 - INFO: --- Phrase Search Results for 'heterozygous variant in the KCNH2 gene' ---
+2026-03-01 11:49:24 - INFO:   Rank 0: HP:0004308 ('Ventricular arrhythmias') - Score: 0.5102
+2026-03-01 11:49:24 - INFO:   Rank 1: HP:0011682 ('Type 2 ventricular septal defect') - Score: 0.5073
+2026-03-01 11:49:24 - INFO:   Rank 2: HP:0031677 ('polymorphic vt') - Score: 0.5062
+2026-03-01 11:49:24 - INFO:   Rank 3: HP:0004308 ('arrhythmias ventricular') - Score: 0.5052
+2026-03-01 11:49:24 - INFO:   Rank 4: HP:0004308 ('ventricular arrhythmia') - Score: 0.5030
+2026-03-01 11:49:24 - INFO:   Rank 5: HP:0004308 ('Ventricular arrhythmia') - Score: 0.5030
+2026-03-01 11:49:24 - INFO:   Rank 6: HP:0005152 ('Myocardial or conduction system hamartoma') - Score: 0.4969
+2026-03-01 11:49:24 - INFO:   Rank 7: HP:0034343 ('Requires heterozygosity') - Score: 0.4949
+2026-03-01 11:49:24 - INFO:   Rank 8: HP:0011579 ('Unbalanced AVC defect') - Score: 0.4941
+2026-03-01 11:49:24 - INFO:   Rank 9: HP:0031904 ('Abnormal CH50') - Score: 0.4924
+2026-03-01 11:49:24 - INFO:   Rank 10: HP:0004308 ('arrhythmia ventricular') - Score: 0.4922
+2026-03-01 11:49:24 - INFO:   Rank 11: HP:0011579 ('AVC defect unbalanced') - Score: 0.4908
+2026-03-01 11:49:24 - INFO:   Rank 12: HP:0001629 ('vsd') - Score: 0.4898
+2026-03-01 11:49:24 - INFO:   Rank 13: HP:0001629 ('VSD') - Score: 0.4898
+2026-03-01 11:49:24 - INFO:   Rank 14: HP:0012232 ('short qt') - Score: 0.4851
+2026-03-01 11:49:24 - INFO:   Rank 15: HP:0001627 ('Heart defect') - Score: 0.4842
+2026-03-01 11:49:24 - INFO:   Rank 16: HP:0011675 ('Arrhythmias') - Score: 0.4837
+2026-03-01 11:49:24 - INFO:   Rank 17: HP:0005147 ('Bidirectional ventricular ectopy') - Score: 0.4835
+2026-03-01 11:49:24 - INFO:   Rank 18: HP:0031899 ('Abnormal factor V activity') - Score: 0.4822
+2026-03-01 11:49:24 - INFO:   Rank 19: HP:0001657 ('increased qt interval') - Score: 0.4806
+2026-03-01 11:49:24 - INFO:   Rank 20: HP:0011675 ('Cardiac arrhythmias') - Score: 0.4806
+2026-03-01 11:49:24 - INFO:   Rank 21: HP:0011708 ('Mobitz type 2 atrioventricular block') - Score: 0.4801
+2026-03-01 11:49:24 - INFO:   Rank 22: HP:0010984 ('Digenic inheritance') - Score: 0.4792
+2026-03-01 11:49:24 - INFO:   Rank 23: HP:0011215 ('Hemihypsarrhythmia') - Score: 0.4785
+2026-03-01 11:49:24 - INFO:   Rank 24: HP:0033372 ('Abnormal KCO') - Score: 0.4776
+2026-03-01 11:49:24 - INFO:   Rank 25: HP:6000230 ('Decreased muscle caveolin-3 level') - Score: 0.4767
+2026-03-01 11:49:24 - INFO:   Rank 26: HP:6001162 ('High voltage R wave in V1/V2') - Score: 0.4756
+2026-03-01 11:49:24 - INFO:   Rank 27: HP:0011675 ('Arrhythmia') - Score: 0.4735
+2026-03-01 11:49:24 - INFO:   Rank 28: HP:0011675 ('Cardiac arrhythmia') - Score: 0.4733
+2026-03-01 11:49:24 - INFO:   Rank 29: HP:0011042 ('Abnormality of potassium homeostasis') - Score: 0.4727
+2026-03-01 11:49:24 - INFO:   Rank 30: HP:0011716 ('junctional tachycardia') - Score: 0.4718
+2026-03-01 11:49:24 - INFO:   Rank 31: HP:0000007 ('autosomal recessive') - Score: 0.4687
+2026-03-01 11:49:24 - INFO:   Rank 32: HP:0000007 ('Autosomal recessive') - Score: 0.4687
+2026-03-01 11:49:24 - INFO:   Rank 33: HP:4000162 ('SCOT activity low in fibroblasts') - Score: 0.4681
+2026-03-01 11:49:24 - INFO:   Rank 34: HP:0011577 ('Partial AVC defect') - Score: 0.4679
+2026-03-01 11:49:24 - INFO:   Rank 35: HP:0011576 ('intermediate atrioventricular canal defect') - Score: 0.4676
+2026-03-01 11:49:24 - INFO:   Rank 36: HP:0011576 ('Intermediate atrioventricular canal defect') - Score: 0.4676
+2026-03-01 11:49:24 - INFO:   Rank 37: HP:4000171 ('Voltage gated potassium channel antibodies in blood') - Score: 0.4667
+2026-03-01 11:49:24 - INFO:   Rank 38: HP:0034040 ('Bidirectional ventricular tachycardia') - Score: 0.4667
+2026-03-01 11:49:24 - INFO:   Rank 39: HP:0012726 ('Recurrent low potassium') - Score: 0.4666
+2026-03-01 11:49:24 - INFO:   Rank 40: HP:0500152 ('Hypocystinemia') - Score: 0.4664
+2026-03-01 11:49:24 - INFO:   Rank 41: HP:0031862 ('Increased heart rate variability') - Score: 0.4663
+2026-03-01 11:49:24 - INFO:   Rank 42: HP:0005184 ('Prolonged QTc interval') - Score: 0.4661
+2026-03-01 11:49:24 - INFO:   Rank 43: HP:0001639 ('HCM') - Score: 0.4660
+2026-03-01 11:49:24 - INFO:   Rank 44: HP:0011042 ('Abnormal circulating potassium concentration') - Score: 0.4658
+2026-03-01 11:49:24 - INFO: --- Final Search Results for 'heterozygous variant in the KCNH2 gene' (Top 15) ---
+2026-03-01 11:49:24 - INFO:   Final Rank 0: HP:0004308 (Synonym: 'Ventricular arrhythmias') - Score: 0.5102
+2026-03-01 11:49:24 - INFO:   Final Rank 1: HP:0011682 (Synonym: 'Type 2 ventricular septal defect') - Score: 0.5073
+2026-03-01 11:49:24 - INFO:   Final Rank 2: HP:0031677 (Synonym: 'polymorphic vt') - Score: 0.5062
+2026-03-01 11:49:24 - INFO:   Final Rank 3: HP:0005152 (Synonym: 'Myocardial or conduction system hamartoma') - Score: 0.4969
+2026-03-01 11:49:24 - INFO:   Final Rank 4: HP:0034343 (Synonym: 'Requires heterozygosity') - Score: 0.4949
+2026-03-01 11:49:24 - INFO:   Final Rank 5: HP:0011579 (Synonym: 'Unbalanced AVC defect') - Score: 0.4941
+2026-03-01 11:49:24 - INFO:   Final Rank 6: HP:0031904 (Synonym: 'Abnormal CH50') - Score: 0.4924
+2026-03-01 11:49:24 - INFO:   Final Rank 7: HP:0001629 (Synonym: 'vsd') - Score: 0.4898
+2026-03-01 11:49:24 - INFO:   Final Rank 8: HP:0012232 (Synonym: 'short qt') - Score: 0.4851
+2026-03-01 11:49:24 - INFO:   Final Rank 9: HP:0001627 (Synonym: 'Heart defect') - Score: 0.4842
+2026-03-01 11:49:24 - INFO:   Final Rank 10: HP:0011675 (Synonym: 'Arrhythmias') - Score: 0.4837
+2026-03-01 11:49:24 - INFO:   Final Rank 11: HP:0005147 (Synonym: 'Bidirectional ventricular ectopy') - Score: 0.4835
+2026-03-01 11:49:24 - INFO:   Final Rank 12: HP:0031899 (Synonym: 'Abnormal factor V activity') - Score: 0.4822
+2026-03-01 11:49:24 - INFO:   Final Rank 13: HP:0001657 (Synonym: 'increased qt interval') - Score: 0.4806
+2026-03-01 11:49:24 - INFO:   Final Rank 14: HP:0011708 (Synonym: 'Mobitz type 2 atrioventricular block') - Score: 0.4801
+2026-03-01 11:49:24 - INFO: For phrase 'heterozygous variant in the KCNH2 gene', matched context sentence: 'Genetic testing revealed an heterozygous variant in the KCNH2 gene NM_000238.4: c.772C>T, p.(Pro241Leu) in exon 4 which has been reported in individuals with LQTS'
+2026-03-01 11:49:24 - INFO: --- Phrase Search Results for 'NM_000238.4: c.772C>T, p.(Pro241Leu) in exon 4' ---
+2026-03-01 11:49:24 - INFO:   Rank 0: HP:0012380 ('reduced carnitine o-palmitoyltransferase level') - Score: 0.3703
+2026-03-01 11:49:24 - INFO:   Rank 1: HP:6000749 ('Elevated circulating type I procollagen aminoterminal propeptide concentration') - Score: 0.3590
+2026-03-01 11:49:24 - INFO:   Rank 2: HP:0025202 ('Elevated apolipoprotein A-IV level') - Score: 0.3575
+2026-03-01 11:49:24 - INFO:   Rank 3: HP:6001412 ('Elevated circulating C-terminal telopeptide cross-link of type1 collagen concentration') - Score: 0.3546
+2026-03-01 11:49:24 - INFO:   Rank 4: HP:0025202 ('Elevated circulating apolipoprotein A-IV concentration') - Score: 0.3520
+2026-03-01 11:49:24 - INFO:   Rank 5: HP:0003784 ('Type 1 collagen overmodification') - Score: 0.3519
+2026-03-01 11:49:24 - INFO:   Rank 6: HP:0011227 ('persistently elevated crp') - Score: 0.3378
+2026-03-01 11:49:24 - INFO:   Rank 7: HP:0012380 ('reduced carnitine o-palmitoyltransferase level, leading to a reduced activity of the reaction: palmitoyl-coa + l-carnitine = coa + l-palmitoylcarnitine.') - Score: 0.3324
+2026-03-01 11:49:24 - INFO:   Rank 8: HP:0033300 ('Increased circulating complement factor H related protein 1 concentration') - Score: 0.3318
+2026-03-01 11:49:24 - INFO:   Rank 9: HP:0012273 ('Increased carotid artery intimal medial thickness') - Score: 0.3314
+2026-03-01 11:49:24 - INFO:   Rank 10: HP:0031800 ('Elevated circulating apolipoprotein A-II concentration') - Score: 0.3275
+2026-03-01 11:49:24 - INFO:   Rank 11: HP:0006780 ('parathyroid cancer with high pth') - Score: 0.3274
+2026-03-01 11:49:24 - INFO:   Rank 12: HP:0012380 ('Reduced tissue carnitine O-palmitoyltransferase 2 activity') - Score: 0.3254
+2026-03-01 11:49:24 - INFO:   Rank 13: HP:0034912 ('Elevated circulating apolipoprotein E concentration') - Score: 0.3252
+2026-03-01 11:49:24 - INFO:   Rank 14: HP:0003529 ('parathormoneindependent increased renal tubular ca reabsorption') - Score: 0.3245
+2026-03-01 11:49:24 - INFO:   Rank 15: HP:0004758 ('Catecholaminergic polymorphic ventricular tachycardia') - Score: 0.3221
+2026-03-01 11:49:24 - INFO:   Rank 16: HP:0410360 ('Increased core 1 O-glycan level') - Score: 0.3216
+2026-03-01 11:49:24 - INFO:   Rank 17: HP:0033382 ('Elevated circulating palmitoylcarnitine concentration') - Score: 0.3200
+2026-03-01 11:49:24 - INFO:   Rank 18: HP:0031822 ('Elevated hypoxanthine-guanine phosphoribosyltransferase level') - Score: 0.3196
+2026-03-01 11:49:24 - INFO:   Rank 19: HP:0031240 ('Juxtafoveal choroidal neovascularization') - Score: 0.3173
+2026-03-01 11:49:24 - INFO:   Rank 20: HP:0034175 ('Increased circulating interleukin 27 concentration') - Score: 0.3164
+2026-03-01 11:49:24 - INFO:   Rank 21: HP:0032586 ('Renal interstitial plasma cell infiltration') - Score: 0.3162
+2026-03-01 11:49:24 - INFO:   Rank 22: HP:0031800 ('Elevated apolipoprotein A-II level') - Score: 0.3161
+2026-03-01 11:49:24 - INFO:   Rank 23: HP:0034662 ('Elevated urine 2-methylcitric acid level') - Score: 0.3156
+2026-03-01 11:49:24 - INFO:   Rank 24: HP:0003165 ('Elevated circulating PTH level') - Score: 0.3154
+2026-03-01 11:49:24 - INFO:   Rank 25: HP:0032184 ('Increased memory T cell proportion') - Score: 0.3154
+2026-03-01 11:49:24 - INFO:   Rank 26: HP:0008200 ('primary hyperparathyroidism') - Score: 0.3146
+2026-03-01 11:49:24 - INFO:   Rank 27: HP:0008200 ('Primary hyperparathyroidism') - Score: 0.3146
+2026-03-01 11:49:24 - INFO:   Rank 28: HP:0032284 ('Ultra-low vision with retained motion projection') - Score: 0.3138
+2026-03-01 11:49:24 - INFO:   Rank 29: HP:6000419 ('Elevated circulating proinsulin concentration') - Score: 0.3131
+2026-03-01 11:49:24 - INFO:   Rank 30: HP:0040243 ('Prolonged euglobulin clot lysis time') - Score: 0.3128
+2026-03-01 11:49:24 - INFO:   Rank 31: HP:0008358 ('Prolinemia') - Score: 0.3123
+2026-03-01 11:49:24 - INFO:   Rank 32: HP:0031800 ('Elevated Apo-AII level') - Score: 0.3121
+2026-03-01 11:49:24 - INFO:   Rank 33: HP:0410396 ('Increased central memory CD8+ T cell proportion') - Score: 0.3119
+2026-03-01 11:49:24 - INFO:   Rank 34: HP:0033112 ('Elevated apolipoprotein C-III level') - Score: 0.3110
+2026-03-01 11:49:24 - INFO:   Rank 35: HP:0031800 ('Elevated apoA-II level') - Score: 0.3107
+2026-03-01 11:49:24 - INFO:   Rank 36: HP:0410395 ('Increased effector memory CD8+ T cell proportion') - Score: 0.3106
+2026-03-01 11:49:24 - INFO:   Rank 37: HP:0031544 ('Elevated circulating palmitoleylcarnitine concentration') - Score: 0.3101
+2026-03-01 11:49:24 - INFO:   Rank 38: HP:0031822 ('Elevated 6-hydroxypurine phosphoribosyltransferase level') - Score: 0.3100
+2026-03-01 11:49:24 - INFO:   Rank 39: HP:0008151 ('prolonged prothrombin time') - Score: 0.3095
+2026-03-01 11:49:24 - INFO:   Rank 40: HP:0008151 ('Prolonged prothrombin time') - Score: 0.3095
+2026-03-01 11:49:24 - INFO:   Rank 41: HP:0030234 ('Highly elevated serum phosph-CK') - Score: 0.3093
+2026-03-01 11:49:24 - INFO:   Rank 42: HP:0032339 ('Polyclonal elevated circulating IgE concentration') - Score: 0.3088
+2026-03-01 11:49:24 - INFO:   Rank 43: HP:0030795 ('Reduced C peptide level') - Score: 0.3084
+2026-03-01 11:49:24 - INFO:   Rank 44: HP:0030503 ('Juxtafoveal telangiectasia') - Score: 0.3081
+2026-03-01 11:49:24 - INFO: --- Final Search Results for 'NM_000238.4: c.772C>T, p.(Pro241Leu) in exon 4' (Top 15) ---
+2026-03-01 11:49:24 - INFO:   Final Rank 0: HP:0012380 (Synonym: 'reduced carnitine o-palmitoyltransferase level') - Score: 0.3703
+2026-03-01 11:49:24 - INFO:   Final Rank 1: HP:6000749 (Synonym: 'Elevated circulating type I procollagen aminoterminal propeptide concentration') - Score: 0.3590
+2026-03-01 11:49:24 - INFO:   Final Rank 2: HP:0025202 (Synonym: 'Elevated apolipoprotein A-IV level') - Score: 0.3575
+2026-03-01 11:49:24 - INFO:   Final Rank 3: HP:6001412 (Synonym: 'Elevated circulating C-terminal telopeptide cross-link of type1 collagen concentration') - Score: 0.3546
+2026-03-01 11:49:24 - INFO:   Final Rank 4: HP:0003784 (Synonym: 'Type 1 collagen overmodification') - Score: 0.3519
+2026-03-01 11:49:24 - INFO:   Final Rank 5: HP:0011227 (Synonym: 'persistently elevated crp') - Score: 0.3378
+2026-03-01 11:49:24 - INFO:   Final Rank 6: HP:0033300 (Synonym: 'Increased circulating complement factor H related protein 1 concentration') - Score: 0.3318
+2026-03-01 11:49:24 - INFO:   Final Rank 7: HP:0012273 (Synonym: 'Increased carotid artery intimal medial thickness') - Score: 0.3314
+2026-03-01 11:49:24 - INFO:   Final Rank 8: HP:0031800 (Synonym: 'Elevated circulating apolipoprotein A-II concentration') - Score: 0.3275
+2026-03-01 11:49:24 - INFO:   Final Rank 9: HP:0006780 (Synonym: 'parathyroid cancer with high pth') - Score: 0.3274
+2026-03-01 11:49:24 - INFO:   Final Rank 10: HP:0034912 (Synonym: 'Elevated circulating apolipoprotein E concentration') - Score: 0.3252
+2026-03-01 11:49:24 - INFO:   Final Rank 11: HP:0003529 (Synonym: 'parathormoneindependent increased renal tubular ca reabsorption') - Score: 0.3245
+2026-03-01 11:49:24 - INFO:   Final Rank 12: HP:0004758 (Synonym: 'Catecholaminergic polymorphic ventricular tachycardia') - Score: 0.3221
+2026-03-01 11:49:24 - INFO:   Final Rank 13: HP:0410360 (Synonym: 'Increased core 1 O-glycan level') - Score: 0.3216
+2026-03-01 11:49:24 - INFO:   Final Rank 14: HP:0033382 (Synonym: 'Elevated circulating palmitoylcarnitine concentration') - Score: 0.3200
+2026-03-01 11:49:24 - INFO: For phrase 'NM_000238.4: c.772C>T, p.(Pro241Leu) in exon 4', matched context sentence: 'Genetic testing revealed an heterozygous variant in the KCNH2 gene NM_000238.4: c.772C>T, p.(Pro241Leu) in exon 4 which has been reported in individuals with LQTS'
+2026-03-01 11:49:24 - INFO: --- Phrase Search Results for 'prolonged QT interval' ---
+2026-03-01 11:49:24 - INFO:   Rank 0: HP:0001657 ('prolonged qt interval') - Score: 1.0000
+2026-03-01 11:49:24 - INFO:   Rank 1: HP:0001657 ('Prolonged QT interval') - Score: 1.0000
+2026-03-01 11:49:24 - INFO:   Rank 2: HP:0001657 ('interval prolonged qt') - Score: 0.9807
+2026-03-01 11:49:24 - INFO:   Rank 3: HP:0001657 ('intervals prolonged qt') - Score: 0.9734
+2026-03-01 11:49:24 - INFO:   Rank 4: HP:0001657 ('qt interval prolonged') - Score: 0.9710
+2026-03-01 11:49:24 - INFO:   Rank 5: HP:0001657 ('increased qt interval') - Score: 0.9590
+2026-03-01 11:49:24 - INFO:   Rank 6: HP:0001657 ('prolonged qt') - Score: 0.9570
+2026-03-01 11:49:24 - INFO:   Rank 7: HP:0001657 ('intervals prolong qt') - Score: 0.9420
+2026-03-01 11:49:24 - INFO:   Rank 8: HP:0001657 ('interval prolong qt') - Score: 0.9393
+2026-03-01 11:49:24 - INFO:   Rank 9: HP:0001657 ('qt prolonged') - Score: 0.9294
+2026-03-01 11:49:24 - INFO:   Rank 10: HP:0001657 ('electrocardiogram qt prolonged') - Score: 0.9109
+2026-03-01 11:49:24 - INFO:   Rank 11: HP:0001657 ('Prolong qt interval on ekg') - Score: 0.8997
+2026-03-01 11:49:24 - INFO:   Rank 12: HP:0001657 ('prolong qt') - Score: 0.8943
+2026-03-01 11:49:24 - INFO:   Rank 13: HP:0005184 ('Prolonged QTc interval') - Score: 0.8902
+2026-03-01 11:49:24 - INFO:   Rank 14: HP:0001657 ('long qt') - Score: 0.8755
+2026-03-01 11:49:24 - INFO:   Rank 15: HP:0001657 ('Long QT syndrome') - Score: 0.8113
+2026-03-01 11:49:24 - INFO:   Rank 16: HP:0005184 ('extended qtc interval') - Score: 0.8099
+2026-03-01 11:49:24 - INFO:   Rank 17: HP:0012232 ('shortened qt interval') - Score: 0.7890
+2026-03-01 11:49:24 - INFO:   Rank 18: HP:0012232 ('Shortened QT interval') - Score: 0.7890
+2026-03-01 11:49:24 - INFO:   Rank 19: HP:0012248 ('prolonged pr interval') - Score: 0.7723
+2026-03-01 11:49:24 - INFO:   Rank 20: HP:0012248 ('Prolonged PR interval') - Score: 0.7723
+2026-03-01 11:49:24 - INFO:   Rank 21: HP:0031547 ('Abnormal QT interval') - Score: 0.7636
+2026-03-01 11:49:24 - INFO:   Rank 22: HP:0006677 ('prolonged qrs complex') - Score: 0.7525
+2026-03-01 11:49:24 - INFO:   Rank 23: HP:0006677 ('Prolonged QRS complex') - Score: 0.7525
+2026-03-01 11:49:24 - INFO:   Rank 24: HP:0012232 ('short qt') - Score: 0.7516
+2026-03-01 11:49:24 - INFO:   Rank 25: HP:0012248 ('prolonged p-r interval') - Score: 0.7113
+2026-03-01 11:49:24 - INFO:   Rank 26: HP:0012232 ('electrocardiogram qt shortened') - Score: 0.7059
+2026-03-01 11:49:24 - INFO:   Rank 27: HP:0012248 ('Electrocardiographic long PR interval') - Score: 0.7053
+2026-03-01 11:49:24 - INFO:   Rank 28: HP:0012248 ('electrocardiogram pr prolongation') - Score: 0.6989
+2026-03-01 11:49:24 - INFO:   Rank 29: HP:0008151 ('prolonged prothrombin time') - Score: 0.6986
+2026-03-01 11:49:24 - INFO:   Rank 30: HP:0008151 ('Prolonged prothrombin time') - Score: 0.6986
+2026-03-01 11:49:24 - INFO:   Rank 31: HP:0006677 ('ekg prolonged qrs') - Score: 0.6944
+2026-03-01 11:49:24 - INFO:   Rank 32: HP:0008151 ('prothrombin time prolonged') - Score: 0.6930
+2026-03-01 11:49:24 - INFO:   Rank 33: HP:0003645 ('prolonged ptt') - Score: 0.6889
+2026-03-01 11:49:24 - INFO:   Rank 34: HP:0003645 ('Prolonged PTT') - Score: 0.6889
+2026-03-01 11:49:24 - INFO:   Rank 35: HP:0012248 ('Lengthened PR interval on EKG') - Score: 0.6867
+2026-03-01 11:49:24 - INFO:   Rank 36: HP:0031597 ('PR interval elevation') - Score: 0.6851
+2026-03-01 11:49:24 - INFO:   Rank 37: HP:0006677 ('Prolonged QRS complex on EKG') - Score: 0.6843
+2026-03-01 11:49:24 - INFO:   Rank 38: HP:0006677 ('electrocardiogram qrs complex prolonged') - Score: 0.6829
+2026-03-01 11:49:24 - INFO:   Rank 39: HP:0025075 ('Increased QRS voltage') - Score: 0.6824
+2026-03-01 11:49:24 - INFO:   Rank 40: HP:0005542 ('Prolonged clotting time') - Score: 0.6709
+2026-03-01 11:49:24 - INFO:   Rank 41: HP:0034308 ('Prolonged P wave') - Score: 0.6671
+2026-03-01 11:49:24 - INFO:   Rank 42: HP:0006677 ('qrs widen') - Score: 0.6669
+2026-03-01 11:49:24 - INFO:   Rank 43: HP:0008151 ('Prolonged PT') - Score: 0.6643
+2026-03-01 11:49:24 - INFO:   Rank 44: HP:0003645 ('ptt prolonged') - Score: 0.6623
+2026-03-01 11:49:24 - INFO: --- Final Search Results for 'prolonged QT interval' (Top 12) ---
+2026-03-01 11:49:24 - INFO:   Final Rank 0: HP:0001657 (Synonym: 'prolonged qt interval') - Score: 1.0000
+2026-03-01 11:49:24 - INFO:   Final Rank 1: HP:0005184 (Synonym: 'Prolonged QTc interval') - Score: 0.8902
+2026-03-01 11:49:24 - INFO:   Final Rank 2: HP:0012232 (Synonym: 'shortened qt interval') - Score: 0.7890
+2026-03-01 11:49:24 - INFO:   Final Rank 3: HP:0012248 (Synonym: 'prolonged pr interval') - Score: 0.7723
+2026-03-01 11:49:24 - INFO:   Final Rank 4: HP:0031547 (Synonym: 'Abnormal QT interval') - Score: 0.7636
+2026-03-01 11:49:24 - INFO:   Final Rank 5: HP:0006677 (Synonym: 'prolonged qrs complex') - Score: 0.7525
+2026-03-01 11:49:24 - INFO:   Final Rank 6: HP:0008151 (Synonym: 'prolonged prothrombin time') - Score: 0.6986
+2026-03-01 11:49:24 - INFO:   Final Rank 7: HP:0003645 (Synonym: 'prolonged ptt') - Score: 0.6889
+2026-03-01 11:49:24 - INFO:   Final Rank 8: HP:0031597 (Synonym: 'PR interval elevation') - Score: 0.6851
+2026-03-01 11:49:24 - INFO:   Final Rank 9: HP:0025075 (Synonym: 'Increased QRS voltage') - Score: 0.6824
+2026-03-01 11:49:24 - INFO:   Final Rank 10: HP:0005542 (Synonym: 'Prolonged clotting time') - Score: 0.6709
+2026-03-01 11:49:24 - INFO:   Final Rank 11: HP:0034308 (Synonym: 'Prolonged P wave') - Score: 0.6671
+2026-03-01 11:49:24 - INFO: For phrase 'prolonged QT interval', matched context sentence: 'electrocardiogram recording showed a prolonged qt interval (ecg) interval (QTc of 555 ms) and was otherwise normal (figure 1)'
+2026-03-01 11:49:24 - INFO: --- Phrase Search Results for 'QTc of 555 ms' ---
+2026-03-01 11:49:24 - INFO:   Rank 0: HP:0005184 ('extended qtc interval') - Score: 0.7082
+2026-03-01 11:49:24 - INFO:   Rank 1: HP:0005184 ('Prolonged QTc interval') - Score: 0.6710
+2026-03-01 11:49:24 - INFO:   Rank 2: HP:0001657 ('prolong qt') - Score: 0.6326
+2026-03-01 11:49:24 - INFO:   Rank 3: HP:0001657 ('long qt') - Score: 0.6076
+2026-03-01 11:49:24 - INFO:   Rank 4: HP:0001657 ('qt prolonged') - Score: 0.5985
+2026-03-01 11:49:24 - INFO:   Rank 5: HP:0001657 ('interval prolong qt') - Score: 0.5930
+2026-03-01 11:49:24 - INFO:   Rank 6: HP:0012232 ('electrocardiogram qt shortened') - Score: 0.5921
+2026-03-01 11:49:24 - INFO:   Rank 7: HP:0001657 ('intervals prolong qt') - Score: 0.5896
+2026-03-01 11:49:24 - INFO:   Rank 8: HP:0012232 ('short qt') - Score: 0.5887
+2026-03-01 11:49:24 - INFO:   Rank 9: HP:0012232 ('shortened qt interval') - Score: 0.5887
+2026-03-01 11:49:24 - INFO:   Rank 10: HP:0012232 ('Shortened QT interval') - Score: 0.5887
+2026-03-01 11:49:24 - INFO:   Rank 11: HP:0001657 ('prolonged qt') - Score: 0.5827
+2026-03-01 11:49:24 - INFO:   Rank 12: HP:0001657 ('increased qt interval') - Score: 0.5748
+2026-03-01 11:49:24 - INFO:   Rank 13: HP:0001657 ('electrocardiogram qt prolonged') - Score: 0.5713
+2026-03-01 11:49:24 - INFO:   Rank 14: HP:0005184 ('the patient, a 65-year-old woman, was diagnosed with a prolonged qtc interval, a cardiac condition that increases the risk of abnormal heart rhythms.') - Score: 0.5644
+2026-03-01 11:49:24 - INFO:   Rank 15: HP:0001657 ('Long QT syndrome') - Score: 0.5618
+2026-03-01 11:49:24 - INFO:   Rank 16: HP:0001657 ('qt interval prolonged') - Score: 0.5549
+2026-03-01 11:49:24 - INFO:   Rank 17: HP:0001657 ('intervals prolonged qt') - Score: 0.5546
+2026-03-01 11:49:24 - INFO:   Rank 18: HP:0001657 ('prolonged qt interval') - Score: 0.5538
+2026-03-01 11:49:24 - INFO:   Rank 19: HP:0001657 ('Prolonged QT interval') - Score: 0.5538
+2026-03-01 11:49:24 - INFO:   Rank 20: HP:0001657 ('interval prolonged qt') - Score: 0.5492
+2026-03-01 11:49:24 - INFO:   Rank 21: HP:0031547 ('Abnormal QT interval') - Score: 0.5306
+2026-03-01 11:49:24 - INFO:   Rank 22: HP:0001657 ('Prolong qt interval on ekg') - Score: 0.5305
+2026-03-01 11:49:24 - INFO:   Rank 23: HP:0001622 ('Shortened gestation time') - Score: 0.5221
+2026-03-01 11:49:24 - INFO:   Rank 24: HP:0033431 ('CMV colitis') - Score: 0.5130
+2026-03-01 11:49:24 - INFO:   Rank 25: HP:0034399 ('Prolonged central motor conduction time') - Score: 0.5054
+2026-03-01 11:49:24 - INFO:   Rank 26: HP:0025434 ('Reduced CH50') - Score: 0.5050
+2026-03-01 11:49:24 - INFO:   Rank 27: HP:0034063 ('ICA512') - Score: 0.5027
+2026-03-01 11:49:24 - INFO:   Rank 28: HP:0410204 ('Increased intestinal transit time') - Score: 0.5016
+2026-03-01 11:49:24 - INFO:   Rank 29: HP:0033431 ('Cytomegalovirus colitis') - Score: 0.4986
+2026-03-01 11:49:24 - INFO:   Rank 30: HP:5200403 ('Time agnosia') - Score: 0.4977
+2026-03-01 11:49:24 - INFO:   Rank 31: HP:0005542 ('Prolonged clotting time') - Score: 0.4970
+2026-03-01 11:49:24 - INFO:   Rank 32: HP:0020193 ('Prolonged reptilase time') - Score: 0.4966
+2026-03-01 11:49:24 - INFO:   Rank 33: HP:0031912 ('Trigeminal anaesthesia') - Score: 0.4940
+2026-03-01 11:49:24 - INFO:   Rank 34: HP:0031912 ('Trigeminal anesthesia') - Score: 0.4938
+2026-03-01 11:49:24 - INFO:   Rank 35: HP:0030896 ('Abnormal gastrointestinal transit time') - Score: 0.4903
+2026-03-01 11:49:24 - INFO:   Rank 36: HP:0025297 ('Prolonged') - Score: 0.4899
+2026-03-01 11:49:24 - INFO:   Rank 37: HP:0007074 ('Thick corpus callosum') - Score: 0.4876
+2026-03-01 11:49:24 - INFO:   Rank 38: HP:0007112 ('Temporal cortical atrophy') - Score: 0.4870
+2026-03-01 11:49:24 - INFO:   Rank 39: HP:0011540 ('cTGA') - Score: 0.4850
+2026-03-01 11:49:24 - INFO:   Rank 40: HP:0031332 ('Cardiomyocyte degeneration') - Score: 0.4826
+2026-03-01 11:49:24 - INFO:   Rank 41: HP:0031196 ('Thin myocardium compact layer') - Score: 0.4823
+2026-03-01 11:49:24 - INFO:   Rank 42: HP:0012819 ('myocarditis') - Score: 0.4819
+2026-03-01 11:49:24 - INFO:   Rank 43: HP:0012819 ('Myocarditis') - Score: 0.4819
+2026-03-01 11:49:24 - INFO:   Rank 44: HP:0006677 ('prolonged qrs complex') - Score: 0.4815
+2026-03-01 11:49:24 - INFO: --- Final Search Results for 'QTc of 555 ms' (Top 15) ---
+2026-03-01 11:49:24 - INFO:   Final Rank 0: HP:0005184 (Synonym: 'extended qtc interval') - Score: 0.7082
+2026-03-01 11:49:24 - INFO:   Final Rank 1: HP:0001657 (Synonym: 'prolong qt') - Score: 0.6326
+2026-03-01 11:49:24 - INFO:   Final Rank 2: HP:0012232 (Synonym: 'electrocardiogram qt shortened') - Score: 0.5921
+2026-03-01 11:49:24 - INFO:   Final Rank 3: HP:0031547 (Synonym: 'Abnormal QT interval') - Score: 0.5306
+2026-03-01 11:49:24 - INFO:   Final Rank 4: HP:0001622 (Synonym: 'Shortened gestation time') - Score: 0.5221
+2026-03-01 11:49:24 - INFO:   Final Rank 5: HP:0033431 (Synonym: 'CMV colitis') - Score: 0.5130
+2026-03-01 11:49:24 - INFO:   Final Rank 6: HP:0034399 (Synonym: 'Prolonged central motor conduction time') - Score: 0.5054
+2026-03-01 11:49:24 - INFO:   Final Rank 7: HP:0025434 (Synonym: 'Reduced CH50') - Score: 0.5050
+2026-03-01 11:49:24 - INFO:   Final Rank 8: HP:0034063 (Synonym: 'ICA512') - Score: 0.5027
+2026-03-01 11:49:24 - INFO:   Final Rank 9: HP:0410204 (Synonym: 'Increased intestinal transit time') - Score: 0.5016
+2026-03-01 11:49:24 - INFO:   Final Rank 10: HP:5200403 (Synonym: 'Time agnosia') - Score: 0.4977
+2026-03-01 11:49:24 - INFO:   Final Rank 11: HP:0005542 (Synonym: 'Prolonged clotting time') - Score: 0.4970
+2026-03-01 11:49:24 - INFO:   Final Rank 12: HP:0020193 (Synonym: 'Prolonged reptilase time') - Score: 0.4966
+2026-03-01 11:49:24 - INFO:   Final Rank 13: HP:0031912 (Synonym: 'Trigeminal anaesthesia') - Score: 0.4940
+2026-03-01 11:49:24 - INFO:   Final Rank 14: HP:0030896 (Synonym: 'Abnormal gastrointestinal transit time') - Score: 0.4903
+2026-03-01 11:49:24 - INFO: For phrase 'QTc of 555 ms', matched context sentence: 'electrocardiogram recording showed a prolonged qt interval (ecg) interval (QTc of 555 ms) and was otherwise normal (figure 1)'
+2026-03-01 11:49:24 - INFO: --- Phrase Search Results for 'supraventricular tachycardia' ---
+2026-03-01 11:49:24 - INFO:   Rank 0: HP:0004755 ('Supraventricular tachycardia') - Score: 1.0000
+2026-03-01 11:49:24 - INFO:   Rank 1: HP:0004763 ('Episodic supraventricular tachycardia') - Score: 0.8791
+2026-03-01 11:49:24 - INFO:   Rank 2: HP:0004755 ('Supraventricular tachyarrhythmia') - Score: 0.8674
+2026-03-01 11:49:24 - INFO:   Rank 3: HP:0011703 ('sinus tachycardia') - Score: 0.8481
+2026-03-01 11:49:24 - INFO:   Rank 4: HP:0011703 ('Sinus tachycardia') - Score: 0.8481
+2026-03-01 11:49:24 - INFO:   Rank 5: HP:0004763 ('paroxysmal supraventricular tachycardia') - Score: 0.8321
+2026-03-01 11:49:24 - INFO:   Rank 6: HP:0004763 ('Paroxysmal supraventricular tachycardia') - Score: 0.8321
+2026-03-01 11:49:24 - INFO:   Rank 7: HP:0004755 ('SVT') - Score: 0.8191
+2026-03-01 11:49:24 - INFO:   Rank 8: HP:0011703 ('tachycardia sinus') - Score: 0.8122
+2026-03-01 11:49:24 - INFO:   Rank 9: HP:0004756 ('ventricular tachycardia') - Score: 0.8103
+2026-03-01 11:49:24 - INFO:   Rank 10: HP:0004756 ('Ventricular tachycardia') - Score: 0.8103
+2026-03-01 11:49:24 - INFO:   Rank 11: HP:0005115 ('supraventricular arrhythmias') - Score: 0.8049
+2026-03-01 11:49:24 - INFO:   Rank 12: HP:0005115 ('Supraventricular arrhythmias') - Score: 0.8049
+2026-03-01 11:49:24 - INFO:   Rank 13: HP:0004763 ('paroxysmal supraventricular tachycardia (psvt)') - Score: 0.7982
+2026-03-01 11:49:24 - INFO:   Rank 14: HP:0040182 ('inappropriate sinus tachycardia') - Score: 0.7952
+2026-03-01 11:49:24 - INFO:   Rank 15: HP:0040182 ('Inappropriate sinus tachycardia') - Score: 0.7952
+2026-03-01 11:49:24 - INFO:   Rank 16: HP:0004756 ('vt - ventricular tachycardia') - Score: 0.7931
+2026-03-01 11:49:24 - INFO:   Rank 17: HP:0004756 ('ventricular tachycardia (v-tach)') - Score: 0.7869
+2026-03-01 11:49:24 - INFO:   Rank 18: HP:0005115 ('supraventricular arrhythmia') - Score: 0.7820
+2026-03-01 11:49:24 - INFO:   Rank 19: HP:0005115 ('Supraventricular arrhythmia') - Score: 0.7820
+2026-03-01 11:49:24 - INFO:   Rank 20: HP:0005115 ('arrhythmia supraventricular') - Score: 0.7688
+2026-03-01 11:49:24 - INFO:   Rank 21: HP:0004751 ('Episodes of ventricular tachycardia') - Score: 0.7558
+2026-03-01 11:49:24 - INFO:   Rank 22: HP:0004763 ('PSVT') - Score: 0.7428
+2026-03-01 11:49:24 - INFO:   Rank 23: HP:0001649 ('Tachycardia') - Score: 0.7401
+2026-03-01 11:49:24 - INFO:   Rank 24: HP:0011703 ('Sinus tach') - Score: 0.7344
+2026-03-01 11:49:24 - INFO:   Rank 25: HP:0011703 ('Sinus tachy') - Score: 0.7290
+2026-03-01 11:49:24 - INFO:   Rank 26: HP:0006699 ('Ectopic supraventricular rhythms') - Score: 0.7268
+2026-03-01 11:49:24 - INFO:   Rank 27: HP:0031677 ('Polymorphic ventricular tachycardia') - Score: 0.7239
+2026-03-01 11:49:24 - INFO:   Rank 28: HP:0031676 ('Monomorphic ventricular tachycardia') - Score: 0.7191
+2026-03-01 11:49:24 - INFO:   Rank 29: HP:0004751 ('paroxysmal ventricular tachycardia') - Score: 0.7176
+2026-03-01 11:49:24 - INFO:   Rank 30: HP:0004751 ('Paroxysmal ventricular tachycardia') - Score: 0.7176
+2026-03-01 11:49:24 - INFO:   Rank 31: HP:0011688 ('Supraventricular tachycardia with an accessory connection mediated pathway') - Score: 0.7058
+2026-03-01 11:49:24 - INFO:   Rank 32: HP:0011701 ('Ectopic atrial tachycardia') - Score: 0.6989
+2026-03-01 11:49:24 - INFO:   Rank 33: HP:0011700 ('Automatic atrial tachycardia') - Score: 0.6886
+2026-03-01 11:49:24 - INFO:   Rank 34: HP:0011716 ('junctional tachycardia') - Score: 0.6857
+2026-03-01 11:49:24 - INFO:   Rank 35: HP:0006688 ('paroxysmal tachycardia') - Score: 0.6835
+2026-03-01 11:49:24 - INFO:   Rank 36: HP:0006688 ('Paroxysmal tachycardia') - Score: 0.6835
+2026-03-01 11:49:24 - INFO:   Rank 37: HP:0006688 ('episodic tachycardia') - Score: 0.6807
+2026-03-01 11:49:24 - INFO:   Rank 38: HP:0006699 ('Premature supraventricular beats') - Score: 0.6790
+2026-03-01 11:49:24 - INFO:   Rank 39: HP:0011694 ('Supraventricular tachycardia with a manifest accessory pathway') - Score: 0.6774
+2026-03-01 11:49:24 - INFO:   Rank 40: HP:0006671 ('atrial paroxysmal tachycardia') - Score: 0.6753
+2026-03-01 11:49:24 - INFO:   Rank 41: HP:0030247 ('svt - splanchnic vein thrombosis') - Score: 0.6725
+2026-03-01 11:49:24 - INFO:   Rank 42: HP:0006688 ('essential paroxysmal tachycardia') - Score: 0.6699
+2026-03-01 11:49:24 - INFO:   Rank 43: HP:0012173 ('Postural tachycardia') - Score: 0.6667
+2026-03-01 11:49:24 - INFO:   Rank 44: HP:0011687 ('Atrioventricular nodal tachycardia') - Score: 0.6642
+2026-03-01 11:49:24 - INFO: --- Final Search Results for 'supraventricular tachycardia' (Top 15) ---
+2026-03-01 11:49:24 - INFO:   Final Rank 0: HP:0004755 (Synonym: 'Supraventricular tachycardia') - Score: 1.0000
+2026-03-01 11:49:24 - INFO:   Final Rank 1: HP:0004763 (Synonym: 'Episodic supraventricular tachycardia') - Score: 0.8791
+2026-03-01 11:49:24 - INFO:   Final Rank 2: HP:0011703 (Synonym: 'sinus tachycardia') - Score: 0.8481
+2026-03-01 11:49:24 - INFO:   Final Rank 3: HP:0004756 (Synonym: 'ventricular tachycardia') - Score: 0.8103
+2026-03-01 11:49:24 - INFO:   Final Rank 4: HP:0005115 (Synonym: 'supraventricular arrhythmias') - Score: 0.8049
+2026-03-01 11:49:24 - INFO:   Final Rank 5: HP:0040182 (Synonym: 'inappropriate sinus tachycardia') - Score: 0.7952
+2026-03-01 11:49:24 - INFO:   Final Rank 6: HP:0004751 (Synonym: 'Episodes of ventricular tachycardia') - Score: 0.7558
+2026-03-01 11:49:24 - INFO:   Final Rank 7: HP:0001649 (Synonym: 'Tachycardia') - Score: 0.7401
+2026-03-01 11:49:24 - INFO:   Final Rank 8: HP:0006699 (Synonym: 'Ectopic supraventricular rhythms') - Score: 0.7268
+2026-03-01 11:49:24 - INFO:   Final Rank 9: HP:0031677 (Synonym: 'Polymorphic ventricular tachycardia') - Score: 0.7239
+2026-03-01 11:49:24 - INFO:   Final Rank 10: HP:0031676 (Synonym: 'Monomorphic ventricular tachycardia') - Score: 0.7191
+2026-03-01 11:49:24 - INFO:   Final Rank 11: HP:0011688 (Synonym: 'Supraventricular tachycardia with an accessory connection mediated pathway') - Score: 0.7058
+2026-03-01 11:49:24 - INFO:   Final Rank 12: HP:0011701 (Synonym: 'Ectopic atrial tachycardia') - Score: 0.6989
+2026-03-01 11:49:24 - INFO:   Final Rank 13: HP:0011700 (Synonym: 'Automatic atrial tachycardia') - Score: 0.6886
+2026-03-01 11:49:24 - INFO:   Final Rank 14: HP:0011716 (Synonym: 'junctional tachycardia') - Score: 0.6857
+2026-03-01 11:49:24 - INFO: For phrase 'supraventricular tachycardia', matched context sentence: 'The newborn had a short period of supraventricular tachycardia during the first week of life with spontaneous resolution'
+2026-03-01 11:49:24 - INFO: --- Phrase Search Results for 'spontaneous resolution of supraventricular tachycardia' ---
+2026-03-01 11:49:24 - INFO:   Rank 0: HP:0004755 ('Supraventricular tachycardia') - Score: 0.7839
+2026-03-01 11:49:24 - INFO:   Rank 1: HP:0004763 ('Episodic supraventricular tachycardia') - Score: 0.7316
+2026-03-01 11:49:24 - INFO:   Rank 2: HP:0004755 ('Supraventricular tachyarrhythmia') - Score: 0.7290
+2026-03-01 11:49:24 - INFO:   Rank 3: HP:0011703 ('sinus tachycardia') - Score: 0.7078
+2026-03-01 11:49:24 - INFO:   Rank 4: HP:0011703 ('Sinus tachycardia') - Score: 0.7078
+2026-03-01 11:49:24 - INFO:   Rank 5: HP:0040182 ('inappropriate sinus tachycardia') - Score: 0.6933
+2026-03-01 11:49:24 - INFO:   Rank 6: HP:0040182 ('Inappropriate sinus tachycardia') - Score: 0.6933
+2026-03-01 11:49:24 - INFO:   Rank 7: HP:0011703 ('tachycardia sinus') - Score: 0.6831
+2026-03-01 11:49:24 - INFO:   Rank 8: HP:0011688 ('Atrioventricular re-entry tachycardia') - Score: 0.6825
+2026-03-01 11:49:24 - INFO:   Rank 9: HP:0004763 ('paroxysmal supraventricular tachycardia') - Score: 0.6757
+2026-03-01 11:49:24 - INFO:   Rank 10: HP:0004763 ('Paroxysmal supraventricular tachycardia') - Score: 0.6757
+2026-03-01 11:49:24 - INFO:   Rank 11: HP:0031673 ('Orthodromic atrioventricular reentrant tachycardia') - Score: 0.6708
+2026-03-01 11:49:24 - INFO:   Rank 12: HP:0011699 ('Atrial reentry tachycardia') - Score: 0.6654
+2026-03-01 11:49:24 - INFO:   Rank 13: HP:0005115 ('supraventricular arrhythmias') - Score: 0.6640
+2026-03-01 11:49:24 - INFO:   Rank 14: HP:0005115 ('Supraventricular arrhythmias') - Score: 0.6640
+2026-03-01 11:49:24 - INFO:   Rank 15: HP:0031672 ('Reverse typical atrial flutter') - Score: 0.6611
+2026-03-01 11:49:24 - INFO:   Rank 16: HP:0004755 ('SVT') - Score: 0.6595
+2026-03-01 11:49:24 - INFO:   Rank 17: HP:0011699 ('intra-atrial reentry tachycardia') - Score: 0.6578
+2026-03-01 11:49:24 - INFO:   Rank 18: HP:0011703 ('Sinus tach') - Score: 0.6578
+2026-03-01 11:49:24 - INFO:   Rank 19: HP:0004763 ('paroxysmal supraventricular tachycardia (psvt)') - Score: 0.6535
+2026-03-01 11:49:24 - INFO:   Rank 20: HP:0004751 ('Episodes of ventricular tachycardia') - Score: 0.6526
+2026-03-01 11:49:24 - INFO:   Rank 21: HP:0004756 ('ventricular tachycardia (v-tach)') - Score: 0.6478
+2026-03-01 11:49:24 - INFO:   Rank 22: HP:0011717 ('Atrioventricular reentrant tachycardia') - Score: 0.6468
+2026-03-01 11:49:24 - INFO:   Rank 23: HP:0005115 ('supraventricular arrhythmia') - Score: 0.6431
+2026-03-01 11:49:24 - INFO:   Rank 24: HP:0005115 ('Supraventricular arrhythmia') - Score: 0.6431
+2026-03-01 11:49:24 - INFO:   Rank 25: HP:0011703 ('Sinus tachy') - Score: 0.6377
+2026-03-01 11:49:24 - INFO:   Rank 26: HP:0011700 ('Automatic atrial tachycardia') - Score: 0.6370
+2026-03-01 11:49:24 - INFO:   Rank 27: HP:0004756 ('ventricular tachycardia') - Score: 0.6363
+2026-03-01 11:49:24 - INFO:   Rank 28: HP:0004756 ('Ventricular tachycardia') - Score: 0.6363
+2026-03-01 11:49:24 - INFO:   Rank 29: HP:0031676 ('Monomorphic ventricular tachycardia') - Score: 0.6281
+2026-03-01 11:49:24 - INFO:   Rank 30: HP:0005115 ('arrhythmia supraventricular') - Score: 0.6248
+2026-03-01 11:49:24 - INFO:   Rank 31: HP:0004756 ('vt - ventricular tachycardia') - Score: 0.6218
+2026-03-01 11:49:24 - INFO:   Rank 32: HP:0004850 ('Recurrent venous thrombosis') - Score: 0.6202
+2026-03-01 11:49:24 - INFO:   Rank 33: HP:0011701 ('Ectopic atrial tachycardia') - Score: 0.6201
+2026-03-01 11:49:24 - INFO:   Rank 34: HP:0011701 ('Chaotic atrial tachycardia') - Score: 0.6186
+2026-03-01 11:49:24 - INFO:   Rank 35: HP:0006688 ('episodic tachycardia') - Score: 0.6183
+2026-03-01 11:49:24 - INFO:   Rank 36: HP:0031674 ('Antidromic atrioventricular reentrant tachycardia') - Score: 0.6112
+2026-03-01 11:49:24 - INFO:   Rank 37: HP:0006699 ('Ectopic supraventricular rhythms') - Score: 0.6085
+2026-03-01 11:49:24 - INFO:   Rank 38: HP:0031673 ('Orthodromic AVRT') - Score: 0.6072
+2026-03-01 11:49:24 - INFO:   Rank 39: HP:0011688 ('Supraventricular tachycardia with an accessory connection mediated pathway') - Score: 0.6064
+2026-03-01 11:49:24 - INFO:   Rank 40: HP:0004419 ('Recurrent thrombosis') - Score: 0.6056
+2026-03-01 11:49:24 - INFO:   Rank 41: HP:0011717 ('AV nodal reentry tachycardia') - Score: 0.6052
+2026-03-01 11:49:24 - INFO:   Rank 42: HP:0006671 ('atrial paroxysmal tachycardia') - Score: 0.6050
+2026-03-01 11:49:24 - INFO:   Rank 43: HP:0200067 ('Spontaneous abortion, recurrent') - Score: 0.6026
+2026-03-01 11:49:24 - INFO:   Rank 44: HP:0200067 ('Recurrent spontaneous abortion') - Score: 0.6013
+2026-03-01 11:49:24 - INFO: --- Final Search Results for 'spontaneous resolution of supraventricular tachycardia' (Top 15) ---
+2026-03-01 11:49:24 - INFO:   Final Rank 0: HP:0004755 (Synonym: 'Supraventricular tachycardia') - Score: 0.7839
+2026-03-01 11:49:24 - INFO:   Final Rank 1: HP:0004763 (Synonym: 'Episodic supraventricular tachycardia') - Score: 0.7316
+2026-03-01 11:49:24 - INFO:   Final Rank 2: HP:0011703 (Synonym: 'sinus tachycardia') - Score: 0.7078
+2026-03-01 11:49:24 - INFO:   Final Rank 3: HP:0040182 (Synonym: 'inappropriate sinus tachycardia') - Score: 0.6933
+2026-03-01 11:49:24 - INFO:   Final Rank 4: HP:0011688 (Synonym: 'Atrioventricular re-entry tachycardia') - Score: 0.6825
+2026-03-01 11:49:24 - INFO:   Final Rank 5: HP:0031673 (Synonym: 'Orthodromic atrioventricular reentrant tachycardia') - Score: 0.6708
+2026-03-01 11:49:24 - INFO:   Final Rank 6: HP:0011699 (Synonym: 'Atrial reentry tachycardia') - Score: 0.6654
+2026-03-01 11:49:24 - INFO:   Final Rank 7: HP:0005115 (Synonym: 'supraventricular arrhythmias') - Score: 0.6640
+2026-03-01 11:49:24 - INFO:   Final Rank 8: HP:0031672 (Synonym: 'Reverse typical atrial flutter') - Score: 0.6611
+2026-03-01 11:49:24 - INFO:   Final Rank 9: HP:0004751 (Synonym: 'Episodes of ventricular tachycardia') - Score: 0.6526
+2026-03-01 11:49:24 - INFO:   Final Rank 10: HP:0004756 (Synonym: 'ventricular tachycardia (v-tach)') - Score: 0.6478
+2026-03-01 11:49:24 - INFO:   Final Rank 11: HP:0011717 (Synonym: 'Atrioventricular reentrant tachycardia') - Score: 0.6468
+2026-03-01 11:49:24 - INFO:   Final Rank 12: HP:0011700 (Synonym: 'Automatic atrial tachycardia') - Score: 0.6370
+2026-03-01 11:49:24 - INFO:   Final Rank 13: HP:0031676 (Synonym: 'Monomorphic ventricular tachycardia') - Score: 0.6281
+2026-03-01 11:49:24 - INFO:   Final Rank 14: HP:0004850 (Synonym: 'Recurrent venous thrombosis') - Score: 0.6202
+2026-03-01 11:49:24 - INFO: For phrase 'spontaneous resolution of supraventricular tachycardia', matched context sentence: 'The newborn had a short period of supraventricular tachycardia during the first week of life with spontaneous resolution'
+Processing Log for Patient ID: 36
+============================================================
+2026-03-01 13:06:52 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'QTc of 555 ms'
+2026-03-01 13:06:55 - INFO: Mapping Result: Phrase='QTc of 555 ms' -> HPO='HP:0005184' (Reason: ok)
+2026-03-01 13:06:55 - INFO: Generated HPO Term for index 561: HP:0005184
+Processing Log for Patient ID: 36
+============================================================
+2026-03-01 13:06:55 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'spontaneous resolution of supraventricular tachycardia'
+2026-03-01 13:06:58 - INFO: Mapping Result: Phrase='spontaneous resolution of supraventricular tachycardia' -> HPO='HP:0004755' (Reason: ok)
+2026-03-01 13:06:58 - INFO: Generated HPO Term for index 563: HP:0004755
+Processing Log for Patient ID: 36
+============================================================
+2026-03-01 13:06:58 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'normal otoacoustic emissions'
+2026-03-01 13:07:00 - INFO: Mapping Result: Phrase='normal otoacoustic emissions' -> HPO='None' (Reason: no_hpo_found)
+2026-03-01 13:07:00 - INFO: Generated HPO Term for index 564: None
+Processing Log for Patient ID: 36
+============================================================
+2026-03-01 13:07:00 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'heterozygous variant in the KCNH2 gene'
+2026-03-01 13:07:03 - INFO: Mapping Result: Phrase='heterozygous variant in the KCNH2 gene' -> HPO='HP:0001657' (Reason: ok)
+2026-03-01 13:07:03 - INFO: Generated HPO Term for index 565: HP:0001657
+Processing Log for Patient ID: 36
+============================================================
+2026-03-01 13:07:03 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'NM_000238.4: c.772C>T, p.(Pro241Leu) in exon 4'
+2026-03-01 13:07:06 - INFO: Mapping Result: Phrase='NM_000238.4: c.772C>T, p.(Pro241Leu) in exon 4' -> HPO='None' (Reason: no_hpo_found)
+2026-03-01 13:07:06 - INFO: Generated HPO Term for index 566: None
+Processing Log for Patient ID: 36
+============================================================
+2026-03-01 13:07:06 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'QTc of 555 ms'
+2026-03-01 13:07:06 - INFO: Mapping Result: Phrase='QTc of 555 ms' -> HPO='HP:0005184' (Reason: ok)
+2026-03-01 13:07:06 - INFO: Generated HPO Term for index 568: HP:0005184
+Processing Log for Patient ID: 36
+============================================================
+2026-03-01 13:07:06 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'spontaneous resolution of supraventricular tachycardia'
+2026-03-01 13:07:07 - INFO: Mapping Result: Phrase='spontaneous resolution of supraventricular tachycardia' -> HPO='HP:0004755' (Reason: ok)
+2026-03-01 13:07:07 - INFO: Generated HPO Term for index 570: HP:0004755

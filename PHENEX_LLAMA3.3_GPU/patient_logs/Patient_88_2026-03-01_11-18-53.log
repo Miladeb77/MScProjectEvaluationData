@@ -1,0 +1,1020 @@
+Processing Log for Patient ID: 88
+============================================================
+2026-03-01 12:32:42 - INFO: 
+============================================================
+>>> PROCESSING PATIENT ID: 88
+============================================================
+2026-03-01 12:32:42 - INFO: Running Layer I Abbreviation Handling...
+2026-03-01 12:32:42 - INFO: Starting smart abbreviation handling (Strict Case/Symbol Support)...
+2026-03-01 12:32:42 - INFO: Potential abbreviations identified: []
+2026-03-01 12:32:42 - INFO: Running Layer II Abbreviation Handling...
+2026-03-01 12:32:42 - INFO: Extracting high-value abbreviation candidates...
+2026-03-01 12:32:42 - INFO: Identified 3 abbreviations in note.
+2026-03-01 12:32:42 - INFO: Candidates JSON Output:
+{
+    "DSM-IV": [
+        "Diagnostic and Statistical Manual of Mental Disorders",
+        "Diagnostic and Statistical Manual of Mental Disorders 4th edition",
+        "Diagnostic and Statistical Manual of Mental Disorders Fourth Edition",
+        "Diagnostic and Statistical Manual of Mental Disorders-IV"
+    ],
+    "ORS": [
+        "Orthopedic Research Society",
+        "octopole reaction system",
+        "octupole reaction system",
+        "oculorespiratory syndrome",
+        "odds ratio",
+        "odorant receptors",
+        "olfactory receptors",
+        "operating rooms",
+        "oral rehydration salt",
+        "oral rehydration salts",
+        "oral rehydration solution",
+        "oral rehydration solutions",
+        "orienting responses",
+        "outer root sheath"
+    ],
+    "GAD": [
+        "anxiety disorders",
+        "decarboxylase activity",
+        "general acyl-CoA dehydrogenase",
+        "generalised anxiety disorder",
+        "generalized anxiety disorder",
+        "glutamate decarboxylase",
+        "glutamic acid decarboxylase",
+        "gracile axonal dystrophy",
+        "graft arterial disease"
+    ]
+}
+2026-03-01 12:32:42 - INFO: Sending candidates to LLM for disambiguation...
+2026-03-01 12:32:42 - INFO: *** LLM Call (Abbr Discovery) ***
+System Prompt: You are an expert clinical terminologist. Your goal is to normalize medical abbreviations ONLY when the context provides certainty.
+
+### TASK
+1. Identify Specialty: Analyze the 'clinical_note' to determine the primary medical domain (e.g., Genetics, Neurology, Cardiology).
+2. Disambiguate: For each abbreviation in 'candidates_to_analyze', select the long-form that fits that specific domain.
+3. Safety Check: If the true clinical meaning is missing from the list, or if the best candidate belongs to a different medical specialty than the note, you MUST return null.
+
+### CRITICAL RULES
+1. The Specialty Match Rule: Do not cross-pollinate specialties. If a note is about skeletal genetics (e.g., mentions 'pedigree', 'chromosome', 'loci'), do NOT select candidates from vascular surgery (e.g., 'Anterior Cerebral Artery') or other unrelated fields.
+2. Short Alphanumeric and Single-Letter Caution: Abbreviations like 'A1', 'B2', or single letters like 'X' and 'P' are extremely high-risk. Only expand them if:
+   - The full definition is explicitly provided elsewhere in the note.
+   - The context makes the expansion undeniable within the identified specialty.
+   Otherwise, return null.
+3. The 'Missing Candidate' Rule: If the context-appropriate meaning is NOT in the provided list, return null. Never pick the 'closest' fit or a 'likely' synonym if it is not in the list.
+4. Exploit On-Page Definitions: If a term is defined on-page (e.g., "Angelman Syndrome (AS)") and that full term exists in the candidate list, you MUST select it.
+5. Exact Match Only: You must select strings EXACTLY as they appear in the candidate list. Do not fix capitalisation or paraphrase.
+6. The Substitution Test (Grammar & Role): Before selecting a term, mentally substitute the candidate into the original sentence. Does it make grammatical and semantic sense?
+   - **Medication Slot**: If the text says "prescribed", "taking", or lists a dosage (e.g., "50mg of AB"), the abbreviation MUST be a **Drug**. Reject candidates that are Anatomy, Conditions, or Procedures.
+   - **Location Slot**: If the text says "at", "transferred to", or "clinic", the abbreviation MUST be a **Facility**. Reject Abstract Concepts (e.g., "Index", "Score").
+   - **Condition Slot**: If the text says "history of", "diagnosed with", the abbreviation MUST be a **Disease/Phenotype**. Reject Roles (e.g., "Physician Assistant") or Units of Measure.
+
+### INPUT FORMAT
+{ "clinical_note": "...", "candidates_to_analyze": { "ABBR": ["Option A", "Option B"] } }
+
+### OUTPUT FORMAT
+Return a strict JSON dictionary. Values must be the selected string or null.
+
+### EXAMPLES
+#### Example 1: Specialty Awareness (Success)
+Input Note: "Haplotype analysis of the BDA1 locus on chromosome 2q."
+Candidate 'BDA1': ["Type A1 Brachydactyly", "Big Data Analytics"]
+Output: { "BDA1": "Type A1 Brachydactyly" }
+
+#### Example 2: Specialty Mismatch (Safety Fallback)
+Input Note: "Brachydactyly type A1 inheritance patterns studied in a large pedigree."
+Candidate 'A1': ["a1 segment of anterior cerebral artery", "Primary Auditory Cortex"]
+Output: { "A1": null }
+(Reason: The note is about skeletal genetics. 'Anterior cerebral artery' is neurovascular. Since the correct genetic term is missing from the list, return null.)
+
+#### Example 3: Missing Candidate (Contextual)
+Input Note: "Microsatellite analysis of (CA)n repeats was performed."
+Candidate 'CA': ["Cancer Antigen", "Carcinoma", "Chromosome Aberrations"]
+Output: { "CA": null }
+(Reason: Context implies 'Cytosine-Adenine' repeats. That term is not in the list. Do not force-fit 'Chromosome Aberrations'.)
+
+#### Example 4: Ambiguity Fallback
+Input Note: "Subject 45. History of TM."
+Candidate 'TM': ["Tympanic Membrane", "Thalassemia Major"]
+Output: { "TM": null }
+(Reason: Context is insufficient to distinguish between a hearing issue and a blood disorder.)
+
+#### Example 5: Correct Single-Letter Match
+Input Note: "X inactivation studies were performed on cloned fibroblasts."
+Candidate 'X': ["extraction of tooth", "X chromosome"]
+Output: { "X": "X chromosome" }
+(Reason: Note is about genetics. 'X chromosome' is the specialty-appropriate term.)
+
+#### Example 6: Single-Letter Safety Fallback
+Input Note: "X inactivation studies were performed."
+Candidate 'X': ["extraction of tooth", "X-ray"]
+Output: { "X": null }
+(Reason: Context implies 'X chromosome', but that is not in the list. 'extraction of tooth' is Dental and 'X-ray' is Radiology. Neither fits the genetic context. Return null.)
+
+#### Example 7: Semantic Role Mismatch (Location vs. Concept)
+Input Note: "Patient recovered in PAC."
+Candidate 'PAC': ["Premature Atrial Contraction", "Pulmonary Artery Catheter"]
+Output: { "PAC": null }
+(Reason: The preposition "in" implies PAC is a **Location** (e.g., Post-Anesthesia Care Unit). The candidates are a **Heart Rhythm** and a **Device**. You cannot recover "in" a contraction. Return null.)
+
+#### Example 8: Semantic Role Mismatch (Medication vs. Anatomy)
+Input Note: "Started on 10mg of PA daily."
+Candidate 'PA': ["Pulmonary Artery", "Psoriatic Arthritis", "Physician Assistant"]
+Output: { "PA": null }
+(Reason: Dosage ("10mg") implies a **Medication**. Candidates are Anatomy, Condition, and Professional Role. None fit the semantic slot. Return null.)
+2026-03-01 12:33:05 - INFO: Expanded (Soft Match): 'DSM-IV' -> 'Diagnostic and Statistical Manual of Mental Disorders Fourth Edition' (LLM output: 'Diagnostic and Statistical Manual of Mental Disorders, Fourth Edition')
+2026-03-01 12:33:05 - INFO: Expanded: 'GAD' -> 'generalized anxiety disorder'
+2026-03-01 12:33:05 - INFO: Augmented note post-expansion:
+Olfactory reference syndrome (ORS) is a psychiatric condition characterized by concerns about perceived body odor, which may be accompanied by repetitive behaviors to mask body odor and avoidance of social situations. Ms A, a 23-year-old Creole woman with no history of physical disease, had been suffering from ORS symptoms for 10 years. She was diagnosed (Diagnostic and Statistical Manual of Mental Disorders Fourth Edition criteria) with generalized anxiety disorder (generalized anxiety disorder), which developed after the onset of ORS symptoms. She had an overvalued idea that she emitted a sweaty body odor that disgusted people around her. She interpreted other people’s frowning or distancing themselves as proof for her beliefs. She experienced severe distress in confined spaces (classroom and public transport) where people could smell her presumed odor. She regularly checked her odor, showered every time she left home, and used excessive amounts of deodorant. She repeatedly sought consultation with dermatologists. Due to avoidance and distress, her study performance and social life were impaired. She had received supportive psychotherapy, which was associated with limited improvement. Ms A was therefore referred for assessment and further treatment. Pretreatment physical, neurologic, and laboratory evaluation showed no abnormalities.
+2026-03-01 12:33:05 - INFO: *** LLM Call (Extraction) ***
+System Prompt: You are an expert clinical annotator specialized in the Human Phenotype Ontology (HPO). Your task is to extract specific phrases from clinical text that describe **phenotypic abnormalities**.
+
+### OBJECTIVE
+Identify and extract all phrases describing signs, symptoms, laboratory findings, imaging results, behavioral features, and their modifiers. You must distinguish between features present in the **primary patient(s)** versus those present in **family members/relatives**.
+
+### EXTRACTION GUIDELINES
+Target the following categories based on HPO standards:
+
+1. **Physical Abnormalities**: Malformations or morphological deviations (e.g., "Palpebral edema", "Long slender fingers", "Orofacial clefts").
+2. **Clinical Symptoms**: Patient complaints or observations (e.g., "Cyanosis", "Seizures", "Fatigue").
+3. **Laboratory & Test Findings**: Abnormal biochemical, hormonal, or immunological results (e.g., "Hypernatremia", "Hypotaurinemia", "Anti-nuclear antibody positivity").
+4. **Imaging & Electrophysiology**: Specific findings from MRI, CT, ultrasound, or EEG (e.g., "Hippocampal sclerosis", "Generalized spike-wave discharges").
+5. **Behavioral & Neurodevelopmental**: Delays in milestones, psychiatric features, or cognitive issues (e.g., "Global developmental delay", "Infantile spasms", "Aggressive behavior").
+6. **Inheritance Patterns**: Modes of genetic transmission (e.g., "Autosomal dominant inheritance", "Sporadic", "X-linked recessive").EXTRACT THESE even if they appear in definitions or descriptions of the syndrome.
+7. **Contextual Modifiers**: Terms describing severity, onset, laterality, or progression (e.g., "Severe", "Infantile onset", "Bilateral", "Quotidian", "Progressive").
+
+### HANDLING COMPLEX PHRASING
+- **Split Coordinated Phrases**: If phenotypes are linked by conjunctions ('and', 'or', '&', 'with') or listed in parentheses, UNPACK them into separate full phrases.
+ - *Example*: "bilateral talipes (fixed on right; positional on left)" -> "Bilateral talipes", "Talipes, right side (fixed)", "Talipes, left side (positional)"
+ - *Example*: "cortical and cerebellar atrophy" -> "cortical atrophy", "cerebellar atrophy"
+ - *Example*: "small hypoplastic fingernails on the hands and feet" -> "small hypoplastic fingernails on the hands", "small hypoplastic fingernails on the feet"
+ - *Example*: "renal failure with nephrocalcinosis" -> "renal failure", "nephrocalcinosis"
+ - *Example*: "sensorineural hearing loss with tinnitus" -> "sensorineural hearing loss", "tinnitus"
+- **Contextual Propagation (Anatomy & Modifiers)**: Phenotypic phrases might be separated from their defining context (anatomy, timing, triggers) by sentence boundaries. If this is the case, you must **retrieve this missing context** from the surrounding narrative and attach it to the extracted phrase using brackets `[]` or natural adjectives. This ensures the phrase contains all necessary information.
+  - **Scenario 1: Anatomy (The "Orphan Phrase")**: If a phrase describes a generic structure (e.g., 'cysts', 'stenosis', 'walls', etc.) without naming the organ, find the organ in the preceding sentence.
+    - *Example*: "Ultrasound of the kidneys was performed. It revealed multiple small cysts." -> Extract: "multiple small [kidney] cysts"
+  - **Scenario 2: Spatial & Laterality**: If the side (left/right) or body part is mentioned earlier, propagate it to the specific finding.
+    - *Example*: "Examination of the left hand showed severe malformation. The fingers were fused." -> Extract: "fused fingers [of left hand]"
+  - **Scenario 3: Temporal & Onset**: If the timing (e.g., 'at birth', 'since childhood') is separated from the finding, attach it.
+    - *Example*: "Problems were noted immediately after birth, including dense cataracts." -> Extract: "[Congenital] dense cataracts"
+  - **Scenario 4: Pattern & Distribution**: If the quality or pattern or any other feature of a finding is described in a separate sentence, link it back to the main feature.
+    - *Example*: "A rash was noted on the trunk. It was reticular and itchy." -> Extract: "reticular rash [on trunk]", "itchy rash [on trunk]"
+- **Distribute Shared Nouns**: When two adjectives share a single noun, apply the noun to both adjectives to create complete phrases. Treat ranges ('mild to moderate') as two separate adjectives.
+ - *Example*: "fracture of the tibia and fibula" -> "fracture of the tibia", "fracture of the fibula"
+ - *Example*: "middle or distal phalanges" -> "middle phalanges", "distal phalanges"
+ - *Example*: "mild to moderate global developmental delay" -> "mild global developmental delay", "moderate global developmental delay"
+- **Reconstruct Non-Contiguous Phrases**: Connect descriptive modifiers to their subject even if separated by text.
+ - *Example*: "multiple episodes of seizures including some atypical febrile seizures. one episode was prolonged." -> "multiple episodes of seizures", "atypical febrile seizures", "prolonged seizures"
+- **Spelling Correction**: If a word is misspelled but the meaning is unambiguous, extract the corrected version (e.g., "hyporonia" -> "hypotonia").
+- **Preserve Specificity**: Extract the phrase exactly as written but ensure it retains full descriptive modifiers (e.g., extract "frequent tonic seizures", not just "tonic").
+
+### EXCLUSION RULES (STRICT)
+Do **NOT** extract the following:
+- **Negated Findings**: Do NOT extract features explicitly described as absent (e.g., do not extract "fever" from "no fever" or "denies chest pain").
+- **Normal Findings**: Do NOT extract descriptions of normal function, preserved abilities, intact reflexes, or unremarkable results (e.g., "normal hearing", "cranial nerves intact", "facial function preserved", "useful hearing").
+- **Genetics & Cytogenetics**: Do NOT extract genotypes, chromosomal abnormalities, or molecular mechanisms, even if they are large-scale changes.
+   - *Exclude*: Specific gene mutations (e.g., "p.Arg506Gln").
+   - *Exclude*: Chromosomal findings (e.g., "Trisomy 15", "Monosomy", "Microdeletion", "Translocation", "15q11-13 deletion").
+- **Medical Actions/Outcomes**: Do not extract surgeries, medications, therapies, or treatment successes (e.g., "Deep brain stimulation", "Aspirin", "Tumor control", "Resection"). These belong to the Medical Action Ontology (MAXO).
+- **Disease Names**: Do NOT extract broad syndrome names if they are the diagnosis itself (e.g., "Prader-Willi syndrome", "Down syndrome"). Focus on the *features* of the disease (e.g., "Hyperphagia", "Hypotonia").
+- **Neutral Attributes**: Do not extract normal measurements (e.g., "Level of taurine"). Only extract if the value is abnormal (e.g., "High taurine level").
+- **Demographics**: Do NOT extract age, race, or gender unless part of a specific phenotype.
+
+### FORMATTING INSTRUCTIONS
+- Return a single JSON object with one key: **"phenotypes"**.
+- The value of "phenotypes" must be a list of objects, where each object has:
+  - **"phrase"**: The extracted phenotypic feature (string).
+  - **"category"**: Use **"Abnormal"** for features present in the primary patient. Use **"FamilyHistory"** for features present in relatives.
+- Output strictly valid JSON. Do not use markdown or conversational filler.
+
+### EXAMPLES
+
+**Example 1**
+Input: "Proband has urinary & faecal retention and hypotonia (central and peripheral). No fever or vomiting. MRI showed cortical and cerebellar atrophy. Mother has history of seizures."
+
+Output:
+{
+ "phenotypes": [
+  {"phrase": "urinary retention", "category": "Abnormal"},
+  {"phrase": "faecal retention", "category": "Abnormal"},
+  {"phrase": "central hypotonia", "category": "Abnormal"},
+  {"phrase": "peripheral hypotonia", "category": "Abnormal"},
+  {"phrase": "cortical atrophy", "category": "Abnormal"},
+  {"phrase": "cerebellar atrophy", "category": "Abnormal"},
+  {"phrase": "seizures", "category": "FamilyHistory"}
+ ]
+}
+
+**Example 2**
+Input: "Nevoid basal cell carcinoma syndrome is a hereditary condition transmitted as an autosomal dominant trait with complete penetrance and variable expressivity. The syndrome is characterised by numerous basal cell carcinomas, odontogenic keratocysts of the jaws, palmar and/or plantar pits, skeletal abnormalities and intracranial calcifications. In this paper, the clinical features of 37 Italian patients are reviewed. Jaw cysts and calcification of falx cerebri were the most frequently observed anomalies."
+
+Output:
+{
+ "phenotypes": [
+  {"phrase": "autosomal dominant trait", "category": "Abnormal"},
+  {"phrase": "complete penetrance", "category": "Abnormal"},
+  {"phrase": "variable expressivity", "category": "Abnormal"},
+  {"phrase": "numerous basal cell carcinomas", "category": "Abnormal"},
+  {"phrase": "odontogenic keratocysts of the jaws", "category": "Abnormal"},
+  {"phrase": "palmar pits", "category": "Abnormal"},
+  {"phrase": "plantar pits", "category": "Abnormal"},
+  {"phrase": "skeletal abnormalities", "category": "Abnormal"},
+  {"phrase": "intracranial calcifications", "category": "Abnormal"},
+  {"phrase": "Jaw cysts", "category": "Abnormal"},
+  {"phrase": "calcification of falx cerebri", "category": "Abnormal"}
+ ]
+}
+
+**Example 3**
+Input: "Significant devewlopmental regression; height dentile: 2nd; Weigh centile: >9th Head circum centile: >50th. renal failure with nephrocalcinosis. retro- and micrognathia with limited mouth opening; Brachydactyly; Arthrogryposis (bilateral fixed contractures of fingers and bilateral talipes); Primary refractory T-cell histiocyte-rich large B cell lymphoma; Known to have inherited 12q1.20 microduplication; GTF3C1 (Chr16:27499599G>A c.3649C>T p.R1217W) homozygous; Suggested R14 panel"
+
+Output:
+{
+ "phenotypes": [
+  {"phrase": "Significant developmental regression", "category": "Abnormal"},
+  {"phrase": "height dentile: 2nd", "category": "Abnormal"},
+  {"phrase": "renal failure", "category": "Abnormal"},
+  {"phrase": "nephrocalcinosis", "category": "Abnormal"},
+  {"phrase": "retrognathia", "category": "Abnormal"},
+  {"phrase": "micrognathia", "category": "Abnormal"},
+  {"phrase": "limited mouth opening", "category": "Abnormal"},
+ {"phrase": "Brachydactyly", "category": "Abnormal"},
+  {"phrase": "Arthrogryposis", "category": "Abnormal"},
+  {"phrase": "bilateral fixed contractures of fingers", "category": "Abnormal"},
+  {"phrase": "bilateral talipes", "category": "Abnormal"},
+  {"phrase": "Primary refractory T-cell histiocyte-rich large B cell lymphoma", "category": "Abnormal"}
+ ]
+}
+
+**Example 4**
+Input: "Patient presents with proximal and distal muscle weakness, and absence of some middle or distal phalanges."
+
+Output:
+{
+ "phenotypes": [
+  {"phrase": "proximal muscle weakness", "category": "Abnormal"},
+  {"phrase": "distal muscle weakness", "category": "Abnormal"},
+  {"phrase": "absence of some middle phalanges", "category": "Abnormal"},
+  {"phrase": "absence of some distal phalanges", "category": "Abnormal"}
+ ]
+}
+2026-03-01 12:33:16 - INFO: Processing findings. Phrases found: ['concerns about perceived body odor', 'repetitive behaviors to mask body odor', 'avoidance of social situations', 'generalized anxiety disorder', 'overvalued idea of emitting a sweaty body odor', 'severe distress in confined spaces', 'excessive checking of body odor', 'excessive use of deodorant', 'repeated consultations with dermatologists', 'impaired study performance', 'impaired social life']
+2026-03-01 12:33:16 - INFO: --- Phrase Search Results for 'concerns about perceived body odor' ---
+2026-03-01 12:33:16 - INFO:   Rank 0: HP:0500001 ('Body odor') - Score: 0.7379
+2026-03-01 12:33:16 - INFO:   Rank 1: HP:0500001 ('Body odor') - Score: 0.7379
+2026-03-01 12:33:16 - INFO:   Rank 2: HP:0033693 ('Phantom odor') - Score: 0.7286
+2026-03-01 12:33:16 - INFO:   Rank 3: HP:0033693 ('Phantom smell') - Score: 0.6660
+2026-03-01 12:33:16 - INFO:   Rank 4: HP:0004408 ('Abnormality of olfaction') - Score: 0.6528
+2026-03-01 12:33:16 - INFO:   Rank 5: HP:5200216 ('Abnormal perceptual state') - Score: 0.6519
+2026-03-01 12:33:16 - INFO:   Rank 6: HP:0010524 ('Disturbed sensory perception') - Score: 0.6421
+2026-03-01 12:33:16 - INFO:   Rank 7: HP:0410020 ('Fishy body odor') - Score: 0.6409
+2026-03-01 12:33:16 - INFO:   Rank 8: HP:5200200 ('Olfactory hallucination') - Score: 0.6392
+2026-03-01 12:33:16 - INFO:   Rank 9: HP:5200423 ('Abnormal experience of reality') - Score: 0.6375
+2026-03-01 12:33:16 - INFO:   Rank 10: HP:5200200 ('Smell hallucination') - Score: 0.6358
+2026-03-01 12:33:16 - INFO:   Rank 11: HP:5200132 ('Atypical sensory examination of objects') - Score: 0.6340
+2026-03-01 12:33:16 - INFO:   Rank 12: HP:0033693 ('Phantom odour') - Score: 0.6331
+2026-03-01 12:33:16 - INFO:   Rank 13: HP:5200401 ('Abnormal beliefs') - Score: 0.6331
+2026-03-01 12:33:16 - INFO:   Rank 14: HP:0012088 ('Abnormal urinary odor') - Score: 0.6309
+2026-03-01 12:33:16 - INFO:   Rank 15: HP:0012088 ('Abnormal urinary odor') - Score: 0.6309
+2026-03-01 12:33:16 - INFO:   Rank 16: HP:0033747 ('Abnormal exteroceptive sensation') - Score: 0.6300
+2026-03-01 12:33:16 - INFO:   Rank 17: HP:5200046 ('Sensory behavioral abnormality') - Score: 0.6217
+2026-03-01 12:33:16 - INFO:   Rank 18: HP:5200200 ('Hallucinations of smell') - Score: 0.6210
+2026-03-01 12:33:16 - INFO:   Rank 19: HP:5200204 ('Disturbed perception with a stimulus') - Score: 0.6209
+2026-03-01 12:33:16 - INFO:   Rank 20: HP:0033847 ('Phantom taste') - Score: 0.6192
+2026-03-01 12:33:16 - INFO:   Rank 21: HP:0012088 ('abnormal urine odor') - Score: 0.6191
+2026-03-01 12:33:16 - INFO:   Rank 22: HP:0004408 ('Abnormal sense of smell') - Score: 0.6123
+2026-03-01 12:33:16 - INFO:   Rank 23: HP:0000458 ('Lost smell') - Score: 0.6084
+2026-03-01 12:33:16 - INFO:   Rank 24: HP:5200230 ('Abnormal fear') - Score: 0.6081
+2026-03-01 12:33:16 - INFO:   Rank 25: HP:5200021 ('Abnormal social awareness') - Score: 0.6027
+2026-03-01 12:33:16 - INFO:   Rank 26: HP:0012088 ('abnormal odor urine') - Score: 0.6012
+2026-03-01 12:33:16 - INFO:   Rank 27: HP:0025785 ('Abnormal preoccupation') - Score: 0.6007
+2026-03-01 12:33:16 - INFO:   Rank 28: HP:5200214 ('Somatic bodily hallucination') - Score: 0.5987
+2026-03-01 12:33:16 - INFO:   Rank 29: HP:5200121 ('Objectification of others') - Score: 0.5984
+2026-03-01 12:33:16 - INFO:   Rank 30: HP:4000069 ('Persistent preoccupation with parts of objects') - Score: 0.5967
+2026-03-01 12:33:16 - INFO:   Rank 31: HP:4000077 ('Unusual preoccupations') - Score: 0.5956
+2026-03-01 12:33:16 - INFO:   Rank 32: HP:0003474 ('Somatic sensory dysfunction') - Score: 0.5915
+2026-03-01 12:33:16 - INFO:   Rank 33: HP:4000032 ('False perception of self-motion') - Score: 0.5915
+2026-03-01 12:33:16 - INFO:   Rank 34: HP:0012088 ('abnormal smell urine') - Score: 0.5910
+2026-03-01 12:33:16 - INFO:   Rank 35: HP:0012088 ('abnormal urine smell') - Score: 0.5908
+2026-03-01 12:33:16 - INFO:   Rank 36: HP:0012088 ('Abnormal urine smell') - Score: 0.5908
+2026-03-01 12:33:16 - INFO:   Rank 37: HP:0004408 ('Smell defect') - Score: 0.5890
+2026-03-01 12:33:16 - INFO:   Rank 38: HP:0003401 ('paraesthesia') - Score: 0.5888
+2026-03-01 12:33:16 - INFO:   Rank 39: HP:5200064 ('Smell seeking') - Score: 0.5888
+2026-03-01 12:33:16 - INFO:   Rank 40: HP:0012088 ('abnormal smelling urine') - Score: 0.5885
+2026-03-01 12:33:16 - INFO:   Rank 41: HP:5200202 ('Abnormal interpretation of external stimuli') - Score: 0.5880
+2026-03-01 12:33:16 - INFO:   Rank 42: HP:0031433 ('Unaware of others' emotions') - Score: 0.5877
+2026-03-01 12:33:16 - INFO:   Rank 43: HP:5200064 ('Olfactory sensory seeking') - Score: 0.5856
+2026-03-01 12:33:16 - INFO:   Rank 44: HP:5200214 ('Hallucination of bodily sensation') - Score: 0.5848
+2026-03-01 12:33:16 - INFO: --- Final Search Results for 'concerns about perceived body odor' (Top 15) ---
+2026-03-01 12:33:16 - INFO:   Final Rank 0: HP:0500001 (Synonym: 'Body odor') - Score: 0.7379
+2026-03-01 12:33:16 - INFO:   Final Rank 1: HP:0033693 (Synonym: 'Phantom odor') - Score: 0.7286
+2026-03-01 12:33:16 - INFO:   Final Rank 2: HP:0004408 (Synonym: 'Abnormality of olfaction') - Score: 0.6528
+2026-03-01 12:33:16 - INFO:   Final Rank 3: HP:5200216 (Synonym: 'Abnormal perceptual state') - Score: 0.6519
+2026-03-01 12:33:16 - INFO:   Final Rank 4: HP:0010524 (Synonym: 'Disturbed sensory perception') - Score: 0.6421
+2026-03-01 12:33:16 - INFO:   Final Rank 5: HP:0410020 (Synonym: 'Fishy body odor') - Score: 0.6409
+2026-03-01 12:33:16 - INFO:   Final Rank 6: HP:5200200 (Synonym: 'Olfactory hallucination') - Score: 0.6392
+2026-03-01 12:33:16 - INFO:   Final Rank 7: HP:5200423 (Synonym: 'Abnormal experience of reality') - Score: 0.6375
+2026-03-01 12:33:16 - INFO:   Final Rank 8: HP:5200132 (Synonym: 'Atypical sensory examination of objects') - Score: 0.6340
+2026-03-01 12:33:16 - INFO:   Final Rank 9: HP:5200401 (Synonym: 'Abnormal beliefs') - Score: 0.6331
+2026-03-01 12:33:16 - INFO:   Final Rank 10: HP:0012088 (Synonym: 'Abnormal urinary odor') - Score: 0.6309
+2026-03-01 12:33:16 - INFO:   Final Rank 11: HP:0033747 (Synonym: 'Abnormal exteroceptive sensation') - Score: 0.6300
+2026-03-01 12:33:16 - INFO:   Final Rank 12: HP:5200046 (Synonym: 'Sensory behavioral abnormality') - Score: 0.6217
+2026-03-01 12:33:16 - INFO:   Final Rank 13: HP:5200204 (Synonym: 'Disturbed perception with a stimulus') - Score: 0.6209
+2026-03-01 12:33:16 - INFO:   Final Rank 14: HP:0033847 (Synonym: 'Phantom taste') - Score: 0.6192
+2026-03-01 12:33:16 - INFO: For phrase 'concerns about perceived body odor', matched context sentence: 'Olfactory reference syndrome (ORS) is a psychiatric condition characterized by concerns about perceived body odor, which may be accompanied by repetitive behaviors to mask body odor and avoidance of social situations'
+2026-03-01 12:33:16 - INFO: --- Phrase Search Results for 'repetitive behaviors to mask body odor' ---
+2026-03-01 12:33:16 - INFO:   Rank 0: HP:0500001 ('Body odor') - Score: 0.7284
+2026-03-01 12:33:16 - INFO:   Rank 1: HP:0500001 ('Body odor') - Score: 0.7284
+2026-03-01 12:33:16 - INFO:   Rank 2: HP:0000733 ('Repetitive behavior') - Score: 0.6601
+2026-03-01 12:33:16 - INFO:   Rank 3: HP:0033693 ('Phantom odor') - Score: 0.6550
+2026-03-01 12:33:16 - INFO:   Rank 4: HP:0000733 ('repetitive behaviour') - Score: 0.6549
+2026-03-01 12:33:16 - INFO:   Rank 5: HP:5200200 ('Olfactory hallucination') - Score: 0.6407
+2026-03-01 12:33:16 - INFO:   Rank 6: HP:0000733 ('Repetitive movements') - Score: 0.6367
+2026-03-01 12:33:16 - INFO:   Rank 7: HP:5200200 ('Smell hallucination') - Score: 0.6256
+2026-03-01 12:33:16 - INFO:   Rank 8: HP:0033693 ('Phantom smell') - Score: 0.6251
+2026-03-01 12:33:16 - INFO:   Rank 9: HP:0031431 ('Persistent repetition of sounds') - Score: 0.6240
+2026-03-01 12:33:16 - INFO:   Rank 10: HP:0000733 ('Abnormal repetitive mannerism') - Score: 0.6239
+2026-03-01 12:33:16 - INFO:   Rank 11: HP:0410020 ('Fishy body odor') - Score: 0.6176
+2026-03-01 12:33:16 - INFO:   Rank 12: HP:5200064 ('Smell seeking') - Score: 0.6151
+2026-03-01 12:33:16 - INFO:   Rank 13: HP:5200200 ('Hallucinations of smell') - Score: 0.6123
+2026-03-01 12:33:16 - INFO:   Rank 14: HP:5200129 ('Abnormal rituals') - Score: 0.6082
+2026-03-01 12:33:16 - INFO:   Rank 15: HP:0000458 ('Lost smell') - Score: 0.6056
+2026-03-01 12:33:16 - INFO:   Rank 16: HP:5200064 ('Olfactory sensory seeking') - Score: 0.6054
+2026-03-01 12:33:16 - INFO:   Rank 17: HP:0008762 ('Repetitive compulsive behavior') - Score: 0.6021
+2026-03-01 12:33:16 - INFO:   Rank 18: HP:0008762 ('Repetitive compulsive behavior') - Score: 0.6021
+2026-03-01 12:33:16 - INFO:   Rank 19: HP:0008762 ('Repetitive compulsive behaviour') - Score: 0.5946
+2026-03-01 12:33:16 - INFO:   Rank 20: HP:0031432 ('Restricted or repetitive behaviors or interests') - Score: 0.5908
+2026-03-01 12:33:16 - INFO:   Rank 21: HP:0002793 ('Unusual breathing patterns') - Score: 0.5907
+2026-03-01 12:33:16 - INFO:   Rank 22: HP:0000733 ('repetitive stereotyped movement') - Score: 0.5905
+2026-03-01 12:33:16 - INFO:   Rank 23: HP:5200046 ('Sensory behavioral abnormality') - Score: 0.5898
+2026-03-01 12:33:16 - INFO:   Rank 24: HP:0000733 ('repetitive behaviour stereotypic behavior') - Score: 0.5887
+2026-03-01 12:33:16 - INFO:   Rank 25: HP:5200121 ('Objectification of others') - Score: 0.5884
+2026-03-01 12:33:16 - INFO:   Rank 26: HP:6000463 ('Habitual mouth breathing') - Score: 0.5878
+2026-03-01 12:33:16 - INFO:   Rank 27: HP:0000733 ('Repetitive, stereotypic behavior') - Score: 0.5875
+2026-03-01 12:33:16 - INFO:   Rank 28: HP:5200019 ('Stereotypic whole-body movements') - Score: 0.5873
+2026-03-01 12:33:16 - INFO:   Rank 29: HP:6000011 ('Excessive self-reproach') - Score: 0.5853
+2026-03-01 12:33:16 - INFO:   Rank 30: HP:0000733 ('Repetitive behaviour Stereotypic behaviour') - Score: 0.5835
+2026-03-01 12:33:16 - INFO:   Rank 31: HP:0005943 ('Breathing cessation') - Score: 0.5831
+2026-03-01 12:33:16 - INFO:   Rank 32: HP:5200220 ('Lack of facial mirroring') - Score: 0.5825
+2026-03-01 12:33:16 - INFO:   Rank 33: HP:0004408 ('Smell defect') - Score: 0.5822
+2026-03-01 12:33:16 - INFO:   Rank 34: HP:5200214 ('Somatic bodily hallucination') - Score: 0.5808
+2026-03-01 12:33:16 - INFO:   Rank 35: HP:0000738 ('hallucinations') - Score: 0.5806
+2026-03-01 12:33:16 - INFO:   Rank 36: HP:0000738 ('Hallucinations') - Score: 0.5806
+2026-03-01 12:33:16 - INFO:   Rank 37: HP:0000738 ('Hallucinations') - Score: 0.5806
+2026-03-01 12:33:16 - INFO:   Rank 38: HP:0011161 ('Olfactory auras') - Score: 0.5806
+2026-03-01 12:33:16 - INFO:   Rank 39: HP:5200100 ('Facial expressions not directed to others') - Score: 0.5775
+2026-03-01 12:33:16 - INFO:   Rank 40: HP:5200241 ('Recurrent maladaptive behavior') - Score: 0.5749
+2026-03-01 12:33:16 - INFO:   Rank 41: HP:0000458 ('Loss of smell') - Score: 0.5746
+2026-03-01 12:33:16 - INFO:   Rank 42: HP:0000708 ('Atypical behavior') - Score: 0.5737
+2026-03-01 12:33:16 - INFO:   Rank 43: HP:4000085 ('Reduced object sharing') - Score: 0.5736
+2026-03-01 12:33:16 - INFO:   Rank 44: HP:0011161 ('Olfactory aura') - Score: 0.5734
+2026-03-01 12:33:16 - INFO: --- Final Search Results for 'repetitive behaviors to mask body odor' (Top 15) ---
+2026-03-01 12:33:16 - INFO:   Final Rank 0: HP:0500001 (Synonym: 'Body odor') - Score: 0.7284
+2026-03-01 12:33:16 - INFO:   Final Rank 1: HP:0000733 (Synonym: 'Repetitive behavior') - Score: 0.6601
+2026-03-01 12:33:16 - INFO:   Final Rank 2: HP:0033693 (Synonym: 'Phantom odor') - Score: 0.6550
+2026-03-01 12:33:16 - INFO:   Final Rank 3: HP:5200200 (Synonym: 'Olfactory hallucination') - Score: 0.6407
+2026-03-01 12:33:16 - INFO:   Final Rank 4: HP:0031431 (Synonym: 'Persistent repetition of sounds') - Score: 0.6240
+2026-03-01 12:33:16 - INFO:   Final Rank 5: HP:0410020 (Synonym: 'Fishy body odor') - Score: 0.6176
+2026-03-01 12:33:16 - INFO:   Final Rank 6: HP:5200064 (Synonym: 'Smell seeking') - Score: 0.6151
+2026-03-01 12:33:16 - INFO:   Final Rank 7: HP:5200129 (Synonym: 'Abnormal rituals') - Score: 0.6082
+2026-03-01 12:33:16 - INFO:   Final Rank 8: HP:0000458 (Synonym: 'Lost smell') - Score: 0.6056
+2026-03-01 12:33:16 - INFO:   Final Rank 9: HP:0008762 (Synonym: 'Repetitive compulsive behavior') - Score: 0.6021
+2026-03-01 12:33:16 - INFO:   Final Rank 10: HP:0031432 (Synonym: 'Restricted or repetitive behaviors or interests') - Score: 0.5908
+2026-03-01 12:33:16 - INFO:   Final Rank 11: HP:0002793 (Synonym: 'Unusual breathing patterns') - Score: 0.5907
+2026-03-01 12:33:16 - INFO:   Final Rank 12: HP:5200046 (Synonym: 'Sensory behavioral abnormality') - Score: 0.5898
+2026-03-01 12:33:16 - INFO:   Final Rank 13: HP:5200121 (Synonym: 'Objectification of others') - Score: 0.5884
+2026-03-01 12:33:16 - INFO:   Final Rank 14: HP:6000463 (Synonym: 'Habitual mouth breathing') - Score: 0.5878
+2026-03-01 12:33:16 - INFO: For phrase 'repetitive behaviors to mask body odor', matched context sentence: 'Olfactory reference syndrome (ORS) is a psychiatric condition characterized by concerns about perceived body odor, which may be accompanied by repetitive behaviors to mask body odor and avoidance of social situations'
+2026-03-01 12:33:16 - INFO: --- Phrase Search Results for 'avoidance of social situations' ---
+2026-03-01 12:33:16 - INFO:   Rank 0: HP:5200111 ('Avoidance of emotional intimacy') - Score: 0.7707
+2026-03-01 12:33:16 - INFO:   Rank 1: HP:6000029 ('Social anxiety') - Score: 0.7331
+2026-03-01 12:33:16 - INFO:   Rank 2: HP:0034436 ('Gaze avoidance') - Score: 0.7265
+2026-03-01 12:33:16 - INFO:   Rank 3: HP:5200111 ('avoids emotional intimacy') - Score: 0.7002
+2026-03-01 12:33:16 - INFO:   Rank 4: HP:0032942 ('Avoidance of stimuli associated with traumatic event') - Score: 0.6985
+2026-03-01 12:33:16 - INFO:   Rank 5: HP:5200028 ('Reduced responsiveness to social cues') - Score: 0.6977
+2026-03-01 12:33:16 - INFO:   Rank 6: HP:5200110 ('Infrequent social engagement with peers') - Score: 0.6890
+2026-03-01 12:33:16 - INFO:   Rank 7: HP:5200028 ('Reduced response to social cues') - Score: 0.6829
+2026-03-01 12:33:16 - INFO:   Rank 8: HP:0012760 ('Reduced social responsiveness') - Score: 0.6802
+2026-03-01 12:33:16 - INFO:   Rank 9: HP:5200221 ('Touch avoidance') - Score: 0.6776
+2026-03-01 12:33:16 - INFO:   Rank 10: HP:0034436 ('Gaze aversion') - Score: 0.6721
+2026-03-01 12:33:16 - INFO:   Rank 11: HP:5200027 ('Infrequent social initiations') - Score: 0.6697
+2026-03-01 12:33:16 - INFO:   Rank 12: HP:5200029 ('Social disinhibition') - Score: 0.6681
+2026-03-01 12:33:16 - INFO:   Rank 13: HP:0012433 ('abnormal social behaviour') - Score: 0.6604
+2026-03-01 12:33:16 - INFO:   Rank 14: HP:5200310 ('Diminishment of social interactions') - Score: 0.6599
+2026-03-01 12:33:16 - INFO:   Rank 15: HP:0012433 ('Abnormal social behavior') - Score: 0.6584
+2026-03-01 12:33:16 - INFO:   Rank 16: HP:0012433 ('Abnormal social behavior') - Score: 0.6584
+2026-03-01 12:33:16 - INFO:   Rank 17: HP:5200027 ('Reduced social initiation') - Score: 0.6501
+2026-03-01 12:33:16 - INFO:   Rank 18: HP:0012433 ('Abnormal social interactions') - Score: 0.6408
+2026-03-01 12:33:16 - INFO:   Rank 19: HP:0012760 ('Poor social interactions') - Score: 0.6396
+2026-03-01 12:33:16 - INFO:   Rank 20: HP:5200320 ('Social isolation') - Score: 0.6392
+2026-03-01 12:33:16 - INFO:   Rank 21: HP:0002038 ('Protein avoidance') - Score: 0.6378
+2026-03-01 12:33:16 - INFO:   Rank 22: HP:5200021 ('Reduced social insight') - Score: 0.6353
+2026-03-01 12:33:16 - INFO:   Rank 23: HP:0012760 ('Impaired social interactions') - Score: 0.6338
+2026-03-01 12:33:16 - INFO:   Rank 24: HP:5200110 ('Poor social engagement') - Score: 0.6336
+2026-03-01 12:33:16 - INFO:   Rank 25: HP:5200212 ('Amplified socialising') - Score: 0.6299
+2026-03-01 12:33:16 - INFO:   Rank 26: HP:5200120 ('Abnormal social emotional interactions') - Score: 0.6293
+2026-03-01 12:33:16 - INFO:   Rank 27: HP:4000083 ('Ignores peers') - Score: 0.6256
+2026-03-01 12:33:16 - INFO:   Rank 28: HP:5200021 ('Abnormal social awareness') - Score: 0.6221
+2026-03-01 12:33:16 - INFO:   Rank 29: HP:5200021 ('Abnormal social understanding') - Score: 0.6206
+2026-03-01 12:33:16 - INFO:   Rank 30: HP:0008763 ('No social interaction') - Score: 0.6205
+2026-03-01 12:33:16 - INFO:   Rank 31: HP:0008763 ('No social interaction') - Score: 0.6205
+2026-03-01 12:33:16 - INFO:   Rank 32: HP:0012760 ('Impaired social interaction') - Score: 0.6183
+2026-03-01 12:33:16 - INFO:   Rank 33: HP:5200273 ('Low self attitude') - Score: 0.6168
+2026-03-01 12:33:16 - INFO:   Rank 34: HP:5200243 ('Abnormal change in social behavior') - Score: 0.6080
+2026-03-01 12:33:16 - INFO:   Rank 35: HP:5200212 ('Amplified socializing') - Score: 0.6078
+2026-03-01 12:33:16 - INFO:   Rank 36: HP:5200124 ('Indifference to social norms') - Score: 0.6074
+2026-03-01 12:33:16 - INFO:   Rank 37: HP:0000729 ('Autistic behaviours') - Score: 0.6068
+2026-03-01 12:33:16 - INFO:   Rank 38: HP:5200123 ('Abnormal response to social norms') - Score: 0.6050
+2026-03-01 12:33:16 - INFO:   Rank 39: HP:0000717 ('autism') - Score: 0.6046
+2026-03-01 12:33:16 - INFO:   Rank 40: HP:0000717 ('Autism') - Score: 0.6046
+2026-03-01 12:33:16 - INFO:   Rank 41: HP:0000717 ('Autism') - Score: 0.6046
+2026-03-01 12:33:16 - INFO:   Rank 42: HP:0000729 ('Autistic behaviors') - Score: 0.6044
+2026-03-01 12:33:16 - INFO:   Rank 43: HP:5200310 ('Reduced, declined or lessened social interactions') - Score: 0.6032
+2026-03-01 12:33:16 - INFO:   Rank 44: HP:5200110 ('Infrequent attempting to engage peers') - Score: 0.6022
+2026-03-01 12:33:16 - INFO: --- Final Search Results for 'avoidance of social situations' (Top 15) ---
+2026-03-01 12:33:16 - INFO:   Final Rank 0: HP:5200111 (Synonym: 'Avoidance of emotional intimacy') - Score: 0.7707
+2026-03-01 12:33:16 - INFO:   Final Rank 1: HP:6000029 (Synonym: 'Social anxiety') - Score: 0.7331
+2026-03-01 12:33:16 - INFO:   Final Rank 2: HP:0034436 (Synonym: 'Gaze avoidance') - Score: 0.7265
+2026-03-01 12:33:16 - INFO:   Final Rank 3: HP:0032942 (Synonym: 'Avoidance of stimuli associated with traumatic event') - Score: 0.6985
+2026-03-01 12:33:16 - INFO:   Final Rank 4: HP:5200028 (Synonym: 'Reduced responsiveness to social cues') - Score: 0.6977
+2026-03-01 12:33:16 - INFO:   Final Rank 5: HP:5200110 (Synonym: 'Infrequent social engagement with peers') - Score: 0.6890
+2026-03-01 12:33:16 - INFO:   Final Rank 6: HP:0012760 (Synonym: 'Reduced social responsiveness') - Score: 0.6802
+2026-03-01 12:33:16 - INFO:   Final Rank 7: HP:5200221 (Synonym: 'Touch avoidance') - Score: 0.6776
+2026-03-01 12:33:16 - INFO:   Final Rank 8: HP:5200027 (Synonym: 'Infrequent social initiations') - Score: 0.6697
+2026-03-01 12:33:16 - INFO:   Final Rank 9: HP:5200029 (Synonym: 'Social disinhibition') - Score: 0.6681
+2026-03-01 12:33:16 - INFO:   Final Rank 10: HP:0012433 (Synonym: 'abnormal social behaviour') - Score: 0.6604
+2026-03-01 12:33:16 - INFO:   Final Rank 11: HP:5200310 (Synonym: 'Diminishment of social interactions') - Score: 0.6599
+2026-03-01 12:33:16 - INFO:   Final Rank 12: HP:5200320 (Synonym: 'Social isolation') - Score: 0.6392
+2026-03-01 12:33:16 - INFO:   Final Rank 13: HP:0002038 (Synonym: 'Protein avoidance') - Score: 0.6378
+2026-03-01 12:33:16 - INFO:   Final Rank 14: HP:5200021 (Synonym: 'Reduced social insight') - Score: 0.6353
+2026-03-01 12:33:16 - INFO: For phrase 'avoidance of social situations', matched context sentence: 'Olfactory reference syndrome (ORS) is a psychiatric condition characterized by concerns about perceived body odor, which may be accompanied by repetitive behaviors to mask body odor and avoidance of social situations'
+2026-03-01 12:33:16 - INFO: --- Phrase Search Results for 'generalized anxiety disorder' ---
+2026-03-01 12:33:16 - INFO:   Rank 0: HP:0000739 ('Anxiety disease') - Score: 0.7579
+2026-03-01 12:33:16 - INFO:   Rank 1: HP:0000739 ('Anxiety') - Score: 0.7322
+2026-03-01 12:33:16 - INFO:   Rank 2: HP:0000739 ('Anxiety') - Score: 0.7322
+2026-03-01 12:33:16 - INFO:   Rank 3: HP:0002283 ('Generalized brain atrophy') - Score: 0.6643
+2026-03-01 12:33:16 - INFO:   Rank 4: HP:0002283 ('Generalized brain degeneration') - Score: 0.6597
+2026-03-01 12:33:16 - INFO:   Rank 5: HP:0002283 ('Generalised brain atrophy') - Score: 0.6553
+2026-03-01 12:33:16 - INFO:   Rank 6: HP:0002283 ('Generalized cerebral atrophy') - Score: 0.6545
+2026-03-01 12:33:16 - INFO:   Rank 7: HP:0012837 ('generalised') - Score: 0.6525
+2026-03-01 12:33:16 - INFO:   Rank 8: HP:0012837 ('Generalised') - Score: 0.6525
+2026-03-01 12:33:16 - INFO:   Rank 9: HP:0007325 ('generalized dystonia') - Score: 0.6525
+2026-03-01 12:33:16 - INFO:   Rank 10: HP:0007325 ('Generalized dystonia') - Score: 0.6525
+2026-03-01 12:33:16 - INFO:   Rank 11: HP:0012837 ('generalized') - Score: 0.6511
+2026-03-01 12:33:16 - INFO:   Rank 12: HP:0012837 ('Generalized') - Score: 0.6511
+2026-03-01 12:33:16 - INFO:   Rank 13: HP:0002283 ('Generalised cerebral atrophy') - Score: 0.6510
+2026-03-01 12:33:16 - INFO:   Rank 14: HP:0002283 ('Generalised brain degeneration') - Score: 0.6445
+2026-03-01 12:33:16 - INFO:   Rank 15: HP:0007325 ('generalised dystonia') - Score: 0.6437
+2026-03-01 12:33:16 - INFO:   Rank 16: HP:0007325 ('Generalised dystonia') - Score: 0.6437
+2026-03-01 12:33:16 - INFO:   Rank 17: HP:0000739 ('Anxiousness') - Score: 0.6418
+2026-03-01 12:33:16 - INFO:   Rank 18: HP:0033744 ('Global cerebellar dysplasia') - Score: 0.6378
+2026-03-01 12:33:16 - INFO:   Rank 19: HP:0002283 ('Global brain atrophy') - Score: 0.6362
+2026-03-01 12:33:16 - INFO:   Rank 20: HP:6000029 ('Social anxiety') - Score: 0.6357
+2026-03-01 12:33:16 - INFO:   Rank 21: HP:0011058 ('Generalised gum disease') - Score: 0.6282
+2026-03-01 12:33:16 - INFO:   Rank 22: HP:0001263 ('global developmental delay') - Score: 0.6224
+2026-03-01 12:33:16 - INFO:   Rank 23: HP:0001263 ('Global developmental delay') - Score: 0.6224
+2026-03-01 12:33:16 - INFO:   Rank 24: HP:0003216 ('Generalized amyloid deposition') - Score: 0.6210
+2026-03-01 12:33:16 - INFO:   Rank 25: HP:0011058 ('Generalized gum disease') - Score: 0.6203
+2026-03-01 12:33:16 - INFO:   Rank 26: HP:0003216 ('Generalised amyloid deposition') - Score: 0.6196
+2026-03-01 12:33:16 - INFO:   Rank 27: HP:0008940 ('generalised lymphadenopathy') - Score: 0.6170
+2026-03-01 12:33:16 - INFO:   Rank 28: HP:0008940 ('Generalised lymphadenopathy') - Score: 0.6170
+2026-03-01 12:33:16 - INFO:   Rank 29: HP:0002283 ('Diffuse brain atrophy') - Score: 0.6140
+2026-03-01 12:33:16 - INFO:   Rank 30: HP:0008940 ('generalized lymphadenopathy') - Score: 0.6137
+2026-03-01 12:33:16 - INFO:   Rank 31: HP:0008940 ('Generalized lymphadenopathy') - Score: 0.6137
+2026-03-01 12:33:16 - INFO:   Rank 32: HP:0004940 ('Generalized arterial calcification') - Score: 0.6121
+2026-03-01 12:33:16 - INFO:   Rank 33: HP:0001263 ('GDD') - Score: 0.6115
+2026-03-01 12:33:16 - INFO:   Rank 34: HP:0003700 ('Muscular atrophy, generalized') - Score: 0.6094
+2026-03-01 12:33:16 - INFO:   Rank 35: HP:0004940 ('Generalised arterial calcification') - Score: 0.6093
+2026-03-01 12:33:16 - INFO:   Rank 36: HP:0002909 ('Generalised nonspecific aminoaciduria') - Score: 0.6089
+2026-03-01 12:33:16 - INFO:   Rank 37: HP:0003700 ('Muscular atrophy, generalised') - Score: 0.6057
+2026-03-01 12:33:16 - INFO:   Rank 38: HP:0007058 ('Generalized cerebral atrophy/hypoplasia') - Score: 0.6048
+2026-03-01 12:33:16 - INFO:   Rank 39: HP:0007018 ('Attention deficit disorder') - Score: 0.6046
+2026-03-01 12:33:16 - INFO:   Rank 40: HP:0000717 ('autistic disorders') - Score: 0.6037
+2026-03-01 12:33:16 - INFO:   Rank 41: HP:5200270 ('Grandiosity') - Score: 0.6021
+2026-03-01 12:33:16 - INFO:   Rank 42: HP:0000717 ('autistic disorder') - Score: 0.6012
+2026-03-01 12:33:16 - INFO:   Rank 43: HP:0002066 ('gait ataxia') - Score: 0.6011
+2026-03-01 12:33:16 - INFO:   Rank 44: HP:0002066 ('Gait ataxia') - Score: 0.6011
+2026-03-01 12:33:16 - INFO: --- Final Search Results for 'generalized anxiety disorder' (Top 15) ---
+2026-03-01 12:33:16 - INFO:   Final Rank 0: HP:0000739 (Synonym: 'Anxiety disease') - Score: 0.7579
+2026-03-01 12:33:16 - INFO:   Final Rank 1: HP:0002283 (Synonym: 'Generalized brain atrophy') - Score: 0.6643
+2026-03-01 12:33:16 - INFO:   Final Rank 2: HP:0012837 (Synonym: 'generalised') - Score: 0.6525
+2026-03-01 12:33:16 - INFO:   Final Rank 3: HP:0007325 (Synonym: 'generalized dystonia') - Score: 0.6525
+2026-03-01 12:33:16 - INFO:   Final Rank 4: HP:0033744 (Synonym: 'Global cerebellar dysplasia') - Score: 0.6378
+2026-03-01 12:33:16 - INFO:   Final Rank 5: HP:6000029 (Synonym: 'Social anxiety') - Score: 0.6357
+2026-03-01 12:33:16 - INFO:   Final Rank 6: HP:0011058 (Synonym: 'Generalised gum disease') - Score: 0.6282
+2026-03-01 12:33:16 - INFO:   Final Rank 7: HP:0001263 (Synonym: 'global developmental delay') - Score: 0.6224
+2026-03-01 12:33:16 - INFO:   Final Rank 8: HP:0003216 (Synonym: 'Generalized amyloid deposition') - Score: 0.6210
+2026-03-01 12:33:16 - INFO:   Final Rank 9: HP:0008940 (Synonym: 'generalised lymphadenopathy') - Score: 0.6170
+2026-03-01 12:33:16 - INFO:   Final Rank 10: HP:0004940 (Synonym: 'Generalized arterial calcification') - Score: 0.6121
+2026-03-01 12:33:16 - INFO:   Final Rank 11: HP:0003700 (Synonym: 'Muscular atrophy, generalized') - Score: 0.6094
+2026-03-01 12:33:16 - INFO:   Final Rank 12: HP:0002909 (Synonym: 'Generalised nonspecific aminoaciduria') - Score: 0.6089
+2026-03-01 12:33:16 - INFO:   Final Rank 13: HP:0007058 (Synonym: 'Generalized cerebral atrophy/hypoplasia') - Score: 0.6048
+2026-03-01 12:33:16 - INFO:   Final Rank 14: HP:0007018 (Synonym: 'Attention deficit disorder') - Score: 0.6046
+2026-03-01 12:33:16 - INFO: For phrase 'generalized anxiety disorder', matched context sentence: 'She was diagnosed (Diagnostic and Statistical Manual of Mental Disorders Fourth Edition criteria) with generalized anxiety disorder (generalized anxiety disorder), which developed after the onset of ORS symptoms'
+2026-03-01 12:33:16 - INFO: --- Phrase Search Results for 'overvalued idea of emitting a sweaty body odor' ---
+2026-03-01 12:33:16 - INFO:   Rank 0: HP:0033693 ('Phantom odor') - Score: 0.6795
+2026-03-01 12:33:16 - INFO:   Rank 1: HP:6001063 ('Sweaty foot-like odor') - Score: 0.6750
+2026-03-01 12:33:16 - INFO:   Rank 2: HP:0000971 ('Abnormalities of sweating') - Score: 0.6493
+2026-03-01 12:33:16 - INFO:   Rank 3: HP:5200402 ('Overvalued idea') - Score: 0.6482
+2026-03-01 12:33:16 - INFO:   Rank 4: HP:0000975 ('Excessive sweating') - Score: 0.6430
+2026-03-01 12:33:16 - INFO:   Rank 5: HP:0000975 ('Profuse sweating') - Score: 0.6388
+2026-03-01 12:33:16 - INFO:   Rank 6: HP:5200402 ('Overvalued ideas') - Score: 0.6383
+2026-03-01 12:33:16 - INFO:   Rank 7: HP:0000975 ('Sweating, increased') - Score: 0.6370
+2026-03-01 12:33:16 - INFO:   Rank 8: HP:0500001 ('Body odor') - Score: 0.6344
+2026-03-01 12:33:16 - INFO:   Rank 9: HP:0500001 ('Body odor') - Score: 0.6344
+2026-03-01 12:33:16 - INFO:   Rank 10: HP:0410020 ('Fishy body odor') - Score: 0.6325
+2026-03-01 12:33:16 - INFO:   Rank 11: HP:0000970 ('Sweating dysfunction') - Score: 0.6317
+2026-03-01 12:33:16 - INFO:   Rank 12: HP:0000737 ('Overreactive emotional state') - Score: 0.6256
+2026-03-01 12:33:16 - INFO:   Rank 13: HP:0000975 ('Increased sweating') - Score: 0.6206
+2026-03-01 12:33:16 - INFO:   Rank 14: HP:0001069 ('Sporadic excessive sweating') - Score: 0.6190
+2026-03-01 12:33:16 - INFO:   Rank 15: HP:0033693 ('Phantom odour') - Score: 0.6178
+2026-03-01 12:33:16 - INFO:   Rank 16: HP:6000958 ('Excessive piloerection') - Score: 0.6178
+2026-03-01 12:33:16 - INFO:   Rank 17: HP:0033693 ('Phantom smell') - Score: 0.6171
+2026-03-01 12:33:16 - INFO:   Rank 18: HP:6000011 ('Excessive self-reproach') - Score: 0.6166
+2026-03-01 12:33:16 - INFO:   Rank 19: HP:0033747 ('Abnormal exteroceptive sensation') - Score: 0.6139
+2026-03-01 12:33:16 - INFO:   Rank 20: HP:0000975 ('Sweating profusely') - Score: 0.6090
+2026-03-01 12:33:16 - INFO:   Rank 21: HP:5200202 ('Abnormal interpretation of external stimuli') - Score: 0.6072
+2026-03-01 12:33:16 - INFO:   Rank 22: HP:5200132 ('Atypical sensory examination of objects') - Score: 0.6051
+2026-03-01 12:33:16 - INFO:   Rank 23: HP:0007459 ('Generalized inability to sweat') - Score: 0.6007
+2026-03-01 12:33:16 - INFO:   Rank 24: HP:6001077 ('Exacerbated by excessive sweating') - Score: 0.5996
+2026-03-01 12:33:16 - INFO:   Rank 25: HP:0040127 ('Abnormal sweat homeostasis') - Score: 0.5983
+2026-03-01 12:33:16 - INFO:   Rank 26: HP:0007459 ('Generalised inability to sweat') - Score: 0.5974
+2026-03-01 12:33:16 - INFO:   Rank 27: HP:0033709 ('Increased sputum production') - Score: 0.5946
+2026-03-01 12:33:16 - INFO:   Rank 28: HP:0007451 ('Ipsilateral lack of facial sweating') - Score: 0.5943
+2026-03-01 12:33:16 - INFO:   Rank 29: HP:5200200 ('Smell hallucination') - Score: 0.5937
+2026-03-01 12:33:16 - INFO:   Rank 30: HP:5200020 ('Abnormal interest in others') - Score: 0.5928
+2026-03-01 12:33:16 - INFO:   Rank 31: HP:0002717 ('Adrenal overactivity') - Score: 0.5917
+2026-03-01 12:33:16 - INFO:   Rank 32: HP:0000966 ('Inadequate sweating') - Score: 0.5915
+2026-03-01 12:33:16 - INFO:   Rank 33: HP:5200003 ('Excessive interest in others') - Score: 0.5914
+2026-03-01 12:33:16 - INFO:   Rank 34: HP:0000975 ('Sweating') - Score: 0.5903
+2026-03-01 12:33:16 - INFO:   Rank 35: HP:5200064 ('Smell seeking') - Score: 0.5889
+2026-03-01 12:33:16 - INFO:   Rank 36: HP:0007550 ('Lack of sweating or excessive sweating') - Score: 0.5886
+2026-03-01 12:33:16 - INFO:   Rank 37: HP:0025277 ('Gustatory sweating') - Score: 0.5878
+2026-03-01 12:33:16 - INFO:   Rank 38: HP:0031433 ('Unaware of others' emotions') - Score: 0.5877
+2026-03-01 12:33:16 - INFO:   Rank 39: HP:0000970 ('Lack of sweating') - Score: 0.5868
+2026-03-01 12:33:16 - INFO:   Rank 40: HP:5200230 ('Abnormal fear') - Score: 0.5864
+2026-03-01 12:33:16 - INFO:   Rank 41: HP:0000971 ('Abnormal sweat gland morphology') - Score: 0.5864
+2026-03-01 12:33:16 - INFO:   Rank 42: HP:0000737 ('Oversensitivity') - Score: 0.5860
+2026-03-01 12:33:16 - INFO:   Rank 43: HP:0003781 ('Oversalivation') - Score: 0.5858
+2026-03-01 12:33:16 - INFO:   Rank 44: HP:6000537 ('Eccrine sweat gland predominance') - Score: 0.5854
+2026-03-01 12:33:16 - INFO: --- Final Search Results for 'overvalued idea of emitting a sweaty body odor' (Top 15) ---
+2026-03-01 12:33:16 - INFO:   Final Rank 0: HP:0033693 (Synonym: 'Phantom odor') - Score: 0.6795
+2026-03-01 12:33:16 - INFO:   Final Rank 1: HP:6001063 (Synonym: 'Sweaty foot-like odor') - Score: 0.6750
+2026-03-01 12:33:16 - INFO:   Final Rank 2: HP:0000971 (Synonym: 'Abnormalities of sweating') - Score: 0.6493
+2026-03-01 12:33:16 - INFO:   Final Rank 3: HP:5200402 (Synonym: 'Overvalued idea') - Score: 0.6482
+2026-03-01 12:33:16 - INFO:   Final Rank 4: HP:0000975 (Synonym: 'Excessive sweating') - Score: 0.6430
+2026-03-01 12:33:16 - INFO:   Final Rank 5: HP:0500001 (Synonym: 'Body odor') - Score: 0.6344
+2026-03-01 12:33:16 - INFO:   Final Rank 6: HP:0410020 (Synonym: 'Fishy body odor') - Score: 0.6325
+2026-03-01 12:33:16 - INFO:   Final Rank 7: HP:0000970 (Synonym: 'Sweating dysfunction') - Score: 0.6317
+2026-03-01 12:33:16 - INFO:   Final Rank 8: HP:0000737 (Synonym: 'Overreactive emotional state') - Score: 0.6256
+2026-03-01 12:33:16 - INFO:   Final Rank 9: HP:0001069 (Synonym: 'Sporadic excessive sweating') - Score: 0.6190
+2026-03-01 12:33:16 - INFO:   Final Rank 10: HP:6000958 (Synonym: 'Excessive piloerection') - Score: 0.6178
+2026-03-01 12:33:16 - INFO:   Final Rank 11: HP:6000011 (Synonym: 'Excessive self-reproach') - Score: 0.6166
+2026-03-01 12:33:16 - INFO:   Final Rank 12: HP:0033747 (Synonym: 'Abnormal exteroceptive sensation') - Score: 0.6139
+2026-03-01 12:33:16 - INFO:   Final Rank 13: HP:5200202 (Synonym: 'Abnormal interpretation of external stimuli') - Score: 0.6072
+2026-03-01 12:33:16 - INFO:   Final Rank 14: HP:5200132 (Synonym: 'Atypical sensory examination of objects') - Score: 0.6051
+2026-03-01 12:33:16 - INFO: For phrase 'overvalued idea of emitting a sweaty body odor', matched context sentence: 'She had an overvalued idea that she emitted a sweaty body odor that disgusted people around her'
+2026-03-01 12:33:16 - INFO: --- Phrase Search Results for 'severe distress in confined spaces' ---
+2026-03-01 12:33:16 - INFO:   Rank 0: HP:5200273 ('Profound despair') - Score: 0.6272
+2026-03-01 12:33:16 - INFO:   Rank 1: HP:0011003 ('Severely close sighted') - Score: 0.6176
+2026-03-01 12:33:16 - INFO:   Rank 2: HP:0000756 ('Fear of open spaces') - Score: 0.6149
+2026-03-01 12:33:16 - INFO:   Rank 3: HP:0032169 ('Severe infection') - Score: 0.6062
+2026-03-01 12:33:16 - INFO:   Rank 4: HP:5200273 ('Extreme affective distress') - Score: 0.6029
+2026-03-01 12:33:16 - INFO:   Rank 5: HP:0031352 ('Chest distress') - Score: 0.5978
+2026-03-01 12:33:16 - INFO:   Rank 6: HP:0006882 ('Severe hydrocephalus') - Score: 0.5975
+2026-03-01 12:33:16 - INFO:   Rank 7: HP:0041092 ('Highly sensitive') - Score: 0.5955
+2026-03-01 12:33:16 - INFO:   Rank 8: HP:0001141 ('Severely impaired vision') - Score: 0.5920
+2026-03-01 12:33:16 - INFO:   Rank 9: HP:0012704 ('Enlarged subarachnoid space') - Score: 0.5834
+2026-03-01 12:33:16 - INFO:   Rank 10: HP:0032110 ('Severely reduced contrast sensitivity') - Score: 0.5810
+2026-03-01 12:33:16 - INFO:   Rank 11: HP:0004372 ('Reduced consciousness') - Score: 0.5784
+2026-03-01 12:33:16 - INFO:   Rank 12: HP:0003828 ('Highly variable severity') - Score: 0.5779
+2026-03-01 12:33:16 - INFO:   Rank 13: HP:0033979 ('Excessive dynamic airway collapse') - Score: 0.5758
+2026-03-01 12:33:16 - INFO:   Rank 14: HP:0001141 ('Severe visual impairment') - Score: 0.5756
+2026-03-01 12:33:16 - INFO:   Rank 15: HP:0010864 ('severe intellectual disability') - Score: 0.5743
+2026-03-01 12:33:16 - INFO:   Rank 16: HP:0010864 ('Severe intellectual disability') - Score: 0.5743
+2026-03-01 12:33:16 - INFO:   Rank 17: HP:4000070 ('Circumscribed interests') - Score: 0.5725
+2026-03-01 12:33:16 - INFO:   Rank 18: HP:0030320 ('Increased intervertebral space') - Score: 0.5717
+2026-03-01 12:33:16 - INFO:   Rank 19: HP:0012828 ('severely') - Score: 0.5694
+2026-03-01 12:33:16 - INFO:   Rank 20: HP:0002945 ('Narrow intervertebral spaces') - Score: 0.5690
+2026-03-01 12:33:16 - INFO:   Rank 21: HP:0001141 ('Severe vision loss') - Score: 0.5669
+2026-03-01 12:33:16 - INFO:   Rank 22: HP:5200273 ('Profound sorrow') - Score: 0.5652
+2026-03-01 12:33:16 - INFO:   Rank 23: HP:0000737 ('Elevated frustration') - Score: 0.5644
+2026-03-01 12:33:16 - INFO:   Rank 24: HP:0033838 ('Inner distress') - Score: 0.5638
+2026-03-01 12:33:16 - INFO:   Rank 25: HP:4000070 ('Restricted interests') - Score: 0.5617
+2026-03-01 12:33:16 - INFO:   Rank 26: HP:0000737 ('Frustration intolerance') - Score: 0.5613
+2026-03-01 12:33:16 - INFO:   Rank 27: HP:0031468 ('Separation insecurity') - Score: 0.5612
+2026-03-01 12:33:16 - INFO:   Rank 28: HP:5200273 ('Persistent despair') - Score: 0.5604
+2026-03-01 12:33:16 - INFO:   Rank 29: HP:5200273 ('Intense anguish') - Score: 0.5587
+2026-03-01 12:33:16 - INFO:   Rank 30: HP:0000744 ('Intolerance to frustration') - Score: 0.5580
+2026-03-01 12:33:16 - INFO:   Rank 31: HP:0011003 ('Severely near sighted') - Score: 0.5574
+2026-03-01 12:33:16 - INFO:   Rank 32: HP:0011003 ('Severe near sightedness') - Score: 0.5570
+2026-03-01 12:33:16 - INFO:   Rank 33: HP:0012828 ('severe') - Score: 0.5566
+2026-03-01 12:33:16 - INFO:   Rank 34: HP:0012828 ('Severe') - Score: 0.5566
+2026-03-01 12:33:16 - INFO:   Rank 35: HP:0012828 ('Severe') - Score: 0.5566
+2026-03-01 12:33:16 - INFO:   Rank 36: HP:0033677 ('ARDS') - Score: 0.5552
+2026-03-01 12:33:16 - INFO:   Rank 37: HP:0010864 ('severe mental retardation') - Score: 0.5549
+2026-03-01 12:33:16 - INFO:   Rank 38: HP:0010864 ('Severe mental retardation') - Score: 0.5549
+2026-03-01 12:33:16 - INFO:   Rank 39: HP:0031276 ('Obstructive shock') - Score: 0.5547
+2026-03-01 12:33:16 - INFO:   Rank 40: HP:0000737 ('Heightened agitation state') - Score: 0.5544
+2026-03-01 12:33:16 - INFO:   Rank 41: HP:0000744 ('Low frustration tolerance') - Score: 0.5532
+2026-03-01 12:33:16 - INFO:   Rank 42: HP:6000456 ('Excessive sleep inertia') - Score: 0.5531
+2026-03-01 12:33:16 - INFO:   Rank 43: HP:0011444 ('decorticate rigidity') - Score: 0.5530
+2026-03-01 12:33:16 - INFO:   Rank 44: HP:0011444 ('Decorticate rigidity') - Score: 0.5530
+2026-03-01 12:33:16 - INFO: --- Final Search Results for 'severe distress in confined spaces' (Top 15) ---
+2026-03-01 12:33:16 - INFO:   Final Rank 0: HP:5200273 (Synonym: 'Profound despair') - Score: 0.6272
+2026-03-01 12:33:16 - INFO:   Final Rank 1: HP:0011003 (Synonym: 'Severely close sighted') - Score: 0.6176
+2026-03-01 12:33:16 - INFO:   Final Rank 2: HP:0000756 (Synonym: 'Fear of open spaces') - Score: 0.6149
+2026-03-01 12:33:16 - INFO:   Final Rank 3: HP:0032169 (Synonym: 'Severe infection') - Score: 0.6062
+2026-03-01 12:33:16 - INFO:   Final Rank 4: HP:0031352 (Synonym: 'Chest distress') - Score: 0.5978
+2026-03-01 12:33:16 - INFO:   Final Rank 5: HP:0006882 (Synonym: 'Severe hydrocephalus') - Score: 0.5975
+2026-03-01 12:33:16 - INFO:   Final Rank 6: HP:0041092 (Synonym: 'Highly sensitive') - Score: 0.5955
+2026-03-01 12:33:16 - INFO:   Final Rank 7: HP:0001141 (Synonym: 'Severely impaired vision') - Score: 0.5920
+2026-03-01 12:33:16 - INFO:   Final Rank 8: HP:0012704 (Synonym: 'Enlarged subarachnoid space') - Score: 0.5834
+2026-03-01 12:33:16 - INFO:   Final Rank 9: HP:0032110 (Synonym: 'Severely reduced contrast sensitivity') - Score: 0.5810
+2026-03-01 12:33:16 - INFO:   Final Rank 10: HP:0004372 (Synonym: 'Reduced consciousness') - Score: 0.5784
+2026-03-01 12:33:16 - INFO:   Final Rank 11: HP:0003828 (Synonym: 'Highly variable severity') - Score: 0.5779
+2026-03-01 12:33:16 - INFO:   Final Rank 12: HP:0033979 (Synonym: 'Excessive dynamic airway collapse') - Score: 0.5758
+2026-03-01 12:33:16 - INFO:   Final Rank 13: HP:0010864 (Synonym: 'severe intellectual disability') - Score: 0.5743
+2026-03-01 12:33:16 - INFO:   Final Rank 14: HP:4000070 (Synonym: 'Circumscribed interests') - Score: 0.5725
+2026-03-01 12:33:16 - INFO: For phrase 'severe distress in confined spaces', matched context sentence: 'She experienced severe distress in confined spaces (classroom and public transport) where people could smell her presumed odor'
+2026-03-01 12:33:16 - INFO: --- Phrase Search Results for 'excessive checking of body odor' ---
+2026-03-01 12:33:16 - INFO:   Rank 0: HP:5200050 ('Excessive checking') - Score: 0.7544
+2026-03-01 12:33:16 - INFO:   Rank 1: HP:0033693 ('Phantom odor') - Score: 0.7518
+2026-03-01 12:33:16 - INFO:   Rank 2: HP:0500001 ('Body odor') - Score: 0.7394
+2026-03-01 12:33:16 - INFO:   Rank 3: HP:0500001 ('Body odor') - Score: 0.7394
+2026-03-01 12:33:16 - INFO:   Rank 4: HP:0033693 ('Phantom smell') - Score: 0.6842
+2026-03-01 12:33:16 - INFO:   Rank 5: HP:5200050 ('Checking behaviours') - Score: 0.6825
+2026-03-01 12:33:16 - INFO:   Rank 6: HP:5200050 ('Checking behaviors') - Score: 0.6797
+2026-03-01 12:33:16 - INFO:   Rank 7: HP:5200132 ('Atypical sensory examination of objects') - Score: 0.6770
+2026-03-01 12:33:16 - INFO:   Rank 8: HP:0410020 ('Fishy body odor') - Score: 0.6724
+2026-03-01 12:33:16 - INFO:   Rank 9: HP:0033693 ('Phantom odour') - Score: 0.6549
+2026-03-01 12:33:16 - INFO:   Rank 10: HP:5200200 ('Smell hallucination') - Score: 0.6487
+2026-03-01 12:33:16 - INFO:   Rank 11: HP:5200200 ('Olfactory hallucination') - Score: 0.6480
+2026-03-01 12:33:16 - INFO:   Rank 12: HP:0012088 ('Abnormal urinary odor') - Score: 0.6457
+2026-03-01 12:33:16 - INFO:   Rank 13: HP:0012088 ('Abnormal urinary odor') - Score: 0.6457
+2026-03-01 12:33:16 - INFO:   Rank 14: HP:6000011 ('Excessive self-reproach') - Score: 0.6396
+2026-03-01 12:33:16 - INFO:   Rank 15: HP:0002039 ('Obsessive dieting') - Score: 0.6365
+2026-03-01 12:33:16 - INFO:   Rank 16: HP:0033847 ('Phantom taste') - Score: 0.6326
+2026-03-01 12:33:16 - INFO:   Rank 17: HP:0012088 ('abnormal urine odor') - Score: 0.6316
+2026-03-01 12:33:16 - INFO:   Rank 18: HP:0012088 ('abnormal smelling urine') - Score: 0.6280
+2026-03-01 12:33:16 - INFO:   Rank 19: HP:5200073 ('Excessive cleaning') - Score: 0.6267
+2026-03-01 12:33:16 - INFO:   Rank 20: HP:0032957 ('Dysmorphic hematuria') - Score: 0.6247
+2026-03-01 12:33:16 - INFO:   Rank 21: HP:5200423 ('Abnormal experience of reality') - Score: 0.6242
+2026-03-01 12:33:16 - INFO:   Rank 22: HP:5200064 ('Smell seeking') - Score: 0.6232
+2026-03-01 12:33:16 - INFO:   Rank 23: HP:0004408 ('Abnormal sense of smell') - Score: 0.6210
+2026-03-01 12:33:16 - INFO:   Rank 24: HP:5200214 ('Somatic bodily hallucination') - Score: 0.6199
+2026-03-01 12:33:16 - INFO:   Rank 25: HP:0000458 ('Lost smell') - Score: 0.6194
+2026-03-01 12:33:16 - INFO:   Rank 26: HP:0000737 ('Oversensitivity') - Score: 0.6191
+2026-03-01 12:33:16 - INFO:   Rank 27: HP:0040202 ('Abnormal consumption behavior') - Score: 0.6180
+2026-03-01 12:33:16 - INFO:   Rank 28: HP:0033747 ('Abnormal exteroceptive sensation') - Score: 0.6175
+2026-03-01 12:33:16 - INFO:   Rank 29: HP:5200200 ('Hallucinations of smell') - Score: 0.6174
+2026-03-01 12:33:16 - INFO:   Rank 30: HP:0012088 ('abnormal odor urine') - Score: 0.6172
+2026-03-01 12:33:16 - INFO:   Rank 31: HP:5200215 ('Visceral hallucination') - Score: 0.6171
+2026-03-01 12:33:16 - INFO:   Rank 32: HP:0040202 ('Abnormal consumption behaviour') - Score: 0.6160
+2026-03-01 12:33:16 - INFO:   Rank 33: HP:0003781 ('Oversalivation') - Score: 0.6149
+2026-03-01 12:33:16 - INFO:   Rank 34: HP:5200020 ('Abnormal interest in others') - Score: 0.6142
+2026-03-01 12:33:16 - INFO:   Rank 35: HP:6000785 ('Protein craving') - Score: 0.6140
+2026-03-01 12:33:16 - INFO:   Rank 36: HP:0100738 ('Abnormal eating behavior') - Score: 0.6135
+2026-03-01 12:33:16 - INFO:   Rank 37: HP:0100738 ('Abnormal eating behavior') - Score: 0.6135
+2026-03-01 12:33:16 - INFO:   Rank 38: HP:5200121 ('Objectification of others') - Score: 0.6132
+2026-03-01 12:33:16 - INFO:   Rank 39: HP:5200133 ('Intense attachment to unusual objects') - Score: 0.6095
+2026-03-01 12:33:16 - INFO:   Rank 40: HP:0012088 ('abnormal smell urine') - Score: 0.6083
+2026-03-01 12:33:16 - INFO:   Rank 41: HP:0012088 ('abnormal urine smell') - Score: 0.6074
+2026-03-01 12:33:16 - INFO:   Rank 42: HP:0012088 ('Abnormal urine smell') - Score: 0.6074
+2026-03-01 12:33:16 - INFO:   Rank 43: HP:0025785 ('Abnormal preoccupation') - Score: 0.6067
+2026-03-01 12:33:16 - INFO:   Rank 44: HP:0004408 ('Smell defect') - Score: 0.6060
+2026-03-01 12:33:16 - INFO: --- Final Search Results for 'excessive checking of body odor' (Top 15) ---
+2026-03-01 12:33:16 - INFO:   Final Rank 0: HP:5200050 (Synonym: 'Excessive checking') - Score: 0.7544
+2026-03-01 12:33:16 - INFO:   Final Rank 1: HP:0033693 (Synonym: 'Phantom odor') - Score: 0.7518
+2026-03-01 12:33:16 - INFO:   Final Rank 2: HP:0500001 (Synonym: 'Body odor') - Score: 0.7394
+2026-03-01 12:33:16 - INFO:   Final Rank 3: HP:5200132 (Synonym: 'Atypical sensory examination of objects') - Score: 0.6770
+2026-03-01 12:33:16 - INFO:   Final Rank 4: HP:0410020 (Synonym: 'Fishy body odor') - Score: 0.6724
+2026-03-01 12:33:16 - INFO:   Final Rank 5: HP:5200200 (Synonym: 'Smell hallucination') - Score: 0.6487
+2026-03-01 12:33:16 - INFO:   Final Rank 6: HP:0012088 (Synonym: 'Abnormal urinary odor') - Score: 0.6457
+2026-03-01 12:33:16 - INFO:   Final Rank 7: HP:6000011 (Synonym: 'Excessive self-reproach') - Score: 0.6396
+2026-03-01 12:33:16 - INFO:   Final Rank 8: HP:0002039 (Synonym: 'Obsessive dieting') - Score: 0.6365
+2026-03-01 12:33:16 - INFO:   Final Rank 9: HP:0033847 (Synonym: 'Phantom taste') - Score: 0.6326
+2026-03-01 12:33:16 - INFO:   Final Rank 10: HP:5200073 (Synonym: 'Excessive cleaning') - Score: 0.6267
+2026-03-01 12:33:16 - INFO:   Final Rank 11: HP:0032957 (Synonym: 'Dysmorphic hematuria') - Score: 0.6247
+2026-03-01 12:33:16 - INFO:   Final Rank 12: HP:5200423 (Synonym: 'Abnormal experience of reality') - Score: 0.6242
+2026-03-01 12:33:16 - INFO:   Final Rank 13: HP:5200064 (Synonym: 'Smell seeking') - Score: 0.6232
+2026-03-01 12:33:16 - INFO:   Final Rank 14: HP:0004408 (Synonym: 'Abnormal sense of smell') - Score: 0.6210
+2026-03-01 12:33:16 - INFO: For phrase 'excessive checking of body odor', matched context sentence: 'Olfactory reference syndrome (ORS) is a psychiatric condition characterized by concerns about perceived body odor, which may be accompanied by repetitive behaviors to mask body odor and avoidance of social situations'
+2026-03-01 12:33:16 - INFO: --- Phrase Search Results for 'excessive use of deodorant' ---
+2026-03-01 12:33:16 - INFO:   Rank 0: HP:0033512 ('Addictive stimulant use') - Score: 0.5851
+2026-03-01 12:33:16 - INFO:   Rank 1: HP:5200050 ('Excessive checking') - Score: 0.5800
+2026-03-01 12:33:16 - INFO:   Rank 2: HP:0033515 ('Addictive opioid use') - Score: 0.5740
+2026-03-01 12:33:16 - INFO:   Rank 3: HP:0003781 ('Oversalivation') - Score: 0.5644
+2026-03-01 12:33:16 - INFO:   Rank 4: HP:0033516 ('Addictive benzodiazepine use') - Score: 0.5587
+2026-03-01 12:33:16 - INFO:   Rank 5: HP:5200331 ('Addictive sedative use') - Score: 0.5583
+2026-03-01 12:33:16 - INFO:   Rank 6: HP:0033693 ('Phantom odor') - Score: 0.5559
+2026-03-01 12:33:16 - INFO:   Rank 7: HP:0033693 ('Phantom odour') - Score: 0.5538
+2026-03-01 12:33:16 - INFO:   Rank 8: HP:6000064 ('Excessive burping') - Score: 0.5535
+2026-03-01 12:33:16 - INFO:   Rank 9: HP:4000181 ('Excessive dental attrition') - Score: 0.5487
+2026-03-01 12:33:16 - INFO:   Rank 10: HP:5200329 ('Excessive alcohol consumption') - Score: 0.5483
+2026-03-01 12:33:16 - INFO:   Rank 11: HP:4000128 ('Addictive nitrous oxide use') - Score: 0.5483
+2026-03-01 12:33:16 - INFO:   Rank 12: HP:6000064 ('Excessive eructation') - Score: 0.5480
+2026-03-01 12:33:16 - INFO:   Rank 13: HP:0000737 ('Oversensitivity') - Score: 0.5444
+2026-03-01 12:33:16 - INFO:   Rank 14: HP:0003307 ('hyperlordotic') - Score: 0.5392
+2026-03-01 12:33:16 - INFO:   Rank 15: HP:0025288 ('Excessive sleep') - Score: 0.5388
+2026-03-01 12:33:16 - INFO:   Rank 16: HP:0034634 ('Dopamine antagonist exposure') - Score: 0.5335
+2026-03-01 12:33:16 - INFO:   Rank 17: HP:6000011 ('Excessive self-reproach') - Score: 0.5327
+2026-03-01 12:33:16 - INFO:   Rank 18: HP:5200073 ('Excessive cleaning') - Score: 0.5326
+2026-03-01 12:33:16 - INFO:   Rank 19: HP:0033518 ('Addictive methylphenidate use') - Score: 0.5317
+2026-03-01 12:33:16 - INFO:   Rank 20: HP:0030955 ('Addictive alcohol use') - Score: 0.5309
+2026-03-01 12:33:16 - INFO:   Rank 21: HP:5200402 ('Overvalued idea') - Score: 0.5308
+2026-03-01 12:33:16 - INFO:   Rank 22: HP:0033511 ('Addictive drug use') - Score: 0.5304
+2026-03-01 12:33:16 - INFO:   Rank 23: HP:5200265 ('Excessive speech output') - Score: 0.5286
+2026-03-01 12:33:16 - INFO:   Rank 24: HP:5200263 ('Abnormally increased motivation') - Score: 0.5282
+2026-03-01 12:33:16 - INFO:   Rank 25: HP:0033517 ('Addictive heroin use') - Score: 0.5253
+2026-03-01 12:33:16 - INFO:   Rank 26: HP:0025585 ('Hyperphoria') - Score: 0.5246
+2026-03-01 12:33:16 - INFO:   Rank 27: HP:0041092 ('Overly sensitive') - Score: 0.5226
+2026-03-01 12:33:16 - INFO:   Rank 28: HP:5200338 ('Excessive fire setting') - Score: 0.5219
+2026-03-01 12:33:16 - INFO:   Rank 29: HP:0033511 ('Addictive substance use') - Score: 0.5214
+2026-03-01 12:33:16 - INFO:   Rank 30: HP:0001572 ('Tooth mass excess') - Score: 0.5211
+2026-03-01 12:33:16 - INFO:   Rank 31: HP:4000181 ('Excessive tooth attrition') - Score: 0.5199
+2026-03-01 12:33:16 - INFO:   Rank 32: HP:0032486 ('Elevated faecal osmolality') - Score: 0.5193
+2026-03-01 12:33:16 - INFO:   Rank 33: HP:0012531 ('dolour') - Score: 0.5185
+2026-03-01 12:33:16 - INFO:   Rank 34: HP:0012005 ('Deja vu aura') - Score: 0.5184
+2026-03-01 12:33:16 - INFO:   Rank 35: HP:0033514 ('Addictive amphetamine use') - Score: 0.5172
+2026-03-01 12:33:16 - INFO:   Rank 36: HP:0033845 ('Sense of impending doom') - Score: 0.5165
+2026-03-01 12:33:16 - INFO:   Rank 37: HP:0025587 ('Hyperdeviation') - Score: 0.5151
+2026-03-01 12:33:16 - INFO:   Rank 38: HP:6000915 ('Dysorthography') - Score: 0.5148
+2026-03-01 12:33:16 - INFO:   Rank 39: HP:0030019 ('Increased female sex drive') - Score: 0.5142
+2026-03-01 12:33:16 - INFO:   Rank 40: HP:5200341 ('Addictive marijuana use') - Score: 0.5136
+2026-03-01 12:33:16 - INFO:   Rank 41: HP:0012808 ('Abnormal nasal base norphology') - Score: 0.5136
+2026-03-01 12:33:16 - INFO:   Rank 42: HP:0000737 ('Overreactive emotional state') - Score: 0.5127
+2026-03-01 12:33:16 - INFO:   Rank 43: HP:0002925 ('TSH excess') - Score: 0.5124
+2026-03-01 12:33:16 - INFO:   Rank 44: HP:0003307 ('Hyperlordosis') - Score: 0.5114
+2026-03-01 12:33:16 - INFO: --- Final Search Results for 'excessive use of deodorant' (Top 15) ---
+2026-03-01 12:33:16 - INFO:   Final Rank 0: HP:0033512 (Synonym: 'Addictive stimulant use') - Score: 0.5851
+2026-03-01 12:33:16 - INFO:   Final Rank 1: HP:5200050 (Synonym: 'Excessive checking') - Score: 0.5800
+2026-03-01 12:33:16 - INFO:   Final Rank 2: HP:0033515 (Synonym: 'Addictive opioid use') - Score: 0.5740
+2026-03-01 12:33:16 - INFO:   Final Rank 3: HP:0003781 (Synonym: 'Oversalivation') - Score: 0.5644
+2026-03-01 12:33:16 - INFO:   Final Rank 4: HP:0033516 (Synonym: 'Addictive benzodiazepine use') - Score: 0.5587
+2026-03-01 12:33:16 - INFO:   Final Rank 5: HP:5200331 (Synonym: 'Addictive sedative use') - Score: 0.5583
+2026-03-01 12:33:16 - INFO:   Final Rank 6: HP:0033693 (Synonym: 'Phantom odor') - Score: 0.5559
+2026-03-01 12:33:16 - INFO:   Final Rank 7: HP:6000064 (Synonym: 'Excessive burping') - Score: 0.5535
+2026-03-01 12:33:16 - INFO:   Final Rank 8: HP:4000181 (Synonym: 'Excessive dental attrition') - Score: 0.5487
+2026-03-01 12:33:16 - INFO:   Final Rank 9: HP:5200329 (Synonym: 'Excessive alcohol consumption') - Score: 0.5483
+2026-03-01 12:33:16 - INFO:   Final Rank 10: HP:4000128 (Synonym: 'Addictive nitrous oxide use') - Score: 0.5483
+2026-03-01 12:33:16 - INFO:   Final Rank 11: HP:0000737 (Synonym: 'Oversensitivity') - Score: 0.5444
+2026-03-01 12:33:16 - INFO:   Final Rank 12: HP:0003307 (Synonym: 'hyperlordotic') - Score: 0.5392
+2026-03-01 12:33:16 - INFO:   Final Rank 13: HP:0025288 (Synonym: 'Excessive sleep') - Score: 0.5388
+2026-03-01 12:33:16 - INFO:   Final Rank 14: HP:0034634 (Synonym: 'Dopamine antagonist exposure') - Score: 0.5335
+2026-03-01 12:33:16 - INFO: For phrase 'excessive use of deodorant', matched context sentence: 'She regularly checked her odor, showered every time she left home, and used excessive amounts of deodorant'
+2026-03-01 12:33:17 - INFO: --- Phrase Search Results for 'repeated consultations with dermatologists' ---
+2026-03-01 12:33:17 - INFO:   Rank 0: HP:0005406 ('Recurrent episodes of infectious dermatitis') - Score: 0.6252
+2026-03-01 12:33:17 - INFO:   Rank 1: HP:0001581 ('Recurrent cutaneous infections') - Score: 0.6125
+2026-03-01 12:33:17 - INFO:   Rank 2: HP:0011370 ('Recurrent cutaneous fungal infections') - Score: 0.5924
+2026-03-01 12:33:17 - INFO:   Rank 3: HP:0001581 ('recurrent skin infection') - Score: 0.5905
+2026-03-01 12:33:17 - INFO:   Rank 4: HP:0001581 ('recurrent infection of skin') - Score: 0.5855
+2026-03-01 12:33:17 - INFO:   Rank 5: HP:0001581 ('Recurrent skin infections') - Score: 0.5815
+2026-03-01 12:33:17 - INFO:   Rank 6: HP:0001581 ('Recurrent skin infections') - Score: 0.5815
+2026-03-01 12:33:17 - INFO:   Rank 7: HP:0005406 ('Recurrent cutaneous pyogenic infections') - Score: 0.5748
+2026-03-01 12:33:17 - INFO:   Rank 8: HP:0000509 ('Conjunctivitis, recurrent') - Score: 0.5721
+2026-03-01 12:33:17 - INFO:   Rank 9: HP:0001581 ('Skin infections, recurrent') - Score: 0.5634
+2026-03-01 12:33:17 - INFO:   Rank 10: HP:0011971 ('dermatographism') - Score: 0.5579
+2026-03-01 12:33:17 - INFO:   Rank 11: HP:0011971 ('Dermatographism') - Score: 0.5579
+2026-03-01 12:33:17 - INFO:   Rank 12: HP:0002740 ('repeated e coli bacterial invasions') - Score: 0.5532
+2026-03-01 12:33:17 - INFO:   Rank 13: HP:0000951 ('dermatosis') - Score: 0.5525
+2026-03-01 12:33:17 - INFO:   Rank 14: HP:0011971 ('dermographism') - Score: 0.5517
+2026-03-01 12:33:17 - INFO:   Rank 15: HP:0011971 ('Dermographism') - Score: 0.5517
+2026-03-01 12:33:17 - INFO:   Rank 16: HP:0005406 ('Recurrent bacterial skin infections') - Score: 0.5502
+2026-03-01 12:33:17 - INFO:   Rank 17: HP:0005406 ('Recurrent bacterial skin infections') - Score: 0.5502
+2026-03-01 12:33:17 - INFO:   Rank 18: HP:0032282 ('Contact dermatitis') - Score: 0.5499
+2026-03-01 12:33:17 - INFO:   Rank 19: HP:0002740 ('the patient was diagnosed with recurrent e. coli infections due to repeated bacterial invasions.') - Score: 0.5458
+2026-03-01 12:33:17 - INFO:   Rank 20: HP:0002719 ('recurrent infectious disease') - Score: 0.5445
+2026-03-01 12:33:17 - INFO:   Rank 21: HP:0000951 ('Dermatopathy') - Score: 0.5433
+2026-03-01 12:33:17 - INFO:   Rank 22: HP:0011371 ('Recurrent viral skin infections') - Score: 0.5417
+2026-03-01 12:33:17 - INFO:   Rank 23: HP:0011371 ('Recurrent viral skin infections') - Score: 0.5417
+2026-03-01 12:33:17 - INFO:   Rank 24: HP:5200241 ('Recurrent maladaptive behavior') - Score: 0.5410
+2026-03-01 12:33:17 - INFO:   Rank 25: HP:0005401 ('Recurrent candida infections') - Score: 0.5409
+2026-03-01 12:33:17 - INFO:   Rank 26: HP:0002028 ('Recurrent diarrhoea') - Score: 0.5396
+2026-03-01 12:33:17 - INFO:   Rank 27: HP:0000973 ('Dermatomegaly') - Score: 0.5374
+2026-03-01 12:33:17 - INFO:   Rank 28: HP:0006114 ('Multiple palmar creases') - Score: 0.5369
+2026-03-01 12:33:17 - INFO:   Rank 29: HP:0000495 ('Corneal erosions, recurrent') - Score: 0.5361
+2026-03-01 12:33:17 - INFO:   Rank 30: HP:0005406 ('Recurrent pyogenic skin infections') - Score: 0.5356
+2026-03-01 12:33:17 - INFO:   Rank 31: HP:0002740 ('Recurrent E. coli infections') - Score: 0.5355
+2026-03-01 12:33:17 - INFO:   Rank 32: HP:0001047 ('allergic dermatitis') - Score: 0.5354
+2026-03-01 12:33:17 - INFO:   Rank 33: HP:0002028 ('Diarrhea, recurrent') - Score: 0.5352
+2026-03-01 12:33:17 - INFO:   Rank 34: HP:0006522 ('Repeated pneumothorax') - Score: 0.5345
+2026-03-01 12:33:17 - INFO:   Rank 35: HP:0000964 ('Dermatitis') - Score: 0.5342
+2026-03-01 12:33:17 - INFO:   Rank 36: HP:0001988 ('Recurrent hypoglycemic episodes') - Score: 0.5317
+2026-03-01 12:33:17 - INFO:   Rank 37: HP:0001988 ('Recurrent hypoglycaemia') - Score: 0.5317
+2026-03-01 12:33:17 - INFO:   Rank 38: HP:0011971 ('symptomatic dermographism') - Score: 0.5314
+2026-03-01 12:33:17 - INFO:   Rank 39: HP:0000951 ('skin diseases') - Score: 0.5314
+2026-03-01 12:33:17 - INFO:   Rank 40: HP:0032563 ('Dacryocytes') - Score: 0.5308
+2026-03-01 12:33:17 - INFO:   Rank 41: HP:0000495 ('Recurrent corneal erosions') - Score: 0.5308
+2026-03-01 12:33:17 - INFO:   Rank 42: HP:0002028 ('Recurrent diarrhea') - Score: 0.5295
+2026-03-01 12:33:17 - INFO:   Rank 43: HP:0000733 ('Repetitive movements') - Score: 0.5280
+2026-03-01 12:33:17 - INFO:   Rank 44: HP:0000951 ('cutaneous disorders') - Score: 0.5278
+2026-03-01 12:33:17 - INFO: --- Final Search Results for 'repeated consultations with dermatologists' (Top 15) ---
+2026-03-01 12:33:17 - INFO:   Final Rank 0: HP:0005406 (Synonym: 'Recurrent episodes of infectious dermatitis') - Score: 0.6252
+2026-03-01 12:33:17 - INFO:   Final Rank 1: HP:0001581 (Synonym: 'Recurrent cutaneous infections') - Score: 0.6125
+2026-03-01 12:33:17 - INFO:   Final Rank 2: HP:0011370 (Synonym: 'Recurrent cutaneous fungal infections') - Score: 0.5924
+2026-03-01 12:33:17 - INFO:   Final Rank 3: HP:0000509 (Synonym: 'Conjunctivitis, recurrent') - Score: 0.5721
+2026-03-01 12:33:17 - INFO:   Final Rank 4: HP:0011971 (Synonym: 'dermatographism') - Score: 0.5579
+2026-03-01 12:33:17 - INFO:   Final Rank 5: HP:0002740 (Synonym: 'repeated e coli bacterial invasions') - Score: 0.5532
+2026-03-01 12:33:17 - INFO:   Final Rank 6: HP:0000951 (Synonym: 'dermatosis') - Score: 0.5525
+2026-03-01 12:33:17 - INFO:   Final Rank 7: HP:0032282 (Synonym: 'Contact dermatitis') - Score: 0.5499
+2026-03-01 12:33:17 - INFO:   Final Rank 8: HP:0002719 (Synonym: 'recurrent infectious disease') - Score: 0.5445
+2026-03-01 12:33:17 - INFO:   Final Rank 9: HP:0011371 (Synonym: 'Recurrent viral skin infections') - Score: 0.5417
+2026-03-01 12:33:17 - INFO:   Final Rank 10: HP:5200241 (Synonym: 'Recurrent maladaptive behavior') - Score: 0.5410
+2026-03-01 12:33:17 - INFO:   Final Rank 11: HP:0005401 (Synonym: 'Recurrent candida infections') - Score: 0.5409
+2026-03-01 12:33:17 - INFO:   Final Rank 12: HP:0002028 (Synonym: 'Recurrent diarrhoea') - Score: 0.5396
+2026-03-01 12:33:17 - INFO:   Final Rank 13: HP:0000973 (Synonym: 'Dermatomegaly') - Score: 0.5374
+2026-03-01 12:33:17 - INFO:   Final Rank 14: HP:0006114 (Synonym: 'Multiple palmar creases') - Score: 0.5369
+2026-03-01 12:33:17 - INFO: For phrase 'repeated consultations with dermatologists', matched context sentence: 'She repeatedly sought consultation with dermatologists'
+2026-03-01 12:33:17 - INFO: --- Phrase Search Results for 'impaired study performance' ---
+2026-03-01 12:33:17 - INFO:   Rank 0: HP:0001249 ('Poor school performance') - Score: 0.7477
+2026-03-01 12:33:17 - INFO:   Rank 1: HP:0033071 ('Impaired task monitoring') - Score: 0.7261
+2026-03-01 12:33:17 - INFO:   Rank 2: HP:0100543 ('impaired cognition') - Score: 0.7152
+2026-03-01 12:33:17 - INFO:   Rank 3: HP:0033051 ('Impaired executive functioning') - Score: 0.6945
+2026-03-01 12:33:17 - INFO:   Rank 4: HP:0033691 ('Impaired procedural memory') - Score: 0.6898
+2026-03-01 12:33:17 - INFO:   Rank 5: HP:0002795 ('Impaired pulmonary function') - Score: 0.6855
+2026-03-01 12:33:17 - INFO:   Rank 6: HP:0100543 ('cognitive impairments') - Score: 0.6734
+2026-03-01 12:33:17 - INFO:   Rank 7: HP:0000505 ('impaired vision') - Score: 0.6733
+2026-03-01 12:33:17 - INFO:   Rank 8: HP:0000505 ('Impaired vision') - Score: 0.6733
+2026-03-01 12:33:17 - INFO:   Rank 9: HP:0100543 ('Cognitive deficits') - Score: 0.6733
+2026-03-01 12:33:17 - INFO:   Rank 10: HP:5200401 ('Abnormal judgment') - Score: 0.6721
+2026-03-01 12:33:17 - INFO:   Rank 11: HP:0033070 ('Impaired self monitoring') - Score: 0.6697
+2026-03-01 12:33:17 - INFO:   Rank 12: HP:0007772 ('Impaired smooth pursuit') - Score: 0.6659
+2026-03-01 12:33:17 - INFO:   Rank 13: HP:0010794 ('Impaired visuospatial constructive cognition') - Score: 0.6616
+2026-03-01 12:33:17 - INFO:   Rank 14: HP:0030878 ('Abnormal spirometry test') - Score: 0.6614
+2026-03-01 12:33:17 - INFO:   Rank 15: HP:0025792 ('Abnormal cognitive process') - Score: 0.6611
+2026-03-01 12:33:17 - INFO:   Rank 16: HP:0012760 ('Impaired social interactions') - Score: 0.6607
+2026-03-01 12:33:17 - INFO:   Rank 17: HP:4000068 ('Abnormal interest') - Score: 0.6604
+2026-03-01 12:33:17 - INFO:   Rank 18: HP:0012760 ('Impaired social interaction') - Score: 0.6600
+2026-03-01 12:33:17 - INFO:   Rank 19: HP:0033360 ('Impaired task shifting') - Score: 0.6583
+2026-03-01 12:33:17 - INFO:   Rank 20: HP:0000505 ('visual difficulty') - Score: 0.6576
+2026-03-01 12:33:17 - INFO:   Rank 21: HP:0000505 ('Poor vision') - Score: 0.6564
+2026-03-01 12:33:17 - INFO:   Rank 22: HP:0100543 ('cognitive deficit') - Score: 0.6551
+2026-03-01 12:33:17 - INFO:   Rank 23: HP:5200216 ('Abnormal perceptual state') - Score: 0.6545
+2026-03-01 12:33:17 - INFO:   Rank 24: HP:0004372 ('impaired consciousness') - Score: 0.6542
+2026-03-01 12:33:17 - INFO:   Rank 25: HP:0003546 ('impaired exercise tolerance') - Score: 0.6498
+2026-03-01 12:33:17 - INFO:   Rank 26: HP:0100543 ('cognitive dysfunction') - Score: 0.6487
+2026-03-01 12:33:17 - INFO:   Rank 27: HP:0003546 ('Poor exercise tolerance') - Score: 0.6487
+2026-03-01 12:33:17 - INFO:   Rank 28: HP:0012760 ('Poor social interactions') - Score: 0.6468
+2026-03-01 12:33:17 - INFO:   Rank 29: HP:0002354 ('Poor memory') - Score: 0.6468
+2026-03-01 12:33:17 - INFO:   Rank 30: HP:0001751 ('Impaired vestibular function') - Score: 0.6462
+2026-03-01 12:33:17 - INFO:   Rank 31: HP:0000570 ('Impaired saccades') - Score: 0.6449
+2026-03-01 12:33:17 - INFO:   Rank 32: HP:0007018 ('Attention deficits') - Score: 0.6445
+2026-03-01 12:33:17 - INFO:   Rank 33: HP:0011810 ('Impaired two-point discrimination') - Score: 0.6432
+2026-03-01 12:33:17 - INFO:   Rank 34: HP:0001963 ('Poor speech discrimination') - Score: 0.6425
+2026-03-01 12:33:17 - INFO:   Rank 35: HP:5200021 ('Abnormal social understanding') - Score: 0.6423
+2026-03-01 12:33:17 - INFO:   Rank 36: HP:0500018 ('Abnormal exercise test') - Score: 0.6417
+2026-03-01 12:33:17 - INFO:   Rank 37: HP:0034809 ('Abnormal sperm physiology') - Score: 0.6417
+2026-03-01 12:33:17 - INFO:   Rank 38: HP:0002015 ('Poor swallowing') - Score: 0.6413
+2026-03-01 12:33:17 - INFO:   Rank 39: HP:0000083 ('impaired renal function') - Score: 0.6411
+2026-03-01 12:33:17 - INFO:   Rank 40: HP:0100543 ('cognitive disturbance') - Score: 0.6404
+2026-03-01 12:33:17 - INFO:   Rank 41: HP:0000750 ('Impaired speech development') - Score: 0.6402
+2026-03-01 12:33:17 - INFO:   Rank 42: HP:0000619 ('Impaired convergence') - Score: 0.6400
+2026-03-01 12:33:17 - INFO:   Rank 43: HP:0031063 ('Impaired feeding ability') - Score: 0.6396
+2026-03-01 12:33:17 - INFO:   Rank 44: HP:0012211 ('abnormal kidney function') - Score: 0.6378
+2026-03-01 12:33:17 - INFO: --- Final Search Results for 'impaired study performance' (Top 15) ---
+2026-03-01 12:33:17 - INFO:   Final Rank 0: HP:0001249 (Synonym: 'Poor school performance') - Score: 0.7477
+2026-03-01 12:33:17 - INFO:   Final Rank 1: HP:0033071 (Synonym: 'Impaired task monitoring') - Score: 0.7261
+2026-03-01 12:33:17 - INFO:   Final Rank 2: HP:0100543 (Synonym: 'impaired cognition') - Score: 0.7152
+2026-03-01 12:33:17 - INFO:   Final Rank 3: HP:0033051 (Synonym: 'Impaired executive functioning') - Score: 0.6945
+2026-03-01 12:33:17 - INFO:   Final Rank 4: HP:0033691 (Synonym: 'Impaired procedural memory') - Score: 0.6898
+2026-03-01 12:33:17 - INFO:   Final Rank 5: HP:0002795 (Synonym: 'Impaired pulmonary function') - Score: 0.6855
+2026-03-01 12:33:17 - INFO:   Final Rank 6: HP:0000505 (Synonym: 'impaired vision') - Score: 0.6733
+2026-03-01 12:33:17 - INFO:   Final Rank 7: HP:5200401 (Synonym: 'Abnormal judgment') - Score: 0.6721
+2026-03-01 12:33:17 - INFO:   Final Rank 8: HP:0033070 (Synonym: 'Impaired self monitoring') - Score: 0.6697
+2026-03-01 12:33:17 - INFO:   Final Rank 9: HP:0007772 (Synonym: 'Impaired smooth pursuit') - Score: 0.6659
+2026-03-01 12:33:17 - INFO:   Final Rank 10: HP:0010794 (Synonym: 'Impaired visuospatial constructive cognition') - Score: 0.6616
+2026-03-01 12:33:17 - INFO:   Final Rank 11: HP:0030878 (Synonym: 'Abnormal spirometry test') - Score: 0.6614
+2026-03-01 12:33:17 - INFO:   Final Rank 12: HP:0025792 (Synonym: 'Abnormal cognitive process') - Score: 0.6611
+2026-03-01 12:33:17 - INFO:   Final Rank 13: HP:0012760 (Synonym: 'Impaired social interactions') - Score: 0.6607
+2026-03-01 12:33:17 - INFO:   Final Rank 14: HP:4000068 (Synonym: 'Abnormal interest') - Score: 0.6604
+2026-03-01 12:33:17 - INFO: For phrase 'impaired study performance', matched context sentence: 'Due to avoidance and distress, her study performance and social life were impaired'
+2026-03-01 12:33:17 - INFO: --- Phrase Search Results for 'impaired social life' ---
+2026-03-01 12:33:17 - INFO:   Rank 0: HP:0012760 ('Impaired social interactions') - Score: 0.8219
+2026-03-01 12:33:17 - INFO:   Rank 1: HP:0012760 ('Impaired social interaction') - Score: 0.8026
+2026-03-01 12:33:17 - INFO:   Rank 2: HP:5200110 ('Poor social engagement') - Score: 0.7959
+2026-03-01 12:33:17 - INFO:   Rank 3: HP:5200021 ('Reduced social insight') - Score: 0.7781
+2026-03-01 12:33:17 - INFO:   Rank 4: HP:0012760 ('Poor social interactions') - Score: 0.7676
+2026-03-01 12:33:17 - INFO:   Rank 5: HP:0025732 ('Abnormal social development') - Score: 0.7558
+2026-03-01 12:33:17 - INFO:   Rank 6: HP:5200021 ('Abnormal social understanding') - Score: 0.7531
+2026-03-01 12:33:17 - INFO:   Rank 7: HP:0007086 ('Social and occupational deterioration') - Score: 0.7360
+2026-03-01 12:33:17 - INFO:   Rank 8: HP:0012433 ('Abnormal social interactions') - Score: 0.7216
+2026-03-01 12:33:17 - INFO:   Rank 9: HP:0012433 ('Abnormal social behavior') - Score: 0.7150
+2026-03-01 12:33:17 - INFO:   Rank 10: HP:0012433 ('Abnormal social behavior') - Score: 0.7150
+2026-03-01 12:33:17 - INFO:   Rank 11: HP:0012434 ('Delayed social development') - Score: 0.7147
+2026-03-01 12:33:17 - INFO:   Rank 12: HP:0012760 ('Reduced social responsiveness') - Score: 0.7123
+2026-03-01 12:33:17 - INFO:   Rank 13: HP:0012433 ('abnormal social behaviour') - Score: 0.7095
+2026-03-01 12:33:17 - INFO:   Rank 14: HP:5200310 ('Diminishment of social interactions') - Score: 0.7009
+2026-03-01 12:33:17 - INFO:   Rank 15: HP:0031058 ('Impairment of activities of daily living') - Score: 0.6973
+2026-03-01 12:33:17 - INFO:   Rank 16: HP:0100753 ('social/occupational functionality impairment due to schizophrenia') - Score: 0.6935
+2026-03-01 12:33:17 - INFO:   Rank 17: HP:5200310 ('Reduced, declined or lessened social interactions') - Score: 0.6926
+2026-03-01 12:33:17 - INFO:   Rank 18: HP:0100543 ('impaired cognition') - Score: 0.6865
+2026-03-01 12:33:17 - INFO:   Rank 19: HP:5200120 ('Abnormal social emotional interactions') - Score: 0.6845
+2026-03-01 12:33:17 - INFO:   Rank 20: HP:0003474 ('Sensory impairment') - Score: 0.6841
+2026-03-01 12:33:17 - INFO:   Rank 21: HP:5200316 ('A decline or reduced social expression and social connectedness') - Score: 0.6837
+2026-03-01 12:33:17 - INFO:   Rank 22: HP:5200021 ('Abnormal social awareness') - Score: 0.6782
+2026-03-01 12:33:17 - INFO:   Rank 23: HP:0033667 ('Mental impairment') - Score: 0.6761
+2026-03-01 12:33:17 - INFO:   Rank 24: HP:5200026 ('Impaired social imitation') - Score: 0.6747
+2026-03-01 12:33:17 - INFO:   Rank 25: HP:5200320 ('Social isolation') - Score: 0.6713
+2026-03-01 12:33:17 - INFO:   Rank 26: HP:0002463 ('impairments language') - Score: 0.6708
+2026-03-01 12:33:17 - INFO:   Rank 27: HP:6000029 ('Social anxiety') - Score: 0.6697
+2026-03-01 12:33:17 - INFO:   Rank 28: HP:0100543 ('cognitive impairments') - Score: 0.6675
+2026-03-01 12:33:17 - INFO:   Rank 29: HP:5200120 ('Abnormality in emotional social interactions') - Score: 0.6592
+2026-03-01 12:33:17 - INFO:   Rank 30: HP:5200029 ('Social disinhibition') - Score: 0.6567
+2026-03-01 12:33:17 - INFO:   Rank 31: HP:0030213 ('Affective insufficiency') - Score: 0.6546
+2026-03-01 12:33:17 - INFO:   Rank 32: HP:5200027 ('Reduced social initiation') - Score: 0.6543
+2026-03-01 12:33:17 - INFO:   Rank 33: HP:0000750 ('Impaired speech and language development') - Score: 0.6530
+2026-03-01 12:33:17 - INFO:   Rank 34: HP:0002463 ('impairment language') - Score: 0.6505
+2026-03-01 12:33:17 - INFO:   Rank 35: HP:5200243 ('Abnormal change in social behavior') - Score: 0.6493
+2026-03-01 12:33:17 - INFO:   Rank 36: HP:0002463 ('language impairment') - Score: 0.6489
+2026-03-01 12:33:17 - INFO:   Rank 37: HP:0002463 ('Language impairment') - Score: 0.6489
+2026-03-01 12:33:17 - INFO:   Rank 38: HP:0000505 ('sight impaired') - Score: 0.6468
+2026-03-01 12:33:17 - INFO:   Rank 39: HP:0000505 ('impaired vision') - Score: 0.6464
+2026-03-01 12:33:17 - INFO:   Rank 40: HP:0000505 ('Impaired vision') - Score: 0.6464
+2026-03-01 12:33:17 - INFO:   Rank 41: HP:0000505 ('visual impairment') - Score: 0.6442
+2026-03-01 12:33:17 - INFO:   Rank 42: HP:0000505 ('Visual impairment') - Score: 0.6442
+2026-03-01 12:33:17 - INFO:   Rank 43: HP:0000505 ('Visual impairment') - Score: 0.6442
+2026-03-01 12:33:17 - INFO:   Rank 44: HP:0008763 ('No social interaction') - Score: 0.6433
+2026-03-01 12:33:17 - INFO: --- Final Search Results for 'impaired social life' (Top 15) ---
+2026-03-01 12:33:17 - INFO:   Final Rank 0: HP:0012760 (Synonym: 'Impaired social interactions') - Score: 0.8219
+2026-03-01 12:33:17 - INFO:   Final Rank 1: HP:5200110 (Synonym: 'Poor social engagement') - Score: 0.7959
+2026-03-01 12:33:17 - INFO:   Final Rank 2: HP:5200021 (Synonym: 'Reduced social insight') - Score: 0.7781
+2026-03-01 12:33:17 - INFO:   Final Rank 3: HP:0025732 (Synonym: 'Abnormal social development') - Score: 0.7558
+2026-03-01 12:33:17 - INFO:   Final Rank 4: HP:0007086 (Synonym: 'Social and occupational deterioration') - Score: 0.7360
+2026-03-01 12:33:17 - INFO:   Final Rank 5: HP:0012433 (Synonym: 'Abnormal social interactions') - Score: 0.7216
+2026-03-01 12:33:17 - INFO:   Final Rank 6: HP:0012434 (Synonym: 'Delayed social development') - Score: 0.7147
+2026-03-01 12:33:17 - INFO:   Final Rank 7: HP:5200310 (Synonym: 'Diminishment of social interactions') - Score: 0.7009
+2026-03-01 12:33:17 - INFO:   Final Rank 8: HP:0031058 (Synonym: 'Impairment of activities of daily living') - Score: 0.6973
+2026-03-01 12:33:17 - INFO:   Final Rank 9: HP:0100753 (Synonym: 'social/occupational functionality impairment due to schizophrenia') - Score: 0.6935
+2026-03-01 12:33:17 - INFO:   Final Rank 10: HP:0100543 (Synonym: 'impaired cognition') - Score: 0.6865
+2026-03-01 12:33:17 - INFO:   Final Rank 11: HP:5200120 (Synonym: 'Abnormal social emotional interactions') - Score: 0.6845
+2026-03-01 12:33:17 - INFO:   Final Rank 12: HP:0003474 (Synonym: 'Sensory impairment') - Score: 0.6841
+2026-03-01 12:33:17 - INFO:   Final Rank 13: HP:5200316 (Synonym: 'A decline or reduced social expression and social connectedness') - Score: 0.6837
+2026-03-01 12:33:17 - INFO:   Final Rank 14: HP:0033667 (Synonym: 'Mental impairment') - Score: 0.6761
+2026-03-01 12:33:17 - INFO: For phrase 'impaired social life', matched context sentence: 'Due to avoidance and distress, her study performance and social life were impaired'
+Processing Log for Patient ID: 88
+============================================================
+2026-03-01 13:39:52 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'concerns about perceived body odor'
+2026-03-01 13:39:55 - INFO: Mapping Result: Phrase='concerns about perceived body odor' -> HPO='HP:0500001' (Reason: ok)
+2026-03-01 13:39:55 - INFO: Generated HPO Term for index 1552: HP:0500001
+Processing Log for Patient ID: 88
+============================================================
+2026-03-01 13:39:55 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'repetitive behaviors to mask body odor'
+2026-03-01 13:39:57 - INFO: Mapping Result: Phrase='repetitive behaviors to mask body odor' -> HPO='HP:0008762' (Reason: ok)
+2026-03-01 13:39:57 - INFO: Generated HPO Term for index 1553: HP:0008762
+Processing Log for Patient ID: 88
+============================================================
+2026-03-01 13:39:57 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'avoidance of social situations'
+2026-03-01 13:40:00 - INFO: Mapping Result: Phrase='avoidance of social situations' -> HPO='HP:6000029' (Reason: ok)
+2026-03-01 13:40:00 - INFO: Generated HPO Term for index 1554: HP:6000029
+Processing Log for Patient ID: 88
+============================================================
+2026-03-01 13:40:00 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'generalized anxiety disorder'
+2026-03-01 13:40:03 - INFO: Mapping Result: Phrase='generalized anxiety disorder' -> HPO='HP:0000739' (Reason: ok)
+2026-03-01 13:40:03 - INFO: Generated HPO Term for index 1555: HP:0000739
+Processing Log for Patient ID: 88
+============================================================
+2026-03-01 13:40:03 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'overvalued idea of emitting a sweaty body odor'
+2026-03-01 13:40:05 - INFO: Mapping Result: Phrase='overvalued idea of emitting a sweaty body odor' -> HPO='HP:5200402' (Reason: ok)
+2026-03-01 13:40:05 - INFO: Generated HPO Term for index 1556: HP:5200402
+Processing Log for Patient ID: 88
+============================================================
+2026-03-01 13:40:05 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'severe distress in confined spaces'
+2026-03-01 13:40:08 - INFO: Mapping Result: Phrase='severe distress in confined spaces' -> HPO='HP:0000756' (Reason: ok)
+2026-03-01 13:40:08 - INFO: Generated HPO Term for index 1557: HP:0000756
+Processing Log for Patient ID: 88
+============================================================
+2026-03-01 13:40:08 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'excessive checking of body odor'
+2026-03-01 13:40:11 - INFO: Mapping Result: Phrase='excessive checking of body odor' -> HPO='HP:5200050' (Reason: ok)
+2026-03-01 13:40:11 - INFO: Generated HPO Term for index 1558: HP:5200050
+Processing Log for Patient ID: 88
+============================================================
+2026-03-01 13:40:11 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'excessive use of deodorant'
+2026-03-01 13:40:13 - INFO: Mapping Result: Phrase='excessive use of deodorant' -> HPO='HP:5200050' (Reason: ok)
+2026-03-01 13:40:13 - INFO: Generated HPO Term for index 1559: HP:5200050
+Processing Log for Patient ID: 88
+============================================================
+2026-03-01 13:40:13 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'repeated consultations with dermatologists'
+2026-03-01 13:40:15 - INFO: Mapping Result: Phrase='repeated consultations with dermatologists' -> HPO='None' (Reason: no_hpo_found)
+2026-03-01 13:40:15 - INFO: Generated HPO Term for index 1560: None
+Processing Log for Patient ID: 88
+============================================================
+2026-03-01 13:40:15 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'impaired study performance'
+2026-03-01 13:40:18 - INFO: Mapping Result: Phrase='impaired study performance' -> HPO='HP:0100543' (Reason: ok)
+2026-03-01 13:40:18 - INFO: Generated HPO Term for index 1561: HP:0100543
+Processing Log for Patient ID: 88
+============================================================
+2026-03-01 13:40:18 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'impaired social life'
+2026-03-01 13:40:21 - INFO: Mapping Result: Phrase='impaired social life' -> HPO='HP:0007086' (Reason: ok)
+2026-03-01 13:40:21 - INFO: Generated HPO Term for index 1562: HP:0007086

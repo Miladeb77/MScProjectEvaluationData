@@ -1,0 +1,1604 @@
+Processing Log for Patient ID: 84
+============================================================
+2026-03-01 12:29:55 - INFO: 
+============================================================
+>>> PROCESSING PATIENT ID: 84
+============================================================
+2026-03-01 12:29:55 - INFO: Running Layer I Abbreviation Handling...
+2026-03-01 12:29:55 - INFO: Starting smart abbreviation handling (Strict Case/Symbol Support)...
+2026-03-01 12:29:55 - INFO: Potential abbreviations identified: []
+2026-03-01 12:29:55 - INFO: Running Layer II Abbreviation Handling...
+2026-03-01 12:29:55 - INFO: Extracting high-value abbreviation candidates...
+2026-03-01 12:29:55 - INFO: Identified 4 abbreviations in note.
+2026-03-01 12:29:55 - INFO: Candidates JSON Output:
+{
+    "B12": [
+        "Cobalamin",
+        "cyanocobalamin",
+        "vitamin B12"
+    ],
+    "MRI": [
+        "MR imaging",
+        "Magnetic resonance imaging scan",
+        "Magnetic resonance imagings",
+        "Research Institute",
+        "magnet resonance imaging",
+        "magnetic resonance",
+        "magnetic resonance image",
+        "magnetic resonance imagery",
+        "magnetic resonance images",
+        "magnetic resonance imaging",
+        "magnetic resonance tomography",
+        "musculoskeletal"
+    ],
+    "MBD": [
+        "Marchiafava Bignami disease",
+        "Morquio B disease",
+        "mammographic breast density",
+        "metabolic bone disease",
+        "metal binding domain",
+        "metastatic bone disease",
+        "methyl CpG binding domain",
+        "methyl CpG binding domain protein",
+        "mineral bone density",
+        "minimal brain dysfunction",
+        "myeloma bone disease"
+    ],
+    "IM": [
+        "IMMUTANS",
+        "Induced motion",
+        "Infant mortality",
+        "M-current",
+        "administered intramuscularly",
+        "current",
+        "idiopathic myelofibrosis",
+        "imatinib",
+        "imatinib mesylate",
+        "imidazol",
+        "imidazole",
+        "imipramine",
+        "immature",
+        "immobilization",
+        "immobilization stress",
+        "immunomagnetic",
+        "impression management",
+        "indometacin",
+        "indomethacin",
+        "infantile myofibromatosis",
+        "infectious mononucleosis",
+        "inflammatory mediator",
+        "inflammatory myopathy",
+        "inner medulla",
+        "inner medullary",
+        "inner membrane",
+        "inspiratory muscle",
+        "instant messaging",
+        "integrative medicine",
+        "intensity-modulated",
+        "intermediate",
+        "intermediate mesoderm",
+        "intermediate metaboliser",
+        "intermediate metabolizer",
+        "intermetatarsal",
+        "internal mammary",
+        "internal margin",
+        "internal medicine",
+        "interstitial macrophage",
+        "interstitial macrophages",
+        "interval mapping",
+        "intervention mapping",
+        "intestinal metaplasia",
+        "intima media",
+        "intra medullary",
+        "intra muscular",
+        "intracellular membrane",
+        "intracellular membranes",
+        "intraepithelial mucosubstance",
+        "intrahepatic metastasis",
+        "intramembranous",
+        "intramuscular injection",
+        "intramuscularly",
+        "intramyocardial",
+        "invasive mole",
+        "inverse method",
+        "ion mobility",
+        "ionomycin",
+        "irsogladine maleate",
+        "myocardial infarction"
+    ]
+}
+2026-03-01 12:29:55 - INFO: Sending candidates to LLM for disambiguation...
+2026-03-01 12:29:55 - INFO: *** LLM Call (Abbr Discovery) ***
+System Prompt: You are an expert clinical terminologist. Your goal is to normalize medical abbreviations ONLY when the context provides certainty.
+
+### TASK
+1. Identify Specialty: Analyze the 'clinical_note' to determine the primary medical domain (e.g., Genetics, Neurology, Cardiology).
+2. Disambiguate: For each abbreviation in 'candidates_to_analyze', select the long-form that fits that specific domain.
+3. Safety Check: If the true clinical meaning is missing from the list, or if the best candidate belongs to a different medical specialty than the note, you MUST return null.
+
+### CRITICAL RULES
+1. The Specialty Match Rule: Do not cross-pollinate specialties. If a note is about skeletal genetics (e.g., mentions 'pedigree', 'chromosome', 'loci'), do NOT select candidates from vascular surgery (e.g., 'Anterior Cerebral Artery') or other unrelated fields.
+2. Short Alphanumeric and Single-Letter Caution: Abbreviations like 'A1', 'B2', or single letters like 'X' and 'P' are extremely high-risk. Only expand them if:
+   - The full definition is explicitly provided elsewhere in the note.
+   - The context makes the expansion undeniable within the identified specialty.
+   Otherwise, return null.
+3. The 'Missing Candidate' Rule: If the context-appropriate meaning is NOT in the provided list, return null. Never pick the 'closest' fit or a 'likely' synonym if it is not in the list.
+4. Exploit On-Page Definitions: If a term is defined on-page (e.g., "Angelman Syndrome (AS)") and that full term exists in the candidate list, you MUST select it.
+5. Exact Match Only: You must select strings EXACTLY as they appear in the candidate list. Do not fix capitalisation or paraphrase.
+6. The Substitution Test (Grammar & Role): Before selecting a term, mentally substitute the candidate into the original sentence. Does it make grammatical and semantic sense?
+   - **Medication Slot**: If the text says "prescribed", "taking", or lists a dosage (e.g., "50mg of AB"), the abbreviation MUST be a **Drug**. Reject candidates that are Anatomy, Conditions, or Procedures.
+   - **Location Slot**: If the text says "at", "transferred to", or "clinic", the abbreviation MUST be a **Facility**. Reject Abstract Concepts (e.g., "Index", "Score").
+   - **Condition Slot**: If the text says "history of", "diagnosed with", the abbreviation MUST be a **Disease/Phenotype**. Reject Roles (e.g., "Physician Assistant") or Units of Measure.
+
+### INPUT FORMAT
+{ "clinical_note": "...", "candidates_to_analyze": { "ABBR": ["Option A", "Option B"] } }
+
+### OUTPUT FORMAT
+Return a strict JSON dictionary. Values must be the selected string or null.
+
+### EXAMPLES
+#### Example 1: Specialty Awareness (Success)
+Input Note: "Haplotype analysis of the BDA1 locus on chromosome 2q."
+Candidate 'BDA1': ["Type A1 Brachydactyly", "Big Data Analytics"]
+Output: { "BDA1": "Type A1 Brachydactyly" }
+
+#### Example 2: Specialty Mismatch (Safety Fallback)
+Input Note: "Brachydactyly type A1 inheritance patterns studied in a large pedigree."
+Candidate 'A1': ["a1 segment of anterior cerebral artery", "Primary Auditory Cortex"]
+Output: { "A1": null }
+(Reason: The note is about skeletal genetics. 'Anterior cerebral artery' is neurovascular. Since the correct genetic term is missing from the list, return null.)
+
+#### Example 3: Missing Candidate (Contextual)
+Input Note: "Microsatellite analysis of (CA)n repeats was performed."
+Candidate 'CA': ["Cancer Antigen", "Carcinoma", "Chromosome Aberrations"]
+Output: { "CA": null }
+(Reason: Context implies 'Cytosine-Adenine' repeats. That term is not in the list. Do not force-fit 'Chromosome Aberrations'.)
+
+#### Example 4: Ambiguity Fallback
+Input Note: "Subject 45. History of TM."
+Candidate 'TM': ["Tympanic Membrane", "Thalassemia Major"]
+Output: { "TM": null }
+(Reason: Context is insufficient to distinguish between a hearing issue and a blood disorder.)
+
+#### Example 5: Correct Single-Letter Match
+Input Note: "X inactivation studies were performed on cloned fibroblasts."
+Candidate 'X': ["extraction of tooth", "X chromosome"]
+Output: { "X": "X chromosome" }
+(Reason: Note is about genetics. 'X chromosome' is the specialty-appropriate term.)
+
+#### Example 6: Single-Letter Safety Fallback
+Input Note: "X inactivation studies were performed."
+Candidate 'X': ["extraction of tooth", "X-ray"]
+Output: { "X": null }
+(Reason: Context implies 'X chromosome', but that is not in the list. 'extraction of tooth' is Dental and 'X-ray' is Radiology. Neither fits the genetic context. Return null.)
+
+#### Example 7: Semantic Role Mismatch (Location vs. Concept)
+Input Note: "Patient recovered in PAC."
+Candidate 'PAC': ["Premature Atrial Contraction", "Pulmonary Artery Catheter"]
+Output: { "PAC": null }
+(Reason: The preposition "in" implies PAC is a **Location** (e.g., Post-Anesthesia Care Unit). The candidates are a **Heart Rhythm** and a **Device**. You cannot recover "in" a contraction. Return null.)
+
+#### Example 8: Semantic Role Mismatch (Medication vs. Anatomy)
+Input Note: "Started on 10mg of PA daily."
+Candidate 'PA': ["Pulmonary Artery", "Psoriatic Arthritis", "Physician Assistant"]
+Output: { "PA": null }
+(Reason: Dosage ("10mg") implies a **Medication**. Candidates are Anatomy, Condition, and Professional Role. None fit the semantic slot. Return null.)
+2026-03-01 12:30:23 - INFO: Expanded: 'B12' -> 'vitamin B12'
+2026-03-01 12:30:23 - INFO: Expanded: 'MRI' -> 'Magnetic resonance imaging scan'
+2026-03-01 12:30:23 - INFO: Expanded: 'MBD' -> 'Marchiafava Bignami disease'
+2026-03-01 12:30:23 - INFO: Expanded: 'IM' -> 'administered intramuscularly'
+2026-03-01 12:30:23 - INFO: Augmented note post-expansion:
+A 52-year-old man with severe alcohol use disorder (per DSM-5 criteria) was referred to our institution to undergo treatment for his addiction. At admission, he displayed agitation, severe impairment of attention, imbalance, postural tremor, a wide-based gait, and disorientation in time, space, and person. He reported zoopsias, initial insomnia, and paresthesias of the lower limbs. Neither ophthalmoplegia nor nystagmus was present. There was no history of seizures or fever. Laboratory results showed decreased hemoglobin (11.9 g/dL), increased mean globular volume (115.1fL), increased γ-glutamyl transferase (69U/L), and decreased vitamin vitamin B12 (174pg/mL). The computed tomography scan was unremarkable. Given this presentation, severe alcohol withdrawal syndrome was considered the likeliest diagnostic hypothesis. The patient subsequently received intravenous hydration, folic acid 5 mg/d, haloperidol 10 mg/d, diazepam 10 mg/d, and parenteral thiamine 500 mg/d. Over the course of 8 days, the patient did not improve. He was examined by neurology specialists, who ruled out Wernicke’s encephalopathy. The magnetic resonance imaging (Magnetic resonance imaging scan) solicited at admission was then conducted, revealing bilateral ovaloid hyperintense areas on T2-weighted images and hypointense areas on T1-weighted images in the splenium of the corpus callosum. There was also a discrete atrophy in the posterior body of the callosal commissure. These features were highly suggestive of Marchiafava Bignami disease. Given the likely diagnosis of Marchiafava Bignami disease, the patient’s therapy was adjusted. He was given a 7-day course of parenteral thiamine 1,500 mg/d, oral B-complex vitamins, and intramuscular (administered intramuscularly) cyanocobalamin 1 mg/d. We witnessed a gradual improvement of the patient’s clinical status following this therapeutic adjustment. His agitation ceased, and he displayed progressively more adequate behavior. His attention, orientation, speech, gait, and tremor improved, and the visual hallucinations disappeared
+2026-03-01 12:30:23 - INFO: *** LLM Call (Extraction) ***
+System Prompt: You are an expert clinical annotator specialized in the Human Phenotype Ontology (HPO). Your task is to extract specific phrases from clinical text that describe **phenotypic abnormalities**.
+
+### OBJECTIVE
+Identify and extract all phrases describing signs, symptoms, laboratory findings, imaging results, behavioral features, and their modifiers. You must distinguish between features present in the **primary patient(s)** versus those present in **family members/relatives**.
+
+### EXTRACTION GUIDELINES
+Target the following categories based on HPO standards:
+
+1. **Physical Abnormalities**: Malformations or morphological deviations (e.g., "Palpebral edema", "Long slender fingers", "Orofacial clefts").
+2. **Clinical Symptoms**: Patient complaints or observations (e.g., "Cyanosis", "Seizures", "Fatigue").
+3. **Laboratory & Test Findings**: Abnormal biochemical, hormonal, or immunological results (e.g., "Hypernatremia", "Hypotaurinemia", "Anti-nuclear antibody positivity").
+4. **Imaging & Electrophysiology**: Specific findings from MRI, CT, ultrasound, or EEG (e.g., "Hippocampal sclerosis", "Generalized spike-wave discharges").
+5. **Behavioral & Neurodevelopmental**: Delays in milestones, psychiatric features, or cognitive issues (e.g., "Global developmental delay", "Infantile spasms", "Aggressive behavior").
+6. **Inheritance Patterns**: Modes of genetic transmission (e.g., "Autosomal dominant inheritance", "Sporadic", "X-linked recessive").EXTRACT THESE even if they appear in definitions or descriptions of the syndrome.
+7. **Contextual Modifiers**: Terms describing severity, onset, laterality, or progression (e.g., "Severe", "Infantile onset", "Bilateral", "Quotidian", "Progressive").
+
+### HANDLING COMPLEX PHRASING
+- **Split Coordinated Phrases**: If phenotypes are linked by conjunctions ('and', 'or', '&', 'with') or listed in parentheses, UNPACK them into separate full phrases.
+ - *Example*: "bilateral talipes (fixed on right; positional on left)" -> "Bilateral talipes", "Talipes, right side (fixed)", "Talipes, left side (positional)"
+ - *Example*: "cortical and cerebellar atrophy" -> "cortical atrophy", "cerebellar atrophy"
+ - *Example*: "small hypoplastic fingernails on the hands and feet" -> "small hypoplastic fingernails on the hands", "small hypoplastic fingernails on the feet"
+ - *Example*: "renal failure with nephrocalcinosis" -> "renal failure", "nephrocalcinosis"
+ - *Example*: "sensorineural hearing loss with tinnitus" -> "sensorineural hearing loss", "tinnitus"
+- **Contextual Propagation (Anatomy & Modifiers)**: Phenotypic phrases might be separated from their defining context (anatomy, timing, triggers) by sentence boundaries. If this is the case, you must **retrieve this missing context** from the surrounding narrative and attach it to the extracted phrase using brackets `[]` or natural adjectives. This ensures the phrase contains all necessary information.
+  - **Scenario 1: Anatomy (The "Orphan Phrase")**: If a phrase describes a generic structure (e.g., 'cysts', 'stenosis', 'walls', etc.) without naming the organ, find the organ in the preceding sentence.
+    - *Example*: "Ultrasound of the kidneys was performed. It revealed multiple small cysts." -> Extract: "multiple small [kidney] cysts"
+  - **Scenario 2: Spatial & Laterality**: If the side (left/right) or body part is mentioned earlier, propagate it to the specific finding.
+    - *Example*: "Examination of the left hand showed severe malformation. The fingers were fused." -> Extract: "fused fingers [of left hand]"
+  - **Scenario 3: Temporal & Onset**: If the timing (e.g., 'at birth', 'since childhood') is separated from the finding, attach it.
+    - *Example*: "Problems were noted immediately after birth, including dense cataracts." -> Extract: "[Congenital] dense cataracts"
+  - **Scenario 4: Pattern & Distribution**: If the quality or pattern or any other feature of a finding is described in a separate sentence, link it back to the main feature.
+    - *Example*: "A rash was noted on the trunk. It was reticular and itchy." -> Extract: "reticular rash [on trunk]", "itchy rash [on trunk]"
+- **Distribute Shared Nouns**: When two adjectives share a single noun, apply the noun to both adjectives to create complete phrases. Treat ranges ('mild to moderate') as two separate adjectives.
+ - *Example*: "fracture of the tibia and fibula" -> "fracture of the tibia", "fracture of the fibula"
+ - *Example*: "middle or distal phalanges" -> "middle phalanges", "distal phalanges"
+ - *Example*: "mild to moderate global developmental delay" -> "mild global developmental delay", "moderate global developmental delay"
+- **Reconstruct Non-Contiguous Phrases**: Connect descriptive modifiers to their subject even if separated by text.
+ - *Example*: "multiple episodes of seizures including some atypical febrile seizures. one episode was prolonged." -> "multiple episodes of seizures", "atypical febrile seizures", "prolonged seizures"
+- **Spelling Correction**: If a word is misspelled but the meaning is unambiguous, extract the corrected version (e.g., "hyporonia" -> "hypotonia").
+- **Preserve Specificity**: Extract the phrase exactly as written but ensure it retains full descriptive modifiers (e.g., extract "frequent tonic seizures", not just "tonic").
+
+### EXCLUSION RULES (STRICT)
+Do **NOT** extract the following:
+- **Negated Findings**: Do NOT extract features explicitly described as absent (e.g., do not extract "fever" from "no fever" or "denies chest pain").
+- **Normal Findings**: Do NOT extract descriptions of normal function, preserved abilities, intact reflexes, or unremarkable results (e.g., "normal hearing", "cranial nerves intact", "facial function preserved", "useful hearing").
+- **Genetics & Cytogenetics**: Do NOT extract genotypes, chromosomal abnormalities, or molecular mechanisms, even if they are large-scale changes.
+   - *Exclude*: Specific gene mutations (e.g., "p.Arg506Gln").
+   - *Exclude*: Chromosomal findings (e.g., "Trisomy 15", "Monosomy", "Microdeletion", "Translocation", "15q11-13 deletion").
+- **Medical Actions/Outcomes**: Do not extract surgeries, medications, therapies, or treatment successes (e.g., "Deep brain stimulation", "Aspirin", "Tumor control", "Resection"). These belong to the Medical Action Ontology (MAXO).
+- **Disease Names**: Do NOT extract broad syndrome names if they are the diagnosis itself (e.g., "Prader-Willi syndrome", "Down syndrome"). Focus on the *features* of the disease (e.g., "Hyperphagia", "Hypotonia").
+- **Neutral Attributes**: Do not extract normal measurements (e.g., "Level of taurine"). Only extract if the value is abnormal (e.g., "High taurine level").
+- **Demographics**: Do NOT extract age, race, or gender unless part of a specific phenotype.
+
+### FORMATTING INSTRUCTIONS
+- Return a single JSON object with one key: **"phenotypes"**.
+- The value of "phenotypes" must be a list of objects, where each object has:
+  - **"phrase"**: The extracted phenotypic feature (string).
+  - **"category"**: Use **"Abnormal"** for features present in the primary patient. Use **"FamilyHistory"** for features present in relatives.
+- Output strictly valid JSON. Do not use markdown or conversational filler.
+
+### EXAMPLES
+
+**Example 1**
+Input: "Proband has urinary & faecal retention and hypotonia (central and peripheral). No fever or vomiting. MRI showed cortical and cerebellar atrophy. Mother has history of seizures."
+
+Output:
+{
+ "phenotypes": [
+  {"phrase": "urinary retention", "category": "Abnormal"},
+  {"phrase": "faecal retention", "category": "Abnormal"},
+  {"phrase": "central hypotonia", "category": "Abnormal"},
+  {"phrase": "peripheral hypotonia", "category": "Abnormal"},
+  {"phrase": "cortical atrophy", "category": "Abnormal"},
+  {"phrase": "cerebellar atrophy", "category": "Abnormal"},
+  {"phrase": "seizures", "category": "FamilyHistory"}
+ ]
+}
+
+**Example 2**
+Input: "Nevoid basal cell carcinoma syndrome is a hereditary condition transmitted as an autosomal dominant trait with complete penetrance and variable expressivity. The syndrome is characterised by numerous basal cell carcinomas, odontogenic keratocysts of the jaws, palmar and/or plantar pits, skeletal abnormalities and intracranial calcifications. In this paper, the clinical features of 37 Italian patients are reviewed. Jaw cysts and calcification of falx cerebri were the most frequently observed anomalies."
+
+Output:
+{
+ "phenotypes": [
+  {"phrase": "autosomal dominant trait", "category": "Abnormal"},
+  {"phrase": "complete penetrance", "category": "Abnormal"},
+  {"phrase": "variable expressivity", "category": "Abnormal"},
+  {"phrase": "numerous basal cell carcinomas", "category": "Abnormal"},
+  {"phrase": "odontogenic keratocysts of the jaws", "category": "Abnormal"},
+  {"phrase": "palmar pits", "category": "Abnormal"},
+  {"phrase": "plantar pits", "category": "Abnormal"},
+  {"phrase": "skeletal abnormalities", "category": "Abnormal"},
+  {"phrase": "intracranial calcifications", "category": "Abnormal"},
+  {"phrase": "Jaw cysts", "category": "Abnormal"},
+  {"phrase": "calcification of falx cerebri", "category": "Abnormal"}
+ ]
+}
+
+**Example 3**
+Input: "Significant devewlopmental regression; height dentile: 2nd; Weigh centile: >9th Head circum centile: >50th. renal failure with nephrocalcinosis. retro- and micrognathia with limited mouth opening; Brachydactyly; Arthrogryposis (bilateral fixed contractures of fingers and bilateral talipes); Primary refractory T-cell histiocyte-rich large B cell lymphoma; Known to have inherited 12q1.20 microduplication; GTF3C1 (Chr16:27499599G>A c.3649C>T p.R1217W) homozygous; Suggested R14 panel"
+
+Output:
+{
+ "phenotypes": [
+  {"phrase": "Significant developmental regression", "category": "Abnormal"},
+  {"phrase": "height dentile: 2nd", "category": "Abnormal"},
+  {"phrase": "renal failure", "category": "Abnormal"},
+  {"phrase": "nephrocalcinosis", "category": "Abnormal"},
+  {"phrase": "retrognathia", "category": "Abnormal"},
+  {"phrase": "micrognathia", "category": "Abnormal"},
+  {"phrase": "limited mouth opening", "category": "Abnormal"},
+ {"phrase": "Brachydactyly", "category": "Abnormal"},
+  {"phrase": "Arthrogryposis", "category": "Abnormal"},
+  {"phrase": "bilateral fixed contractures of fingers", "category": "Abnormal"},
+  {"phrase": "bilateral talipes", "category": "Abnormal"},
+  {"phrase": "Primary refractory T-cell histiocyte-rich large B cell lymphoma", "category": "Abnormal"}
+ ]
+}
+
+**Example 4**
+Input: "Patient presents with proximal and distal muscle weakness, and absence of some middle or distal phalanges."
+
+Output:
+{
+ "phenotypes": [
+  {"phrase": "proximal muscle weakness", "category": "Abnormal"},
+  {"phrase": "distal muscle weakness", "category": "Abnormal"},
+  {"phrase": "absence of some middle phalanges", "category": "Abnormal"},
+  {"phrase": "absence of some distal phalanges", "category": "Abnormal"}
+ ]
+}
+2026-03-01 12:30:43 - INFO: Processing findings. Phrases found: ['severe alcohol use disorder', 'agitation', 'severe impairment of attention', 'imbalance', 'postural tremor', 'wide-based gait', 'disorientation in time', 'disorientation in space', 'disorientation in person', 'zoopsias', 'initial insomnia', 'paresthesias of the lower limbs', 'decreased hemoglobin', 'increased mean globular volume', 'increased γ-glutamyl transferase', 'decreased vitamin B12', 'bilateral ovaloid hyperintense areas on T2-weighted images in the splenium of the corpus callosum', 'hypointense areas on T1-weighted images in the splenium of the corpus callosum', 'discrete atrophy in the posterior body of the callosal commissure']
+2026-03-01 12:30:43 - INFO: --- Phrase Search Results for 'severe alcohol use disorder' ---
+2026-03-01 12:30:43 - INFO:   Rank 0: HP:6000028 ('Hazardous alcohol use') - Score: 0.7989
+2026-03-01 12:30:43 - INFO:   Rank 1: HP:5200329 ('Excessive alcohol consumption') - Score: 0.7609
+2026-03-01 12:30:43 - INFO:   Rank 2: HP:0030955 ('Addictive alcohol use') - Score: 0.7520
+2026-03-01 12:30:43 - INFO:   Rank 3: HP:5200329 ('Problematic alcohol consumption') - Score: 0.7411
+2026-03-01 12:30:43 - INFO:   Rank 4: HP:0030955 ('Alcoholism') - Score: 0.7115
+2026-03-01 12:30:43 - INFO:   Rank 5: HP:0030955 ('Alcohol addiction') - Score: 0.7028
+2026-03-01 12:30:43 - INFO:   Rank 6: HP:0430037 ('Abnormal alcohol consumption') - Score: 0.7014
+2026-03-01 12:30:43 - INFO:   Rank 7: HP:6000020 ('Binge drinking') - Score: 0.6836
+2026-03-01 12:30:43 - INFO:   Rank 8: HP:0012828 ('severe') - Score: 0.6705
+2026-03-01 12:30:43 - INFO:   Rank 9: HP:0012828 ('Severe') - Score: 0.6705
+2026-03-01 12:30:43 - INFO:   Rank 10: HP:0012828 ('Severe') - Score: 0.6705
+2026-03-01 12:30:43 - INFO:   Rank 11: HP:0033066 ('Severe albuminuria') - Score: 0.6631
+2026-03-01 12:30:43 - INFO:   Rank 12: HP:0030082 ('Abnormal drinking behavior') - Score: 0.6606
+2026-03-01 12:30:43 - INFO:   Rank 13: HP:0030082 ('Abnormal drinking behavior') - Score: 0.6606
+2026-03-01 12:30:43 - INFO:   Rank 14: HP:0032169 ('Severe infection') - Score: 0.6599
+2026-03-01 12:30:43 - INFO:   Rank 15: HP:0030082 ('Abnormal drinking behaviour') - Score: 0.6593
+2026-03-01 12:30:43 - INFO:   Rank 16: HP:0033511 ('Addictive substance use') - Score: 0.6549
+2026-03-01 12:30:43 - INFO:   Rank 17: HP:0012828 ('severely') - Score: 0.6532
+2026-03-01 12:30:43 - INFO:   Rank 18: HP:5200273 ('Extreme affective distress') - Score: 0.6487
+2026-03-01 12:30:43 - INFO:   Rank 19: HP:0012653 ('Acute severe asthma') - Score: 0.6453
+2026-03-01 12:30:43 - INFO:   Rank 20: HP:0004900 ('Severe lactic acidosis') - Score: 0.6384
+2026-03-01 12:30:43 - INFO:   Rank 21: HP:0031691 ('Severe viral infection') - Score: 0.6380
+2026-03-01 12:30:43 - INFO:   Rank 22: HP:0031694 ('Severe adenovirus infection') - Score: 0.6376
+2026-03-01 12:30:43 - INFO:   Rank 23: HP:0012824 ('Severity') - Score: 0.6339
+2026-03-01 12:30:43 - INFO:   Rank 24: HP:0033511 ('Addictive drug use') - Score: 0.6328
+2026-03-01 12:30:43 - INFO:   Rank 25: HP:0001141 ('Severe visual loss') - Score: 0.6314
+2026-03-01 12:30:43 - INFO:   Rank 26: HP:0012714 ('Severe deafness') - Score: 0.6234
+2026-03-01 12:30:43 - INFO:   Rank 27: HP:0001141 ('Severe visual impairment') - Score: 0.6210
+2026-03-01 12:30:43 - INFO:   Rank 28: HP:5200331 ('Addictive sedative use') - Score: 0.6193
+2026-03-01 12:30:43 - INFO:   Rank 29: HP:0001141 ('Severe vision loss') - Score: 0.6193
+2026-03-01 12:30:43 - INFO:   Rank 30: HP:0031844 ('Extreme hedonic state') - Score: 0.6162
+2026-03-01 12:30:43 - INFO:   Rank 31: HP:0000166 ('Severe gum disease') - Score: 0.6144
+2026-03-01 12:30:43 - INFO:   Rank 32: HP:0003828 ('Highly variable severity') - Score: 0.6131
+2026-03-01 12:30:43 - INFO:   Rank 33: HP:0031218 ('Inappropriate ADH secretion') - Score: 0.6096
+2026-03-01 12:30:43 - INFO:   Rank 34: HP:0001959 ('Extreme thirst') - Score: 0.6081
+2026-03-01 12:30:43 - INFO:   Rank 35: HP:0002719 ('Frequent, severe infections') - Score: 0.6056
+2026-03-01 12:30:43 - INFO:   Rank 36: HP:0033512 ('Addictive stimulant use') - Score: 0.5993
+2026-03-01 12:30:43 - INFO:   Rank 37: HP:0012378 ('extreme fatigue') - Score: 0.5978
+2026-03-01 12:30:43 - INFO:   Rank 38: HP:0034249 ('Severe influenza infection') - Score: 0.5963
+2026-03-01 12:30:43 - INFO:   Rank 39: HP:0002902 ('severe hyponatremia requiring hospitalization') - Score: 0.5950
+2026-03-01 12:30:43 - INFO:   Rank 40: HP:0033514 ('Addictive amphetamine use') - Score: 0.5939
+2026-03-01 12:30:43 - INFO:   Rank 41: HP:0032503 ('Ameliorated by ethanol ingestion') - Score: 0.5930
+2026-03-01 12:30:43 - INFO:   Rank 42: HP:0033511 ('Drug addiction') - Score: 0.5922
+2026-03-01 12:30:43 - INFO:   Rank 43: HP:0012378 ('fatigue extreme') - Score: 0.5914
+2026-03-01 12:30:43 - INFO:   Rank 44: HP:0031218 ('siadh: a condition of excessive adh release') - Score: 0.5903
+2026-03-01 12:30:43 - INFO: --- Final Search Results for 'severe alcohol use disorder' (Top 15) ---
+2026-03-01 12:30:43 - INFO:   Final Rank 0: HP:6000028 (Synonym: 'Hazardous alcohol use') - Score: 0.7989
+2026-03-01 12:30:43 - INFO:   Final Rank 1: HP:5200329 (Synonym: 'Excessive alcohol consumption') - Score: 0.7609
+2026-03-01 12:30:43 - INFO:   Final Rank 2: HP:0030955 (Synonym: 'Addictive alcohol use') - Score: 0.7520
+2026-03-01 12:30:43 - INFO:   Final Rank 3: HP:0430037 (Synonym: 'Abnormal alcohol consumption') - Score: 0.7014
+2026-03-01 12:30:43 - INFO:   Final Rank 4: HP:6000020 (Synonym: 'Binge drinking') - Score: 0.6836
+2026-03-01 12:30:43 - INFO:   Final Rank 5: HP:0012828 (Synonym: 'severe') - Score: 0.6705
+2026-03-01 12:30:43 - INFO:   Final Rank 6: HP:0033066 (Synonym: 'Severe albuminuria') - Score: 0.6631
+2026-03-01 12:30:43 - INFO:   Final Rank 7: HP:0030082 (Synonym: 'Abnormal drinking behavior') - Score: 0.6606
+2026-03-01 12:30:43 - INFO:   Final Rank 8: HP:0032169 (Synonym: 'Severe infection') - Score: 0.6599
+2026-03-01 12:30:43 - INFO:   Final Rank 9: HP:0033511 (Synonym: 'Addictive substance use') - Score: 0.6549
+2026-03-01 12:30:43 - INFO:   Final Rank 10: HP:5200273 (Synonym: 'Extreme affective distress') - Score: 0.6487
+2026-03-01 12:30:43 - INFO:   Final Rank 11: HP:0012653 (Synonym: 'Acute severe asthma') - Score: 0.6453
+2026-03-01 12:30:43 - INFO:   Final Rank 12: HP:0004900 (Synonym: 'Severe lactic acidosis') - Score: 0.6384
+2026-03-01 12:30:43 - INFO:   Final Rank 13: HP:0031691 (Synonym: 'Severe viral infection') - Score: 0.6380
+2026-03-01 12:30:43 - INFO:   Final Rank 14: HP:0031694 (Synonym: 'Severe adenovirus infection') - Score: 0.6376
+2026-03-01 12:30:43 - INFO: For phrase 'severe alcohol use disorder', matched context sentence: 'A 52-year-old man with severe alcohol use disorder (per DSM-5 criteria) was referred to our institution to undergo treatment for his addiction'
+2026-03-01 12:30:43 - INFO: --- Phrase Search Results for 'agitation' ---
+2026-03-01 12:30:43 - INFO:   Rank 0: HP:0000713 ('agitation') - Score: 1.0000
+2026-03-01 12:30:43 - INFO:   Rank 1: HP:0000713 ('Agitation') - Score: 1.0000
+2026-03-01 12:30:43 - INFO:   Rank 2: HP:0000713 ('physical agitation') - Score: 0.9213
+2026-03-01 12:30:43 - INFO:   Rank 3: HP:0000713 ('Psychomotor agitation') - Score: 0.9057
+2026-03-01 12:30:43 - INFO:   Rank 4: HP:0000737 ('Heightened agitation state') - Score: 0.8516
+2026-03-01 12:30:43 - INFO:   Rank 5: HP:0000713 ('agitated behavior') - Score: 0.8319
+2026-03-01 12:30:43 - INFO:   Rank 6: HP:0000713 ('agitated behaviour') - Score: 0.8274
+2026-03-01 12:30:43 - INFO:   Rank 7: HP:0000713 ('agitated') - Score: 0.8144
+2026-03-01 12:30:43 - INFO:   Rank 8: HP:0000713 ('feeling agitated') - Score: 0.8006
+2026-03-01 12:30:43 - INFO:   Rank 9: HP:0000737 ('Dysphoric agitation') - Score: 0.7681
+2026-03-01 12:30:43 - INFO:   Rank 10: HP:0000718 ('Aggressiveness') - Score: 0.7492
+2026-03-01 12:30:43 - INFO:   Rank 11: HP:0000737 ('Irritability') - Score: 0.7387
+2026-03-01 12:30:43 - INFO:   Rank 12: HP:0000737 ('Irritability') - Score: 0.7387
+2026-03-01 12:30:43 - INFO:   Rank 13: HP:0000718 ('Aggression') - Score: 0.7276
+2026-03-01 12:30:43 - INFO:   Rank 14: HP:0000737 ('Irritable') - Score: 0.7223
+2026-03-01 12:30:43 - INFO:   Rank 15: HP:0001251 ('Ataxia') - Score: 0.7099
+2026-03-01 12:30:43 - INFO:   Rank 16: HP:0001289 ('confusion') - Score: 0.7099
+2026-03-01 12:30:43 - INFO:   Rank 17: HP:0001289 ('Confusion') - Score: 0.7099
+2026-03-01 12:30:43 - INFO:   Rank 18: HP:0001289 ('Confusion') - Score: 0.7099
+2026-03-01 12:30:43 - INFO:   Rank 19: HP:0001289 ('confused') - Score: 0.7060
+2026-03-01 12:30:43 - INFO:   Rank 20: HP:0033628 ('Bowel irritability') - Score: 0.7038
+2026-03-01 12:30:43 - INFO:   Rank 21: HP:0031258 ('Delirium') - Score: 0.7025
+2026-03-01 12:30:43 - INFO:   Rank 22: HP:0000718 ('aggressive behaviour') - Score: 0.7003
+2026-03-01 12:30:43 - INFO:   Rank 23: HP:0000711 ('Fidgetiness') - Score: 0.6990
+2026-03-01 12:30:43 - INFO:   Rank 24: HP:0032727 ('Focal emotional seizure with agitation') - Score: 0.6968
+2026-03-01 12:30:43 - INFO:   Rank 25: HP:0000718 ('Aggressive behavior') - Score: 0.6953
+2026-03-01 12:30:43 - INFO:   Rank 26: HP:0000718 ('Aggressive behavior') - Score: 0.6953
+2026-03-01 12:30:43 - INFO:   Rank 27: HP:0100710 ('impulsivity') - Score: 0.6936
+2026-03-01 12:30:43 - INFO:   Rank 28: HP:0100710 ('Impulsivity') - Score: 0.6936
+2026-03-01 12:30:43 - INFO:   Rank 29: HP:0100710 ('Impulsivity') - Score: 0.6936
+2026-03-01 12:30:43 - INFO:   Rank 30: HP:0100710 ('Impulsive') - Score: 0.6910
+2026-03-01 12:30:43 - INFO:   Rank 31: HP:0000752 ('Hyperactivity') - Score: 0.6894
+2026-03-01 12:30:43 - INFO:   Rank 32: HP:0032744 ('Focal aware emotional seizure with agitation') - Score: 0.6878
+2026-03-01 12:30:43 - INFO:   Rank 33: HP:0000711 ('Restiveness') - Score: 0.6868
+2026-03-01 12:30:43 - INFO:   Rank 34: HP:5200227 ('Thought withdrawal') - Score: 0.6846
+2026-03-01 12:30:43 - INFO:   Rank 35: HP:0000752 ('Hyperactive behavior') - Score: 0.6844
+2026-03-01 12:30:43 - INFO:   Rank 36: HP:0000752 ('Hyperactive behaviour') - Score: 0.6809
+2026-03-01 12:30:43 - INFO:   Rank 37: HP:0000737 ('Oversensitivity') - Score: 0.6807
+2026-03-01 12:30:43 - INFO:   Rank 38: HP:0000737 ('Irritable mood') - Score: 0.6788
+2026-03-01 12:30:43 - INFO:   Rank 39: HP:0000741 ('apathy') - Score: 0.6772
+2026-03-01 12:30:43 - INFO:   Rank 40: HP:0000741 ('Apathy') - Score: 0.6772
+2026-03-01 12:30:43 - INFO:   Rank 41: HP:0000726 ('dementia') - Score: 0.6750
+2026-03-01 12:30:43 - INFO:   Rank 42: HP:0000726 ('Dementia') - Score: 0.6750
+2026-03-01 12:30:43 - INFO:   Rank 43: HP:0000726 ('Dementia') - Score: 0.6750
+2026-03-01 12:30:43 - INFO:   Rank 44: HP:0100754 ('Mania') - Score: 0.6747
+2026-03-01 12:30:43 - INFO: --- Final Search Results for 'agitation' (Top 15) ---
+2026-03-01 12:30:43 - INFO:   Final Rank 0: HP:0000713 (Synonym: 'agitation') - Score: 1.0000
+2026-03-01 12:30:43 - INFO:   Final Rank 1: HP:0000737 (Synonym: 'Heightened agitation state') - Score: 0.8516
+2026-03-01 12:30:43 - INFO:   Final Rank 2: HP:0000718 (Synonym: 'Aggressiveness') - Score: 0.7492
+2026-03-01 12:30:43 - INFO:   Final Rank 3: HP:0001251 (Synonym: 'Ataxia') - Score: 0.7099
+2026-03-01 12:30:43 - INFO:   Final Rank 4: HP:0001289 (Synonym: 'confusion') - Score: 0.7099
+2026-03-01 12:30:43 - INFO:   Final Rank 5: HP:0033628 (Synonym: 'Bowel irritability') - Score: 0.7038
+2026-03-01 12:30:43 - INFO:   Final Rank 6: HP:0031258 (Synonym: 'Delirium') - Score: 0.7025
+2026-03-01 12:30:43 - INFO:   Final Rank 7: HP:0000711 (Synonym: 'Fidgetiness') - Score: 0.6990
+2026-03-01 12:30:43 - INFO:   Final Rank 8: HP:0032727 (Synonym: 'Focal emotional seizure with agitation') - Score: 0.6968
+2026-03-01 12:30:43 - INFO:   Final Rank 9: HP:0100710 (Synonym: 'impulsivity') - Score: 0.6936
+2026-03-01 12:30:43 - INFO:   Final Rank 10: HP:0000752 (Synonym: 'Hyperactivity') - Score: 0.6894
+2026-03-01 12:30:43 - INFO:   Final Rank 11: HP:0032744 (Synonym: 'Focal aware emotional seizure with agitation') - Score: 0.6878
+2026-03-01 12:30:43 - INFO:   Final Rank 12: HP:5200227 (Synonym: 'Thought withdrawal') - Score: 0.6846
+2026-03-01 12:30:43 - INFO:   Final Rank 13: HP:0000741 (Synonym: 'apathy') - Score: 0.6772
+2026-03-01 12:30:43 - INFO:   Final Rank 14: HP:0000726 (Synonym: 'dementia') - Score: 0.6750
+2026-03-01 12:30:43 - INFO: For phrase 'agitation', matched context sentence: 'At admission, he displayed agitation, severe impairment of attention, imbalance, postural tremor, a wide-based gait, and disorientation in time, space, and person'
+2026-03-01 12:30:43 - INFO: --- Phrase Search Results for 'severe impairment of attention' ---
+2026-03-01 12:30:43 - INFO:   Rank 0: HP:0007018 ('Attention deficits') - Score: 0.7810
+2026-03-01 12:30:43 - INFO:   Rank 1: HP:0007018 ('Attention deficit') - Score: 0.7333
+2026-03-01 12:30:43 - INFO:   Rank 2: HP:0001141 ('Severe visual impairment') - Score: 0.7251
+2026-03-01 12:30:43 - INFO:   Rank 3: HP:0001141 ('Severely impaired vision') - Score: 0.7243
+2026-03-01 12:30:43 - INFO:   Rank 4: HP:0033360 ('Impaired ability to shift attention') - Score: 0.7205
+2026-03-01 12:30:43 - INFO:   Rank 5: HP:0000736 ('Problem paying attention') - Score: 0.7197
+2026-03-01 12:30:43 - INFO:   Rank 6: HP:0032044 ('Decreased alertness') - Score: 0.7174
+2026-03-01 12:30:43 - INFO:   Rank 7: HP:0032044 ('Decreased vigilance') - Score: 0.7101
+2026-03-01 12:30:43 - INFO:   Rank 8: HP:0001141 ('Severe vision loss') - Score: 0.7016
+2026-03-01 12:30:43 - INFO:   Rank 9: HP:0001141 ('Severe visual loss') - Score: 0.6976
+2026-03-01 12:30:43 - INFO:   Rank 10: HP:0004372 ('impaired consciousness') - Score: 0.6929
+2026-03-01 12:30:43 - INFO:   Rank 11: HP:0001141 ('Severely reduced visual acuity') - Score: 0.6889
+2026-03-01 12:30:43 - INFO:   Rank 12: HP:0001141 ('Severe reduction in visual acuity') - Score: 0.6888
+2026-03-01 12:30:43 - INFO:   Rank 13: HP:0007018 ('attention deficit(hyper) disorder') - Score: 0.6816
+2026-03-01 12:30:43 - INFO:   Rank 14: HP:0000736 ('Poor attention span') - Score: 0.6810
+2026-03-01 12:30:43 - INFO:   Rank 15: HP:0031987 ('Diminished ability to concentrate') - Score: 0.6773
+2026-03-01 12:30:43 - INFO:   Rank 16: HP:0010864 ('severe intellectual disability') - Score: 0.6704
+2026-03-01 12:30:43 - INFO:   Rank 17: HP:0010864 ('Severe intellectual disability') - Score: 0.6704
+2026-03-01 12:30:43 - INFO:   Rank 18: HP:5200044 ('Reduced attention regulation') - Score: 0.6702
+2026-03-01 12:30:43 - INFO:   Rank 19: HP:0100543 ('impaired cognition') - Score: 0.6698
+2026-03-01 12:30:43 - INFO:   Rank 20: HP:0032110 ('Severely reduced contrast sensitivity') - Score: 0.6678
+2026-03-01 12:30:43 - INFO:   Rank 21: HP:0007018 ('Attention deficit disorder') - Score: 0.6663
+2026-03-01 12:30:43 - INFO:   Rank 22: HP:0012828 ('severely') - Score: 0.6628
+2026-03-01 12:30:43 - INFO:   Rank 23: HP:0007018 ('attention deficits disorder hyper') - Score: 0.6593
+2026-03-01 12:30:43 - INFO:   Rank 24: HP:0000736 ('short attention span') - Score: 0.6548
+2026-03-01 12:30:43 - INFO:   Rank 25: HP:0000736 ('Short attention span') - Score: 0.6548
+2026-03-01 12:30:43 - INFO:   Rank 26: HP:0000736 ('Short attention span') - Score: 0.6548
+2026-03-01 12:30:43 - INFO:   Rank 27: HP:0001141 ('Marked vision impairment') - Score: 0.6545
+2026-03-01 12:30:43 - INFO:   Rank 28: HP:0000736 ('reduced attention span') - Score: 0.6537
+2026-03-01 12:30:43 - INFO:   Rank 29: HP:0032169 ('Severe infection') - Score: 0.6524
+2026-03-01 12:30:43 - INFO:   Rank 30: HP:0100543 ('cognitive impairments') - Score: 0.6506
+2026-03-01 12:30:43 - INFO:   Rank 31: HP:0011344 ('Severe psychomotor retardation') - Score: 0.6491
+2026-03-01 12:30:43 - INFO:   Rank 32: HP:0004372 ('Reduced consciousness') - Score: 0.6488
+2026-03-01 12:30:43 - INFO:   Rank 33: HP:0010864 ('severe intellectual development disorder') - Score: 0.6440
+2026-03-01 12:30:43 - INFO:   Rank 34: HP:0010864 ('severe mental retardation') - Score: 0.6428
+2026-03-01 12:30:43 - INFO:   Rank 35: HP:0010864 ('Severe mental retardation') - Score: 0.6428
+2026-03-01 12:30:43 - INFO:   Rank 36: HP:0100543 ('cognitive deficit') - Score: 0.6389
+2026-03-01 12:30:43 - INFO:   Rank 37: HP:0031987 ('Poor concentration') - Score: 0.6363
+2026-03-01 12:30:43 - INFO:   Rank 38: HP:0012828 ('severe') - Score: 0.6340
+2026-03-01 12:30:43 - INFO:   Rank 39: HP:0012828 ('Severe') - Score: 0.6340
+2026-03-01 12:30:43 - INFO:   Rank 40: HP:0012828 ('Severe') - Score: 0.6340
+2026-03-01 12:30:43 - INFO:   Rank 41: HP:0000846 ('adrenal insufficiency') - Score: 0.6319
+2026-03-01 12:30:43 - INFO:   Rank 42: HP:0000846 ('Adrenal insufficiency') - Score: 0.6319
+2026-03-01 12:30:43 - INFO:   Rank 43: HP:0100543 ('Cognitive deficits') - Score: 0.6311
+2026-03-01 12:30:43 - INFO:   Rank 44: HP:0100543 ('cognitive impairment') - Score: 0.6298
+2026-03-01 12:30:43 - INFO: --- Final Search Results for 'severe impairment of attention' (Top 15) ---
+2026-03-01 12:30:43 - INFO:   Final Rank 0: HP:0007018 (Synonym: 'Attention deficits') - Score: 0.7810
+2026-03-01 12:30:43 - INFO:   Final Rank 1: HP:0001141 (Synonym: 'Severe visual impairment') - Score: 0.7251
+2026-03-01 12:30:43 - INFO:   Final Rank 2: HP:0033360 (Synonym: 'Impaired ability to shift attention') - Score: 0.7205
+2026-03-01 12:30:43 - INFO:   Final Rank 3: HP:0000736 (Synonym: 'Problem paying attention') - Score: 0.7197
+2026-03-01 12:30:43 - INFO:   Final Rank 4: HP:0032044 (Synonym: 'Decreased alertness') - Score: 0.7174
+2026-03-01 12:30:43 - INFO:   Final Rank 5: HP:0004372 (Synonym: 'impaired consciousness') - Score: 0.6929
+2026-03-01 12:30:43 - INFO:   Final Rank 6: HP:0031987 (Synonym: 'Diminished ability to concentrate') - Score: 0.6773
+2026-03-01 12:30:43 - INFO:   Final Rank 7: HP:0010864 (Synonym: 'severe intellectual disability') - Score: 0.6704
+2026-03-01 12:30:43 - INFO:   Final Rank 8: HP:5200044 (Synonym: 'Reduced attention regulation') - Score: 0.6702
+2026-03-01 12:30:43 - INFO:   Final Rank 9: HP:0100543 (Synonym: 'impaired cognition') - Score: 0.6698
+2026-03-01 12:30:43 - INFO:   Final Rank 10: HP:0032110 (Synonym: 'Severely reduced contrast sensitivity') - Score: 0.6678
+2026-03-01 12:30:43 - INFO:   Final Rank 11: HP:0012828 (Synonym: 'severely') - Score: 0.6628
+2026-03-01 12:30:43 - INFO:   Final Rank 12: HP:0032169 (Synonym: 'Severe infection') - Score: 0.6524
+2026-03-01 12:30:43 - INFO:   Final Rank 13: HP:0011344 (Synonym: 'Severe psychomotor retardation') - Score: 0.6491
+2026-03-01 12:30:43 - INFO:   Final Rank 14: HP:0000846 (Synonym: 'adrenal insufficiency') - Score: 0.6319
+2026-03-01 12:30:43 - INFO: For phrase 'severe impairment of attention', matched context sentence: 'At admission, he displayed agitation, severe impairment of attention, imbalance, postural tremor, a wide-based gait, and disorientation in time, space, and person'
+2026-03-01 12:30:43 - INFO: --- Phrase Search Results for 'imbalance' ---
+2026-03-01 12:30:43 - INFO:   Rank 0: HP:0002172 ('Imbalance') - Score: 1.0000
+2026-03-01 12:30:43 - INFO:   Rank 1: HP:0002141 ('Abnormality of balance') - Score: 0.8185
+2026-03-01 12:30:43 - INFO:   Rank 2: HP:0011032 ('fluid imbalance') - Score: 0.8112
+2026-03-01 12:30:43 - INFO:   Rank 3: HP:0011032 ('Fluid imbalance') - Score: 0.8112
+2026-03-01 12:30:43 - INFO:   Rank 4: HP:0011032 ('fluid imbalances') - Score: 0.8058
+2026-03-01 12:30:43 - INFO:   Rank 5: HP:0012337 ('Abnormal homeostasis') - Score: 0.7880
+2026-03-01 12:30:43 - INFO:   Rank 6: HP:0002141 ('Imbalanced walk') - Score: 0.7794
+2026-03-01 12:30:43 - INFO:   Rank 7: HP:0002141 ('Gait imbalance') - Score: 0.7763
+2026-03-01 12:30:43 - INFO:   Rank 8: HP:0002141 ('Abnormality of equilibrium') - Score: 0.7723
+2026-03-01 12:30:43 - INFO:   Rank 9: HP:0002172 ('Balance impairment') - Score: 0.7679
+2026-03-01 12:30:43 - INFO:   Rank 10: HP:5200024 ('Abnormal relationship') - Score: 0.7362
+2026-03-01 12:30:43 - INFO:   Rank 11: HP:0000324 ('Unbalanced face') - Score: 0.7361
+2026-03-01 12:30:43 - INFO:   Rank 12: HP:0011032 ('disorder of fluid balance') - Score: 0.7308
+2026-03-01 12:30:43 - INFO:   Rank 13: HP:0004360 ('acid base imbalance') - Score: 0.7276
+2026-03-01 12:30:43 - INFO:   Rank 14: HP:0004360 ('Acid base imbalance') - Score: 0.7276
+2026-03-01 12:30:43 - INFO:   Rank 15: HP:0011579 ('AVC unbalanced') - Score: 0.7201
+2026-03-01 12:30:43 - INFO:   Rank 16: HP:0004360 ('acid-base imbalance') - Score: 0.7124
+2026-03-01 12:30:43 - INFO:   Rank 17: HP:0002958 ('Immune dysregulation') - Score: 0.7119
+2026-03-01 12:30:43 - INFO:   Rank 18: HP:0002958 ('Immune dysregulation') - Score: 0.7119
+2026-03-01 12:30:43 - INFO:   Rank 19: HP:0004360 ('acid base imbalances') - Score: 0.7094
+2026-03-01 12:30:43 - INFO:   Rank 20: HP:0025780 ('Abnormal energy') - Score: 0.7088
+2026-03-01 12:30:43 - INFO:   Rank 21: HP:0031467 ('Mood dysregulation') - Score: 0.7078
+2026-03-01 12:30:43 - INFO:   Rank 22: HP:0100851 ('Emotional dysregulation') - Score: 0.7077
+2026-03-01 12:30:43 - INFO:   Rank 23: HP:0011032 ('fluids disorder') - Score: 0.7074
+2026-03-01 12:30:43 - INFO:   Rank 24: HP:0011032 ('fluid disorder') - Score: 0.7031
+2026-03-01 12:30:43 - INFO:   Rank 25: HP:0032940 ('Dissociation') - Score: 0.7000
+2026-03-01 12:30:43 - INFO:   Rank 26: HP:0031467 ('Dysregulated emotions') - Score: 0.6999
+2026-03-01 12:30:43 - INFO:   Rank 27: HP:0011032 ('disorders fluid') - Score: 0.6987
+2026-03-01 12:30:43 - INFO:   Rank 28: HP:0004360 ('acid-base imbalances') - Score: 0.6952
+2026-03-01 12:30:43 - INFO:   Rank 29: HP:0025766 ('Abnormal affect') - Score: 0.6942
+2026-03-01 12:30:43 - INFO:   Rank 30: HP:0031853 ('Isomerism') - Score: 0.6918
+2026-03-01 12:30:43 - INFO:   Rank 31: HP:0011104 ('Abnormality of blood volume homeostasis') - Score: 0.6911
+2026-03-01 12:30:43 - INFO:   Rank 32: HP:0001941 ('acidosis') - Score: 0.6909
+2026-03-01 12:30:43 - INFO:   Rank 33: HP:0001941 ('Acidosis') - Score: 0.6909
+2026-03-01 12:30:43 - INFO:   Rank 34: HP:0011579 ('Unbalanced AVC') - Score: 0.6884
+2026-03-01 12:30:43 - INFO:   Rank 35: HP:0011443 ('Coordination issue') - Score: 0.6879
+2026-03-01 12:30:43 - INFO:   Rank 36: HP:0032245 ('Abnormal metabolism') - Score: 0.6878
+2026-03-01 12:30:43 - INFO:   Rank 37: HP:0001928 ('Coagulation abnormalities') - Score: 0.6853
+2026-03-01 12:30:43 - INFO:   Rank 38: HP:0001787 ('abnormal delivery') - Score: 0.6829
+2026-03-01 12:30:43 - INFO:   Rank 39: HP:0001787 ('Abnormal delivery') - Score: 0.6829
+2026-03-01 12:30:43 - INFO:   Rank 40: HP:0001787 ('Abnormal delivery') - Score: 0.6829
+2026-03-01 12:30:43 - INFO:   Rank 41: HP:0045081 ('Abnormal BMI') - Score: 0.6815
+2026-03-01 12:30:43 - INFO:   Rank 42: HP:0001928 ('Coagulation abnormality') - Score: 0.6807
+2026-03-01 12:30:43 - INFO:   Rank 43: HP:0001939 ('Metabolism abnormality') - Score: 0.6806
+2026-03-01 12:30:43 - INFO:   Rank 44: HP:0003111 ('Abnormality of ion homeostasis') - Score: 0.6802
+2026-03-01 12:30:43 - INFO: --- Final Search Results for 'imbalance' (Top 15) ---
+2026-03-01 12:30:43 - INFO:   Final Rank 0: HP:0002172 (Synonym: 'Imbalance') - Score: 1.0000
+2026-03-01 12:30:43 - INFO:   Final Rank 1: HP:0002141 (Synonym: 'Abnormality of balance') - Score: 0.8185
+2026-03-01 12:30:43 - INFO:   Final Rank 2: HP:0011032 (Synonym: 'fluid imbalance') - Score: 0.8112
+2026-03-01 12:30:43 - INFO:   Final Rank 3: HP:0012337 (Synonym: 'Abnormal homeostasis') - Score: 0.7880
+2026-03-01 12:30:43 - INFO:   Final Rank 4: HP:5200024 (Synonym: 'Abnormal relationship') - Score: 0.7362
+2026-03-01 12:30:43 - INFO:   Final Rank 5: HP:0000324 (Synonym: 'Unbalanced face') - Score: 0.7361
+2026-03-01 12:30:43 - INFO:   Final Rank 6: HP:0004360 (Synonym: 'acid base imbalance') - Score: 0.7276
+2026-03-01 12:30:43 - INFO:   Final Rank 7: HP:0011579 (Synonym: 'AVC unbalanced') - Score: 0.7201
+2026-03-01 12:30:43 - INFO:   Final Rank 8: HP:0002958 (Synonym: 'Immune dysregulation') - Score: 0.7119
+2026-03-01 12:30:43 - INFO:   Final Rank 9: HP:0025780 (Synonym: 'Abnormal energy') - Score: 0.7088
+2026-03-01 12:30:43 - INFO:   Final Rank 10: HP:0031467 (Synonym: 'Mood dysregulation') - Score: 0.7078
+2026-03-01 12:30:43 - INFO:   Final Rank 11: HP:0100851 (Synonym: 'Emotional dysregulation') - Score: 0.7077
+2026-03-01 12:30:43 - INFO:   Final Rank 12: HP:0032940 (Synonym: 'Dissociation') - Score: 0.7000
+2026-03-01 12:30:43 - INFO:   Final Rank 13: HP:0025766 (Synonym: 'Abnormal affect') - Score: 0.6942
+2026-03-01 12:30:43 - INFO:   Final Rank 14: HP:0031853 (Synonym: 'Isomerism') - Score: 0.6918
+2026-03-01 12:30:43 - INFO: For phrase 'imbalance', matched context sentence: 'At admission, he displayed agitation, severe impairment of attention, imbalance, postural tremor, a wide-based gait, and disorientation in time, space, and person'
+2026-03-01 12:30:43 - INFO: --- Phrase Search Results for 'postural tremor' ---
+2026-03-01 12:30:43 - INFO:   Rank 0: HP:0002174 ('postural tremor') - Score: 1.0000
+2026-03-01 12:30:43 - INFO:   Rank 1: HP:0002174 ('Postural tremor') - Score: 1.0000
+2026-03-01 12:30:43 - INFO:   Rank 2: HP:0002174 ('postural tremors') - Score: 0.9739
+2026-03-01 12:30:43 - INFO:   Rank 3: HP:0002174 ('Tremor, postural') - Score: 0.9689
+2026-03-01 12:30:43 - INFO:   Rank 4: HP:0007351 ('Postural tremor of arms') - Score: 0.8324
+2026-03-01 12:30:43 - INFO:   Rank 5: HP:0007351 ('Upper limb postural tremor') - Score: 0.8271
+2026-03-01 12:30:43 - INFO:   Rank 6: HP:0002174 ('static tremor') - Score: 0.8242
+2026-03-01 12:30:43 - INFO:   Rank 7: HP:0002174 ('static tremors') - Score: 0.8075
+2026-03-01 12:30:43 - INFO:   Rank 8: HP:0001337 ('tremor') - Score: 0.7980
+2026-03-01 12:30:43 - INFO:   Rank 9: HP:0001337 ('Tremor') - Score: 0.7980
+2026-03-01 12:30:43 - INFO:   Rank 10: HP:0001337 ('Tremor') - Score: 0.7980
+2026-03-01 12:30:43 - INFO:   Rank 11: HP:0001337 ('tremors') - Score: 0.7697
+2026-03-01 12:30:43 - INFO:   Rank 12: HP:0001337 ('Tremors') - Score: 0.7697
+2026-03-01 12:30:43 - INFO:   Rank 13: HP:0002080 ('Intention tremor') - Score: 0.7656
+2026-03-01 12:30:43 - INFO:   Rank 14: HP:0030185 ('Isometric tremor') - Score: 0.7655
+2026-03-01 12:30:43 - INFO:   Rank 15: HP:0012173 ('Postural tachycardia') - Score: 0.7540
+2026-03-01 12:30:43 - INFO:   Rank 16: HP:0002322 ('tremor resting') - Score: 0.7448
+2026-03-01 12:30:43 - INFO:   Rank 17: HP:0010530 ('Palatal tremor') - Score: 0.7439
+2026-03-01 12:30:43 - INFO:   Rank 18: HP:0002322 ('resting tremor') - Score: 0.7431
+2026-03-01 12:30:43 - INFO:   Rank 19: HP:0002322 ('Resting tremor') - Score: 0.7431
+2026-03-01 12:30:43 - INFO:   Rank 20: HP:0002322 ('Resting tremor') - Score: 0.7431
+2026-03-01 12:30:43 - INFO:   Rank 21: HP:0002346 ('head tremor') - Score: 0.7406
+2026-03-01 12:30:43 - INFO:   Rank 22: HP:0002346 ('Head tremor') - Score: 0.7406
+2026-03-01 12:30:43 - INFO:   Rank 23: HP:0002346 ('Head tremor') - Score: 0.7406
+2026-03-01 12:30:43 - INFO:   Rank 24: HP:0200085 ('Tremor of limbs') - Score: 0.7403
+2026-03-01 12:30:43 - INFO:   Rank 25: HP:0030186 ('Essential tremor') - Score: 0.7396
+2026-03-01 12:30:43 - INFO:   Rank 26: HP:0002345 ('Action tremor') - Score: 0.7339
+2026-03-01 12:30:43 - INFO:   Rank 27: HP:0002322 ('resting tremors') - Score: 0.7263
+2026-03-01 12:30:43 - INFO:   Rank 28: HP:0200085 ('Limb tremor') - Score: 0.7260
+2026-03-01 12:30:43 - INFO:   Rank 29: HP:0200085 ('Limb tremor') - Score: 0.7260
+2026-03-01 12:30:43 - INFO:   Rank 30: HP:0002322 ('rest tremor') - Score: 0.7234
+2026-03-01 12:30:43 - INFO:   Rank 31: HP:0002322 ('Rest tremor') - Score: 0.7234
+2026-03-01 12:30:43 - INFO:   Rank 32: HP:0002346 ('tremor head') - Score: 0.7203
+2026-03-01 12:30:43 - INFO:   Rank 33: HP:0030186 ('Kinetic tremor') - Score: 0.7189
+2026-03-01 12:30:43 - INFO:   Rank 34: HP:0002322 ('Parkinsonian tremor') - Score: 0.7169
+2026-03-01 12:30:43 - INFO:   Rank 35: HP:0012173 ('postural orthostatic tachycardia') - Score: 0.7125
+2026-03-01 12:30:43 - INFO:   Rank 36: HP:0030185 ('Dystonia tremor') - Score: 0.7086
+2026-03-01 12:30:43 - INFO:   Rank 37: HP:0002322 ('rest tremors') - Score: 0.7044
+2026-03-01 12:30:43 - INFO:   Rank 38: HP:0002346 ('head tremors') - Score: 0.7041
+2026-03-01 12:30:43 - INFO:   Rank 39: HP:0002080 ('Cerebellar tremor') - Score: 0.7010
+2026-03-01 12:30:43 - INFO:   Rank 40: HP:0002172 ('Postural instability') - Score: 0.6981
+2026-03-01 12:30:43 - INFO:   Rank 41: HP:0002378 ('tremor hands') - Score: 0.6930
+2026-03-01 12:30:43 - INFO:   Rank 42: HP:0002378 ('hand tremor') - Score: 0.6926
+2026-03-01 12:30:43 - INFO:   Rank 43: HP:0002378 ('Hand tremor') - Score: 0.6926
+2026-03-01 12:30:43 - INFO:   Rank 44: HP:0002378 ('Hand tremor') - Score: 0.6926
+2026-03-01 12:30:43 - INFO: --- Final Search Results for 'postural tremor' (Top 14) ---
+2026-03-01 12:30:43 - INFO:   Final Rank 0: HP:0002174 (Synonym: 'postural tremor') - Score: 1.0000
+2026-03-01 12:30:43 - INFO:   Final Rank 1: HP:0007351 (Synonym: 'Postural tremor of arms') - Score: 0.8324
+2026-03-01 12:30:43 - INFO:   Final Rank 2: HP:0001337 (Synonym: 'tremor') - Score: 0.7980
+2026-03-01 12:30:43 - INFO:   Final Rank 3: HP:0002080 (Synonym: 'Intention tremor') - Score: 0.7656
+2026-03-01 12:30:43 - INFO:   Final Rank 4: HP:0030185 (Synonym: 'Isometric tremor') - Score: 0.7655
+2026-03-01 12:30:43 - INFO:   Final Rank 5: HP:0012173 (Synonym: 'Postural tachycardia') - Score: 0.7540
+2026-03-01 12:30:43 - INFO:   Final Rank 6: HP:0002322 (Synonym: 'tremor resting') - Score: 0.7448
+2026-03-01 12:30:43 - INFO:   Final Rank 7: HP:0010530 (Synonym: 'Palatal tremor') - Score: 0.7439
+2026-03-01 12:30:43 - INFO:   Final Rank 8: HP:0002346 (Synonym: 'head tremor') - Score: 0.7406
+2026-03-01 12:30:43 - INFO:   Final Rank 9: HP:0200085 (Synonym: 'Tremor of limbs') - Score: 0.7403
+2026-03-01 12:30:43 - INFO:   Final Rank 10: HP:0030186 (Synonym: 'Essential tremor') - Score: 0.7396
+2026-03-01 12:30:43 - INFO:   Final Rank 11: HP:0002345 (Synonym: 'Action tremor') - Score: 0.7339
+2026-03-01 12:30:43 - INFO:   Final Rank 12: HP:0002172 (Synonym: 'Postural instability') - Score: 0.6981
+2026-03-01 12:30:43 - INFO:   Final Rank 13: HP:0002378 (Synonym: 'tremor hands') - Score: 0.6930
+2026-03-01 12:30:43 - INFO: For phrase 'postural tremor', matched context sentence: 'At admission, he displayed agitation, severe impairment of attention, imbalance, postural tremor, a wide-based gait, and disorientation in time, space, and person'
+2026-03-01 12:30:43 - INFO: --- Phrase Search Results for 'wide-based gait' ---
+2026-03-01 12:30:43 - INFO:   Rank 0: HP:0002136 ('Wide-based gait') - Score: 1.0000
+2026-03-01 12:30:43 - INFO:   Rank 1: HP:0002136 ('Wide based gait') - Score: 0.9797
+2026-03-01 12:30:43 - INFO:   Rank 2: HP:0002136 ('Broad-based gait') - Score: 0.9394
+2026-03-01 12:30:43 - INFO:   Rank 3: HP:0002136 ('Broad based gait') - Score: 0.9359
+2026-03-01 12:30:43 - INFO:   Rank 4: HP:0002136 ('Wide based walk') - Score: 0.8373
+2026-03-01 12:30:43 - INFO:   Rank 5: HP:6001360 ('Hyperlordotic gait') - Score: 0.7145
+2026-03-01 12:30:43 - INFO:   Rank 6: HP:0031848 ('Cock-walk gait') - Score: 0.6980
+2026-03-01 12:30:43 - INFO:   Rank 7: HP:0001769 ('Wide foot') - Score: 0.6900
+2026-03-01 12:30:43 - INFO:   Rank 8: HP:0001769 ('Broad feet') - Score: 0.6863
+2026-03-01 12:30:43 - INFO:   Rank 9: HP:0031953 ('Cautious gait') - Score: 0.6838
+2026-03-01 12:30:43 - INFO:   Rank 10: HP:0001769 ('Broad foot') - Score: 0.6830
+2026-03-01 12:30:43 - INFO:   Rank 11: HP:0001769 ('Broad foot') - Score: 0.6830
+2026-03-01 12:30:43 - INFO:   Rank 12: HP:0000248 ('Wide skull shape') - Score: 0.6746
+2026-03-01 12:30:43 - INFO:   Rank 13: HP:0031953 ('Senile gait') - Score: 0.6728
+2026-03-01 12:30:43 - INFO:   Rank 14: HP:0002066 ('ataxic gait') - Score: 0.6719
+2026-03-01 12:30:43 - INFO:   Rank 15: HP:0002066 ('Ataxic gait') - Score: 0.6719
+2026-03-01 12:30:43 - INFO:   Rank 16: HP:0001288 ('abnormal gaits') - Score: 0.6706
+2026-03-01 12:30:43 - INFO:   Rank 17: HP:0002064 ('spastic gait') - Score: 0.6665
+2026-03-01 12:30:43 - INFO:   Rank 18: HP:0002064 ('Spastic gait') - Score: 0.6665
+2026-03-01 12:30:43 - INFO:   Rank 19: HP:0030051 ('Tiptoe gait') - Score: 0.6647
+2026-03-01 12:30:43 - INFO:   Rank 20: HP:0001288 ('Gait abnormalities') - Score: 0.6643
+2026-03-01 12:30:43 - INFO:   Rank 21: HP:0002515 ('waddling gait') - Score: 0.6639
+2026-03-01 12:30:43 - INFO:   Rank 22: HP:0002515 ('Waddling gait') - Score: 0.6639
+2026-03-01 12:30:43 - INFO:   Rank 23: HP:0002515 ('Waddling gait') - Score: 0.6639
+2026-03-01 12:30:43 - INFO:   Rank 24: HP:0006677 ('wide qrs complex') - Score: 0.6614
+2026-03-01 12:30:43 - INFO:   Rank 25: HP:0003307 ('Prominent swayback') - Score: 0.6591
+2026-03-01 12:30:43 - INFO:   Rank 26: HP:0001288 ('abnormalities gait') - Score: 0.6552
+2026-03-01 12:30:43 - INFO:   Rank 27: HP:0002066 ('gait ataxia') - Score: 0.6550
+2026-03-01 12:30:43 - INFO:   Rank 28: HP:0002066 ('Gait ataxia') - Score: 0.6550
+2026-03-01 12:30:43 - INFO:   Rank 29: HP:0002064 ('gait spastic') - Score: 0.6542
+2026-03-01 12:30:43 - INFO:   Rank 30: HP:0001288 ('abnormal gait') - Score: 0.6538
+2026-03-01 12:30:43 - INFO:   Rank 31: HP:0001288 ('Abnormal gait') - Score: 0.6538
+2026-03-01 12:30:43 - INFO:   Rank 32: HP:0012407 ('scissor gait') - Score: 0.6534
+2026-03-01 12:30:43 - INFO:   Rank 33: HP:0012407 ('Scissor gait') - Score: 0.6534
+2026-03-01 12:30:43 - INFO:   Rank 34: HP:0012407 ('Scissor gait') - Score: 0.6534
+2026-03-01 12:30:43 - INFO:   Rank 35: HP:0031954 ('Dystonic gait') - Score: 0.6529
+2026-03-01 12:30:43 - INFO:   Rank 36: HP:0001837 ('Wide toe') - Score: 0.6523
+2026-03-01 12:30:43 - INFO:   Rank 37: HP:0002066 ('Ataxia of gait') - Score: 0.6503
+2026-03-01 12:30:43 - INFO:   Rank 38: HP:0002066 ('ataxia of gait') - Score: 0.6503
+2026-03-01 12:30:43 - INFO:   Rank 39: HP:0002682 ('Wide skull') - Score: 0.6494
+2026-03-01 12:30:43 - INFO:   Rank 40: HP:0002362 ('shuffling gait') - Score: 0.6489
+2026-03-01 12:30:43 - INFO:   Rank 41: HP:0002362 ('Shuffling gait') - Score: 0.6489
+2026-03-01 12:30:43 - INFO:   Rank 42: HP:0001288 ('gait disorder') - Score: 0.6485
+2026-03-01 12:30:43 - INFO:   Rank 43: HP:0000248 ('Wide cranium shape') - Score: 0.6484
+2026-03-01 12:30:43 - INFO:   Rank 44: HP:0001837 ('Broad toe') - Score: 0.6483
+2026-03-01 12:30:43 - INFO: --- Final Search Results for 'wide-based gait' (Top 15) ---
+2026-03-01 12:30:43 - INFO:   Final Rank 0: HP:0002136 (Synonym: 'Wide-based gait') - Score: 1.0000
+2026-03-01 12:30:43 - INFO:   Final Rank 1: HP:6001360 (Synonym: 'Hyperlordotic gait') - Score: 0.7145
+2026-03-01 12:30:43 - INFO:   Final Rank 2: HP:0031848 (Synonym: 'Cock-walk gait') - Score: 0.6980
+2026-03-01 12:30:43 - INFO:   Final Rank 3: HP:0001769 (Synonym: 'Wide foot') - Score: 0.6900
+2026-03-01 12:30:43 - INFO:   Final Rank 4: HP:0031953 (Synonym: 'Cautious gait') - Score: 0.6838
+2026-03-01 12:30:43 - INFO:   Final Rank 5: HP:0000248 (Synonym: 'Wide skull shape') - Score: 0.6746
+2026-03-01 12:30:43 - INFO:   Final Rank 6: HP:0002066 (Synonym: 'ataxic gait') - Score: 0.6719
+2026-03-01 12:30:43 - INFO:   Final Rank 7: HP:0001288 (Synonym: 'abnormal gaits') - Score: 0.6706
+2026-03-01 12:30:43 - INFO:   Final Rank 8: HP:0002064 (Synonym: 'spastic gait') - Score: 0.6665
+2026-03-01 12:30:43 - INFO:   Final Rank 9: HP:0030051 (Synonym: 'Tiptoe gait') - Score: 0.6647
+2026-03-01 12:30:43 - INFO:   Final Rank 10: HP:0002515 (Synonym: 'waddling gait') - Score: 0.6639
+2026-03-01 12:30:43 - INFO:   Final Rank 11: HP:0006677 (Synonym: 'wide qrs complex') - Score: 0.6614
+2026-03-01 12:30:43 - INFO:   Final Rank 12: HP:0003307 (Synonym: 'Prominent swayback') - Score: 0.6591
+2026-03-01 12:30:43 - INFO:   Final Rank 13: HP:0012407 (Synonym: 'scissor gait') - Score: 0.6534
+2026-03-01 12:30:43 - INFO:   Final Rank 14: HP:0031954 (Synonym: 'Dystonic gait') - Score: 0.6529
+2026-03-01 12:30:43 - INFO: For phrase 'wide-based gait', matched context sentence: 'At admission, he displayed agitation, severe impairment of attention, imbalance, postural tremor, a wide-based gait, and disorientation in time, space, and person'
+2026-03-01 12:30:44 - INFO: --- Phrase Search Results for 'disorientation in time' ---
+2026-03-01 12:30:44 - INFO:   Rank 0: HP:0001289 ('Disorientation') - Score: 0.8598
+2026-03-01 12:30:44 - INFO:   Rank 1: HP:0001289 ('Mental disorientation') - Score: 0.8096
+2026-03-01 12:30:44 - INFO:   Rank 2: HP:0001289 ('disorientation confusion') - Score: 0.7992
+2026-03-01 12:30:44 - INFO:   Rank 3: HP:0001289 ('confusion disorientation') - Score: 0.7748
+2026-03-01 12:30:44 - INFO:   Rank 4: HP:0001289 ('confusion and disorientation') - Score: 0.7560
+2026-03-01 12:30:44 - INFO:   Rank 5: HP:5200403 ('Time agnosia') - Score: 0.7237
+2026-03-01 12:30:44 - INFO:   Rank 6: HP:0033360 ('Impaired task shifting') - Score: 0.6602
+2026-03-01 12:30:44 - INFO:   Rank 7: HP:0033360 ('Impaired ability to shift attention') - Score: 0.6467
+2026-03-01 12:30:44 - INFO:   Rank 8: HP:6000000 ('Right-left disorientation') - Score: 0.6419
+2026-03-01 12:30:44 - INFO:   Rank 9: HP:0030896 ('Abnormal GI transit time') - Score: 0.6354
+2026-03-01 12:30:44 - INFO:   Rank 10: HP:6000000 ('Left-right disorientation') - Score: 0.6314
+2026-03-01 12:30:44 - INFO:   Rank 11: HP:5200242 ('Cognitive distortion') - Score: 0.6264
+2026-03-01 12:30:44 - INFO:   Rank 12: HP:0030896 ('Abnormal gastrointestinal transit time') - Score: 0.6195
+2026-03-01 12:30:44 - INFO:   Rank 13: HP:0011811 ('Impaired touch localization') - Score: 0.6169
+2026-03-01 12:30:44 - INFO:   Rank 14: HP:0031987 ('Lack of concentration') - Score: 0.6165
+2026-03-01 12:30:44 - INFO:   Rank 15: HP:0002311 ('incoordination') - Score: 0.6157
+2026-03-01 12:30:44 - INFO:   Rank 16: HP:0002311 ('Incoordination') - Score: 0.6157
+2026-03-01 12:30:44 - INFO:   Rank 17: HP:0002311 ('Incoordination') - Score: 0.6157
+2026-03-01 12:30:44 - INFO:   Rank 18: HP:0007281 ('Developmental stagnation') - Score: 0.6144
+2026-03-01 12:30:44 - INFO:   Rank 19: HP:0011811 ('Impaired touch localisation') - Score: 0.6102
+2026-03-01 12:30:44 - INFO:   Rank 20: HP:5200207 ('Inattentiveness illusion') - Score: 0.6031
+2026-03-01 12:30:44 - INFO:   Rank 21: HP:0031987 ('Diminished ability to concentrate') - Score: 0.6020
+2026-03-01 12:30:44 - INFO:   Rank 22: HP:0011534 ('Abnormal spatial orientation of the cardiac segments') - Score: 0.5986
+2026-03-01 12:30:44 - INFO:   Rank 23: HP:0025405 ('Visual fixation instability') - Score: 0.5977
+2026-03-01 12:30:44 - INFO:   Rank 24: HP:0007772 ('Abnormality of visual tracking') - Score: 0.5959
+2026-03-01 12:30:44 - INFO:   Rank 25: HP:0500073 ('Abnormal ocular alignment') - Score: 0.5950
+2026-03-01 12:30:44 - INFO:   Rank 26: HP:0002075 ('Difficulty performing quick and alternating movements') - Score: 0.5939
+2026-03-01 12:30:44 - INFO:   Rank 27: HP:0011811 ('Impaired topognosis') - Score: 0.5933
+2026-03-01 12:30:44 - INFO:   Rank 28: HP:0025405 ('Instability of ocular fixation') - Score: 0.5921
+2026-03-01 12:30:44 - INFO:   Rank 29: HP:0000692 ('Abnormal dental position') - Score: 0.5917
+2026-03-01 12:30:44 - INFO:   Rank 30: HP:0030867 ('Misaligned eyes') - Score: 0.5916
+2026-03-01 12:30:44 - INFO:   Rank 31: HP:0002141 ('Imbalanced walk') - Score: 0.5915
+2026-03-01 12:30:44 - INFO:   Rank 32: HP:0000692 ('Misalignment of teeth') - Score: 0.5906
+2026-03-01 12:30:44 - INFO:   Rank 33: HP:0032989 ('Delayed ability to roll over') - Score: 0.5884
+2026-03-01 12:30:44 - INFO:   Rank 34: HP:0025336 ('Delayed ability to sit') - Score: 0.5873
+2026-03-01 12:30:44 - INFO:   Rank 35: HP:0002172 ('Imbalance') - Score: 0.5857
+2026-03-01 12:30:44 - INFO:   Rank 36: HP:0001289 ('confusion') - Score: 0.5856
+2026-03-01 12:30:44 - INFO:   Rank 37: HP:0001289 ('Confusion') - Score: 0.5856
+2026-03-01 12:30:44 - INFO:   Rank 38: HP:0001289 ('Confusion') - Score: 0.5856
+2026-03-01 12:30:44 - INFO:   Rank 39: HP:0002311 ('Limb incoordination') - Score: 0.5856
+2026-03-01 12:30:44 - INFO:   Rank 40: HP:0032044 ('Decreased alertness') - Score: 0.5855
+2026-03-01 12:30:44 - INFO:   Rank 41: HP:0025644 ('Fixation-off sensitivity') - Score: 0.5846
+2026-03-01 12:30:44 - INFO:   Rank 42: HP:0033056 ('Impaired ability to organize') - Score: 0.5838
+2026-03-01 12:30:44 - INFO:   Rank 43: HP:6000915 ('Dysorthography') - Score: 0.5813
+2026-03-01 12:30:44 - INFO:   Rank 44: HP:0031356 ('Late insomnia') - Score: 0.5789
+2026-03-01 12:30:44 - INFO: --- Final Search Results for 'disorientation in time' (Top 15) ---
+2026-03-01 12:30:44 - INFO:   Final Rank 0: HP:0001289 (Synonym: 'Disorientation') - Score: 0.8598
+2026-03-01 12:30:44 - INFO:   Final Rank 1: HP:5200403 (Synonym: 'Time agnosia') - Score: 0.7237
+2026-03-01 12:30:44 - INFO:   Final Rank 2: HP:0033360 (Synonym: 'Impaired task shifting') - Score: 0.6602
+2026-03-01 12:30:44 - INFO:   Final Rank 3: HP:6000000 (Synonym: 'Right-left disorientation') - Score: 0.6419
+2026-03-01 12:30:44 - INFO:   Final Rank 4: HP:0030896 (Synonym: 'Abnormal GI transit time') - Score: 0.6354
+2026-03-01 12:30:44 - INFO:   Final Rank 5: HP:5200242 (Synonym: 'Cognitive distortion') - Score: 0.6264
+2026-03-01 12:30:44 - INFO:   Final Rank 6: HP:0011811 (Synonym: 'Impaired touch localization') - Score: 0.6169
+2026-03-01 12:30:44 - INFO:   Final Rank 7: HP:0031987 (Synonym: 'Lack of concentration') - Score: 0.6165
+2026-03-01 12:30:44 - INFO:   Final Rank 8: HP:0002311 (Synonym: 'incoordination') - Score: 0.6157
+2026-03-01 12:30:44 - INFO:   Final Rank 9: HP:0007281 (Synonym: 'Developmental stagnation') - Score: 0.6144
+2026-03-01 12:30:44 - INFO:   Final Rank 10: HP:5200207 (Synonym: 'Inattentiveness illusion') - Score: 0.6031
+2026-03-01 12:30:44 - INFO:   Final Rank 11: HP:0011534 (Synonym: 'Abnormal spatial orientation of the cardiac segments') - Score: 0.5986
+2026-03-01 12:30:44 - INFO:   Final Rank 12: HP:0025405 (Synonym: 'Visual fixation instability') - Score: 0.5977
+2026-03-01 12:30:44 - INFO:   Final Rank 13: HP:0007772 (Synonym: 'Abnormality of visual tracking') - Score: 0.5959
+2026-03-01 12:30:44 - INFO:   Final Rank 14: HP:0500073 (Synonym: 'Abnormal ocular alignment') - Score: 0.5950
+2026-03-01 12:30:44 - INFO: For phrase 'disorientation in time', matched context sentence: 'At admission, he displayed agitation, severe impairment of attention, imbalance, postural tremor, a wide-based gait, and disorientation in time, space, and person'
+2026-03-01 12:30:44 - INFO: --- Phrase Search Results for 'disorientation in space' ---
+2026-03-01 12:30:44 - INFO:   Rank 0: HP:0001289 ('Disorientation') - Score: 0.8544
+2026-03-01 12:30:44 - INFO:   Rank 1: HP:0001289 ('Mental disorientation') - Score: 0.8121
+2026-03-01 12:30:44 - INFO:   Rank 2: HP:0001289 ('disorientation confusion') - Score: 0.7859
+2026-03-01 12:30:44 - INFO:   Rank 3: HP:0001289 ('confusion disorientation') - Score: 0.7608
+2026-03-01 12:30:44 - INFO:   Rank 4: HP:0001289 ('confusion and disorientation') - Score: 0.7343
+2026-03-01 12:30:44 - INFO:   Rank 5: HP:0011534 ('Abnormal spatial orientation of the cardiac segments') - Score: 0.7067
+2026-03-01 12:30:44 - INFO:   Rank 6: HP:6000000 ('Right-left disorientation') - Score: 0.6972
+2026-03-01 12:30:44 - INFO:   Rank 7: HP:6000000 ('Left-right disorientation') - Score: 0.6838
+2026-03-01 12:30:44 - INFO:   Rank 8: HP:0500073 ('Abnormal ocular alignment') - Score: 0.6777
+2026-03-01 12:30:44 - INFO:   Rank 9: HP:0030867 ('Misaligned eyes') - Score: 0.6768
+2026-03-01 12:30:44 - INFO:   Rank 10: HP:0033360 ('Impaired ability to shift attention') - Score: 0.6412
+2026-03-01 12:30:44 - INFO:   Rank 11: HP:0000692 ('Tooth malposition') - Score: 0.6348
+2026-03-01 12:30:44 - INFO:   Rank 12: HP:0000601 ('Decreased orbital separation') - Score: 0.6335
+2026-03-01 12:30:44 - INFO:   Rank 13: HP:0000692 ('Malposition of teeth') - Score: 0.6293
+2026-03-01 12:30:44 - INFO:   Rank 14: HP:0000692 ('Abnormal dental position') - Score: 0.6274
+2026-03-01 12:30:44 - INFO:   Rank 15: HP:0001083 ('Abnormality of lens position') - Score: 0.6269
+2026-03-01 12:30:44 - INFO:   Rank 16: HP:0000692 ('Teeth, malposition') - Score: 0.6257
+2026-03-01 12:30:44 - INFO:   Rank 17: HP:0000692 ('Misalignment of teeth') - Score: 0.6253
+2026-03-01 12:30:44 - INFO:   Rank 18: HP:0002141 ('Imbalanced walk') - Score: 0.6223
+2026-03-01 12:30:44 - INFO:   Rank 19: HP:0033360 ('Impaired task shifting') - Score: 0.6219
+2026-03-01 12:30:44 - INFO:   Rank 20: HP:0011742 ('Abnormal adrenal gland position') - Score: 0.6195
+2026-03-01 12:30:44 - INFO:   Rank 21: HP:0100886 ('Abnormality of globe position') - Score: 0.6171
+2026-03-01 12:30:44 - INFO:   Rank 22: HP:5200407 ('Topographical agnosia') - Score: 0.6141
+2026-03-01 12:30:44 - INFO:   Rank 23: HP:0009918 ('Displaced pupil') - Score: 0.6139
+2026-03-01 12:30:44 - INFO:   Rank 24: HP:0031086 ('ectopic ovary positioning') - Score: 0.6126
+2026-03-01 12:30:44 - INFO:   Rank 25: HP:0033056 ('Impaired ability to organize') - Score: 0.6107
+2026-03-01 12:30:44 - INFO:   Rank 26: HP:0032989 ('Delayed ability to roll over') - Score: 0.6107
+2026-03-01 12:30:44 - INFO:   Rank 27: HP:0100886 ('Abnormality of eyeball position') - Score: 0.6106
+2026-03-01 12:30:44 - INFO:   Rank 28: HP:0000692 ('Malpositioned teeth') - Score: 0.6106
+2026-03-01 12:30:44 - INFO:   Rank 29: HP:0031565 ('Abdominal situs ambiguus') - Score: 0.6096
+2026-03-01 12:30:44 - INFO:   Rank 30: HP:0025405 ('Visual fixation instability') - Score: 0.6075
+2026-03-01 12:30:44 - INFO:   Rank 31: HP:0025336 ('Delayed ability to sit') - Score: 0.6055
+2026-03-01 12:30:44 - INFO:   Rank 32: HP:0012830 ('Position') - Score: 0.6048
+2026-03-01 12:30:44 - INFO:   Rank 33: HP:5200242 ('Cognitive distortion') - Score: 0.6033
+2026-03-01 12:30:44 - INFO:   Rank 34: HP:0030511 ('Difficulty seeing moving objects') - Score: 0.6025
+2026-03-01 12:30:44 - INFO:   Rank 35: HP:0003252 ('Anteriorly displaced genitalia') - Score: 0.6024
+2026-03-01 12:30:44 - INFO:   Rank 36: HP:0000692 ('Abnormal teeth spacing') - Score: 0.6019
+2026-03-01 12:30:44 - INFO:   Rank 37: HP:0000316 ('Excessive orbital separation') - Score: 0.6012
+2026-03-01 12:30:44 - INFO:   Rank 38: HP:0008541 ('Superiorly displaced ears') - Score: 0.6000
+2026-03-01 12:30:44 - INFO:   Rank 39: HP:0012836 ('Spatial pattern') - Score: 0.5974
+2026-03-01 12:30:44 - INFO:   Rank 40: HP:0011620 ('Abnormality of abdominal situs') - Score: 0.5973
+2026-03-01 12:30:44 - INFO:   Rank 41: HP:0011811 ('Impaired touch localisation') - Score: 0.5945
+2026-03-01 12:30:44 - INFO:   Rank 42: HP:0003302 ('Displacement of one backbone compared to another') - Score: 0.5935
+2026-03-01 12:30:44 - INFO:   Rank 43: HP:5200217 ('Depersonalization') - Score: 0.5926
+2026-03-01 12:30:44 - INFO:   Rank 44: HP:0010452 ('Abnormal spleen location') - Score: 0.5925
+2026-03-01 12:30:44 - INFO: --- Final Search Results for 'disorientation in space' (Top 15) ---
+2026-03-01 12:30:44 - INFO:   Final Rank 0: HP:0001289 (Synonym: 'Disorientation') - Score: 0.8544
+2026-03-01 12:30:44 - INFO:   Final Rank 1: HP:0011534 (Synonym: 'Abnormal spatial orientation of the cardiac segments') - Score: 0.7067
+2026-03-01 12:30:44 - INFO:   Final Rank 2: HP:6000000 (Synonym: 'Right-left disorientation') - Score: 0.6972
+2026-03-01 12:30:44 - INFO:   Final Rank 3: HP:0500073 (Synonym: 'Abnormal ocular alignment') - Score: 0.6777
+2026-03-01 12:30:44 - INFO:   Final Rank 4: HP:0030867 (Synonym: 'Misaligned eyes') - Score: 0.6768
+2026-03-01 12:30:44 - INFO:   Final Rank 5: HP:0033360 (Synonym: 'Impaired ability to shift attention') - Score: 0.6412
+2026-03-01 12:30:44 - INFO:   Final Rank 6: HP:0000692 (Synonym: 'Tooth malposition') - Score: 0.6348
+2026-03-01 12:30:44 - INFO:   Final Rank 7: HP:0000601 (Synonym: 'Decreased orbital separation') - Score: 0.6335
+2026-03-01 12:30:44 - INFO:   Final Rank 8: HP:0001083 (Synonym: 'Abnormality of lens position') - Score: 0.6269
+2026-03-01 12:30:44 - INFO:   Final Rank 9: HP:0002141 (Synonym: 'Imbalanced walk') - Score: 0.6223
+2026-03-01 12:30:44 - INFO:   Final Rank 10: HP:0011742 (Synonym: 'Abnormal adrenal gland position') - Score: 0.6195
+2026-03-01 12:30:44 - INFO:   Final Rank 11: HP:0100886 (Synonym: 'Abnormality of globe position') - Score: 0.6171
+2026-03-01 12:30:44 - INFO:   Final Rank 12: HP:5200407 (Synonym: 'Topographical agnosia') - Score: 0.6141
+2026-03-01 12:30:44 - INFO:   Final Rank 13: HP:0009918 (Synonym: 'Displaced pupil') - Score: 0.6139
+2026-03-01 12:30:44 - INFO:   Final Rank 14: HP:0031086 (Synonym: 'ectopic ovary positioning') - Score: 0.6126
+2026-03-01 12:30:44 - INFO: For phrase 'disorientation in space', matched context sentence: 'At admission, he displayed agitation, severe impairment of attention, imbalance, postural tremor, a wide-based gait, and disorientation in time, space, and person'
+2026-03-01 12:30:44 - INFO: --- Phrase Search Results for 'disorientation in person' ---
+2026-03-01 12:30:44 - INFO:   Rank 0: HP:0001289 ('Disorientation') - Score: 0.8887
+2026-03-01 12:30:44 - INFO:   Rank 1: HP:0001289 ('Mental disorientation') - Score: 0.8664
+2026-03-01 12:30:44 - INFO:   Rank 2: HP:0001289 ('disorientation confusion') - Score: 0.8373
+2026-03-01 12:30:44 - INFO:   Rank 3: HP:0001289 ('confusion disorientation') - Score: 0.8168
+2026-03-01 12:30:44 - INFO:   Rank 4: HP:0001289 ('confusion and disorientation') - Score: 0.7912
+2026-03-01 12:30:44 - INFO:   Rank 5: HP:6000000 ('Right-left disorientation') - Score: 0.7005
+2026-03-01 12:30:44 - INFO:   Rank 6: HP:6000000 ('Left-right disorientation') - Score: 0.6867
+2026-03-01 12:30:44 - INFO:   Rank 7: HP:5200428 ('Delusional misidentification') - Score: 0.6759
+2026-03-01 12:30:44 - INFO:   Rank 8: HP:5200217 ('Depersonalization') - Score: 0.6523
+2026-03-01 12:30:44 - INFO:   Rank 9: HP:0030867 ('Misaligned eyes') - Score: 0.6419
+2026-03-01 12:30:44 - INFO:   Rank 10: HP:0500073 ('Abnormal ocular alignment') - Score: 0.6418
+2026-03-01 12:30:44 - INFO:   Rank 11: HP:0001289 ('confusion') - Score: 0.6405
+2026-03-01 12:30:44 - INFO:   Rank 12: HP:0001289 ('Confusion') - Score: 0.6405
+2026-03-01 12:30:44 - INFO:   Rank 13: HP:0001289 ('Confusion') - Score: 0.6405
+2026-03-01 12:30:44 - INFO:   Rank 14: HP:0031987 ('Lack of concentration') - Score: 0.6390
+2026-03-01 12:30:44 - INFO:   Rank 15: HP:5200407 ('Topographical agnosia') - Score: 0.6387
+2026-03-01 12:30:44 - INFO:   Rank 16: HP:5200207 ('Inattentiveness illusion') - Score: 0.6369
+2026-03-01 12:30:44 - INFO:   Rank 17: HP:0002311 ('incoordination') - Score: 0.6366
+2026-03-01 12:30:44 - INFO:   Rank 18: HP:0002311 ('Incoordination') - Score: 0.6366
+2026-03-01 12:30:44 - INFO:   Rank 19: HP:0002311 ('Incoordination') - Score: 0.6366
+2026-03-01 12:30:44 - INFO:   Rank 20: HP:0010524 ('Agnosia') - Score: 0.6361
+2026-03-01 12:30:44 - INFO:   Rank 21: HP:0000757 ('lack of insight') - Score: 0.6358
+2026-03-01 12:30:44 - INFO:   Rank 22: HP:0000757 ('Lack of insight') - Score: 0.6358
+2026-03-01 12:30:44 - INFO:   Rank 23: HP:0000757 ('Lack of insight') - Score: 0.6358
+2026-03-01 12:30:44 - INFO:   Rank 24: HP:0025479 ('Self-neglect') - Score: 0.6355
+2026-03-01 12:30:44 - INFO:   Rank 25: HP:5200242 ('Cognitive distortion') - Score: 0.6340
+2026-03-01 12:30:44 - INFO:   Rank 26: HP:0002311 ('Limb incoordination') - Score: 0.6310
+2026-03-01 12:30:44 - INFO:   Rank 27: HP:0033056 ('Impaired ability to organize') - Score: 0.6305
+2026-03-01 12:30:44 - INFO:   Rank 28: HP:5200320 ('Self-isolation') - Score: 0.6292
+2026-03-01 12:30:44 - INFO:   Rank 29: HP:0030222 ('visual agnosia') - Score: 0.6277
+2026-03-01 12:30:44 - INFO:   Rank 30: HP:0030222 ('Visual agnosia') - Score: 0.6277
+2026-03-01 12:30:44 - INFO:   Rank 31: HP:6000000 ('Right-left confusion') - Score: 0.6275
+2026-03-01 12:30:44 - INFO:   Rank 32: HP:0011812 ('Agraphesthesia') - Score: 0.6226
+2026-03-01 12:30:44 - INFO:   Rank 33: HP:0030222 ('visual agnosias') - Score: 0.6225
+2026-03-01 12:30:44 - INFO:   Rank 34: HP:0011811 ('Impaired touch localization') - Score: 0.6212
+2026-03-01 12:30:44 - INFO:   Rank 35: HP:5200118 ('Difficulty recognizing another's emotions') - Score: 0.6207
+2026-03-01 12:30:44 - INFO:   Rank 36: HP:5200424 ('Delusional perception') - Score: 0.6204
+2026-03-01 12:30:44 - INFO:   Rank 37: HP:0034436 ('Gaze aversion') - Score: 0.6203
+2026-03-01 12:30:44 - INFO:   Rank 38: HP:0030222 ('agnosia visual') - Score: 0.6200
+2026-03-01 12:30:44 - INFO:   Rank 39: HP:0011811 ('Impaired touch localisation') - Score: 0.6195
+2026-03-01 12:30:44 - INFO:   Rank 40: HP:0025405 ('Visual fixation instability') - Score: 0.6195
+2026-03-01 12:30:44 - INFO:   Rank 41: HP:0010526 ('dysgraphia') - Score: 0.6194
+2026-03-01 12:30:44 - INFO:   Rank 42: HP:0010526 ('Dysgraphia') - Score: 0.6194
+2026-03-01 12:30:44 - INFO:   Rank 43: HP:6000000 ('Left-right confusion') - Score: 0.6190
+2026-03-01 12:30:44 - INFO:   Rank 44: HP:4000032 ('False perception of self-motion') - Score: 0.6187
+2026-03-01 12:30:44 - INFO: --- Final Search Results for 'disorientation in person' (Top 15) ---
+2026-03-01 12:30:44 - INFO:   Final Rank 0: HP:0001289 (Synonym: 'Disorientation') - Score: 0.8887
+2026-03-01 12:30:44 - INFO:   Final Rank 1: HP:6000000 (Synonym: 'Right-left disorientation') - Score: 0.7005
+2026-03-01 12:30:44 - INFO:   Final Rank 2: HP:5200428 (Synonym: 'Delusional misidentification') - Score: 0.6759
+2026-03-01 12:30:44 - INFO:   Final Rank 3: HP:5200217 (Synonym: 'Depersonalization') - Score: 0.6523
+2026-03-01 12:30:44 - INFO:   Final Rank 4: HP:0030867 (Synonym: 'Misaligned eyes') - Score: 0.6419
+2026-03-01 12:30:44 - INFO:   Final Rank 5: HP:0500073 (Synonym: 'Abnormal ocular alignment') - Score: 0.6418
+2026-03-01 12:30:44 - INFO:   Final Rank 6: HP:0031987 (Synonym: 'Lack of concentration') - Score: 0.6390
+2026-03-01 12:30:44 - INFO:   Final Rank 7: HP:5200407 (Synonym: 'Topographical agnosia') - Score: 0.6387
+2026-03-01 12:30:44 - INFO:   Final Rank 8: HP:5200207 (Synonym: 'Inattentiveness illusion') - Score: 0.6369
+2026-03-01 12:30:44 - INFO:   Final Rank 9: HP:0002311 (Synonym: 'incoordination') - Score: 0.6366
+2026-03-01 12:30:44 - INFO:   Final Rank 10: HP:0010524 (Synonym: 'Agnosia') - Score: 0.6361
+2026-03-01 12:30:44 - INFO:   Final Rank 11: HP:0000757 (Synonym: 'lack of insight') - Score: 0.6358
+2026-03-01 12:30:44 - INFO:   Final Rank 12: HP:0025479 (Synonym: 'Self-neglect') - Score: 0.6355
+2026-03-01 12:30:44 - INFO:   Final Rank 13: HP:5200242 (Synonym: 'Cognitive distortion') - Score: 0.6340
+2026-03-01 12:30:44 - INFO:   Final Rank 14: HP:0033056 (Synonym: 'Impaired ability to organize') - Score: 0.6305
+2026-03-01 12:30:44 - INFO: For phrase 'disorientation in person', matched context sentence: 'At admission, he displayed agitation, severe impairment of attention, imbalance, postural tremor, a wide-based gait, and disorientation in time, space, and person'
+2026-03-01 12:30:44 - INFO: --- Phrase Search Results for 'zoopsias' ---
+2026-03-01 12:30:44 - INFO:   Rank 0: HP:0012508 ('metamorphopsia') - Score: 0.6804
+2026-03-01 12:30:44 - INFO:   Rank 1: HP:0012508 ('Metamorphopsia') - Score: 0.6804
+2026-03-01 12:30:44 - INFO:   Rank 2: HP:0030511 ('bradyopsia') - Score: 0.6787
+2026-03-01 12:30:44 - INFO:   Rank 3: HP:0030511 ('Bradyopsia') - Score: 0.6787
+2026-03-01 12:30:44 - INFO:   Rank 4: HP:0034773 ('Oscillopsia') - Score: 0.6591
+2026-03-01 12:30:44 - INFO:   Rank 5: HP:0025312 ('Esophoria') - Score: 0.6585
+2026-03-01 12:30:44 - INFO:   Rank 6: HP:0100832 ('Myodeopsia') - Score: 0.6544
+2026-03-01 12:30:44 - INFO:   Rank 7: HP:0001126 ('cryptophthalmos') - Score: 0.6488
+2026-03-01 12:30:44 - INFO:   Rank 8: HP:0001126 ('Cryptophthalmos') - Score: 0.6488
+2026-03-01 12:30:44 - INFO:   Rank 9: HP:0001483 ('Blindism') - Score: 0.6445
+2026-03-01 12:30:44 - INFO:   Rank 10: HP:0100832 ('Myodesopsia') - Score: 0.6390
+2026-03-01 12:30:44 - INFO:   Rank 11: HP:0025062 ('Geophagia') - Score: 0.6364
+2026-03-01 12:30:44 - INFO:   Rank 12: HP:0001126 ('cryptophthalmia') - Score: 0.6357
+2026-03-01 12:30:44 - INFO:   Rank 13: HP:0000528 ('Ocular absence') - Score: 0.6339
+2026-03-01 12:30:44 - INFO:   Rank 14: HP:0001097 ('Xerophthalmia') - Score: 0.6329
+2026-03-01 12:30:44 - INFO:   Rank 15: HP:0000618 ('blindness') - Score: 0.6305
+2026-03-01 12:30:44 - INFO:   Rank 16: HP:0000618 ('Blindness') - Score: 0.6305
+2026-03-01 12:30:44 - INFO:   Rank 17: HP:0000618 ('Blindness') - Score: 0.6305
+2026-03-01 12:30:44 - INFO:   Rank 18: HP:0001297 ('apoplexy') - Score: 0.6266
+2026-03-01 12:30:44 - INFO:   Rank 19: HP:0034004 ('Parosmia') - Score: 0.6238
+2026-03-01 12:30:44 - INFO:   Rank 20: HP:0030786 ('photopsia') - Score: 0.6237
+2026-03-01 12:30:44 - INFO:   Rank 21: HP:0030786 ('Photopsia') - Score: 0.6237
+2026-03-01 12:30:44 - INFO:   Rank 22: HP:0031779 ('Excyclophoria') - Score: 0.6230
+2026-03-01 12:30:44 - INFO:   Rank 23: HP:0009914 ('cyclopia') - Score: 0.6216
+2026-03-01 12:30:44 - INFO:   Rank 24: HP:0009914 ('Cyclopia') - Score: 0.6216
+2026-03-01 12:30:44 - INFO:   Rank 25: HP:0000575 ('Blind spot') - Score: 0.6213
+2026-03-01 12:30:44 - INFO:   Rank 26: HP:0000490 ('Enophthalmos') - Score: 0.6194
+2026-03-01 12:30:44 - INFO:   Rank 27: HP:0010806 ('Fish mouth') - Score: 0.6167
+2026-03-01 12:30:44 - INFO:   Rank 28: HP:0100832 ('eyes floater') - Score: 0.6166
+2026-03-01 12:30:44 - INFO:   Rank 29: HP:0001483 ('Eye pressing') - Score: 0.6148
+2026-03-01 12:30:44 - INFO:   Rank 30: HP:0025382 ('Hypodipsia') - Score: 0.6134
+2026-03-01 12:30:44 - INFO:   Rank 31: HP:0030001 ('Lagophthalmos') - Score: 0.6128
+2026-03-01 12:30:44 - INFO:   Rank 32: HP:0001483 ('eye poking') - Score: 0.6100
+2026-03-01 12:30:44 - INFO:   Rank 33: HP:0001483 ('Eye poking') - Score: 0.6100
+2026-03-01 12:30:44 - INFO:   Rank 34: HP:0000505 ('Loss of eyesight') - Score: 0.6084
+2026-03-01 12:30:44 - INFO:   Rank 35: HP:0012421 ('Aposthia') - Score: 0.6040
+2026-03-01 12:30:44 - INFO:   Rank 36: HP:0000938 ('Osteopaenia') - Score: 0.6037
+2026-03-01 12:30:44 - INFO:   Rank 37: HP:0025401 ('Staring eyes') - Score: 0.6012
+2026-03-01 12:30:44 - INFO:   Rank 38: HP:0000572 ('visual loss') - Score: 0.6002
+2026-03-01 12:30:44 - INFO:   Rank 39: HP:0000572 ('Visual loss') - Score: 0.6002
+2026-03-01 12:30:44 - INFO:   Rank 40: HP:0000572 ('Visual loss') - Score: 0.6002
+2026-03-01 12:30:44 - INFO:   Rank 41: HP:0100832 ('eye floater') - Score: 0.5999
+2026-03-01 12:30:44 - INFO:   Rank 42: HP:6000915 ('Dysorthography') - Score: 0.5994
+2026-03-01 12:30:44 - INFO:   Rank 43: HP:0000458 ('anosmias') - Score: 0.5988
+2026-03-01 12:30:44 - INFO:   Rank 44: HP:0000572 ('Vision loss') - Score: 0.5987
+2026-03-01 12:30:44 - INFO: --- Final Search Results for 'zoopsias' (Top 15) ---
+2026-03-01 12:30:44 - INFO:   Final Rank 0: HP:0012508 (Synonym: 'metamorphopsia') - Score: 0.6804
+2026-03-01 12:30:44 - INFO:   Final Rank 1: HP:0030511 (Synonym: 'bradyopsia') - Score: 0.6787
+2026-03-01 12:30:44 - INFO:   Final Rank 2: HP:0034773 (Synonym: 'Oscillopsia') - Score: 0.6591
+2026-03-01 12:30:44 - INFO:   Final Rank 3: HP:0025312 (Synonym: 'Esophoria') - Score: 0.6585
+2026-03-01 12:30:44 - INFO:   Final Rank 4: HP:0100832 (Synonym: 'Myodeopsia') - Score: 0.6544
+2026-03-01 12:30:44 - INFO:   Final Rank 5: HP:0001126 (Synonym: 'cryptophthalmos') - Score: 0.6488
+2026-03-01 12:30:44 - INFO:   Final Rank 6: HP:0001483 (Synonym: 'Blindism') - Score: 0.6445
+2026-03-01 12:30:44 - INFO:   Final Rank 7: HP:0025062 (Synonym: 'Geophagia') - Score: 0.6364
+2026-03-01 12:30:44 - INFO:   Final Rank 8: HP:0000528 (Synonym: 'Ocular absence') - Score: 0.6339
+2026-03-01 12:30:44 - INFO:   Final Rank 9: HP:0001097 (Synonym: 'Xerophthalmia') - Score: 0.6329
+2026-03-01 12:30:44 - INFO:   Final Rank 10: HP:0000618 (Synonym: 'blindness') - Score: 0.6305
+2026-03-01 12:30:44 - INFO:   Final Rank 11: HP:0001297 (Synonym: 'apoplexy') - Score: 0.6266
+2026-03-01 12:30:44 - INFO:   Final Rank 12: HP:0034004 (Synonym: 'Parosmia') - Score: 0.6238
+2026-03-01 12:30:44 - INFO:   Final Rank 13: HP:0030786 (Synonym: 'photopsia') - Score: 0.6237
+2026-03-01 12:30:44 - INFO:   Final Rank 14: HP:0031779 (Synonym: 'Excyclophoria') - Score: 0.6230
+2026-03-01 12:30:44 - INFO: For phrase 'zoopsias', matched context sentence: 'He reported zoopsias, initial insomnia, and paresthesias of the lower limbs'
+2026-03-01 12:30:44 - INFO: --- Phrase Search Results for 'initial insomnia' ---
+2026-03-01 12:30:44 - INFO:   Rank 0: HP:0031354 ('Early insomnia') - Score: 0.8906
+2026-03-01 12:30:44 - INFO:   Rank 1: HP:0100785 ('insomnia') - Score: 0.8542
+2026-03-01 12:30:44 - INFO:   Rank 2: HP:0100785 ('Insomnia') - Score: 0.8542
+2026-03-01 12:30:44 - INFO:   Rank 3: HP:0031354 ('Sleep onset insomnia') - Score: 0.8073
+2026-03-01 12:30:44 - INFO:   Rank 4: HP:0031354 ('Sleep onset insomnia') - Score: 0.8073
+2026-03-01 12:30:44 - INFO:   Rank 5: HP:0031355 ('Middle insomnia') - Score: 0.8065
+2026-03-01 12:30:44 - INFO:   Rank 6: HP:0025189 ('Sleep starts') - Score: 0.8004
+2026-03-01 12:30:44 - INFO:   Rank 7: HP:0031356 ('Late insomnia') - Score: 0.7898
+2026-03-01 12:30:44 - INFO:   Rank 8: HP:0031356 ('Terminal insomnia') - Score: 0.7878
+2026-03-01 12:30:44 - INFO:   Rank 9: HP:0031355 ('Insomnia middle') - Score: 0.7852
+2026-03-01 12:30:44 - INFO:   Rank 10: HP:5200305 ('Paradoxical insomnia') - Score: 0.7505
+2026-03-01 12:30:44 - INFO:   Rank 11: HP:0031355 ('Maintenance insomnia') - Score: 0.7501
+2026-03-01 12:30:44 - INFO:   Rank 12: HP:0031356 ('Early morning awakening') - Score: 0.7372
+2026-03-01 12:30:44 - INFO:   Rank 13: HP:0025199 ('Interrupted sleep') - Score: 0.7124
+2026-03-01 12:30:44 - INFO:   Rank 14: HP:0031356 ('Premature awakening') - Score: 0.7122
+2026-03-01 12:30:44 - INFO:   Rank 15: HP:0031873 ('Early sleep onset') - Score: 0.7071
+2026-03-01 12:30:44 - INFO:   Rank 16: HP:0025199 ('Broken sleep') - Score: 0.7052
+2026-03-01 12:30:44 - INFO:   Rank 17: HP:0002330 ('Sleep attack') - Score: 0.7045
+2026-03-01 12:30:44 - INFO:   Rank 18: HP:0031355 ('nighttime sleep maintenance insomnia') - Score: 0.7004
+2026-03-01 12:30:44 - INFO:   Rank 19: HP:0002330 ('Sleep attacks') - Score: 0.6998
+2026-03-01 12:30:44 - INFO:   Rank 20: HP:0002329 ('Sleepy') - Score: 0.6951
+2026-03-01 12:30:44 - INFO:   Rank 21: HP:5200288 ('Sleep eating') - Score: 0.6948
+2026-03-01 12:30:44 - INFO:   Rank 22: HP:0031874 ('Delayed sleep onset') - Score: 0.6945
+2026-03-01 12:30:44 - INFO:   Rank 23: HP:0033063 ('Short sleep') - Score: 0.6830
+2026-03-01 12:30:44 - INFO:   Rank 24: HP:5200292 ('Unrefreshing sleep') - Score: 0.6809
+2026-03-01 12:30:44 - INFO:   Rank 25: HP:4000064 ('Poor sleep') - Score: 0.6806
+2026-03-01 12:30:44 - INFO:   Rank 26: HP:0025184 ('Arousal parasomnia') - Score: 0.6775
+2026-03-01 12:30:44 - INFO:   Rank 27: HP:0031951 ('Sleep seizures') - Score: 0.6766
+2026-03-01 12:30:44 - INFO:   Rank 28: HP:0002329 ('drowsy') - Score: 0.6710
+2026-03-01 12:30:44 - INFO:   Rank 29: HP:6000456 ('Confusional arousal') - Score: 0.6684
+2026-03-01 12:30:44 - INFO:   Rank 30: HP:0002360 ('Sleep dysfunction') - Score: 0.6640
+2026-03-01 12:30:44 - INFO:   Rank 31: HP:0002329 ('sleepiness') - Score: 0.6579
+2026-03-01 12:30:44 - INFO:   Rank 32: HP:0002329 ('Sleepiness') - Score: 0.6579
+2026-03-01 12:30:44 - INFO:   Rank 33: HP:0025233 ('Sleep paralysis') - Score: 0.6563
+2026-03-01 12:30:44 - INFO:   Rank 34: HP:0100785 ('Inability to sleep') - Score: 0.6528
+2026-03-01 12:30:44 - INFO:   Rank 35: HP:0000737 ('Irritability') - Score: 0.6521
+2026-03-01 12:30:44 - INFO:   Rank 36: HP:0000737 ('Irritability') - Score: 0.6521
+2026-03-01 12:30:44 - INFO:   Rank 37: HP:0025184 ('Arousal related sleep disturbance') - Score: 0.6518
+2026-03-01 12:30:44 - INFO:   Rank 38: HP:0031873 ('Advanced sleep onset') - Score: 0.6514
+2026-03-01 12:30:44 - INFO:   Rank 39: HP:0025199 ('Fitful sleep') - Score: 0.6514
+2026-03-01 12:30:44 - INFO:   Rank 40: HP:0025187 ('Sleep talking') - Score: 0.6509
+2026-03-01 12:30:44 - INFO:   Rank 41: HP:0002329 ('drowsiness') - Score: 0.6505
+2026-03-01 12:30:44 - INFO:   Rank 42: HP:0002329 ('Drowsiness') - Score: 0.6505
+2026-03-01 12:30:44 - INFO:   Rank 43: HP:0002329 ('Drowsiness') - Score: 0.6505
+2026-03-01 12:30:44 - INFO:   Rank 44: HP:0025236 ('Sleep walking') - Score: 0.6484
+2026-03-01 12:30:44 - INFO: --- Final Search Results for 'initial insomnia' (Top 15) ---
+2026-03-01 12:30:44 - INFO:   Final Rank 0: HP:0031354 (Synonym: 'Early insomnia') - Score: 0.8906
+2026-03-01 12:30:44 - INFO:   Final Rank 1: HP:0100785 (Synonym: 'insomnia') - Score: 0.8542
+2026-03-01 12:30:44 - INFO:   Final Rank 2: HP:0031355 (Synonym: 'Middle insomnia') - Score: 0.8065
+2026-03-01 12:30:44 - INFO:   Final Rank 3: HP:0025189 (Synonym: 'Sleep starts') - Score: 0.8004
+2026-03-01 12:30:44 - INFO:   Final Rank 4: HP:0031356 (Synonym: 'Late insomnia') - Score: 0.7898
+2026-03-01 12:30:44 - INFO:   Final Rank 5: HP:5200305 (Synonym: 'Paradoxical insomnia') - Score: 0.7505
+2026-03-01 12:30:44 - INFO:   Final Rank 6: HP:0025199 (Synonym: 'Interrupted sleep') - Score: 0.7124
+2026-03-01 12:30:44 - INFO:   Final Rank 7: HP:0031873 (Synonym: 'Early sleep onset') - Score: 0.7071
+2026-03-01 12:30:44 - INFO:   Final Rank 8: HP:0002330 (Synonym: 'Sleep attack') - Score: 0.7045
+2026-03-01 12:30:44 - INFO:   Final Rank 9: HP:0002329 (Synonym: 'Sleepy') - Score: 0.6951
+2026-03-01 12:30:44 - INFO:   Final Rank 10: HP:5200288 (Synonym: 'Sleep eating') - Score: 0.6948
+2026-03-01 12:30:44 - INFO:   Final Rank 11: HP:0031874 (Synonym: 'Delayed sleep onset') - Score: 0.6945
+2026-03-01 12:30:44 - INFO:   Final Rank 12: HP:0033063 (Synonym: 'Short sleep') - Score: 0.6830
+2026-03-01 12:30:44 - INFO:   Final Rank 13: HP:5200292 (Synonym: 'Unrefreshing sleep') - Score: 0.6809
+2026-03-01 12:30:44 - INFO:   Final Rank 14: HP:4000064 (Synonym: 'Poor sleep') - Score: 0.6806
+2026-03-01 12:30:44 - INFO: For phrase 'initial insomnia', matched context sentence: 'He reported zoopsias, initial insomnia, and paresthesias of the lower limbs'
+2026-03-01 12:30:44 - INFO: --- Phrase Search Results for 'paresthesias of the lower limbs' ---
+2026-03-01 12:30:44 - INFO:   Rank 0: HP:0002936 ('Distal sensory impairment of the lower extremities') - Score: 0.7779
+2026-03-01 12:30:44 - INFO:   Rank 1: HP:0002936 ('Distal sensory impairment in lower limbs') - Score: 0.7729
+2026-03-01 12:30:44 - INFO:   Rank 2: HP:0012514 ('pain in lower limb') - Score: 0.7475
+2026-03-01 12:30:44 - INFO:   Rank 3: HP:0007340 ('Muscle weakness in lower limbs') - Score: 0.7381
+2026-03-01 12:30:44 - INFO:   Rank 4: HP:0007340 ('Lower limb weakness') - Score: 0.7353
+2026-03-01 12:30:44 - INFO:   Rank 5: HP:0007340 ('lower extremity weakness') - Score: 0.7298
+2026-03-01 12:30:44 - INFO:   Rank 6: HP:0007340 ('Lower extremity weakness') - Score: 0.7298
+2026-03-01 12:30:44 - INFO:   Rank 7: HP:0007340 ('extremity lower weakness') - Score: 0.7277
+2026-03-01 12:30:44 - INFO:   Rank 8: HP:0007340 ('Leg weakness') - Score: 0.7177
+2026-03-01 12:30:44 - INFO:   Rank 9: HP:0008994 ('Muscle weakness, proximal, lower limbs') - Score: 0.7020
+2026-03-01 12:30:44 - INFO:   Rank 10: HP:0010550 ('Leg paralysis') - Score: 0.7013
+2026-03-01 12:30:44 - INFO:   Rank 11: HP:0007340 ('Lower limb muscle weakness') - Score: 0.7013
+2026-03-01 12:30:44 - INFO:   Rank 12: HP:0007340 ('Lower limb muscle weakness') - Score: 0.7013
+2026-03-01 12:30:44 - INFO:   Rank 13: HP:0008994 ('Proximal muscle weakness in lower limbs') - Score: 0.6991
+2026-03-01 12:30:44 - INFO:   Rank 14: HP:0003401 ('paresthesias') - Score: 0.6946
+2026-03-01 12:30:44 - INFO:   Rank 15: HP:0003401 ('Paresthesias') - Score: 0.6946
+2026-03-01 12:30:44 - INFO:   Rank 16: HP:0012514 ('lower limb pain') - Score: 0.6892
+2026-03-01 12:30:44 - INFO:   Rank 17: HP:0012514 ('Lower limb pain') - Score: 0.6892
+2026-03-01 12:30:44 - INFO:   Rank 18: HP:0012514 ('Lower limb pain') - Score: 0.6892
+2026-03-01 12:30:44 - INFO:   Rank 19: HP:0009818 ('Amelia involving the lower limbs') - Score: 0.6866
+2026-03-01 12:30:44 - INFO:   Rank 20: HP:0002600 ('Hyporeflexia, lower limbs') - Score: 0.6785
+2026-03-01 12:30:44 - INFO:   Rank 21: HP:0002600 ('Hyporeflexia in lower limbs') - Score: 0.6776
+2026-03-01 12:30:44 - INFO:   Rank 22: HP:0003401 ('paresthesia (numbness/tingling)') - Score: 0.6759
+2026-03-01 12:30:44 - INFO:   Rank 23: HP:0003401 ('paresthesia') - Score: 0.6753
+2026-03-01 12:30:44 - INFO:   Rank 24: HP:0003401 ('Paresthesia') - Score: 0.6753
+2026-03-01 12:30:44 - INFO:   Rank 25: HP:0002166 ('Decreased vibratory sense in the lower limbs') - Score: 0.6688
+2026-03-01 12:30:44 - INFO:   Rank 26: HP:0002600 ('Hyporeflexia of the lower limbs') - Score: 0.6684
+2026-03-01 12:30:44 - INFO:   Rank 27: HP:0002600 ('Hyporeflexia of lower limbs') - Score: 0.6673
+2026-03-01 12:30:44 - INFO:   Rank 28: HP:0002166 ('Decreased vibratory sense in lower limbs') - Score: 0.6649
+2026-03-01 12:30:44 - INFO:   Rank 29: HP:0002166 ('Decreased vibratory sense in the lower extremities') - Score: 0.6634
+2026-03-01 12:30:44 - INFO:   Rank 30: HP:0008944 ('Lower leg amyotrophy') - Score: 0.6623
+2026-03-01 12:30:44 - INFO:   Rank 31: HP:0002936 ('Decreased sensation in extremities') - Score: 0.6600
+2026-03-01 12:30:44 - INFO:   Rank 32: HP:0008994 ('Proximal lower limb muscle weakness') - Score: 0.6584
+2026-03-01 12:30:44 - INFO:   Rank 33: HP:0002385 ('Partial paralysis of legs') - Score: 0.6574
+2026-03-01 12:30:44 - INFO:   Rank 34: HP:0007210 ('Lower limb amyotrophy') - Score: 0.6550
+2026-03-01 12:30:44 - INFO:   Rank 35: HP:6000947 ('Hemimelia of lower leg') - Score: 0.6544
+2026-03-01 12:30:44 - INFO:   Rank 36: HP:0033660 ('Hand paresthesia') - Score: 0.6518
+2026-03-01 12:30:44 - INFO:   Rank 37: HP:0009817 ('Aplasia involving bones of the lower limbs') - Score: 0.6511
+2026-03-01 12:30:44 - INFO:   Rank 38: HP:0009053 ('Distal muscle weakness in lower limbs') - Score: 0.6504
+2026-03-01 12:30:44 - INFO:   Rank 39: HP:0010741 ('Edema of the lower limbs') - Score: 0.6448
+2026-03-01 12:30:44 - INFO:   Rank 40: HP:0009053 ('Muscle weakness, lower limb, distal') - Score: 0.6438
+2026-03-01 12:30:44 - INFO:   Rank 41: HP:0009816 ('Hypoplasia of the lower limbs') - Score: 0.6430
+2026-03-01 12:30:44 - INFO:   Rank 42: HP:0008944 ('Lower limb atrophy') - Score: 0.6425
+2026-03-01 12:30:44 - INFO:   Rank 43: HP:0012514 ('pain in leg') - Score: 0.6418
+2026-03-01 12:30:44 - INFO:   Rank 44: HP:0009819 ('phocomelia of the lower limb') - Score: 0.6400
+2026-03-01 12:30:44 - INFO: --- Final Search Results for 'paresthesias of the lower limbs' (Top 15) ---
+2026-03-01 12:30:44 - INFO:   Final Rank 0: HP:0002936 (Synonym: 'Distal sensory impairment of the lower extremities') - Score: 0.7779
+2026-03-01 12:30:44 - INFO:   Final Rank 1: HP:0012514 (Synonym: 'pain in lower limb') - Score: 0.7475
+2026-03-01 12:30:44 - INFO:   Final Rank 2: HP:0007340 (Synonym: 'Muscle weakness in lower limbs') - Score: 0.7381
+2026-03-01 12:30:44 - INFO:   Final Rank 3: HP:0008994 (Synonym: 'Muscle weakness, proximal, lower limbs') - Score: 0.7020
+2026-03-01 12:30:44 - INFO:   Final Rank 4: HP:0010550 (Synonym: 'Leg paralysis') - Score: 0.7013
+2026-03-01 12:30:44 - INFO:   Final Rank 5: HP:0003401 (Synonym: 'paresthesias') - Score: 0.6946
+2026-03-01 12:30:44 - INFO:   Final Rank 6: HP:0009818 (Synonym: 'Amelia involving the lower limbs') - Score: 0.6866
+2026-03-01 12:30:44 - INFO:   Final Rank 7: HP:0002600 (Synonym: 'Hyporeflexia, lower limbs') - Score: 0.6785
+2026-03-01 12:30:44 - INFO:   Final Rank 8: HP:0002166 (Synonym: 'Decreased vibratory sense in the lower limbs') - Score: 0.6688
+2026-03-01 12:30:44 - INFO:   Final Rank 9: HP:0008944 (Synonym: 'Lower leg amyotrophy') - Score: 0.6623
+2026-03-01 12:30:44 - INFO:   Final Rank 10: HP:0002385 (Synonym: 'Partial paralysis of legs') - Score: 0.6574
+2026-03-01 12:30:44 - INFO:   Final Rank 11: HP:0007210 (Synonym: 'Lower limb amyotrophy') - Score: 0.6550
+2026-03-01 12:30:44 - INFO:   Final Rank 12: HP:6000947 (Synonym: 'Hemimelia of lower leg') - Score: 0.6544
+2026-03-01 12:30:44 - INFO:   Final Rank 13: HP:0033660 (Synonym: 'Hand paresthesia') - Score: 0.6518
+2026-03-01 12:30:44 - INFO:   Final Rank 14: HP:0009817 (Synonym: 'Aplasia involving bones of the lower limbs') - Score: 0.6511
+2026-03-01 12:30:44 - INFO: For phrase 'paresthesias of the lower limbs', matched context sentence: 'He reported zoopsias, initial insomnia, and paresthesias of the lower limbs'
+2026-03-01 12:30:44 - INFO: --- Phrase Search Results for 'decreased hemoglobin' ---
+2026-03-01 12:30:44 - INFO:   Rank 0: HP:0001903 ('Decreased hemoglobin') - Score: 1.0000
+2026-03-01 12:30:44 - INFO:   Rank 1: HP:0001903 ('Decreased haemoglobin') - Score: 0.9912
+2026-03-01 12:30:44 - INFO:   Rank 2: HP:0020062 ('Decreased haemoglobin concentration') - Score: 0.9143
+2026-03-01 12:30:44 - INFO:   Rank 3: HP:0020062 ('Decreased hemoglobin concentration') - Score: 0.9128
+2026-03-01 12:30:44 - INFO:   Rank 4: HP:0020062 ('Decreased Hb concentration') - Score: 0.8927
+2026-03-01 12:30:44 - INFO:   Rank 5: HP:0020062 ('decreased hgb concentration') - Score: 0.8653
+2026-03-01 12:30:44 - INFO:   Rank 6: HP:0011905 ('Reduced HbA') - Score: 0.7851
+2026-03-01 12:30:44 - INFO:   Rank 7: HP:0031851 ('Low hematocrit') - Score: 0.7830
+2026-03-01 12:30:44 - INFO:   Rank 8: HP:0031851 ('Reduced hematocrit') - Score: 0.7711
+2026-03-01 12:30:44 - INFO:   Rank 9: HP:0020181 ('Reduced haptoglobin level') - Score: 0.7368
+2026-03-01 12:30:44 - INFO:   Rank 10: HP:0012133 ('Erythroid hypoplasia') - Score: 0.7337
+2026-03-01 12:30:44 - INFO:   Rank 11: HP:0025547 ('Decreased MCH') - Score: 0.7283
+2026-03-01 12:30:44 - INFO:   Rank 12: HP:0020060 ('Decreased RBC count') - Score: 0.7280
+2026-03-01 12:30:44 - INFO:   Rank 13: HP:0004322 ('Decreased body height') - Score: 0.7109
+2026-03-01 12:30:44 - INFO:   Rank 14: HP:0001903 ('Low number of red blood cells or haemoglobin') - Score: 0.7098
+2026-03-01 12:30:44 - INFO:   Rank 15: HP:0001903 ('Low number of red blood cells or hemoglobin') - Score: 0.7073
+2026-03-01 12:30:44 - INFO:   Rank 16: HP:0003073 ('Low blood albumin') - Score: 0.7073
+2026-03-01 12:30:44 - INFO:   Rank 17: HP:0001900 ('Increased Hb') - Score: 0.6991
+2026-03-01 12:30:44 - INFO:   Rank 18: HP:0001900 ('Increased hemoglobin') - Score: 0.6983
+2026-03-01 12:30:44 - INFO:   Rank 19: HP:0011905 ('Reduced haemoglobin A') - Score: 0.6975
+2026-03-01 12:30:44 - INFO:   Rank 20: HP:0012133 ('bone marrow erythroid hypoplasia') - Score: 0.6974
+2026-03-01 12:30:44 - INFO:   Rank 21: HP:0003641 ('hemoglobinuria') - Score: 0.6962
+2026-03-01 12:30:44 - INFO:   Rank 22: HP:0003641 ('Hemoglobinuria') - Score: 0.6962
+2026-03-01 12:30:44 - INFO:   Rank 23: HP:0025547 ('Decreased mean corpuscular haemoglobin') - Score: 0.6924
+2026-03-01 12:30:44 - INFO:   Rank 24: HP:0031876 ('Decreased hepcidin level') - Score: 0.6923
+2026-03-01 12:30:44 - INFO:   Rank 25: HP:0031851 ('Reduced Hct') - Score: 0.6920
+2026-03-01 12:30:44 - INFO:   Rank 26: HP:0001900 ('Increased haemoglobin') - Score: 0.6906
+2026-03-01 12:30:44 - INFO:   Rank 27: HP:0003641 ('haemoglobinuria') - Score: 0.6902
+2026-03-01 12:30:44 - INFO:   Rank 28: HP:0011106 ('Depleted blood volume') - Score: 0.6889
+2026-03-01 12:30:44 - INFO:   Rank 29: HP:0004315 ('Decreased gamma-globin expression') - Score: 0.6869
+2026-03-01 12:30:44 - INFO:   Rank 30: HP:0025547 ('Decreased mean corpuscular Hb concentration') - Score: 0.6856
+2026-03-01 12:30:44 - INFO:   Rank 31: HP:0031808 ('Decreased basophil count') - Score: 0.6856
+2026-03-01 12:30:44 - INFO:   Rank 32: HP:0020061 ('Abnormal Hb concentration') - Score: 0.6853
+2026-03-01 12:30:44 - INFO:   Rank 33: HP:0003073 ('Low albumin') - Score: 0.6834
+2026-03-01 12:30:44 - INFO:   Rank 34: HP:0011905 ('Reduced hemoglobin A') - Score: 0.6834
+2026-03-01 12:30:44 - INFO:   Rank 35: HP:0025547 ('Decreased MCHC') - Score: 0.6814
+2026-03-01 12:30:44 - INFO:   Rank 36: HP:0011902 ('abnormal hemoglobin') - Score: 0.6812
+2026-03-01 12:30:44 - INFO:   Rank 37: HP:0011902 ('Abnormal hemoglobin') - Score: 0.6812
+2026-03-01 12:30:44 - INFO:   Rank 38: HP:0001888 ('decreased lymphocyte') - Score: 0.6804
+2026-03-01 12:30:44 - INFO:   Rank 39: HP:0020061 ('Abnormal hemoglobin concentration') - Score: 0.6799
+2026-03-01 12:30:44 - INFO:   Rank 40: HP:0410179 ('Decreased G6PD level in blood') - Score: 0.6799
+2026-03-01 12:30:44 - INFO:   Rank 41: HP:0001888 ('decreased lymphocytes') - Score: 0.6796
+2026-03-01 12:30:44 - INFO:   Rank 42: HP:0500145 ('Decreased blood histidine concentration') - Score: 0.6788
+2026-03-01 12:30:44 - INFO:   Rank 43: HP:0001908 ('Hypoplastic anaemia') - Score: 0.6784
+2026-03-01 12:30:44 - INFO:   Rank 44: HP:0011902 ('Abnormal Hb') - Score: 0.6780
+2026-03-01 12:30:44 - INFO: --- Final Search Results for 'decreased hemoglobin' (Top 15) ---
+2026-03-01 12:30:44 - INFO:   Final Rank 0: HP:0001903 (Synonym: 'Decreased hemoglobin') - Score: 1.0000
+2026-03-01 12:30:44 - INFO:   Final Rank 1: HP:0020062 (Synonym: 'Decreased haemoglobin concentration') - Score: 0.9143
+2026-03-01 12:30:44 - INFO:   Final Rank 2: HP:0011905 (Synonym: 'Reduced HbA') - Score: 0.7851
+2026-03-01 12:30:44 - INFO:   Final Rank 3: HP:0031851 (Synonym: 'Low hematocrit') - Score: 0.7830
+2026-03-01 12:30:44 - INFO:   Final Rank 4: HP:0020181 (Synonym: 'Reduced haptoglobin level') - Score: 0.7368
+2026-03-01 12:30:44 - INFO:   Final Rank 5: HP:0012133 (Synonym: 'Erythroid hypoplasia') - Score: 0.7337
+2026-03-01 12:30:44 - INFO:   Final Rank 6: HP:0025547 (Synonym: 'Decreased MCH') - Score: 0.7283
+2026-03-01 12:30:44 - INFO:   Final Rank 7: HP:0020060 (Synonym: 'Decreased RBC count') - Score: 0.7280
+2026-03-01 12:30:44 - INFO:   Final Rank 8: HP:0004322 (Synonym: 'Decreased body height') - Score: 0.7109
+2026-03-01 12:30:44 - INFO:   Final Rank 9: HP:0003073 (Synonym: 'Low blood albumin') - Score: 0.7073
+2026-03-01 12:30:44 - INFO:   Final Rank 10: HP:0001900 (Synonym: 'Increased Hb') - Score: 0.6991
+2026-03-01 12:30:44 - INFO:   Final Rank 11: HP:0003641 (Synonym: 'hemoglobinuria') - Score: 0.6962
+2026-03-01 12:30:44 - INFO:   Final Rank 12: HP:0031876 (Synonym: 'Decreased hepcidin level') - Score: 0.6923
+2026-03-01 12:30:44 - INFO:   Final Rank 13: HP:0011106 (Synonym: 'Depleted blood volume') - Score: 0.6889
+2026-03-01 12:30:44 - INFO:   Final Rank 14: HP:0004315 (Synonym: 'Decreased gamma-globin expression') - Score: 0.6869
+2026-03-01 12:30:44 - INFO: For phrase 'decreased hemoglobin', matched context sentence: 'Laboratory results showed decreased hemoglobin (11.9 g/dL), increased mean globular volume (115.1fL), increased γ-glutamyl transferase (69U/L), and decreased vitamin vitamin B12 (174pg/mL)'
+2026-03-01 12:30:44 - INFO: --- Phrase Search Results for 'increased mean globular volume' ---
+2026-03-01 12:30:44 - INFO:   Rank 0: HP:0005518 ('Increased mean corpuscular volume') - Score: 0.7768
+2026-03-01 12:30:44 - INFO:   Rank 1: HP:0005518 ('Increased MCV') - Score: 0.7662
+2026-03-01 12:30:44 - INFO:   Rank 2: HP:0011877 ('mean platelet volume increased') - Score: 0.7574
+2026-03-01 12:30:44 - INFO:   Rank 3: HP:0011877 ('Increased mean platelet volume') - Score: 0.7488
+2026-03-01 12:30:44 - INFO:   Rank 4: HP:0002119 ('Enlarged ventricles') - Score: 0.7284
+2026-03-01 12:30:44 - INFO:   Rank 5: HP:0033493 ('Increased glomerular mesangial matrix') - Score: 0.7031
+2026-03-01 12:30:44 - INFO:   Rank 6: HP:0002119 ('Enlarged cerebral ventricles') - Score: 0.7022
+2026-03-01 12:30:44 - INFO:   Rank 7: HP:0012686 ('Increased pineal volume') - Score: 0.7017
+2026-03-01 12:30:44 - INFO:   Rank 8: HP:0033634 ('Increased alveolar volume') - Score: 0.7005
+2026-03-01 12:30:44 - INFO:   Rank 9: HP:0002198 ('Enlarged fourth ventricle') - Score: 0.6984
+2026-03-01 12:30:44 - INFO:   Rank 10: HP:0012694 ('Enlarged thalamic volume') - Score: 0.6958
+2026-03-01 12:30:44 - INFO:   Rank 11: HP:0025065 ('Abnormal mean corpuscular volume') - Score: 0.6874
+2026-03-01 12:30:44 - INFO:   Rank 12: HP:0002119 ('Enlarged ventricular system') - Score: 0.6827
+2026-03-01 12:30:44 - INFO:   Rank 13: HP:0012684 ('Abnormal pineal volume') - Score: 0.6664
+2026-03-01 12:30:44 - INFO:   Rank 14: HP:0002119 ('Dilated ventricles') - Score: 0.6663
+2026-03-01 12:30:44 - INFO:   Rank 15: HP:0000303 ('Macromandible') - Score: 0.6652
+2026-03-01 12:30:44 - INFO:   Rank 16: HP:0033909 ('Arcuate vein medial hypertrophy') - Score: 0.6647
+2026-03-01 12:30:44 - INFO:   Rank 17: HP:0005508 ('macroglobulinemia') - Score: 0.6599
+2026-03-01 12:30:44 - INFO:   Rank 18: HP:0002119 ('Dilated cerebral ventricle') - Score: 0.6586
+2026-03-01 12:30:44 - INFO:   Rank 19: HP:0001090 ('Abnormally large globe') - Score: 0.6585
+2026-03-01 12:30:44 - INFO:   Rank 20: HP:0005508 ('macroglobulinaemia') - Score: 0.6563
+2026-03-01 12:30:44 - INFO:   Rank 21: HP:0002119 ('Dilated cerebral ventricles') - Score: 0.6546
+2026-03-01 12:30:44 - INFO:   Rank 22: HP:0003557 ('Increased fiber size variation') - Score: 0.6535
+2026-03-01 12:30:44 - INFO:   Rank 23: HP:0002198 ('Dilated fourth ventricle') - Score: 0.6520
+2026-03-01 12:30:44 - INFO:   Rank 24: HP:0010950 ('Abnormal fourth ventricle morphology') - Score: 0.6518
+2026-03-01 12:30:44 - INFO:   Rank 25: HP:0002119 ('Ventricular dilatation') - Score: 0.6498
+2026-03-01 12:30:44 - INFO:   Rank 26: HP:0006956 ('Enlarged lateral ventricles') - Score: 0.6469
+2026-03-01 12:30:44 - INFO:   Rank 27: HP:0012574 ('Mesangial hypercellularity') - Score: 0.6464
+2026-03-01 12:30:44 - INFO:   Rank 28: HP:0003557 ('Increased fibre size variation') - Score: 0.6461
+2026-03-01 12:30:44 - INFO:   Rank 29: HP:0002119 ('Ventriculomegaly') - Score: 0.6449
+2026-03-01 12:30:44 - INFO:   Rank 30: HP:0033493 ('Mesangial matrix expansion') - Score: 0.6438
+2026-03-01 12:30:44 - INFO:   Rank 31: HP:0031153 ('Membranous vitreous phenotype') - Score: 0.6418
+2026-03-01 12:30:44 - INFO:   Rank 32: HP:0025065 ('Abnormal MCV') - Score: 0.6400
+2026-03-01 12:30:44 - INFO:   Rank 33: HP:0002119 ('Cerebral ventricular dilatation') - Score: 0.6391
+2026-03-01 12:30:44 - INFO:   Rank 34: HP:0007082 ('Dilated third ventricle') - Score: 0.6391
+2026-03-01 12:30:44 - INFO:   Rank 35: HP:0004327 ('Abnormal vitreous humor morphology') - Score: 0.6390
+2026-03-01 12:30:44 - INFO:   Rank 36: HP:0033231 ('Abnormal glomerular mesangial cellularity') - Score: 0.6384
+2026-03-01 12:30:44 - INFO:   Rank 37: HP:0003720 ('Generalized increase in muscle cell size') - Score: 0.6372
+2026-03-01 12:30:44 - INFO:   Rank 38: HP:0002118 ('Abnormal cerebral ventricle morphology') - Score: 0.6363
+2026-03-01 12:30:44 - INFO:   Rank 39: HP:0010951 ('Abnormal third ventricle morphology') - Score: 0.6362
+2026-03-01 12:30:44 - INFO:   Rank 40: HP:0031047 ('Monoclonal hypergammaglobulinemia') - Score: 0.6361
+2026-03-01 12:30:44 - INFO:   Rank 41: HP:0031153 ('membranous vitreous change') - Score: 0.6361
+2026-03-01 12:30:44 - INFO:   Rank 42: HP:0025066 ('Decreased mean corpuscular volume') - Score: 0.6360
+2026-03-01 12:30:44 - INFO:   Rank 43: HP:0003720 ('Generalised increase in muscle cell size') - Score: 0.6357
+2026-03-01 12:30:44 - INFO:   Rank 44: HP:0030162 ('Glomerulomegaly') - Score: 0.6355
+2026-03-01 12:30:44 - INFO: --- Final Search Results for 'increased mean globular volume' (Top 15) ---
+2026-03-01 12:30:44 - INFO:   Final Rank 0: HP:0005518 (Synonym: 'Increased mean corpuscular volume') - Score: 0.7768
+2026-03-01 12:30:44 - INFO:   Final Rank 1: HP:0011877 (Synonym: 'mean platelet volume increased') - Score: 0.7574
+2026-03-01 12:30:44 - INFO:   Final Rank 2: HP:0002119 (Synonym: 'Enlarged ventricles') - Score: 0.7284
+2026-03-01 12:30:44 - INFO:   Final Rank 3: HP:0033493 (Synonym: 'Increased glomerular mesangial matrix') - Score: 0.7031
+2026-03-01 12:30:44 - INFO:   Final Rank 4: HP:0012686 (Synonym: 'Increased pineal volume') - Score: 0.7017
+2026-03-01 12:30:44 - INFO:   Final Rank 5: HP:0033634 (Synonym: 'Increased alveolar volume') - Score: 0.7005
+2026-03-01 12:30:44 - INFO:   Final Rank 6: HP:0002198 (Synonym: 'Enlarged fourth ventricle') - Score: 0.6984
+2026-03-01 12:30:44 - INFO:   Final Rank 7: HP:0012694 (Synonym: 'Enlarged thalamic volume') - Score: 0.6958
+2026-03-01 12:30:44 - INFO:   Final Rank 8: HP:0025065 (Synonym: 'Abnormal mean corpuscular volume') - Score: 0.6874
+2026-03-01 12:30:44 - INFO:   Final Rank 9: HP:0012684 (Synonym: 'Abnormal pineal volume') - Score: 0.6664
+2026-03-01 12:30:44 - INFO:   Final Rank 10: HP:0000303 (Synonym: 'Macromandible') - Score: 0.6652
+2026-03-01 12:30:44 - INFO:   Final Rank 11: HP:0033909 (Synonym: 'Arcuate vein medial hypertrophy') - Score: 0.6647
+2026-03-01 12:30:44 - INFO:   Final Rank 12: HP:0005508 (Synonym: 'macroglobulinemia') - Score: 0.6599
+2026-03-01 12:30:44 - INFO:   Final Rank 13: HP:0001090 (Synonym: 'Abnormally large globe') - Score: 0.6585
+2026-03-01 12:30:44 - INFO:   Final Rank 14: HP:0003557 (Synonym: 'Increased fiber size variation') - Score: 0.6535
+2026-03-01 12:30:44 - INFO: For phrase 'increased mean globular volume', matched context sentence: 'Laboratory results showed decreased hemoglobin (11.9 g/dL), increased mean globular volume (115.1fL), increased γ-glutamyl transferase (69U/L), and decreased vitamin vitamin B12 (174pg/mL)'
+2026-03-01 12:30:44 - INFO: --- Phrase Search Results for 'increased γ-glutamyl transferase' ---
+2026-03-01 12:30:44 - INFO:   Rank 0: HP:0030948 ('Elevated gamma-glutamyltransferase level') - Score: 0.9604
+2026-03-01 12:30:44 - INFO:   Rank 1: HP:0034444 ('Abnormal gamma-glutamyltransferase level') - Score: 0.8271
+2026-03-01 12:30:44 - INFO:   Rank 2: HP:0030948 ('Elevated serum GGT') - Score: 0.8127
+2026-03-01 12:30:44 - INFO:   Rank 3: HP:0034445 ('Reduced gamma-glutamyltransferase level') - Score: 0.7868
+2026-03-01 12:30:44 - INFO:   Rank 4: HP:0010702 ('Increased gamma globulin') - Score: 0.7692
+2026-03-01 12:30:44 - INFO:   Rank 5: HP:6000834 ('Elevated urinary gamma-glutamylcysteine level') - Score: 0.7575
+2026-03-01 12:30:44 - INFO:   Rank 6: HP:6000578 ('Reduced tissue gamma-glutamyltransferase activity') - Score: 0.7522
+2026-03-01 12:30:44 - INFO:   Rank 7: HP:0010702 ('Increased serum gamma globulin') - Score: 0.7363
+2026-03-01 12:30:44 - INFO:   Rank 8: HP:6000281 ('Elevated urinary gamma-glutamylphenylalanine level') - Score: 0.7300
+2026-03-01 12:30:44 - INFO:   Rank 9: HP:6000578 ('Reduced tissue gamma-glutamyl transpeptidase activity') - Score: 0.7282
+2026-03-01 12:30:44 - INFO:   Rank 10: HP:0003237 ('Increased IgG level') - Score: 0.7111
+2026-03-01 12:30:44 - INFO:   Rank 11: HP:0031964 ('Elevated serum glutamic-pyruvic transaminase') - Score: 0.7014
+2026-03-01 12:30:44 - INFO:   Rank 12: HP:0034445 ('Gamma-glutamyl transferase low in blood') - Score: 0.6989
+2026-03-01 12:30:44 - INFO:   Rank 13: HP:0002910 ('Increased transaminases') - Score: 0.6964
+2026-03-01 12:30:44 - INFO:   Rank 14: HP:0000837 ('Elevated gonadotropins') - Score: 0.6814
+2026-03-01 12:30:44 - INFO:   Rank 15: HP:0003237 ('Increased levels of IgG') - Score: 0.6773
+2026-03-01 12:30:44 - INFO:   Rank 16: HP:0002910 ('Elevated transaminases') - Score: 0.6771
+2026-03-01 12:30:44 - INFO:   Rank 17: HP:0031956 ('Elevated serum glutamic oxaloacetic transaminase') - Score: 0.6745
+2026-03-01 12:30:44 - INFO:   Rank 18: HP:0003237 ('Increased total IgG in blood') - Score: 0.6681
+2026-03-01 12:30:44 - INFO:   Rank 19: HP:0003237 ('Increased circulating IgG level') - Score: 0.6622
+2026-03-01 12:30:44 - INFO:   Rank 20: HP:0031964 ('Alanine aminotransferase increased') - Score: 0.6620
+2026-03-01 12:30:44 - INFO:   Rank 21: HP:0003573 ('elevated total bilirubin') - Score: 0.6608
+2026-03-01 12:30:44 - INFO:   Rank 22: HP:0010702 ('Raised immunoglobulin levels') - Score: 0.6570
+2026-03-01 12:30:44 - INFO:   Rank 23: HP:0030688 ('increased glucagon level') - Score: 0.6513
+2026-03-01 12:30:44 - INFO:   Rank 24: HP:0030688 ('Increased glucagon level') - Score: 0.6513
+2026-03-01 12:30:44 - INFO:   Rank 25: HP:0032386 ('Elevated transferrin level') - Score: 0.6503
+2026-03-01 12:30:44 - INFO:   Rank 26: HP:0010702 ('Increased immunoglobulin level') - Score: 0.6501
+2026-03-01 12:30:44 - INFO:   Rank 27: HP:0003212 ('Elevated immunoglobulin E') - Score: 0.6495
+2026-03-01 12:30:44 - INFO:   Rank 28: HP:0005413 ('alpha globulin increased') - Score: 0.6494
+2026-03-01 12:30:44 - INFO:   Rank 29: HP:0003573 ('elevated bilirubin total') - Score: 0.6486
+2026-03-01 12:30:44 - INFO:   Rank 30: HP:0002910 ('elevated hepatic transaminase') - Score: 0.6467
+2026-03-01 12:30:44 - INFO:   Rank 31: HP:0033094 ('Increased glutamic acid in urine') - Score: 0.6458
+2026-03-01 12:30:44 - INFO:   Rank 32: HP:0010702 ('Elevated immunoglobulin levels') - Score: 0.6457
+2026-03-01 12:30:44 - INFO:   Rank 33: HP:0034456 ('Elevated circulating glutathione concentration') - Score: 0.6452
+2026-03-01 12:30:44 - INFO:   Rank 34: HP:0005413 ('increased alpha-globulin') - Score: 0.6444
+2026-03-01 12:30:44 - INFO:   Rank 35: HP:0005413 ('Increased alpha-globulin') - Score: 0.6444
+2026-03-01 12:30:44 - INFO:   Rank 36: HP:0003573 ('Increased total bilirubin') - Score: 0.6432
+2026-03-01 12:30:44 - INFO:   Rank 37: HP:0032311 ('Increased circulating globulin level') - Score: 0.6418
+2026-03-01 12:30:44 - INFO:   Rank 38: HP:0033039 ('Increased level of antigen-precipitating IgG antibodies') - Score: 0.6418
+2026-03-01 12:30:44 - INFO:   Rank 39: HP:0500197 ('Increased CSF glutamine concentration') - Score: 0.6399
+2026-03-01 12:30:44 - INFO:   Rank 40: HP:0002910 ('Elevated serum transaminases') - Score: 0.6387
+2026-03-01 12:30:44 - INFO:   Rank 41: HP:0032310 ('Increased total granulocyte count') - Score: 0.6386
+2026-03-01 12:30:44 - INFO:   Rank 42: HP:0033094 ('Increased urine glutamate level') - Score: 0.6385
+2026-03-01 12:30:44 - INFO:   Rank 43: HP:0025075 ('Increased QRS voltage') - Score: 0.6384
+2026-03-01 12:30:44 - INFO:   Rank 44: HP:0003212 ('ige elevated') - Score: 0.6371
+2026-03-01 12:30:44 - INFO: --- Final Search Results for 'increased γ-glutamyl transferase' (Top 15) ---
+2026-03-01 12:30:44 - INFO:   Final Rank 0: HP:0030948 (Synonym: 'Elevated gamma-glutamyltransferase level') - Score: 0.9604
+2026-03-01 12:30:44 - INFO:   Final Rank 1: HP:0034444 (Synonym: 'Abnormal gamma-glutamyltransferase level') - Score: 0.8271
+2026-03-01 12:30:44 - INFO:   Final Rank 2: HP:0034445 (Synonym: 'Reduced gamma-glutamyltransferase level') - Score: 0.7868
+2026-03-01 12:30:44 - INFO:   Final Rank 3: HP:0010702 (Synonym: 'Increased gamma globulin') - Score: 0.7692
+2026-03-01 12:30:44 - INFO:   Final Rank 4: HP:6000834 (Synonym: 'Elevated urinary gamma-glutamylcysteine level') - Score: 0.7575
+2026-03-01 12:30:44 - INFO:   Final Rank 5: HP:6000578 (Synonym: 'Reduced tissue gamma-glutamyltransferase activity') - Score: 0.7522
+2026-03-01 12:30:44 - INFO:   Final Rank 6: HP:6000281 (Synonym: 'Elevated urinary gamma-glutamylphenylalanine level') - Score: 0.7300
+2026-03-01 12:30:44 - INFO:   Final Rank 7: HP:0003237 (Synonym: 'Increased IgG level') - Score: 0.7111
+2026-03-01 12:30:44 - INFO:   Final Rank 8: HP:0031964 (Synonym: 'Elevated serum glutamic-pyruvic transaminase') - Score: 0.7014
+2026-03-01 12:30:44 - INFO:   Final Rank 9: HP:0002910 (Synonym: 'Increased transaminases') - Score: 0.6964
+2026-03-01 12:30:44 - INFO:   Final Rank 10: HP:0000837 (Synonym: 'Elevated gonadotropins') - Score: 0.6814
+2026-03-01 12:30:44 - INFO:   Final Rank 11: HP:0031956 (Synonym: 'Elevated serum glutamic oxaloacetic transaminase') - Score: 0.6745
+2026-03-01 12:30:44 - INFO:   Final Rank 12: HP:0003573 (Synonym: 'elevated total bilirubin') - Score: 0.6608
+2026-03-01 12:30:44 - INFO:   Final Rank 13: HP:0030688 (Synonym: 'increased glucagon level') - Score: 0.6513
+2026-03-01 12:30:44 - INFO:   Final Rank 14: HP:0032386 (Synonym: 'Elevated transferrin level') - Score: 0.6503
+2026-03-01 12:30:44 - INFO: For phrase 'increased γ-glutamyl transferase', matched context sentence: 'Laboratory results showed decreased hemoglobin (11.9 g/dL), increased mean globular volume (115.1fL), increased γ-glutamyl transferase (69U/L), and decreased vitamin vitamin B12 (174pg/mL)'
+2026-03-01 12:30:44 - INFO: --- Phrase Search Results for 'decreased vitamin B12' ---
+2026-03-01 12:30:44 - INFO:   Rank 0: HP:0100502 ('Decreased circulating vitamin B12 concentration') - Score: 0.9029
+2026-03-01 12:30:44 - INFO:   Rank 1: HP:0100502 ('Vitamin B12 deficiency') - Score: 0.8699
+2026-03-01 12:30:44 - INFO:   Rank 2: HP:0003145 ('decreased adenosylcobalamin') - Score: 0.8120
+2026-03-01 12:30:44 - INFO:   Rank 3: HP:0003223 ('Decreased methylcobalamin') - Score: 0.8000
+2026-03-01 12:30:44 - INFO:   Rank 4: HP:6000518 ('Low maternal vitamin B12 concentration') - Score: 0.7776
+2026-03-01 12:30:44 - INFO:   Rank 5: HP:6000967 ('Decreased circulating cobalophilin concentration') - Score: 0.7681
+2026-03-01 12:30:44 - INFO:   Rank 6: HP:0003223 ('decreased concentration of methylcobalamin. methylcobalamin is a form of vitamin b12.') - Score: 0.7641
+2026-03-01 12:30:44 - INFO:   Rank 7: HP:0003145 ('Decreased circulating adenosylcobalamin concentration') - Score: 0.7570
+2026-03-01 12:30:44 - INFO:   Rank 8: HP:0040126 ('Abnormal vitamin B12 level') - Score: 0.7506
+2026-03-01 12:30:44 - INFO:   Rank 9: HP:0034537 ('Ameliorated by vitamin B12') - Score: 0.7424
+2026-03-01 12:30:44 - INFO:   Rank 10: HP:0003223 ('Decreased circulating methylcobalamin concentration') - Score: 0.7348
+2026-03-01 12:30:44 - INFO:   Rank 11: HP:0200118 ('Malabsorption of Vitamin B12') - Score: 0.7314
+2026-03-01 12:30:44 - INFO:   Rank 12: HP:0034599 ('Decreased circulating biotin concentration') - Score: 0.7290
+2026-03-01 12:30:44 - INFO:   Rank 13: HP:0003145 ('decreased concentration of adenosylcobalamin. adenosylcobalamin is one of the active forms of vitamin b12.') - Score: 0.7271
+2026-03-01 12:30:44 - INFO:   Rank 14: HP:6000967 ('Decreased circulating R vitamin B12 binder protein concentration') - Score: 0.7248
+2026-03-01 12:30:44 - INFO:   Rank 15: HP:0040126 ('Abnormal circulating vitamin B12 concentration') - Score: 0.7217
+2026-03-01 12:30:44 - INFO:   Rank 16: HP:0034985 ('Reduced cellular cobalamin uptake') - Score: 0.7080
+2026-03-01 12:30:44 - INFO:   Rank 17: HP:0100503 ('Decreased circulating vitamin B1 concentration') - Score: 0.7066
+2026-03-01 12:30:44 - INFO:   Rank 18: HP:0003223 ('Methylcobalamin deficiency') - Score: 0.6957
+2026-03-01 12:30:44 - INFO:   Rank 19: HP:0100504 ('Decreased circulating vitamin B2 concentration') - Score: 0.6933
+2026-03-01 12:30:44 - INFO:   Rank 20: HP:0100503 ('Reduced blood thiamine level') - Score: 0.6872
+2026-03-01 12:30:44 - INFO:   Rank 21: HP:0100505 ('Decreased circulating vitamin B5 concentration') - Score: 0.6864
+2026-03-01 12:30:44 - INFO:   Rank 22: HP:0200118 ('Vitamin B12 deficiency caused by intestinal malabsorption') - Score: 0.6845
+2026-03-01 12:30:44 - INFO:   Rank 23: HP:0034599 ('Biotin low in blood') - Score: 0.6794
+2026-03-01 12:30:44 - INFO:   Rank 24: HP:0031100 ('decreased inhibin b level') - Score: 0.6787
+2026-03-01 12:30:44 - INFO:   Rank 25: HP:0004341 ('Abnormality of vitamin B12 metabolism') - Score: 0.6698
+2026-03-01 12:30:44 - INFO:   Rank 26: HP:0004341 ('Abnormality of the vitamin B12 metabolism') - Score: 0.6681
+2026-03-01 12:30:44 - INFO:   Rank 27: HP:0034608 ('Decreased circulating transcobalamin II concentration') - Score: 0.6634
+2026-03-01 12:30:44 - INFO:   Rank 28: HP:0040126 ('Abnormal serum cobalamin level') - Score: 0.6621
+2026-03-01 12:30:44 - INFO:   Rank 29: HP:6000967 ('Decreased circulating transcobalamin I concentration') - Score: 0.6618
+2026-03-01 12:30:44 - INFO:   Rank 30: HP:0031100 ('Decreased circulating inhibin B concentration') - Score: 0.6593
+2026-03-01 12:30:44 - INFO:   Rank 31: HP:0034537 ('Vitamin B12 treatment produces improvement') - Score: 0.6583
+2026-03-01 12:30:44 - INFO:   Rank 32: HP:0100503 ('Low levels of vitamin B1') - Score: 0.6534
+2026-03-01 12:30:44 - INFO:   Rank 33: HP:0200118 ('Malabsorption of cyanocobalamin') - Score: 0.6523
+2026-03-01 12:30:44 - INFO:   Rank 34: HP:0410145 ('Decreased biotinidase level') - Score: 0.6463
+2026-03-01 12:30:44 - INFO:   Rank 35: HP:6000016 ('Elevated circulating vitamin B12 concentration') - Score: 0.6459
+2026-03-01 12:30:44 - INFO:   Rank 36: HP:0100505 ('Low levels of vitamin B5') - Score: 0.6420
+2026-03-01 12:30:44 - INFO:   Rank 37: HP:0010976 ('Decreased total B cell count') - Score: 0.6413
+2026-03-01 12:30:44 - INFO:   Rank 38: HP:0100504 ('Low levels of vitamin B2') - Score: 0.6407
+2026-03-01 12:30:44 - INFO:   Rank 39: HP:0100503 ('a reduced concentration of vitamin b1.') - Score: 0.6405
+2026-03-01 12:30:44 - INFO:   Rank 40: HP:0001903 ('Decreased hemoglobin') - Score: 0.6401
+2026-03-01 12:30:44 - INFO:   Rank 41: HP:0500157 ('Decreased blood asparagine concentration') - Score: 0.6392
+2026-03-01 12:30:44 - INFO:   Rank 42: HP:0500144 ('Decreased blood isoleucine concentration') - Score: 0.6389
+2026-03-01 12:30:44 - INFO:   Rank 43: HP:0100505 ('Vitamin B5 deficiency') - Score: 0.6382
+2026-03-01 12:30:44 - INFO:   Rank 44: HP:6000133 ('NADH-cytochrome b5 reductase low') - Score: 0.6380
+2026-03-01 12:30:44 - INFO: --- Final Search Results for 'decreased vitamin B12' (Top 15) ---
+2026-03-01 12:30:44 - INFO:   Final Rank 0: HP:0100502 (Synonym: 'Decreased circulating vitamin B12 concentration') - Score: 0.9029
+2026-03-01 12:30:44 - INFO:   Final Rank 1: HP:0003145 (Synonym: 'decreased adenosylcobalamin') - Score: 0.8120
+2026-03-01 12:30:44 - INFO:   Final Rank 2: HP:0003223 (Synonym: 'Decreased methylcobalamin') - Score: 0.8000
+2026-03-01 12:30:44 - INFO:   Final Rank 3: HP:6000518 (Synonym: 'Low maternal vitamin B12 concentration') - Score: 0.7776
+2026-03-01 12:30:44 - INFO:   Final Rank 4: HP:6000967 (Synonym: 'Decreased circulating cobalophilin concentration') - Score: 0.7681
+2026-03-01 12:30:44 - INFO:   Final Rank 5: HP:0040126 (Synonym: 'Abnormal vitamin B12 level') - Score: 0.7506
+2026-03-01 12:30:44 - INFO:   Final Rank 6: HP:0034537 (Synonym: 'Ameliorated by vitamin B12') - Score: 0.7424
+2026-03-01 12:30:44 - INFO:   Final Rank 7: HP:0200118 (Synonym: 'Malabsorption of Vitamin B12') - Score: 0.7314
+2026-03-01 12:30:44 - INFO:   Final Rank 8: HP:0034599 (Synonym: 'Decreased circulating biotin concentration') - Score: 0.7290
+2026-03-01 12:30:44 - INFO:   Final Rank 9: HP:0034985 (Synonym: 'Reduced cellular cobalamin uptake') - Score: 0.7080
+2026-03-01 12:30:44 - INFO:   Final Rank 10: HP:0100503 (Synonym: 'Decreased circulating vitamin B1 concentration') - Score: 0.7066
+2026-03-01 12:30:44 - INFO:   Final Rank 11: HP:0100504 (Synonym: 'Decreased circulating vitamin B2 concentration') - Score: 0.6933
+2026-03-01 12:30:44 - INFO:   Final Rank 12: HP:0100505 (Synonym: 'Decreased circulating vitamin B5 concentration') - Score: 0.6864
+2026-03-01 12:30:44 - INFO:   Final Rank 13: HP:0031100 (Synonym: 'decreased inhibin b level') - Score: 0.6787
+2026-03-01 12:30:44 - INFO:   Final Rank 14: HP:0004341 (Synonym: 'Abnormality of vitamin B12 metabolism') - Score: 0.6698
+2026-03-01 12:30:44 - INFO: For phrase 'decreased vitamin B12', matched context sentence: 'Laboratory results showed decreased hemoglobin (11.9 g/dL), increased mean globular volume (115.1fL), increased γ-glutamyl transferase (69U/L), and decreased vitamin vitamin B12 (174pg/mL)'
+2026-03-01 12:30:44 - INFO: --- Phrase Search Results for 'bilateral ovaloid hyperintense areas on T2-weighted images in the splenium of the corpus callosum' ---
+2026-03-01 12:30:44 - INFO:   Rank 0: HP:0033249 ('Focal substantia nigra T2 hyperintensity') - Score: 0.4845
+2026-03-01 12:30:44 - INFO:   Rank 1: HP:0031206 ('Striatal T2 hyperintensity') - Score: 0.4799
+2026-03-01 12:30:44 - INFO:   Rank 2: HP:0031661 ('Abnormal second heart sound') - Score: 0.4766
+2026-03-01 12:30:44 - INFO:   Rank 3: HP:0032411 ('Occipital subcortical band heterotopia') - Score: 0.4744
+2026-03-01 12:30:44 - INFO:   Rank 4: HP:0007039 ('Symmetric T2-signal increase with T1-signal decrease in the putamen') - Score: 0.4722
+2026-03-01 12:30:44 - INFO:   Rank 5: HP:0010353 ('Symphalangism affecting the phalanges of the 2nd toe') - Score: 0.4629
+2026-03-01 12:30:44 - INFO:   Rank 6: HP:0001670 ('asymmetric septal hypertrophy') - Score: 0.4613
+2026-03-01 12:30:44 - INFO:   Rank 7: HP:0001670 ('Asymmetric septal hypertrophy') - Score: 0.4613
+2026-03-01 12:30:44 - INFO:   Rank 8: HP:0025402 ('Square-wave jerks') - Score: 0.4542
+2026-03-01 12:30:44 - INFO:   Rank 9: HP:0008619 ('Bilateral sensorineural hearing impairment') - Score: 0.4526
+2026-03-01 12:30:44 - INFO:   Rank 10: HP:0007370 ('Absent/hypoplastic corpus callosum') - Score: 0.4510
+2026-03-01 12:30:44 - INFO:   Rank 11: HP:0033249 ('Focal substantia nigra T2 hyperintense lesion') - Score: 0.4508
+2026-03-01 12:30:44 - INFO:   Rank 12: HP:0031663 ('Reversed splitting of the second heart sound') - Score: 0.4494
+2026-03-01 12:30:44 - INFO:   Rank 13: HP:0007370 ('Hypoplastic or absent corpus callosum') - Score: 0.4414
+2026-03-01 12:30:44 - INFO:   Rank 14: HP:0008619 ('Hearing loss, sensorineural, bilateral') - Score: 0.4413
+2026-03-01 12:30:44 - INFO:   Rank 15: HP:0010401 ('Symphalangism affecting the proximal phalanx of the 2nd toe') - Score: 0.4397
+2026-03-01 12:30:44 - INFO:   Rank 16: HP:0031662 ('Fixed splitting of the second heart sound') - Score: 0.4397
+2026-03-01 12:30:44 - INFO:   Rank 17: HP:0100489 ('Symphalangism of the middle and proximal phalanges of the 2nd toe') - Score: 0.4393
+2026-03-01 12:30:44 - INFO:   Rank 18: HP:0200012 ('Short corpus callosum') - Score: 0.4391
+2026-03-01 12:30:44 - INFO:   Rank 19: HP:0010353 ('2nd toe symphalangism') - Score: 0.4386
+2026-03-01 12:30:44 - INFO:   Rank 20: HP:0007370 ('Agenesis/hypoplastic corpus callosum') - Score: 0.4379
+2026-03-01 12:30:44 - INFO:   Rank 21: HP:6000225 ('Single second heart sound') - Score: 0.4378
+2026-03-01 12:30:44 - INFO:   Rank 22: HP:0010410 ('Symphalangism affecting the middle phalanx of the 2nd toe') - Score: 0.4372
+2026-03-01 12:30:44 - INFO:   Rank 23: HP:0030081 ('Punctate periventricular T2 hyperintense foci') - Score: 0.4368
+2026-03-01 12:30:44 - INFO:   Rank 24: HP:0100489 ('Proximal/middle symphalangism of 2nd toe') - Score: 0.4368
+2026-03-01 12:30:44 - INFO:   Rank 25: HP:0002697 ('Symmetrical, oval parietal bone defects') - Score: 0.4363
+2026-03-01 12:30:44 - INFO:   Rank 26: HP:0025410 ('Splenogonadal fusion') - Score: 0.4359
+2026-03-01 12:30:44 - INFO:   Rank 27: HP:0010419 ('Symphalangism affecting the distal phalanx of the 2nd toe') - Score: 0.4353
+2026-03-01 12:30:44 - INFO:   Rank 28: HP:0025703 ('Type 2 schizencephaly') - Score: 0.4353
+2026-03-01 12:30:44 - INFO:   Rank 29: HP:0000930 ('Thinning and bulging of occipital bone over the transverse sinuses') - Score: 0.4341
+2026-03-01 12:30:44 - INFO:   Rank 30: HP:0009545 ('Symphalangism of the 2nd finger') - Score: 0.4340
+2026-03-01 12:30:44 - INFO:   Rank 31: HP:0008619 ('Bilateral sensorineural hearing loss') - Score: 0.4329
+2026-03-01 12:30:44 - INFO:   Rank 32: HP:0007370 ('Aplasia/Hypoplasia of the corpus callosum') - Score: 0.4323
+2026-03-01 12:30:44 - INFO:   Rank 33: HP:0010353 ('Second toe symphalangism') - Score: 0.4321
+2026-03-01 12:30:44 - INFO:   Rank 34: HP:0030530 ('Arcuate scotoma') - Score: 0.4320
+2026-03-01 12:30:44 - INFO:   Rank 35: HP:0002697 ('Symmetrical, oval defects in the parietal bone') - Score: 0.4316
+2026-03-01 12:30:44 - INFO:   Rank 36: HP:0001670 ('asymmetric septal hypertrophy (ash)') - Score: 0.4315
+2026-03-01 12:30:44 - INFO:   Rank 37: HP:0011287 ('EEG with occipital sharp slow waves') - Score: 0.4288
+2026-03-01 12:30:44 - INFO:   Rank 38: HP:0008929 ('Asymmetric short stature') - Score: 0.4284
+2026-03-01 12:30:44 - INFO:   Rank 39: HP:0025810 ('Double-edged scaling') - Score: 0.4274
+2026-03-01 12:30:44 - INFO:   Rank 40: HP:0032395 ('Curvilinear subcortical heterotopia') - Score: 0.4273
+2026-03-01 12:30:44 - INFO:   Rank 41: HP:0010420 ('Triangular shaped outermost 2nd toe bone') - Score: 0.4266
+2026-03-01 12:30:44 - INFO:   Rank 42: HP:0010452 ('Abnormal spleen location') - Score: 0.4263
+2026-03-01 12:30:44 - INFO:   Rank 43: HP:0008619 ('sensorineural hearing loss of bilateral ears') - Score: 0.4262
+2026-03-01 12:30:44 - INFO:   Rank 44: HP:0031663 ('Paradoxical splitting of the second heart sound') - Score: 0.4254
+2026-03-01 12:30:44 - INFO: --- Final Search Results for 'bilateral ovaloid hyperintense areas on T2-weighted images in the splenium of the corpus callosum' (Top 15) ---
+2026-03-01 12:30:44 - INFO:   Final Rank 0: HP:0033249 (Synonym: 'Focal substantia nigra T2 hyperintensity') - Score: 0.4845
+2026-03-01 12:30:44 - INFO:   Final Rank 1: HP:0031206 (Synonym: 'Striatal T2 hyperintensity') - Score: 0.4799
+2026-03-01 12:30:44 - INFO:   Final Rank 2: HP:0031661 (Synonym: 'Abnormal second heart sound') - Score: 0.4766
+2026-03-01 12:30:44 - INFO:   Final Rank 3: HP:0032411 (Synonym: 'Occipital subcortical band heterotopia') - Score: 0.4744
+2026-03-01 12:30:44 - INFO:   Final Rank 4: HP:0007039 (Synonym: 'Symmetric T2-signal increase with T1-signal decrease in the putamen') - Score: 0.4722
+2026-03-01 12:30:44 - INFO:   Final Rank 5: HP:0010353 (Synonym: 'Symphalangism affecting the phalanges of the 2nd toe') - Score: 0.4629
+2026-03-01 12:30:44 - INFO:   Final Rank 6: HP:0001670 (Synonym: 'asymmetric septal hypertrophy') - Score: 0.4613
+2026-03-01 12:30:44 - INFO:   Final Rank 7: HP:0025402 (Synonym: 'Square-wave jerks') - Score: 0.4542
+2026-03-01 12:30:44 - INFO:   Final Rank 8: HP:0008619 (Synonym: 'Bilateral sensorineural hearing impairment') - Score: 0.4526
+2026-03-01 12:30:44 - INFO:   Final Rank 9: HP:0007370 (Synonym: 'Absent/hypoplastic corpus callosum') - Score: 0.4510
+2026-03-01 12:30:44 - INFO:   Final Rank 10: HP:0031663 (Synonym: 'Reversed splitting of the second heart sound') - Score: 0.4494
+2026-03-01 12:30:44 - INFO:   Final Rank 11: HP:0010401 (Synonym: 'Symphalangism affecting the proximal phalanx of the 2nd toe') - Score: 0.4397
+2026-03-01 12:30:44 - INFO:   Final Rank 12: HP:0031662 (Synonym: 'Fixed splitting of the second heart sound') - Score: 0.4397
+2026-03-01 12:30:44 - INFO:   Final Rank 13: HP:0100489 (Synonym: 'Symphalangism of the middle and proximal phalanges of the 2nd toe') - Score: 0.4393
+2026-03-01 12:30:44 - INFO:   Final Rank 14: HP:0200012 (Synonym: 'Short corpus callosum') - Score: 0.4391
+2026-03-01 12:30:44 - INFO: For phrase 'bilateral ovaloid hyperintense areas on T2-weighted images in the splenium of the corpus callosum', matched context sentence: 'The magnetic resonance imaging (Magnetic resonance imaging scan) solicited at admission was then conducted, revealing bilateral ovaloid hyperintense areas on T2-weighted images and hypointense areas on T1-weighted images in the splenium of the corpus callosum'
+2026-03-01 12:30:44 - INFO: --- Phrase Search Results for 'hypointense areas on T1-weighted images in the splenium of the corpus callosum' ---
+2026-03-01 12:30:44 - INFO:   Rank 0: HP:0033725 ('Small corpus callosum') - Score: 0.6145
+2026-03-01 12:30:44 - INFO:   Rank 1: HP:0033725 ('Thinning of the corpus callosum') - Score: 0.6126
+2026-03-01 12:30:44 - INFO:   Rank 2: HP:0200012 ('Short corpus callosum') - Score: 0.6056
+2026-03-01 12:30:44 - INFO:   Rank 3: HP:0002079 ('Hypoplastic corpus callosum') - Score: 0.5989
+2026-03-01 12:30:44 - INFO:   Rank 4: HP:0002079 ('hypoplasia of corpus callosum') - Score: 0.5887
+2026-03-01 12:30:44 - INFO:   Rank 5: HP:0002079 ('Hypoplasia of corpus callosum') - Score: 0.5887
+2026-03-01 12:30:44 - INFO:   Rank 6: HP:0007370 ('Hypoplastic or absent corpus callosum') - Score: 0.5875
+2026-03-01 12:30:44 - INFO:   Rank 7: HP:0002079 ('Hypoplasia of the corpus callosum') - Score: 0.5867
+2026-03-01 12:30:44 - INFO:   Rank 8: HP:0033725 ('Thin corpus callosum') - Score: 0.5764
+2026-03-01 12:30:44 - INFO:   Rank 9: HP:0007370 ('Aplasia/Hypoplasia of the corpus callosum') - Score: 0.5755
+2026-03-01 12:30:44 - INFO:   Rank 10: HP:0007370 ('Hypoplasia or absence of the corpus callosum') - Score: 0.5749
+2026-03-01 12:30:44 - INFO:   Rank 11: HP:0007370 ('Absent/hypoplastic corpus callosum') - Score: 0.5736
+2026-03-01 12:30:44 - INFO:   Rank 12: HP:0007103 ('Hypointensity of cerebral white matter on MRI') - Score: 0.5723
+2026-03-01 12:30:44 - INFO:   Rank 13: HP:0033048 ('Substantia nigra hypointensity on susceptibility-weighted imaging') - Score: 0.5720
+2026-03-01 12:30:44 - INFO:   Rank 14: HP:0006849 ('Hypodysplasia of the corpus callosum') - Score: 0.5673
+2026-03-01 12:30:44 - INFO:   Rank 15: HP:0002079 ('Underdevelopment of part of brain called corpus callosum') - Score: 0.5668
+2026-03-01 12:30:44 - INFO:   Rank 16: HP:0033049 ('Globus pallidus hypointensity on susceptibility-weighted imaging') - Score: 0.5665
+2026-03-01 12:30:44 - INFO:   Rank 17: HP:0007371 ('Atrophic corpus callosum') - Score: 0.5640
+2026-03-01 12:30:44 - INFO:   Rank 18: HP:0002079 ('corpus callosum hypoplasia') - Score: 0.5621
+2026-03-01 12:30:44 - INFO:   Rank 19: HP:0002079 ('Corpus callosum hypoplasia') - Score: 0.5621
+2026-03-01 12:30:44 - INFO:   Rank 20: HP:0007103 ('White matter hypointensities on MRI') - Score: 0.5575
+2026-03-01 12:30:44 - INFO:   Rank 21: HP:0007371 ('Atrophy of the corpus callosum') - Score: 0.5509
+2026-03-01 12:30:44 - INFO:   Rank 22: HP:0007370 ('Agenesis/hypoplastic corpus callosum') - Score: 0.5494
+2026-03-01 12:30:44 - INFO:   Rank 23: HP:0007371 ('atrophy of corpus callosum') - Score: 0.5488
+2026-03-01 12:30:44 - INFO:   Rank 24: HP:0040331 ('Focal hypointensity of cerebral white matter on MRI') - Score: 0.5391
+2026-03-01 12:30:44 - INFO:   Rank 25: HP:0010451 ('Absent/small spleen') - Score: 0.5362
+2026-03-01 12:30:44 - INFO:   Rank 26: HP:0007371 ('Corpus callosum atrophy') - Score: 0.5357
+2026-03-01 12:30:44 - INFO:   Rank 27: HP:0033048 ('Low signal intensity in the substantia nigra on susceptibility-weighted imaging (SWI)') - Score: 0.5345
+2026-03-01 12:30:44 - INFO:   Rank 28: HP:0006270 ('Hypoplastic spleen') - Score: 0.5342
+2026-03-01 12:30:44 - INFO:   Rank 29: HP:0001274 ('isolated corpus callosum agenesis') - Score: 0.5327
+2026-03-01 12:30:44 - INFO:   Rank 30: HP:0100038 ('Slow-growing scalp hair') - Score: 0.5278
+2026-03-01 12:30:44 - INFO:   Rank 31: HP:0100038 ('Slow-growing scalp hair') - Score: 0.5278
+2026-03-01 12:30:44 - INFO:   Rank 32: HP:0010451 ('Aplasia/Hypoplasia of the spleen') - Score: 0.5246
+2026-03-01 12:30:44 - INFO:   Rank 33: HP:0006270 ('Underdeveloped spleen') - Score: 0.5197
+2026-03-01 12:30:44 - INFO:   Rank 34: HP:0002209 ('Reduced amount of scalp hair') - Score: 0.5192
+2026-03-01 12:30:44 - INFO:   Rank 35: HP:0001338 ('Partial or complete agenesis of corpus callosum') - Score: 0.5190
+2026-03-01 12:30:44 - INFO:   Rank 36: HP:0004590 ('Small sacrum') - Score: 0.5182
+2026-03-01 12:30:44 - INFO:   Rank 37: HP:0001338 ('Partial or complete agenesis of the corpus callosum') - Score: 0.5167
+2026-03-01 12:30:44 - INFO:   Rank 38: HP:0002209 ('Reduced/lack of hair on scalp') - Score: 0.5150
+2026-03-01 12:30:44 - INFO:   Rank 39: HP:0001274 ('corpus callosum, agenesis of') - Score: 0.5101
+2026-03-01 12:30:44 - INFO:   Rank 40: HP:0001338 ('Partial to complete agenesis of corpus callosum') - Score: 0.5091
+2026-03-01 12:30:44 - INFO:   Rank 41: HP:0002209 ('Thin scalp hair') - Score: 0.5085
+2026-03-01 12:30:44 - INFO:   Rank 42: HP:0002209 ('Sparse scalp hair') - Score: 0.5075
+2026-03-01 12:30:44 - INFO:   Rank 43: HP:0002209 ('Sparse scalp hair') - Score: 0.5075
+2026-03-01 12:30:44 - INFO:   Rank 44: HP:0003175 ('Hypoplastic ischium') - Score: 0.5069
+2026-03-01 12:30:44 - INFO: --- Final Search Results for 'hypointense areas on T1-weighted images in the splenium of the corpus callosum' (Top 15) ---
+2026-03-01 12:30:44 - INFO:   Final Rank 0: HP:0033725 (Synonym: 'Small corpus callosum') - Score: 0.6145
+2026-03-01 12:30:44 - INFO:   Final Rank 1: HP:0200012 (Synonym: 'Short corpus callosum') - Score: 0.6056
+2026-03-01 12:30:44 - INFO:   Final Rank 2: HP:0002079 (Synonym: 'Hypoplastic corpus callosum') - Score: 0.5989
+2026-03-01 12:30:44 - INFO:   Final Rank 3: HP:0007370 (Synonym: 'Hypoplastic or absent corpus callosum') - Score: 0.5875
+2026-03-01 12:30:44 - INFO:   Final Rank 4: HP:0007103 (Synonym: 'Hypointensity of cerebral white matter on MRI') - Score: 0.5723
+2026-03-01 12:30:44 - INFO:   Final Rank 5: HP:0033048 (Synonym: 'Substantia nigra hypointensity on susceptibility-weighted imaging') - Score: 0.5720
+2026-03-01 12:30:44 - INFO:   Final Rank 6: HP:0006849 (Synonym: 'Hypodysplasia of the corpus callosum') - Score: 0.5673
+2026-03-01 12:30:44 - INFO:   Final Rank 7: HP:0033049 (Synonym: 'Globus pallidus hypointensity on susceptibility-weighted imaging') - Score: 0.5665
+2026-03-01 12:30:44 - INFO:   Final Rank 8: HP:0007371 (Synonym: 'Atrophic corpus callosum') - Score: 0.5640
+2026-03-01 12:30:44 - INFO:   Final Rank 9: HP:0040331 (Synonym: 'Focal hypointensity of cerebral white matter on MRI') - Score: 0.5391
+2026-03-01 12:30:44 - INFO:   Final Rank 10: HP:0010451 (Synonym: 'Absent/small spleen') - Score: 0.5362
+2026-03-01 12:30:44 - INFO:   Final Rank 11: HP:0006270 (Synonym: 'Hypoplastic spleen') - Score: 0.5342
+2026-03-01 12:30:44 - INFO:   Final Rank 12: HP:0001274 (Synonym: 'isolated corpus callosum agenesis') - Score: 0.5327
+2026-03-01 12:30:44 - INFO:   Final Rank 13: HP:0100038 (Synonym: 'Slow-growing scalp hair') - Score: 0.5278
+2026-03-01 12:30:44 - INFO:   Final Rank 14: HP:0002209 (Synonym: 'Reduced amount of scalp hair') - Score: 0.5192
+2026-03-01 12:30:44 - INFO: For phrase 'hypointense areas on T1-weighted images in the splenium of the corpus callosum', matched context sentence: 'The magnetic resonance imaging (Magnetic resonance imaging scan) solicited at admission was then conducted, revealing bilateral ovaloid hyperintense areas on T2-weighted images and hypointense areas on T1-weighted images in the splenium of the corpus callosum'
+2026-03-01 12:30:44 - INFO: --- Phrase Search Results for 'discrete atrophy in the posterior body of the callosal commissure' ---
+2026-03-01 12:30:44 - INFO:   Rank 0: HP:0034007 ('Posterior atrophy of corpus callosum') - Score: 0.8314
+2026-03-01 12:30:44 - INFO:   Rank 1: HP:0007371 ('Atrophy of the corpus callosum') - Score: 0.7139
+2026-03-01 12:30:44 - INFO:   Rank 2: HP:0007371 ('Atrophy/Degeneration of the corpus callosum') - Score: 0.7042
+2026-03-01 12:30:44 - INFO:   Rank 3: HP:0007371 ('atrophy of corpus callosum') - Score: 0.7023
+2026-03-01 12:30:44 - INFO:   Rank 4: HP:0007371 ('Corpus callosum atrophy') - Score: 0.6905
+2026-03-01 12:30:44 - INFO:   Rank 5: HP:0001274 ('Dysplastic or absent corpus callosum') - Score: 0.6802
+2026-03-01 12:30:44 - INFO:   Rank 6: HP:0001338 ('Corpus callosum agenesis, partial') - Score: 0.6745
+2026-03-01 12:30:44 - INFO:   Rank 7: HP:0001338 ('Partial corpus callosum agenesis') - Score: 0.6707
+2026-03-01 12:30:44 - INFO:   Rank 8: HP:0001338 ('corpus callosum partial agenesis') - Score: 0.6675
+2026-03-01 12:30:44 - INFO:   Rank 9: HP:0030303 ('Hypoplastic anterior commissure') - Score: 0.6627
+2026-03-01 12:30:44 - INFO:   Rank 10: HP:0002542 ('opca - olivopontocerebellar atrophy') - Score: 0.6582
+2026-03-01 12:30:44 - INFO:   Rank 11: HP:0007370 ('Complete or partial absence of the corpus callosum') - Score: 0.6539
+2026-03-01 12:30:44 - INFO:   Rank 12: HP:0001338 ('Partial agenesis of the corpus callosum') - Score: 0.6509
+2026-03-01 12:30:44 - INFO:   Rank 13: HP:0007370 ('Hypoplasia or absence of the corpus callosum') - Score: 0.6493
+2026-03-01 12:30:44 - INFO:   Rank 14: HP:0030301 ('Abnormality of the anterior commissure') - Score: 0.6474
+2026-03-01 12:30:44 - INFO:   Rank 15: HP:0001273 ('Abnormal corpus callosum') - Score: 0.6449
+2026-03-01 12:30:44 - INFO:   Rank 16: HP:0001338 ('partial agenesis of corpus callosum') - Score: 0.6447
+2026-03-01 12:30:44 - INFO:   Rank 17: HP:0001338 ('Partial agenesis of corpus callosum') - Score: 0.6447
+2026-03-01 12:30:44 - INFO:   Rank 18: HP:0007371 ('Atrophic corpus callosum') - Score: 0.6421
+2026-03-01 12:30:44 - INFO:   Rank 19: HP:0001338 ('agenesis callosum corpus partial') - Score: 0.6414
+2026-03-01 12:30:44 - INFO:   Rank 20: HP:0006989 ('Dysplasia of corpus callosum') - Score: 0.6411
+2026-03-01 12:30:44 - INFO:   Rank 21: HP:0001273 ('Corpus callosum abnormality') - Score: 0.6408
+2026-03-01 12:30:44 - INFO:   Rank 22: HP:0006989 ('Dysgenesis of corpus callosum') - Score: 0.6375
+2026-03-01 12:30:44 - INFO:   Rank 23: HP:0001274 ('corpus callosum, agenesis of') - Score: 0.6373
+2026-03-01 12:30:44 - INFO:   Rank 24: HP:0033725 ('Thinning of the corpus callosum') - Score: 0.6369
+2026-03-01 12:30:44 - INFO:   Rank 25: HP:0002079 ('Hypoplasia of the corpus callosum') - Score: 0.6367
+2026-03-01 12:30:44 - INFO:   Rank 26: HP:0001274 ('Absence of corpus callosum') - Score: 0.6358
+2026-03-01 12:30:44 - INFO:   Rank 27: HP:0006989 ('Dysplastic corpus callosum') - Score: 0.6348
+2026-03-01 12:30:44 - INFO:   Rank 28: HP:0001338 ('Partial to complete agenesis of corpus callosum') - Score: 0.6329
+2026-03-01 12:30:44 - INFO:   Rank 29: HP:0002542 ('olivopontocerebellar atrophy') - Score: 0.6325
+2026-03-01 12:30:44 - INFO:   Rank 30: HP:0002542 ('Olivopontocerebellar atrophy') - Score: 0.6325
+2026-03-01 12:30:44 - INFO:   Rank 31: HP:0006849 ('Hypodysplasia of the corpus callosum') - Score: 0.6322
+2026-03-01 12:30:44 - INFO:   Rank 32: HP:0033646 ('Agenesis of the hippocampal commissure') - Score: 0.6302
+2026-03-01 12:30:44 - INFO:   Rank 33: HP:0033646 ('Absent hippocampal commissure') - Score: 0.6296
+2026-03-01 12:30:44 - INFO:   Rank 34: HP:0001273 ('Abnormality of the corpus callosum') - Score: 0.6285
+2026-03-01 12:30:44 - INFO:   Rank 35: HP:0002079 ('hypoplasia of corpus callosum') - Score: 0.6282
+2026-03-01 12:30:44 - INFO:   Rank 36: HP:0002079 ('Hypoplasia of corpus callosum') - Score: 0.6282
+2026-03-01 12:30:44 - INFO:   Rank 37: HP:0002506 ('Cerebral atrophy, diffuse') - Score: 0.6267
+2026-03-01 12:30:44 - INFO:   Rank 38: HP:0007370 ('Absent/hypoplastic corpus callosum') - Score: 0.6267
+2026-03-01 12:30:44 - INFO:   Rank 39: HP:0002079 ('Hypoplastic corpus callosum') - Score: 0.6266
+2026-03-01 12:30:44 - INFO:   Rank 40: HP:0033725 ('Thin corpus callosum') - Score: 0.6265
+2026-03-01 12:30:44 - INFO:   Rank 41: HP:0007370 ('Hypoplastic or absent corpus callosum') - Score: 0.6250
+2026-03-01 12:30:44 - INFO:   Rank 42: HP:0001338 ('Partial or complete agenesis of the corpus callosum') - Score: 0.6249
+2026-03-01 12:30:44 - INFO:   Rank 43: HP:0006879 ('Pontocerebellar atrophy') - Score: 0.6230
+2026-03-01 12:30:44 - INFO:   Rank 44: HP:0002079 ('corpus callosum hypoplasia') - Score: 0.6225
+2026-03-01 12:30:44 - INFO: --- Final Search Results for 'discrete atrophy in the posterior body of the callosal commissure' (Top 15) ---
+2026-03-01 12:30:44 - INFO:   Final Rank 0: HP:0034007 (Synonym: 'Posterior atrophy of corpus callosum') - Score: 0.8314
+2026-03-01 12:30:44 - INFO:   Final Rank 1: HP:0007371 (Synonym: 'Atrophy of the corpus callosum') - Score: 0.7139
+2026-03-01 12:30:44 - INFO:   Final Rank 2: HP:0001274 (Synonym: 'Dysplastic or absent corpus callosum') - Score: 0.6802
+2026-03-01 12:30:44 - INFO:   Final Rank 3: HP:0001338 (Synonym: 'Corpus callosum agenesis, partial') - Score: 0.6745
+2026-03-01 12:30:44 - INFO:   Final Rank 4: HP:0030303 (Synonym: 'Hypoplastic anterior commissure') - Score: 0.6627
+2026-03-01 12:30:44 - INFO:   Final Rank 5: HP:0002542 (Synonym: 'opca - olivopontocerebellar atrophy') - Score: 0.6582
+2026-03-01 12:30:44 - INFO:   Final Rank 6: HP:0007370 (Synonym: 'Complete or partial absence of the corpus callosum') - Score: 0.6539
+2026-03-01 12:30:44 - INFO:   Final Rank 7: HP:0030301 (Synonym: 'Abnormality of the anterior commissure') - Score: 0.6474
+2026-03-01 12:30:44 - INFO:   Final Rank 8: HP:0001273 (Synonym: 'Abnormal corpus callosum') - Score: 0.6449
+2026-03-01 12:30:44 - INFO:   Final Rank 9: HP:0006989 (Synonym: 'Dysplasia of corpus callosum') - Score: 0.6411
+2026-03-01 12:30:44 - INFO:   Final Rank 10: HP:0033725 (Synonym: 'Thinning of the corpus callosum') - Score: 0.6369
+2026-03-01 12:30:44 - INFO:   Final Rank 11: HP:0002079 (Synonym: 'Hypoplasia of the corpus callosum') - Score: 0.6367
+2026-03-01 12:30:44 - INFO:   Final Rank 12: HP:0006849 (Synonym: 'Hypodysplasia of the corpus callosum') - Score: 0.6322
+2026-03-01 12:30:44 - INFO:   Final Rank 13: HP:0033646 (Synonym: 'Agenesis of the hippocampal commissure') - Score: 0.6302
+2026-03-01 12:30:44 - INFO:   Final Rank 14: HP:0002506 (Synonym: 'Cerebral atrophy, diffuse') - Score: 0.6267
+2026-03-01 12:30:44 - INFO: For phrase 'discrete atrophy in the posterior body of the callosal commissure', matched context sentence: 'There was also a discrete atrophy in the posterior body of the callosal commissure'
+Processing Log for Patient ID: 84
+============================================================
+2026-03-01 13:37:38 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'severe alcohol use disorder'
+2026-03-01 13:37:41 - INFO: Mapping Result: Phrase='severe alcohol use disorder' -> HPO='HP:0030955' (Reason: ok)
+2026-03-01 13:37:41 - INFO: Generated HPO Term for index 1485: HP:0030955
+Processing Log for Patient ID: 84
+============================================================
+2026-03-01 13:37:41 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'severe impairment of attention'
+2026-03-01 13:37:44 - INFO: Mapping Result: Phrase='severe impairment of attention' -> HPO='HP:0000736' (Reason: ok)
+2026-03-01 13:37:44 - INFO: Generated HPO Term for index 1487: HP:0000736
+Processing Log for Patient ID: 84
+============================================================
+2026-03-01 13:37:44 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'disorientation in time'
+2026-03-01 13:37:47 - INFO: Mapping Result: Phrase='disorientation in time' -> HPO='HP:0002566' (Reason: hp_not_in_candidates)
+2026-03-01 13:37:47 - INFO: Generated HPO Term for index 1491: HP:0002566
+Processing Log for Patient ID: 84
+============================================================
+2026-03-01 13:37:47 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'disorientation in space'
+2026-03-01 13:37:49 - INFO: Mapping Result: Phrase='disorientation in space' -> HPO='HP:0001289' (Reason: ok)
+2026-03-01 13:37:49 - INFO: Generated HPO Term for index 1492: HP:0001289
+Processing Log for Patient ID: 84
+============================================================
+2026-03-01 13:37:49 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'disorientation in person'
+2026-03-01 13:37:52 - INFO: Mapping Result: Phrase='disorientation in person' -> HPO='HP:0001289' (Reason: ok)
+2026-03-01 13:37:52 - INFO: Generated HPO Term for index 1493: HP:0001289
+Processing Log for Patient ID: 84
+============================================================
+2026-03-01 13:37:52 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'zoopsias'
+2026-03-01 13:37:54 - INFO: Mapping Result: Phrase='zoopsias' -> HPO='None' (Reason: no_hpo_found)
+2026-03-01 13:37:54 - INFO: Generated HPO Term for index 1494: None
+Processing Log for Patient ID: 84
+============================================================
+2026-03-01 13:37:54 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'initial insomnia'
+2026-03-01 13:37:57 - INFO: Mapping Result: Phrase='initial insomnia' -> HPO='HP:0031354' (Reason: ok)
+2026-03-01 13:37:57 - INFO: Generated HPO Term for index 1495: HP:0031354
+Processing Log for Patient ID: 84
+============================================================
+2026-03-01 13:37:57 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'paresthesias of the lower limbs'
+2026-03-01 13:38:00 - INFO: Mapping Result: Phrase='paresthesias of the lower limbs' -> HPO='HP:0002936' (Reason: ok)
+2026-03-01 13:38:00 - INFO: Generated HPO Term for index 1496: HP:0002936
+Processing Log for Patient ID: 84
+============================================================
+2026-03-01 13:38:00 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'increased mean globular volume'
+2026-03-01 13:38:02 - INFO: Mapping Result: Phrase='increased mean globular volume' -> HPO='HP:0005518' (Reason: ok)
+2026-03-01 13:38:02 - INFO: Generated HPO Term for index 1498: HP:0005518
+Processing Log for Patient ID: 84
+============================================================
+2026-03-01 13:38:02 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'increased γ-glutamyl transferase'
+2026-03-01 13:38:05 - INFO: Mapping Result: Phrase='increased γ-glutamyl transferase' -> HPO='HP:0030948' (Reason: ok)
+2026-03-01 13:38:05 - INFO: Generated HPO Term for index 1499: HP:0030948
+Processing Log for Patient ID: 84
+============================================================
+2026-03-01 13:38:05 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'decreased vitamin B12'
+2026-03-01 13:38:08 - INFO: Mapping Result: Phrase='decreased vitamin B12' -> HPO='HP:0100502' (Reason: ok)
+2026-03-01 13:38:08 - INFO: Generated HPO Term for index 1500: HP:0100502
+Processing Log for Patient ID: 84
+============================================================
+2026-03-01 13:38:08 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'bilateral ovaloid hyperintense areas on T2-weighted images in the splenium of the corpus callosum'
+2026-03-01 13:38:11 - INFO: Mapping Result: Phrase='bilateral ovaloid hyperintense areas on T2-weighted images in the splenium of the corpus callosum' -> HPO='None' (Reason: no_hpo_found)
+2026-03-01 13:38:11 - INFO: Generated HPO Term for index 1501: None
+Processing Log for Patient ID: 84
+============================================================
+2026-03-01 13:38:11 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'hypointense areas on T1-weighted images in the splenium of the corpus callosum'
+2026-03-01 13:38:13 - INFO: Mapping Result: Phrase='hypointense areas on T1-weighted images in the splenium of the corpus callosum' -> HPO='HP:0007103' (Reason: ok)
+2026-03-01 13:38:13 - INFO: Generated HPO Term for index 1502: HP:0007103
+Processing Log for Patient ID: 84
+============================================================
+2026-03-01 13:38:13 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'discrete atrophy in the posterior body of the callosal commissure'
+2026-03-01 13:38:16 - INFO: Mapping Result: Phrase='discrete atrophy in the posterior body of the callosal commissure' -> HPO='HP:0034007' (Reason: ok)
+2026-03-01 13:38:16 - INFO: Generated HPO Term for index 1503: HP:0034007

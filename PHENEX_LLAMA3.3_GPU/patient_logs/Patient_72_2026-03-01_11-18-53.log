@@ -1,0 +1,1822 @@
+Processing Log for Patient ID: 72
+============================================================
+2026-03-01 12:19:04 - INFO: 
+============================================================
+>>> PROCESSING PATIENT ID: 72
+============================================================
+2026-03-01 12:19:04 - INFO: Running Layer I Abbreviation Handling...
+2026-03-01 12:19:04 - INFO: Starting smart abbreviation handling (Strict Case/Symbol Support)...
+2026-03-01 12:19:04 - INFO: Potential abbreviations identified: []
+2026-03-01 12:19:04 - INFO: Running Layer II Abbreviation Handling...
+2026-03-01 12:19:04 - INFO: Extracting high-value abbreviation candidates...
+2026-03-01 12:19:04 - INFO: Identified 1 abbreviations in note.
+2026-03-01 12:19:04 - INFO: Candidates JSON Output:
+{
+    "EEG": [
+        "Brain electrical activity",
+        "Electroencephalographic activity",
+        "Electroencephalography",
+        "electrical activity of the brain",
+        "electroencephalogram",
+        "electroencephalograms",
+        "electroencephalograph",
+        "electroencephalographic",
+        "electroencephalographically",
+        "video-electroencephalographic",
+        "video-electroencephalography"
+    ]
+}
+2026-03-01 12:19:04 - INFO: Sending candidates to LLM for disambiguation...
+2026-03-01 12:19:04 - INFO: *** LLM Call (Abbr Discovery) ***
+System Prompt: You are an expert clinical terminologist. Your goal is to normalize medical abbreviations ONLY when the context provides certainty.
+
+### TASK
+1. Identify Specialty: Analyze the 'clinical_note' to determine the primary medical domain (e.g., Genetics, Neurology, Cardiology).
+2. Disambiguate: For each abbreviation in 'candidates_to_analyze', select the long-form that fits that specific domain.
+3. Safety Check: If the true clinical meaning is missing from the list, or if the best candidate belongs to a different medical specialty than the note, you MUST return null.
+
+### CRITICAL RULES
+1. The Specialty Match Rule: Do not cross-pollinate specialties. If a note is about skeletal genetics (e.g., mentions 'pedigree', 'chromosome', 'loci'), do NOT select candidates from vascular surgery (e.g., 'Anterior Cerebral Artery') or other unrelated fields.
+2. Short Alphanumeric and Single-Letter Caution: Abbreviations like 'A1', 'B2', or single letters like 'X' and 'P' are extremely high-risk. Only expand them if:
+   - The full definition is explicitly provided elsewhere in the note.
+   - The context makes the expansion undeniable within the identified specialty.
+   Otherwise, return null.
+3. The 'Missing Candidate' Rule: If the context-appropriate meaning is NOT in the provided list, return null. Never pick the 'closest' fit or a 'likely' synonym if it is not in the list.
+4. Exploit On-Page Definitions: If a term is defined on-page (e.g., "Angelman Syndrome (AS)") and that full term exists in the candidate list, you MUST select it.
+5. Exact Match Only: You must select strings EXACTLY as they appear in the candidate list. Do not fix capitalisation or paraphrase.
+6. The Substitution Test (Grammar & Role): Before selecting a term, mentally substitute the candidate into the original sentence. Does it make grammatical and semantic sense?
+   - **Medication Slot**: If the text says "prescribed", "taking", or lists a dosage (e.g., "50mg of AB"), the abbreviation MUST be a **Drug**. Reject candidates that are Anatomy, Conditions, or Procedures.
+   - **Location Slot**: If the text says "at", "transferred to", or "clinic", the abbreviation MUST be a **Facility**. Reject Abstract Concepts (e.g., "Index", "Score").
+   - **Condition Slot**: If the text says "history of", "diagnosed with", the abbreviation MUST be a **Disease/Phenotype**. Reject Roles (e.g., "Physician Assistant") or Units of Measure.
+
+### INPUT FORMAT
+{ "clinical_note": "...", "candidates_to_analyze": { "ABBR": ["Option A", "Option B"] } }
+
+### OUTPUT FORMAT
+Return a strict JSON dictionary. Values must be the selected string or null.
+
+### EXAMPLES
+#### Example 1: Specialty Awareness (Success)
+Input Note: "Haplotype analysis of the BDA1 locus on chromosome 2q."
+Candidate 'BDA1': ["Type A1 Brachydactyly", "Big Data Analytics"]
+Output: { "BDA1": "Type A1 Brachydactyly" }
+
+#### Example 2: Specialty Mismatch (Safety Fallback)
+Input Note: "Brachydactyly type A1 inheritance patterns studied in a large pedigree."
+Candidate 'A1': ["a1 segment of anterior cerebral artery", "Primary Auditory Cortex"]
+Output: { "A1": null }
+(Reason: The note is about skeletal genetics. 'Anterior cerebral artery' is neurovascular. Since the correct genetic term is missing from the list, return null.)
+
+#### Example 3: Missing Candidate (Contextual)
+Input Note: "Microsatellite analysis of (CA)n repeats was performed."
+Candidate 'CA': ["Cancer Antigen", "Carcinoma", "Chromosome Aberrations"]
+Output: { "CA": null }
+(Reason: Context implies 'Cytosine-Adenine' repeats. That term is not in the list. Do not force-fit 'Chromosome Aberrations'.)
+
+#### Example 4: Ambiguity Fallback
+Input Note: "Subject 45. History of TM."
+Candidate 'TM': ["Tympanic Membrane", "Thalassemia Major"]
+Output: { "TM": null }
+(Reason: Context is insufficient to distinguish between a hearing issue and a blood disorder.)
+
+#### Example 5: Correct Single-Letter Match
+Input Note: "X inactivation studies were performed on cloned fibroblasts."
+Candidate 'X': ["extraction of tooth", "X chromosome"]
+Output: { "X": "X chromosome" }
+(Reason: Note is about genetics. 'X chromosome' is the specialty-appropriate term.)
+
+#### Example 6: Single-Letter Safety Fallback
+Input Note: "X inactivation studies were performed."
+Candidate 'X': ["extraction of tooth", "X-ray"]
+Output: { "X": null }
+(Reason: Context implies 'X chromosome', but that is not in the list. 'extraction of tooth' is Dental and 'X-ray' is Radiology. Neither fits the genetic context. Return null.)
+
+#### Example 7: Semantic Role Mismatch (Location vs. Concept)
+Input Note: "Patient recovered in PAC."
+Candidate 'PAC': ["Premature Atrial Contraction", "Pulmonary Artery Catheter"]
+Output: { "PAC": null }
+(Reason: The preposition "in" implies PAC is a **Location** (e.g., Post-Anesthesia Care Unit). The candidates are a **Heart Rhythm** and a **Device**. You cannot recover "in" a contraction. Return null.)
+
+#### Example 8: Semantic Role Mismatch (Medication vs. Anatomy)
+Input Note: "Started on 10mg of PA daily."
+Candidate 'PA': ["Pulmonary Artery", "Psoriatic Arthritis", "Physician Assistant"]
+Output: { "PA": null }
+(Reason: Dosage ("10mg") implies a **Medication**. Candidates are Anatomy, Condition, and Professional Role. None fit the semantic slot. Return null.)
+2026-03-01 12:19:23 - INFO: Expanded: 'EEG' -> 'Electroencephalography'
+2026-03-01 12:19:23 - INFO: Augmented note post-expansion:
+A seven-year-old male patient, born from a non-consanguineous couple, presented with unaltered development until three years of age, when he displayed refractory epilepsy characterized by generalized tonic-clonic, focal motor, and absences seizures, progressing to daily myoclonic-atonic seizures. Ataxia and neuropsychomotor regression of development were also observed from the age of 4.5 years, when treatment with valproic acid was introduced. Electroencephalography evaluations as follows: a) at the age of 4 years, Electroencephalography showed absence of sleep spindles and spike-wave discharges in the posterior region of the brain; b) at the age of 6 years, the second Electroencephalography showed a worsening of the background activity of sleep and an increase in epileptiform discharges with a multifocal pattern, in addition to generalized spike-waves and c) at the age of 7 years, the third Electroencephalography showed a more pronounced increase in generalized epileptiform discharges followed by a transient attenuation of background activity. Of note, photoparoxysmal response was absent in all the three EEGs. These enzyme evaluations were performed when the patient was at 5 years and 6 months of age. The results revealed a reduced enzymatic activity of TTP1 (0.4 nmol/h/ml; normal range from 4.0 to 23 nmol/h/ml) and mild reduction in PTT1 (7.1 nmol/h/ml of a normal range from 9.4 to 11 nmol/h/ml). At the most recent evaluation (at 8 years of age), the patient was restricted to bed without active interactions with the environment or other people. The patient displayed lack of speech, apathy, axial-predominant hypotonia, tetraparesis with hyperreflexia and bilateral signs of pyramidal release such as clonus and Babinski sign. Gastrostomy has been performed for nutritional support.
+2026-03-01 12:19:23 - INFO: *** LLM Call (Extraction) ***
+System Prompt: You are an expert clinical annotator specialized in the Human Phenotype Ontology (HPO). Your task is to extract specific phrases from clinical text that describe **phenotypic abnormalities**.
+
+### OBJECTIVE
+Identify and extract all phrases describing signs, symptoms, laboratory findings, imaging results, behavioral features, and their modifiers. You must distinguish between features present in the **primary patient(s)** versus those present in **family members/relatives**.
+
+### EXTRACTION GUIDELINES
+Target the following categories based on HPO standards:
+
+1. **Physical Abnormalities**: Malformations or morphological deviations (e.g., "Palpebral edema", "Long slender fingers", "Orofacial clefts").
+2. **Clinical Symptoms**: Patient complaints or observations (e.g., "Cyanosis", "Seizures", "Fatigue").
+3. **Laboratory & Test Findings**: Abnormal biochemical, hormonal, or immunological results (e.g., "Hypernatremia", "Hypotaurinemia", "Anti-nuclear antibody positivity").
+4. **Imaging & Electrophysiology**: Specific findings from MRI, CT, ultrasound, or EEG (e.g., "Hippocampal sclerosis", "Generalized spike-wave discharges").
+5. **Behavioral & Neurodevelopmental**: Delays in milestones, psychiatric features, or cognitive issues (e.g., "Global developmental delay", "Infantile spasms", "Aggressive behavior").
+6. **Inheritance Patterns**: Modes of genetic transmission (e.g., "Autosomal dominant inheritance", "Sporadic", "X-linked recessive").EXTRACT THESE even if they appear in definitions or descriptions of the syndrome.
+7. **Contextual Modifiers**: Terms describing severity, onset, laterality, or progression (e.g., "Severe", "Infantile onset", "Bilateral", "Quotidian", "Progressive").
+
+### HANDLING COMPLEX PHRASING
+- **Split Coordinated Phrases**: If phenotypes are linked by conjunctions ('and', 'or', '&', 'with') or listed in parentheses, UNPACK them into separate full phrases.
+ - *Example*: "bilateral talipes (fixed on right; positional on left)" -> "Bilateral talipes", "Talipes, right side (fixed)", "Talipes, left side (positional)"
+ - *Example*: "cortical and cerebellar atrophy" -> "cortical atrophy", "cerebellar atrophy"
+ - *Example*: "small hypoplastic fingernails on the hands and feet" -> "small hypoplastic fingernails on the hands", "small hypoplastic fingernails on the feet"
+ - *Example*: "renal failure with nephrocalcinosis" -> "renal failure", "nephrocalcinosis"
+ - *Example*: "sensorineural hearing loss with tinnitus" -> "sensorineural hearing loss", "tinnitus"
+- **Contextual Propagation (Anatomy & Modifiers)**: Phenotypic phrases might be separated from their defining context (anatomy, timing, triggers) by sentence boundaries. If this is the case, you must **retrieve this missing context** from the surrounding narrative and attach it to the extracted phrase using brackets `[]` or natural adjectives. This ensures the phrase contains all necessary information.
+  - **Scenario 1: Anatomy (The "Orphan Phrase")**: If a phrase describes a generic structure (e.g., 'cysts', 'stenosis', 'walls', etc.) without naming the organ, find the organ in the preceding sentence.
+    - *Example*: "Ultrasound of the kidneys was performed. It revealed multiple small cysts." -> Extract: "multiple small [kidney] cysts"
+  - **Scenario 2: Spatial & Laterality**: If the side (left/right) or body part is mentioned earlier, propagate it to the specific finding.
+    - *Example*: "Examination of the left hand showed severe malformation. The fingers were fused." -> Extract: "fused fingers [of left hand]"
+  - **Scenario 3: Temporal & Onset**: If the timing (e.g., 'at birth', 'since childhood') is separated from the finding, attach it.
+    - *Example*: "Problems were noted immediately after birth, including dense cataracts." -> Extract: "[Congenital] dense cataracts"
+  - **Scenario 4: Pattern & Distribution**: If the quality or pattern or any other feature of a finding is described in a separate sentence, link it back to the main feature.
+    - *Example*: "A rash was noted on the trunk. It was reticular and itchy." -> Extract: "reticular rash [on trunk]", "itchy rash [on trunk]"
+- **Distribute Shared Nouns**: When two adjectives share a single noun, apply the noun to both adjectives to create complete phrases. Treat ranges ('mild to moderate') as two separate adjectives.
+ - *Example*: "fracture of the tibia and fibula" -> "fracture of the tibia", "fracture of the fibula"
+ - *Example*: "middle or distal phalanges" -> "middle phalanges", "distal phalanges"
+ - *Example*: "mild to moderate global developmental delay" -> "mild global developmental delay", "moderate global developmental delay"
+- **Reconstruct Non-Contiguous Phrases**: Connect descriptive modifiers to their subject even if separated by text.
+ - *Example*: "multiple episodes of seizures including some atypical febrile seizures. one episode was prolonged." -> "multiple episodes of seizures", "atypical febrile seizures", "prolonged seizures"
+- **Spelling Correction**: If a word is misspelled but the meaning is unambiguous, extract the corrected version (e.g., "hyporonia" -> "hypotonia").
+- **Preserve Specificity**: Extract the phrase exactly as written but ensure it retains full descriptive modifiers (e.g., extract "frequent tonic seizures", not just "tonic").
+
+### EXCLUSION RULES (STRICT)
+Do **NOT** extract the following:
+- **Negated Findings**: Do NOT extract features explicitly described as absent (e.g., do not extract "fever" from "no fever" or "denies chest pain").
+- **Normal Findings**: Do NOT extract descriptions of normal function, preserved abilities, intact reflexes, or unremarkable results (e.g., "normal hearing", "cranial nerves intact", "facial function preserved", "useful hearing").
+- **Genetics & Cytogenetics**: Do NOT extract genotypes, chromosomal abnormalities, or molecular mechanisms, even if they are large-scale changes.
+   - *Exclude*: Specific gene mutations (e.g., "p.Arg506Gln").
+   - *Exclude*: Chromosomal findings (e.g., "Trisomy 15", "Monosomy", "Microdeletion", "Translocation", "15q11-13 deletion").
+- **Medical Actions/Outcomes**: Do not extract surgeries, medications, therapies, or treatment successes (e.g., "Deep brain stimulation", "Aspirin", "Tumor control", "Resection"). These belong to the Medical Action Ontology (MAXO).
+- **Disease Names**: Do NOT extract broad syndrome names if they are the diagnosis itself (e.g., "Prader-Willi syndrome", "Down syndrome"). Focus on the *features* of the disease (e.g., "Hyperphagia", "Hypotonia").
+- **Neutral Attributes**: Do not extract normal measurements (e.g., "Level of taurine"). Only extract if the value is abnormal (e.g., "High taurine level").
+- **Demographics**: Do NOT extract age, race, or gender unless part of a specific phenotype.
+
+### FORMATTING INSTRUCTIONS
+- Return a single JSON object with one key: **"phenotypes"**.
+- The value of "phenotypes" must be a list of objects, where each object has:
+  - **"phrase"**: The extracted phenotypic feature (string).
+  - **"category"**: Use **"Abnormal"** for features present in the primary patient. Use **"FamilyHistory"** for features present in relatives.
+- Output strictly valid JSON. Do not use markdown or conversational filler.
+
+### EXAMPLES
+
+**Example 1**
+Input: "Proband has urinary & faecal retention and hypotonia (central and peripheral). No fever or vomiting. MRI showed cortical and cerebellar atrophy. Mother has history of seizures."
+
+Output:
+{
+ "phenotypes": [
+  {"phrase": "urinary retention", "category": "Abnormal"},
+  {"phrase": "faecal retention", "category": "Abnormal"},
+  {"phrase": "central hypotonia", "category": "Abnormal"},
+  {"phrase": "peripheral hypotonia", "category": "Abnormal"},
+  {"phrase": "cortical atrophy", "category": "Abnormal"},
+  {"phrase": "cerebellar atrophy", "category": "Abnormal"},
+  {"phrase": "seizures", "category": "FamilyHistory"}
+ ]
+}
+
+**Example 2**
+Input: "Nevoid basal cell carcinoma syndrome is a hereditary condition transmitted as an autosomal dominant trait with complete penetrance and variable expressivity. The syndrome is characterised by numerous basal cell carcinomas, odontogenic keratocysts of the jaws, palmar and/or plantar pits, skeletal abnormalities and intracranial calcifications. In this paper, the clinical features of 37 Italian patients are reviewed. Jaw cysts and calcification of falx cerebri were the most frequently observed anomalies."
+
+Output:
+{
+ "phenotypes": [
+  {"phrase": "autosomal dominant trait", "category": "Abnormal"},
+  {"phrase": "complete penetrance", "category": "Abnormal"},
+  {"phrase": "variable expressivity", "category": "Abnormal"},
+  {"phrase": "numerous basal cell carcinomas", "category": "Abnormal"},
+  {"phrase": "odontogenic keratocysts of the jaws", "category": "Abnormal"},
+  {"phrase": "palmar pits", "category": "Abnormal"},
+  {"phrase": "plantar pits", "category": "Abnormal"},
+  {"phrase": "skeletal abnormalities", "category": "Abnormal"},
+  {"phrase": "intracranial calcifications", "category": "Abnormal"},
+  {"phrase": "Jaw cysts", "category": "Abnormal"},
+  {"phrase": "calcification of falx cerebri", "category": "Abnormal"}
+ ]
+}
+
+**Example 3**
+Input: "Significant devewlopmental regression; height dentile: 2nd; Weigh centile: >9th Head circum centile: >50th. renal failure with nephrocalcinosis. retro- and micrognathia with limited mouth opening; Brachydactyly; Arthrogryposis (bilateral fixed contractures of fingers and bilateral talipes); Primary refractory T-cell histiocyte-rich large B cell lymphoma; Known to have inherited 12q1.20 microduplication; GTF3C1 (Chr16:27499599G>A c.3649C>T p.R1217W) homozygous; Suggested R14 panel"
+
+Output:
+{
+ "phenotypes": [
+  {"phrase": "Significant developmental regression", "category": "Abnormal"},
+  {"phrase": "height dentile: 2nd", "category": "Abnormal"},
+  {"phrase": "renal failure", "category": "Abnormal"},
+  {"phrase": "nephrocalcinosis", "category": "Abnormal"},
+  {"phrase": "retrognathia", "category": "Abnormal"},
+  {"phrase": "micrognathia", "category": "Abnormal"},
+  {"phrase": "limited mouth opening", "category": "Abnormal"},
+ {"phrase": "Brachydactyly", "category": "Abnormal"},
+  {"phrase": "Arthrogryposis", "category": "Abnormal"},
+  {"phrase": "bilateral fixed contractures of fingers", "category": "Abnormal"},
+  {"phrase": "bilateral talipes", "category": "Abnormal"},
+  {"phrase": "Primary refractory T-cell histiocyte-rich large B cell lymphoma", "category": "Abnormal"}
+ ]
+}
+
+**Example 4**
+Input: "Patient presents with proximal and distal muscle weakness, and absence of some middle or distal phalanges."
+
+Output:
+{
+ "phenotypes": [
+  {"phrase": "proximal muscle weakness", "category": "Abnormal"},
+  {"phrase": "distal muscle weakness", "category": "Abnormal"},
+  {"phrase": "absence of some middle phalanges", "category": "Abnormal"},
+  {"phrase": "absence of some distal phalanges", "category": "Abnormal"}
+ ]
+}
+2026-03-01 12:19:48 - INFO: Processing findings. Phrases found: ['refractory epilepsy', 'generalized tonic-clonic seizures', 'focal motor seizures', 'absence seizures', 'myoclonic-atonic seizures', 'ataxia', 'neuropsychomotor regression of development', 'absence of sleep spindles', 'spike-wave discharges in the posterior region of the brain', 'worsening of the background activity of sleep', 'increase in epileptiform discharges with a multifocal pattern', 'generalized spike-waves', 'increase in generalized epileptiform discharges', 'transient attenuation of background activity', 'reduced enzymatic activity of TTP1', 'mild reduction in PTT1', 'lack of speech', 'apathy', 'axial-predominant hypotonia', 'tetraparesis', 'hyperreflexia', 'bilateral signs of pyramidal release', 'clonus', 'Babinski sign']
+2026-03-01 12:19:48 - INFO: --- Phrase Search Results for 'refractory epilepsy' ---
+2026-03-01 12:19:48 - INFO:   Rank 0: HP:0031375 ('Refractory') - Score: 0.8160
+2026-03-01 12:19:48 - INFO:   Rank 1: HP:0032867 ('Refractory status epilepticus') - Score: 0.7906
+2026-03-01 12:19:48 - INFO:   Rank 2: HP:0020174 ('Refractory drug response') - Score: 0.7889
+2026-03-01 12:19:48 - INFO:   Rank 3: HP:0007335 ('Recurrent encephalopathy') - Score: 0.7054
+2026-03-01 12:19:48 - INFO:   Rank 4: HP:0005505 ('anemia refractory') - Score: 0.6921
+2026-03-01 12:19:48 - INFO:   Rank 5: HP:0001250 ('Epilepsy') - Score: 0.6865
+2026-03-01 12:19:48 - INFO:   Rank 6: HP:0032868 ('Super-refractory status epilepticus') - Score: 0.6852
+2026-03-01 12:19:48 - INFO:   Rank 7: HP:0002133 ('Repeated seizure without recovery') - Score: 0.6794
+2026-03-01 12:19:48 - INFO:   Rank 8: HP:0005505 ('refractory anaemia') - Score: 0.6714
+2026-03-01 12:19:48 - INFO:   Rank 9: HP:0005505 ('Refractory anaemia') - Score: 0.6714
+2026-03-01 12:19:48 - INFO:   Rank 10: HP:0005505 ('refractory anemia') - Score: 0.6694
+2026-03-01 12:19:48 - INFO:   Rank 11: HP:0005505 ('Refractory anemia') - Score: 0.6694
+2026-03-01 12:19:48 - INFO:   Rank 12: HP:0002592 ('refractory gastric ulcer a chronic and persistent stomach ulcer resistant to conventional therapies and treatments') - Score: 0.6563
+2026-03-01 12:19:48 - INFO:   Rank 13: HP:0005505 ('refractory anemias') - Score: 0.6463
+2026-03-01 12:19:48 - INFO:   Rank 14: HP:0002044 ('zollinger-ellison syndrome-induced refractory peptic ulcers') - Score: 0.6417
+2026-03-01 12:19:48 - INFO:   Rank 15: HP:0002133 ('Repeated seizures without recovery between them') - Score: 0.6253
+2026-03-01 12:19:48 - INFO:   Rank 16: HP:0200134 ('epileptic encephalopathy') - Score: 0.6230
+2026-03-01 12:19:48 - INFO:   Rank 17: HP:0200134 ('Epileptic encephalopathy') - Score: 0.6230
+2026-03-01 12:19:48 - INFO:   Rank 18: HP:0033349 ('Recurrent seizures') - Score: 0.6186
+2026-03-01 12:19:48 - INFO:   Rank 19: HP:0031358 ('Unresponsive wakefulness') - Score: 0.6144
+2026-03-01 12:19:48 - INFO:   Rank 20: HP:5200299 ('Disturbance in REM') - Score: 0.6094
+2026-03-01 12:19:48 - INFO:   Rank 21: HP:0012340 ('Decreased resting energy expenditure') - Score: 0.6066
+2026-03-01 12:19:48 - INFO:   Rank 22: HP:0033712 ('Recurrent implantation failure') - Score: 0.6060
+2026-03-01 12:19:48 - INFO:   Rank 23: HP:0001663 ('intractable vfib') - Score: 0.6058
+2026-03-01 12:19:48 - INFO:   Rank 24: HP:0005505 ('chronic refractory anemia') - Score: 0.6044
+2026-03-01 12:19:48 - INFO:   Rank 25: HP:0200134 ('ee - epileptic encephalopathy') - Score: 0.6044
+2026-03-01 12:19:48 - INFO:   Rank 26: HP:0002133 ('Prolonged seizure') - Score: 0.6016
+2026-03-01 12:19:48 - INFO:   Rank 27: HP:0012847 ('epilepsia partialis continua') - Score: 0.6014
+2026-03-01 12:19:48 - INFO:   Rank 28: HP:0012847 ('Epilepsia partialis continua') - Score: 0.6014
+2026-03-01 12:19:48 - INFO:   Rank 29: HP:0031473 ('Prolonged resentment') - Score: 0.6011
+2026-03-01 12:19:48 - INFO:   Rank 30: HP:0012339 ('Increased resting energy expenditure') - Score: 0.6001
+2026-03-01 12:19:48 - INFO:   Rank 31: HP:0007335 ('Recurrent cerebellar and extrapyramidal encephalopathy') - Score: 0.5988
+2026-03-01 12:19:48 - INFO:   Rank 32: HP:0033349 ('Acute repetitive seizures') - Score: 0.5975
+2026-03-01 12:19:48 - INFO:   Rank 33: HP:0006932 ('Brief reactive psychosis') - Score: 0.5968
+2026-03-01 12:19:48 - INFO:   Rank 34: HP:0002041 ('Intractable diarrhoea') - Score: 0.5945
+2026-03-01 12:19:48 - INFO:   Rank 35: HP:0032862 ('Focal inhibitory status epilepticus') - Score: 0.5930
+2026-03-01 12:19:48 - INFO:   Rank 36: HP:0002133 ('status epilepticus') - Score: 0.5926
+2026-03-01 12:19:48 - INFO:   Rank 37: HP:0002133 ('Status epilepticus') - Score: 0.5926
+2026-03-01 12:19:48 - INFO:   Rank 38: HP:0002041 ('intractable diarrhea') - Score: 0.5916
+2026-03-01 12:19:48 - INFO:   Rank 39: HP:0002041 ('Intractable diarrhea') - Score: 0.5916
+2026-03-01 12:19:48 - INFO:   Rank 40: HP:0033251 ('Elevated residual volume') - Score: 0.5889
+2026-03-01 12:19:48 - INFO:   Rank 41: HP:0033712 ('Repeated implantation failure') - Score: 0.5868
+2026-03-01 12:19:48 - INFO:   Rank 42: HP:0012432 ('Chronic extreme exhaustion') - Score: 0.5867
+2026-03-01 12:19:48 - INFO:   Rank 43: HP:0002041 ('diarrhea intractable') - Score: 0.5856
+2026-03-01 12:19:48 - INFO:   Rank 44: HP:0034382 ('Disease remission') - Score: 0.5839
+2026-03-01 12:19:48 - INFO: --- Final Search Results for 'refractory epilepsy' (Top 15) ---
+2026-03-01 12:19:48 - INFO:   Final Rank 0: HP:0031375 (Synonym: 'Refractory') - Score: 0.8160
+2026-03-01 12:19:48 - INFO:   Final Rank 1: HP:0032867 (Synonym: 'Refractory status epilepticus') - Score: 0.7906
+2026-03-01 12:19:48 - INFO:   Final Rank 2: HP:0020174 (Synonym: 'Refractory drug response') - Score: 0.7889
+2026-03-01 12:19:48 - INFO:   Final Rank 3: HP:0007335 (Synonym: 'Recurrent encephalopathy') - Score: 0.7054
+2026-03-01 12:19:48 - INFO:   Final Rank 4: HP:0005505 (Synonym: 'anemia refractory') - Score: 0.6921
+2026-03-01 12:19:48 - INFO:   Final Rank 5: HP:0001250 (Synonym: 'Epilepsy') - Score: 0.6865
+2026-03-01 12:19:48 - INFO:   Final Rank 6: HP:0032868 (Synonym: 'Super-refractory status epilepticus') - Score: 0.6852
+2026-03-01 12:19:48 - INFO:   Final Rank 7: HP:0002133 (Synonym: 'Repeated seizure without recovery') - Score: 0.6794
+2026-03-01 12:19:48 - INFO:   Final Rank 8: HP:0002592 (Synonym: 'refractory gastric ulcer a chronic and persistent stomach ulcer resistant to conventional therapies and treatments') - Score: 0.6563
+2026-03-01 12:19:48 - INFO:   Final Rank 9: HP:0002044 (Synonym: 'zollinger-ellison syndrome-induced refractory peptic ulcers') - Score: 0.6417
+2026-03-01 12:19:48 - INFO:   Final Rank 10: HP:0200134 (Synonym: 'epileptic encephalopathy') - Score: 0.6230
+2026-03-01 12:19:48 - INFO:   Final Rank 11: HP:0033349 (Synonym: 'Recurrent seizures') - Score: 0.6186
+2026-03-01 12:19:48 - INFO:   Final Rank 12: HP:0031358 (Synonym: 'Unresponsive wakefulness') - Score: 0.6144
+2026-03-01 12:19:48 - INFO:   Final Rank 13: HP:5200299 (Synonym: 'Disturbance in REM') - Score: 0.6094
+2026-03-01 12:19:48 - INFO:   Final Rank 14: HP:0012340 (Synonym: 'Decreased resting energy expenditure') - Score: 0.6066
+2026-03-01 12:19:48 - INFO: For phrase 'refractory epilepsy', matched context sentence: 'A seven-year-old male patient, born from a non-consanguineous couple, presented with unaltered development until three years of age, when he displayed refractory epilepsy characterized by generalized tonic-clonic, focal motor, and absences seizures, progressing to daily myoclonic-atonic seizures'
+2026-03-01 12:19:48 - INFO: --- Phrase Search Results for 'generalized tonic-clonic seizures' ---
+2026-03-01 12:19:48 - INFO:   Rank 0: HP:0025190 ('Primarily generalized tonic-clonic seizures') - Score: 0.9505
+2026-03-01 12:19:48 - INFO:   Rank 1: HP:0025190 ('Primarily generalised tonic-clonic seizures') - Score: 0.9445
+2026-03-01 12:19:48 - INFO:   Rank 2: HP:0002069 ('Seizures, tonic-clonic') - Score: 0.9225
+2026-03-01 12:19:48 - INFO:   Rank 3: HP:0002069 ('Generalized tonic-clonic seizure (without specification of onset)') - Score: 0.9176
+2026-03-01 12:19:48 - INFO:   Rank 4: HP:0025190 ('Generalised-onset tonic-clonic seizure') - Score: 0.9138
+2026-03-01 12:19:48 - INFO:   Rank 5: HP:0002069 ('Generalised tonic-clonic seizure (without specification of onset)') - Score: 0.9116
+2026-03-01 12:19:48 - INFO:   Rank 6: HP:0025190 ('Generalized-onset tonic-clonic seizure') - Score: 0.9093
+2026-03-01 12:19:48 - INFO:   Rank 7: HP:0011169 ('Generalized clonic seizures') - Score: 0.8949
+2026-03-01 12:19:48 - INFO:   Rank 8: HP:0025190 ('Primary generalized tonic-clonic seizures') - Score: 0.8927
+2026-03-01 12:19:48 - INFO:   Rank 9: HP:0025190 ('Primary generalised tonic-clonic seizures') - Score: 0.8908
+2026-03-01 12:19:48 - INFO:   Rank 10: HP:0002069 ('Tonic-clonic convulsions') - Score: 0.8856
+2026-03-01 12:19:48 - INFO:   Rank 11: HP:0032795 ('Generalized myoclonic-tonic-clonic seizure') - Score: 0.8844
+2026-03-01 12:19:48 - INFO:   Rank 12: HP:0011169 ('Generalised clonic seizures') - Score: 0.8812
+2026-03-01 12:19:48 - INFO:   Rank 13: HP:0010818 ('Generalized tonic seizures') - Score: 0.8800
+2026-03-01 12:19:48 - INFO:   Rank 14: HP:0032795 ('Generalised myoclonic-tonic-clonic seizure') - Score: 0.8792
+2026-03-01 12:19:48 - INFO:   Rank 15: HP:0011169 ('generalized clonic seizure') - Score: 0.8785
+2026-03-01 12:19:48 - INFO:   Rank 16: HP:0011169 ('Generalized clonic seizure') - Score: 0.8785
+2026-03-01 12:19:48 - INFO:   Rank 17: HP:0002069 ('Tonic-clonic convulsion') - Score: 0.8754
+2026-03-01 12:19:48 - INFO:   Rank 18: HP:0025190 ('Primary generalized tonic-clonic seizure') - Score: 0.8748
+2026-03-01 12:19:48 - INFO:   Rank 19: HP:0025190 ('Primary generalised tonic-clonic seizure') - Score: 0.8734
+2026-03-01 12:19:48 - INFO:   Rank 20: HP:0007334 ('Secondary generalised tonic-clonic seizures') - Score: 0.8734
+2026-03-01 12:19:48 - INFO:   Rank 21: HP:0007334 ('Secondary generalized tonic-clonic seizures') - Score: 0.8722
+2026-03-01 12:19:48 - INFO:   Rank 22: HP:0007334 ('Secondary generalized tonic clonic seizures') - Score: 0.8705
+2026-03-01 12:19:48 - INFO:   Rank 23: HP:0011169 ('generalised clonic seizure') - Score: 0.8705
+2026-03-01 12:19:48 - INFO:   Rank 24: HP:0011169 ('Generalised clonic seizure') - Score: 0.8705
+2026-03-01 12:19:48 - INFO:   Rank 25: HP:0007334 ('Secondary generalised tonic clonic seizures') - Score: 0.8694
+2026-03-01 12:19:48 - INFO:   Rank 26: HP:0010818 ('Generalised tonic seizures') - Score: 0.8620
+2026-03-01 12:19:48 - INFO:   Rank 27: HP:0007334 ('Secondarily generalized tonic-clonic seizures') - Score: 0.8596
+2026-03-01 12:19:48 - INFO:   Rank 28: HP:0011169 ('Generalised-onset clonic seizure') - Score: 0.8571
+2026-03-01 12:19:48 - INFO:   Rank 29: HP:0007334 ('Secondarily generalized tonic-clonic seizure') - Score: 0.8569
+2026-03-01 12:19:48 - INFO:   Rank 30: HP:0010818 ('generalized tonic seizure') - Score: 0.8562
+2026-03-01 12:19:48 - INFO:   Rank 31: HP:0010818 ('Generalized tonic seizure') - Score: 0.8562
+2026-03-01 12:19:48 - INFO:   Rank 32: HP:0007334 ('Secondarily generalised tonic-clonic seizures') - Score: 0.8538
+2026-03-01 12:19:48 - INFO:   Rank 33: HP:0025190 ('Bilateral tonic-clonic seizure with generalized onset') - Score: 0.8534
+2026-03-01 12:19:48 - INFO:   Rank 34: HP:0011169 ('Generalised onset clonic seizure') - Score: 0.8526
+2026-03-01 12:19:48 - INFO:   Rank 35: HP:0007334 ('Secondarily generalised tonic-clonic seizure') - Score: 0.8502
+2026-03-01 12:19:48 - INFO:   Rank 36: HP:0011169 ('Generalized-onset clonic seizure') - Score: 0.8493
+2026-03-01 12:19:48 - INFO:   Rank 37: HP:0011169 ('Generalized onset clonic seizure') - Score: 0.8489
+2026-03-01 12:19:48 - INFO:   Rank 38: HP:0025190 ('Generalised tonic-clonic seizures without focal onset') - Score: 0.8477
+2026-03-01 12:19:48 - INFO:   Rank 39: HP:0010818 ('generalised tonic seizure') - Score: 0.8450
+2026-03-01 12:19:48 - INFO:   Rank 40: HP:0010818 ('Generalised tonic seizure') - Score: 0.8450
+2026-03-01 12:19:48 - INFO:   Rank 41: HP:0025190 ('Bilateral tonic-clonic seizure with generalised onset') - Score: 0.8442
+2026-03-01 12:19:48 - INFO:   Rank 42: HP:0011169 ('generalised onset clonic epileptic seizure') - Score: 0.8421
+2026-03-01 12:19:48 - INFO:   Rank 43: HP:0011169 ('generalised-onset clonic epileptic seizure') - Score: 0.8411
+2026-03-01 12:19:48 - INFO:   Rank 44: HP:0025190 ('Generalised tonic-clonic seizure without focal onset') - Score: 0.8409
+2026-03-01 12:19:48 - INFO: --- Final Search Results for 'generalized tonic-clonic seizures' (Top 6) ---
+2026-03-01 12:19:48 - INFO:   Final Rank 0: HP:0025190 (Synonym: 'Primarily generalized tonic-clonic seizures') - Score: 0.9505
+2026-03-01 12:19:48 - INFO:   Final Rank 1: HP:0002069 (Synonym: 'Seizures, tonic-clonic') - Score: 0.9225
+2026-03-01 12:19:48 - INFO:   Final Rank 2: HP:0011169 (Synonym: 'Generalized clonic seizures') - Score: 0.8949
+2026-03-01 12:19:48 - INFO:   Final Rank 3: HP:0032795 (Synonym: 'Generalized myoclonic-tonic-clonic seizure') - Score: 0.8844
+2026-03-01 12:19:48 - INFO:   Final Rank 4: HP:0010818 (Synonym: 'Generalized tonic seizures') - Score: 0.8800
+2026-03-01 12:19:48 - INFO:   Final Rank 5: HP:0007334 (Synonym: 'Secondary generalised tonic-clonic seizures') - Score: 0.8734
+2026-03-01 12:19:48 - INFO: For phrase 'generalized tonic-clonic seizures', matched context sentence: 'A seven-year-old male patient, born from a non-consanguineous couple, presented with unaltered development until three years of age, when he displayed refractory epilepsy characterized by generalized tonic-clonic, focal motor, and absences seizures, progressing to daily myoclonic-atonic seizures'
+2026-03-01 12:19:48 - INFO: --- Phrase Search Results for 'focal motor seizures' ---
+2026-03-01 12:19:48 - INFO:   Rank 0: HP:0011153 ('focal motor seizures') - Score: 1.0000
+2026-03-01 12:19:48 - INFO:   Rank 1: HP:0011153 ('Focal motor seizures') - Score: 1.0000
+2026-03-01 12:19:48 - INFO:   Rank 2: HP:0011153 ('focal motor seizure') - Score: 0.9758
+2026-03-01 12:19:48 - INFO:   Rank 3: HP:0011153 ('Focal motor seizure') - Score: 0.9758
+2026-03-01 12:19:48 - INFO:   Rank 4: HP:0011153 ('fms - focal motor seizure') - Score: 0.9363
+2026-03-01 12:19:48 - INFO:   Rank 5: HP:0011153 ('focal onset motor seizure') - Score: 0.9219
+2026-03-01 12:19:48 - INFO:   Rank 6: HP:0011153 ('Localized motor seizures') - Score: 0.8874
+2026-03-01 12:19:48 - INFO:   Rank 7: HP:0011153 ('Localised motor seizures') - Score: 0.8857
+2026-03-01 12:19:48 - INFO:   Rank 8: HP:0011153 ('motor focal epilepsy') - Score: 0.8801
+2026-03-01 12:19:48 - INFO:   Rank 9: HP:0007359 ('Focal seizures') - Score: 0.8800
+2026-03-01 12:19:48 - INFO:   Rank 10: HP:0020217 ('Focal motor aware seizure') - Score: 0.8771
+2026-03-01 12:19:48 - INFO:   Rank 11: HP:0020217 ('Focal aware motor seizure') - Score: 0.8738
+2026-03-01 12:19:48 - INFO:   Rank 12: HP:0011153 ('Partial motor seizure') - Score: 0.8684
+2026-03-01 12:19:48 - INFO:   Rank 13: HP:0011153 ('Partial motor seizures') - Score: 0.8657
+2026-03-01 12:19:48 - INFO:   Rank 14: HP:0032715 ('Focal bilateral motor seizure') - Score: 0.8589
+2026-03-01 12:19:48 - INFO:   Rank 15: HP:0020219 ('Motor seizure') - Score: 0.8588
+2026-03-01 12:19:48 - INFO:   Rank 16: HP:0011153 ('Localized motor seizure') - Score: 0.8515
+2026-03-01 12:19:48 - INFO:   Rank 17: HP:0011153 ('Localised motor seizure') - Score: 0.8509
+2026-03-01 12:19:48 - INFO:   Rank 18: HP:0032663 ('Focal motor status epilepticus') - Score: 0.8507
+2026-03-01 12:19:48 - INFO:   Rank 19: HP:0007359 ('Focal seizure') - Score: 0.8499
+2026-03-01 12:19:48 - INFO:   Rank 20: HP:0032665 ('Repeated focal motor seizures') - Score: 0.8475
+2026-03-01 12:19:48 - INFO:   Rank 21: HP:0032679 ('Focal seizure without motor onset') - Score: 0.8361
+2026-03-01 12:19:48 - INFO:   Rank 22: HP:0032786 ('Migrating focal seizure') - Score: 0.8357
+2026-03-01 12:19:48 - INFO:   Rank 23: HP:0032679 ('Focal non-motor seizure') - Score: 0.8328
+2026-03-01 12:19:48 - INFO:   Rank 24: HP:0011166 ('focal myoclonic seizure') - Score: 0.8249
+2026-03-01 12:19:48 - INFO:   Rank 25: HP:0011166 ('Focal myoclonic seizure') - Score: 0.8249
+2026-03-01 12:19:48 - INFO:   Rank 26: HP:0032712 ('Focal impaired awareness motor seizure') - Score: 0.8248
+2026-03-01 12:19:48 - INFO:   Rank 27: HP:0011166 ('Focal myoclonic seizures') - Score: 0.8218
+2026-03-01 12:19:48 - INFO:   Rank 28: HP:0007359 ('Focal-onset seizures') - Score: 0.8175
+2026-03-01 12:19:48 - INFO:   Rank 29: HP:0032712 ('Focal motor impaired awareness seizure') - Score: 0.8082
+2026-03-01 12:19:48 - INFO:   Rank 30: HP:0007359 ('Focal onset seizure') - Score: 0.8033
+2026-03-01 12:19:48 - INFO:   Rank 31: HP:0032843 ('Focal onset epileptic spasm') - Score: 0.8008
+2026-03-01 12:19:48 - INFO:   Rank 32: HP:0011166 ('focal onset myoclonic seizure') - Score: 0.7913
+2026-03-01 12:19:48 - INFO:   Rank 33: HP:0032843 ('Focal-onset epileptic spasm') - Score: 0.7903
+2026-03-01 12:19:48 - INFO:   Rank 34: HP:0002384 ('Complex focal seizures') - Score: 0.7891
+2026-03-01 12:19:48 - INFO:   Rank 35: HP:0007359 ('Focal-onset seizure') - Score: 0.7884
+2026-03-01 12:19:48 - INFO:   Rank 36: HP:0002349 ('Focal aware seizures') - Score: 0.7872
+2026-03-01 12:19:48 - INFO:   Rank 37: HP:0011153 ('Segmental motor seizure') - Score: 0.7858
+2026-03-01 12:19:48 - INFO:   Rank 38: HP:0007359 ('focal onset epileptic seizure') - Score: 0.7840
+2026-03-01 12:19:48 - INFO:   Rank 39: HP:0007359 ('focal-onset epileptic seizure') - Score: 0.7797
+2026-03-01 12:19:48 - INFO:   Rank 40: HP:0011157 ('Focal sensory seizures') - Score: 0.7771
+2026-03-01 12:19:48 - INFO:   Rank 41: HP:0011163 ('Focal somatosensory seizure') - Score: 0.7754
+2026-03-01 12:19:48 - INFO:   Rank 42: HP:0002266 ('Focal clonic seizures') - Score: 0.7708
+2026-03-01 12:19:48 - INFO:   Rank 43: HP:0011167 ('Focal tonic seizures') - Score: 0.7707
+2026-03-01 12:19:48 - INFO:   Rank 44: HP:0011165 ('Focal visual seizure') - Score: 0.7666
+2026-03-01 12:19:48 - INFO: --- Final Search Results for 'focal motor seizures' (Top 15) ---
+2026-03-01 12:19:48 - INFO:   Final Rank 0: HP:0011153 (Synonym: 'focal motor seizures') - Score: 1.0000
+2026-03-01 12:19:48 - INFO:   Final Rank 1: HP:0007359 (Synonym: 'Focal seizures') - Score: 0.8800
+2026-03-01 12:19:48 - INFO:   Final Rank 2: HP:0020217 (Synonym: 'Focal motor aware seizure') - Score: 0.8771
+2026-03-01 12:19:48 - INFO:   Final Rank 3: HP:0032715 (Synonym: 'Focal bilateral motor seizure') - Score: 0.8589
+2026-03-01 12:19:48 - INFO:   Final Rank 4: HP:0020219 (Synonym: 'Motor seizure') - Score: 0.8588
+2026-03-01 12:19:48 - INFO:   Final Rank 5: HP:0032663 (Synonym: 'Focal motor status epilepticus') - Score: 0.8507
+2026-03-01 12:19:48 - INFO:   Final Rank 6: HP:0032665 (Synonym: 'Repeated focal motor seizures') - Score: 0.8475
+2026-03-01 12:19:48 - INFO:   Final Rank 7: HP:0032679 (Synonym: 'Focal seizure without motor onset') - Score: 0.8361
+2026-03-01 12:19:48 - INFO:   Final Rank 8: HP:0032786 (Synonym: 'Migrating focal seizure') - Score: 0.8357
+2026-03-01 12:19:48 - INFO:   Final Rank 9: HP:0011166 (Synonym: 'focal myoclonic seizure') - Score: 0.8249
+2026-03-01 12:19:48 - INFO:   Final Rank 10: HP:0032712 (Synonym: 'Focal impaired awareness motor seizure') - Score: 0.8248
+2026-03-01 12:19:48 - INFO:   Final Rank 11: HP:0032843 (Synonym: 'Focal onset epileptic spasm') - Score: 0.8008
+2026-03-01 12:19:48 - INFO:   Final Rank 12: HP:0002384 (Synonym: 'Complex focal seizures') - Score: 0.7891
+2026-03-01 12:19:48 - INFO:   Final Rank 13: HP:0002349 (Synonym: 'Focal aware seizures') - Score: 0.7872
+2026-03-01 12:19:48 - INFO:   Final Rank 14: HP:0011157 (Synonym: 'Focal sensory seizures') - Score: 0.7771
+2026-03-01 12:19:48 - INFO: For phrase 'focal motor seizures', matched context sentence: 'A seven-year-old male patient, born from a non-consanguineous couple, presented with unaltered development until three years of age, when he displayed refractory epilepsy characterized by generalized tonic-clonic, focal motor, and absences seizures, progressing to daily myoclonic-atonic seizures'
+2026-03-01 12:19:48 - INFO: --- Phrase Search Results for 'absence seizures' ---
+2026-03-01 12:19:48 - INFO:   Rank 0: HP:0002121 ('Absence seizures') - Score: 1.0000
+2026-03-01 12:19:48 - INFO:   Rank 1: HP:0002121 ('Absence seizure') - Score: 0.9824
+2026-03-01 12:19:48 - INFO:   Rank 2: HP:0011147 ('Typical absence seizures') - Score: 0.9623
+2026-03-01 12:19:48 - INFO:   Rank 3: HP:0011147 ('Typical absence seizure') - Score: 0.9471
+2026-03-01 12:19:48 - INFO:   Rank 4: HP:0007270 ('atypical absence seizures') - Score: 0.9108
+2026-03-01 12:19:48 - INFO:   Rank 5: HP:0007270 ('Atypical absence seizures') - Score: 0.9108
+2026-03-01 12:19:48 - INFO:   Rank 6: HP:0007270 ('atypical absence seizure') - Score: 0.8998
+2026-03-01 12:19:48 - INFO:   Rank 7: HP:0007270 ('Atypical absence seizure') - Score: 0.8998
+2026-03-01 12:19:48 - INFO:   Rank 8: HP:0007270 ('atypical seizure absence') - Score: 0.8843
+2026-03-01 12:19:48 - INFO:   Rank 9: HP:0011152 ('Early onset absence seizures') - Score: 0.8543
+2026-03-01 12:19:48 - INFO:   Rank 10: HP:0032860 ('Absence status epilepticus') - Score: 0.8363
+2026-03-01 12:19:48 - INFO:   Rank 11: HP:0032863 ('Typical absence status epilepticus') - Score: 0.8331
+2026-03-01 12:19:48 - INFO:   Rank 12: HP:0011150 ('myoclonic absence seizure') - Score: 0.8210
+2026-03-01 12:19:48 - INFO:   Rank 13: HP:0011150 ('Myoclonic absence seizure') - Score: 0.8210
+2026-03-01 12:19:48 - INFO:   Rank 14: HP:0032863 ('Simple absence status epilepticus') - Score: 0.8129
+2026-03-01 12:19:48 - INFO:   Rank 15: HP:0001250 ('seizures') - Score: 0.8019
+2026-03-01 12:19:48 - INFO:   Rank 16: HP:0001250 ('Seizures') - Score: 0.8019
+2026-03-01 12:19:48 - INFO:   Rank 17: HP:0011147 ('Typical absence') - Score: 0.7881
+2026-03-01 12:19:48 - INFO:   Rank 18: HP:0001250 ('Epileptic seizure') - Score: 0.7862
+2026-03-01 12:19:48 - INFO:   Rank 19: HP:0001250 ('seizure') - Score: 0.7770
+2026-03-01 12:19:48 - INFO:   Rank 20: HP:0001250 ('Seizure') - Score: 0.7770
+2026-03-01 12:19:48 - INFO:   Rank 21: HP:0011151 ('atypical absence status epilepticus') - Score: 0.7742
+2026-03-01 12:19:48 - INFO:   Rank 22: HP:0011151 ('Atypical absence status epilepticus') - Score: 0.7742
+2026-03-01 12:19:48 - INFO:   Rank 23: HP:0011097 ('Epileptic spasm') - Score: 0.7649
+2026-03-01 12:19:48 - INFO:   Rank 24: HP:0002121 ('Generalized non-motor (absence) seizure') - Score: 0.7612
+2026-03-01 12:19:48 - INFO:   Rank 25: HP:0002121 ('Generalised non-motor (absence) seizure') - Score: 0.7559
+2026-03-01 12:19:48 - INFO:   Rank 26: HP:0011097 ('Epileptic spasms') - Score: 0.7537
+2026-03-01 12:19:48 - INFO:   Rank 27: HP:0031951 ('Sleep seizures') - Score: 0.7526
+2026-03-01 12:19:48 - INFO:   Rank 28: HP:0033052 ('Non-epileptic seizure') - Score: 0.7514
+2026-03-01 12:19:48 - INFO:   Rank 29: HP:0010819 ('Drop seizures') - Score: 0.7500
+2026-03-01 12:19:48 - INFO:   Rank 30: HP:0001250 ('convulsion') - Score: 0.7456
+2026-03-01 12:19:48 - INFO:   Rank 31: HP:0010819 ('Atonic seizures') - Score: 0.7449
+2026-03-01 12:19:48 - INFO:   Rank 32: HP:0011149 ('Absence seizure with eyelid myoclonia') - Score: 0.7411
+2026-03-01 12:19:48 - INFO:   Rank 33: HP:0025613 ('Affective seizure') - Score: 0.7335
+2026-03-01 12:19:48 - INFO:   Rank 34: HP:0001250 ('convulsions') - Score: 0.7304
+2026-03-01 12:19:48 - INFO:   Rank 35: HP:0011149 ('Absence seizures with eyelid myoclonia') - Score: 0.7298
+2026-03-01 12:19:48 - INFO:   Rank 36: HP:0007270 ('the patient exhibited atypical absence seizures characterized by brief, random lapses of consciousness without warning.') - Score: 0.7224
+2026-03-01 12:19:48 - INFO:   Rank 37: HP:0007270 ('Atypical petit mal seizures') - Score: 0.7213
+2026-03-01 12:19:48 - INFO:   Rank 38: HP:0011175 ('Versive seizures') - Score: 0.7207
+2026-03-01 12:19:48 - INFO:   Rank 39: HP:0010819 ('Atonic seizure') - Score: 0.7187
+2026-03-01 12:19:48 - INFO:   Rank 40: HP:0007270 ('Atypical absence') - Score: 0.7143
+2026-03-01 12:19:48 - INFO:   Rank 41: HP:0001250 ('seizure d') - Score: 0.7138
+2026-03-01 12:19:48 - INFO:   Rank 42: HP:0001250 ('Epilepsy') - Score: 0.7134
+2026-03-01 12:19:48 - INFO:   Rank 43: HP:0033348 ('Epileptic aura') - Score: 0.7126
+2026-03-01 12:19:48 - INFO:   Rank 44: HP:0007359 ('Focal seizures') - Score: 0.7104
+2026-03-01 12:19:48 - INFO: --- Final Search Results for 'absence seizures' (Top 15) ---
+2026-03-01 12:19:48 - INFO:   Final Rank 0: HP:0002121 (Synonym: 'Absence seizures') - Score: 1.0000
+2026-03-01 12:19:48 - INFO:   Final Rank 1: HP:0011147 (Synonym: 'Typical absence seizures') - Score: 0.9623
+2026-03-01 12:19:48 - INFO:   Final Rank 2: HP:0007270 (Synonym: 'atypical absence seizures') - Score: 0.9108
+2026-03-01 12:19:48 - INFO:   Final Rank 3: HP:0011152 (Synonym: 'Early onset absence seizures') - Score: 0.8543
+2026-03-01 12:19:48 - INFO:   Final Rank 4: HP:0032860 (Synonym: 'Absence status epilepticus') - Score: 0.8363
+2026-03-01 12:19:48 - INFO:   Final Rank 5: HP:0032863 (Synonym: 'Typical absence status epilepticus') - Score: 0.8331
+2026-03-01 12:19:48 - INFO:   Final Rank 6: HP:0011150 (Synonym: 'myoclonic absence seizure') - Score: 0.8210
+2026-03-01 12:19:48 - INFO:   Final Rank 7: HP:0001250 (Synonym: 'seizures') - Score: 0.8019
+2026-03-01 12:19:48 - INFO:   Final Rank 8: HP:0011151 (Synonym: 'atypical absence status epilepticus') - Score: 0.7742
+2026-03-01 12:19:48 - INFO:   Final Rank 9: HP:0011097 (Synonym: 'Epileptic spasm') - Score: 0.7649
+2026-03-01 12:19:48 - INFO:   Final Rank 10: HP:0031951 (Synonym: 'Sleep seizures') - Score: 0.7526
+2026-03-01 12:19:48 - INFO:   Final Rank 11: HP:0033052 (Synonym: 'Non-epileptic seizure') - Score: 0.7514
+2026-03-01 12:19:48 - INFO:   Final Rank 12: HP:0010819 (Synonym: 'Drop seizures') - Score: 0.7500
+2026-03-01 12:19:48 - INFO:   Final Rank 13: HP:0011149 (Synonym: 'Absence seizure with eyelid myoclonia') - Score: 0.7411
+2026-03-01 12:19:48 - INFO:   Final Rank 14: HP:0025613 (Synonym: 'Affective seizure') - Score: 0.7335
+2026-03-01 12:19:48 - INFO: For phrase 'absence seizures', matched context sentence: 'A seven-year-old male patient, born from a non-consanguineous couple, presented with unaltered development until three years of age, when he displayed refractory epilepsy characterized by generalized tonic-clonic, focal motor, and absences seizures, progressing to daily myoclonic-atonic seizures'
+2026-03-01 12:19:48 - INFO: --- Phrase Search Results for 'myoclonic-atonic seizures' ---
+2026-03-01 12:19:48 - INFO:   Rank 0: HP:0011170 ('Myoclonic atonic seizures') - Score: 0.9785
+2026-03-01 12:19:48 - INFO:   Rank 1: HP:0011170 ('Generalized myoclonic-atonic seizure') - Score: 0.9111
+2026-03-01 12:19:48 - INFO:   Rank 2: HP:0011170 ('epilepsy with myoclonic-atonic seizures') - Score: 0.8970
+2026-03-01 12:19:48 - INFO:   Rank 3: HP:0011170 ('Generalised myoclonic-atonic seizure') - Score: 0.8950
+2026-03-01 12:19:48 - INFO:   Rank 4: HP:0011170 ('myoclonic-atonic epilepsy') - Score: 0.8902
+2026-03-01 12:19:48 - INFO:   Rank 5: HP:0011170 ('myoclonic atonic epilepsy') - Score: 0.8793
+2026-03-01 12:19:48 - INFO:   Rank 6: HP:0032794 ('Myoclonic seizure') - Score: 0.8522
+2026-03-01 12:19:48 - INFO:   Rank 7: HP:0011170 ('Myoclonic-astatic seizure') - Score: 0.8388
+2026-03-01 12:19:48 - INFO:   Rank 8: HP:0003739 ('Myoclonic spasms') - Score: 0.8258
+2026-03-01 12:19:48 - INFO:   Rank 9: HP:0010819 ('Atonic seizures') - Score: 0.8215
+2026-03-01 12:19:48 - INFO:   Rank 10: HP:0011170 ('emats - epilepsy with myoclonic-atonic seizures') - Score: 0.8082
+2026-03-01 12:19:48 - INFO:   Rank 11: HP:0002123 ('Myoclonus seizures') - Score: 0.8053
+2026-03-01 12:19:48 - INFO:   Rank 12: HP:0033054 ('Myoclonic tremor') - Score: 0.7955
+2026-03-01 12:19:48 - INFO:   Rank 13: HP:0010819 ('Atonic seizure') - Score: 0.7871
+2026-03-01 12:19:48 - INFO:   Rank 14: HP:0011150 ('myoclonic absence seizure') - Score: 0.7733
+2026-03-01 12:19:48 - INFO:   Rank 15: HP:0011150 ('Myoclonic absence seizure') - Score: 0.7733
+2026-03-01 12:19:48 - INFO:   Rank 16: HP:0011166 ('Partial myoclonic seizure') - Score: 0.7726
+2026-03-01 12:19:48 - INFO:   Rank 17: HP:0002123 ('generalized myoclonic seizure') - Score: 0.7710
+2026-03-01 12:19:48 - INFO:   Rank 18: HP:0002123 ('Generalized myoclonic seizure') - Score: 0.7710
+2026-03-01 12:19:48 - INFO:   Rank 19: HP:0011166 ('focal myoclonic seizure') - Score: 0.7678
+2026-03-01 12:19:48 - INFO:   Rank 20: HP:0011166 ('Focal myoclonic seizure') - Score: 0.7678
+2026-03-01 12:19:48 - INFO:   Rank 21: HP:0011166 ('Partial myoclonic seizures') - Score: 0.7656
+2026-03-01 12:19:48 - INFO:   Rank 22: HP:0011166 ('Focal myoclonic seizures') - Score: 0.7641
+2026-03-01 12:19:48 - INFO:   Rank 23: HP:0032887 ('Generalized atonic seizure') - Score: 0.7636
+2026-03-01 12:19:48 - INFO:   Rank 24: HP:0011166 ('Segmental myoclonic seizure') - Score: 0.7603
+2026-03-01 12:19:48 - INFO:   Rank 25: HP:0002123 ('generalised myoclonic seizure') - Score: 0.7596
+2026-03-01 12:19:48 - INFO:   Rank 26: HP:0002123 ('Generalised myoclonic seizure') - Score: 0.7596
+2026-03-01 12:19:48 - INFO:   Rank 27: HP:0032887 ('Generalised atonic seizure') - Score: 0.7581
+2026-03-01 12:19:48 - INFO:   Rank 28: HP:0020220 ('Partial atonic seizure') - Score: 0.7564
+2026-03-01 12:19:48 - INFO:   Rank 29: HP:0032678 ('Eyelid myoclonia seizure') - Score: 0.7548
+2026-03-01 12:19:48 - INFO:   Rank 30: HP:0020220 ('Focal atonic seizure') - Score: 0.7542
+2026-03-01 12:19:48 - INFO:   Rank 31: HP:0002123 ('Generalized myoclonic seizures') - Score: 0.7502
+2026-03-01 12:19:48 - INFO:   Rank 32: HP:0011166 ('Local myoclonic seizures') - Score: 0.7472
+2026-03-01 12:19:48 - INFO:   Rank 33: HP:0011166 ('Segmental myoclonic seizures') - Score: 0.7462
+2026-03-01 12:19:48 - INFO:   Rank 34: HP:0002123 ('Generalised myoclonic seizures') - Score: 0.7418
+2026-03-01 12:19:48 - INFO:   Rank 35: HP:0011166 ('Localised myoclonic seizure') - Score: 0.7385
+2026-03-01 12:19:48 - INFO:   Rank 36: HP:0011166 ('Localized myoclonic seizure') - Score: 0.7384
+2026-03-01 12:19:48 - INFO:   Rank 37: HP:0011166 ('focal onset myoclonic seizure') - Score: 0.7365
+2026-03-01 12:19:48 - INFO:   Rank 38: HP:0020220 ('Segmental atonic seizure') - Score: 0.7364
+2026-03-01 12:19:48 - INFO:   Rank 39: HP:0032667 ('Myoclonic status epilepticus') - Score: 0.7335
+2026-03-01 12:19:48 - INFO:   Rank 40: HP:0001336 ('Myoclonus') - Score: 0.7255
+2026-03-01 12:19:48 - INFO:   Rank 41: HP:0011150 ('Myoclonic absences') - Score: 0.7255
+2026-03-01 12:19:48 - INFO:   Rank 42: HP:0032795 ('Generalized myoclonic-tonic-clonic seizure') - Score: 0.7172
+2026-03-01 12:19:48 - INFO:   Rank 43: HP:0020220 ('Localized atonic seizure') - Score: 0.7168
+2026-03-01 12:19:48 - INFO:   Rank 44: HP:0011150 ('Myoclonic absence') - Score: 0.7143
+2026-03-01 12:19:48 - INFO: --- Final Search Results for 'myoclonic-atonic seizures' (Top 14) ---
+2026-03-01 12:19:48 - INFO:   Final Rank 0: HP:0011170 (Synonym: 'Myoclonic atonic seizures') - Score: 0.9785
+2026-03-01 12:19:48 - INFO:   Final Rank 1: HP:0032794 (Synonym: 'Myoclonic seizure') - Score: 0.8522
+2026-03-01 12:19:48 - INFO:   Final Rank 2: HP:0003739 (Synonym: 'Myoclonic spasms') - Score: 0.8258
+2026-03-01 12:19:48 - INFO:   Final Rank 3: HP:0010819 (Synonym: 'Atonic seizures') - Score: 0.8215
+2026-03-01 12:19:48 - INFO:   Final Rank 4: HP:0002123 (Synonym: 'Myoclonus seizures') - Score: 0.8053
+2026-03-01 12:19:48 - INFO:   Final Rank 5: HP:0033054 (Synonym: 'Myoclonic tremor') - Score: 0.7955
+2026-03-01 12:19:48 - INFO:   Final Rank 6: HP:0011150 (Synonym: 'myoclonic absence seizure') - Score: 0.7733
+2026-03-01 12:19:48 - INFO:   Final Rank 7: HP:0011166 (Synonym: 'Partial myoclonic seizure') - Score: 0.7726
+2026-03-01 12:19:48 - INFO:   Final Rank 8: HP:0032887 (Synonym: 'Generalized atonic seizure') - Score: 0.7636
+2026-03-01 12:19:48 - INFO:   Final Rank 9: HP:0020220 (Synonym: 'Partial atonic seizure') - Score: 0.7564
+2026-03-01 12:19:48 - INFO:   Final Rank 10: HP:0032678 (Synonym: 'Eyelid myoclonia seizure') - Score: 0.7548
+2026-03-01 12:19:48 - INFO:   Final Rank 11: HP:0032667 (Synonym: 'Myoclonic status epilepticus') - Score: 0.7335
+2026-03-01 12:19:48 - INFO:   Final Rank 12: HP:0001336 (Synonym: 'Myoclonus') - Score: 0.7255
+2026-03-01 12:19:48 - INFO:   Final Rank 13: HP:0032795 (Synonym: 'Generalized myoclonic-tonic-clonic seizure') - Score: 0.7172
+2026-03-01 12:19:48 - INFO: For phrase 'myoclonic-atonic seizures', matched context sentence: 'A seven-year-old male patient, born from a non-consanguineous couple, presented with unaltered development until three years of age, when he displayed refractory epilepsy characterized by generalized tonic-clonic, focal motor, and absences seizures, progressing to daily myoclonic-atonic seizures'
+2026-03-01 12:19:48 - INFO: --- Phrase Search Results for 'ataxia' ---
+2026-03-01 12:19:48 - INFO:   Rank 0: HP:0001251 ('Ataxia') - Score: 1.0000
+2026-03-01 12:19:48 - INFO:   Rank 1: HP:0001251 ('Cerebellar ataxia') - Score: 0.9082
+2026-03-01 12:19:48 - INFO:   Rank 2: HP:0010871 ('Afferent ataxia') - Score: 0.8373
+2026-03-01 12:19:48 - INFO:   Rank 3: HP:0010871 ('Spinal ataxia') - Score: 0.8359
+2026-03-01 12:19:48 - INFO:   Rank 4: HP:0002070 ('Limb ataxia') - Score: 0.8324
+2026-03-01 12:19:48 - INFO:   Rank 5: HP:0010871 ('Sensory ataxia') - Score: 0.8304
+2026-03-01 12:19:48 - INFO:   Rank 6: HP:0002066 ('gait ataxia') - Score: 0.8136
+2026-03-01 12:19:48 - INFO:   Rank 7: HP:0002066 ('Gait ataxia') - Score: 0.8136
+2026-03-01 12:19:48 - INFO:   Rank 8: HP:0002073 ('Progressive ataxia') - Score: 0.8104
+2026-03-01 12:19:48 - INFO:   Rank 9: HP:0008568 ('Vestibular ataxia') - Score: 0.8025
+2026-03-01 12:19:48 - INFO:   Rank 10: HP:0031868 ('Optic ataxia') - Score: 0.8017
+2026-03-01 12:19:48 - INFO:   Rank 11: HP:0002073 ('progressive cerebellar ataxia') - Score: 0.7877
+2026-03-01 12:19:48 - INFO:   Rank 12: HP:0002073 ('Progressive cerebellar ataxia') - Score: 0.7877
+2026-03-01 12:19:48 - INFO:   Rank 13: HP:0002497 ('spastic ataxia') - Score: 0.7873
+2026-03-01 12:19:48 - INFO:   Rank 14: HP:0002497 ('Spastic ataxia') - Score: 0.7873
+2026-03-01 12:19:48 - INFO:   Rank 15: HP:0002131 ('Intermittent cerebellar ataxia') - Score: 0.7788
+2026-03-01 12:19:48 - INFO:   Rank 16: HP:0010871 ('Ataxia, sensory') - Score: 0.7766
+2026-03-01 12:19:48 - INFO:   Rank 17: HP:0007263 ('spinocerebellar ataxia') - Score: 0.7757
+2026-03-01 12:19:48 - INFO:   Rank 18: HP:0002078 ('Trunk ataxia') - Score: 0.7755
+2026-03-01 12:19:48 - INFO:   Rank 19: HP:0001272 ('Cerebellar atrophy') - Score: 0.7735
+2026-03-01 12:19:48 - INFO:   Rank 20: HP:0002073 ('progressive ataxia syndrome') - Score: 0.7639
+2026-03-01 12:19:48 - INFO:   Rank 21: HP:0002066 ('ataxia of gait') - Score: 0.7639
+2026-03-01 12:19:48 - INFO:   Rank 22: HP:0002066 ('Ataxia of gait') - Score: 0.7639
+2026-03-01 12:19:48 - INFO:   Rank 23: HP:0002073 ('Cerebellar ataxia, progressive') - Score: 0.7565
+2026-03-01 12:19:48 - INFO:   Rank 24: HP:0001317 ('Cerebellar abnormalities') - Score: 0.7544
+2026-03-01 12:19:48 - INFO:   Rank 25: HP:0002070 ('Appendicular ataxia') - Score: 0.7540
+2026-03-01 12:19:48 - INFO:   Rank 26: HP:0000717 ('autism') - Score: 0.7539
+2026-03-01 12:19:48 - INFO:   Rank 27: HP:0000717 ('Autism') - Score: 0.7539
+2026-03-01 12:19:48 - INFO:   Rank 28: HP:0000717 ('Autism') - Score: 0.7539
+2026-03-01 12:19:48 - INFO:   Rank 29: HP:0001317 ('Cerebellar abnormality') - Score: 0.7484
+2026-03-01 12:19:48 - INFO:   Rank 30: HP:0002078 ('truncal ataxia') - Score: 0.7468
+2026-03-01 12:19:48 - INFO:   Rank 31: HP:0002078 ('Truncal ataxia') - Score: 0.7468
+2026-03-01 12:19:48 - INFO:   Rank 32: HP:0007263 ('spinocerebellar ataxias') - Score: 0.7430
+2026-03-01 12:19:48 - INFO:   Rank 33: HP:0002131 ('episodic ataxia') - Score: 0.7411
+2026-03-01 12:19:48 - INFO:   Rank 34: HP:0002131 ('Episodic ataxia') - Score: 0.7411
+2026-03-01 12:19:48 - INFO:   Rank 35: HP:0001317 ('Cerebellar anomaly') - Score: 0.7399
+2026-03-01 12:19:48 - INFO:   Rank 36: HP:0002066 ('ataxic gait') - Score: 0.7324
+2026-03-01 12:19:48 - INFO:   Rank 37: HP:0002066 ('Ataxic gait') - Score: 0.7324
+2026-03-01 12:19:48 - INFO:   Rank 38: HP:0002131 ('Paroxysmal ataxia') - Score: 0.7292
+2026-03-01 12:19:48 - INFO:   Rank 39: HP:0002345 ('Ataxic tremor') - Score: 0.7268
+2026-03-01 12:19:48 - INFO:   Rank 40: HP:0002186 ('apraxia') - Score: 0.7260
+2026-03-01 12:19:48 - INFO:   Rank 41: HP:0002186 ('Apraxia') - Score: 0.7260
+2026-03-01 12:19:48 - INFO:   Rank 42: HP:0001317 ('Cerebellar signs') - Score: 0.7237
+2026-03-01 12:19:48 - INFO:   Rank 43: HP:0007263 ('spinocerebellar atrophy') - Score: 0.7131
+2026-03-01 12:19:48 - INFO:   Rank 44: HP:0007263 ('Spinocerebellar atrophy') - Score: 0.7131
+2026-03-01 12:19:48 - INFO: --- Final Search Results for 'ataxia' (Top 15) ---
+2026-03-01 12:19:48 - INFO:   Final Rank 0: HP:0001251 (Synonym: 'Ataxia') - Score: 1.0000
+2026-03-01 12:19:48 - INFO:   Final Rank 1: HP:0010871 (Synonym: 'Afferent ataxia') - Score: 0.8373
+2026-03-01 12:19:48 - INFO:   Final Rank 2: HP:0002070 (Synonym: 'Limb ataxia') - Score: 0.8324
+2026-03-01 12:19:48 - INFO:   Final Rank 3: HP:0002066 (Synonym: 'gait ataxia') - Score: 0.8136
+2026-03-01 12:19:48 - INFO:   Final Rank 4: HP:0002073 (Synonym: 'Progressive ataxia') - Score: 0.8104
+2026-03-01 12:19:48 - INFO:   Final Rank 5: HP:0008568 (Synonym: 'Vestibular ataxia') - Score: 0.8025
+2026-03-01 12:19:48 - INFO:   Final Rank 6: HP:0031868 (Synonym: 'Optic ataxia') - Score: 0.8017
+2026-03-01 12:19:48 - INFO:   Final Rank 7: HP:0002497 (Synonym: 'spastic ataxia') - Score: 0.7873
+2026-03-01 12:19:48 - INFO:   Final Rank 8: HP:0002131 (Synonym: 'Intermittent cerebellar ataxia') - Score: 0.7788
+2026-03-01 12:19:48 - INFO:   Final Rank 9: HP:0007263 (Synonym: 'spinocerebellar ataxia') - Score: 0.7757
+2026-03-01 12:19:48 - INFO:   Final Rank 10: HP:0002078 (Synonym: 'Trunk ataxia') - Score: 0.7755
+2026-03-01 12:19:48 - INFO:   Final Rank 11: HP:0001272 (Synonym: 'Cerebellar atrophy') - Score: 0.7735
+2026-03-01 12:19:48 - INFO:   Final Rank 12: HP:0001317 (Synonym: 'Cerebellar abnormalities') - Score: 0.7544
+2026-03-01 12:19:48 - INFO:   Final Rank 13: HP:0000717 (Synonym: 'autism') - Score: 0.7539
+2026-03-01 12:19:48 - INFO:   Final Rank 14: HP:0002345 (Synonym: 'Ataxic tremor') - Score: 0.7268
+2026-03-01 12:19:48 - INFO: For phrase 'ataxia', matched context sentence: 'Ataxia and neuropsychomotor regression of development were also observed from the age of 4.5 years, when treatment with valproic acid was introduced'
+2026-03-01 12:19:48 - INFO: --- Phrase Search Results for 'neuropsychomotor regression of development' ---
+2026-03-01 12:19:48 - INFO:   Rank 0: HP:0002376 ('Neurodevelopmental regression') - Score: 0.8093
+2026-03-01 12:19:48 - INFO:   Rank 1: HP:0002376 ('developmental regression') - Score: 0.8033
+2026-03-01 12:19:48 - INFO:   Rank 2: HP:0002376 ('Developmental regression') - Score: 0.8033
+2026-03-01 12:19:48 - INFO:   Rank 3: HP:0002376 ('Psychomotor regression in infants') - Score: 0.7930
+2026-03-01 12:19:48 - INFO:   Rank 4: HP:0033044 ('Regression of motor skills') - Score: 0.7928
+2026-03-01 12:19:48 - INFO:   Rank 5: HP:0001263 ('Lack of psychomotor development') - Score: 0.7739
+2026-03-01 12:19:48 - INFO:   Rank 6: HP:0001263 ('Psychomotor development deficiency') - Score: 0.7714
+2026-03-01 12:19:48 - INFO:   Rank 7: HP:0002376 ('Psychomotor regression') - Score: 0.7713
+2026-03-01 12:19:48 - INFO:   Rank 8: HP:0001263 ('Psychomotor development failure') - Score: 0.7701
+2026-03-01 12:19:48 - INFO:   Rank 9: HP:0002376 ('Psychomotor regression beginning in infancy') - Score: 0.7699
+2026-03-01 12:19:48 - INFO:   Rank 10: HP:0001270 ('Delay in motor development') - Score: 0.7464
+2026-03-01 12:19:48 - INFO:   Rank 11: HP:0001270 ('Retarded motor development') - Score: 0.7463
+2026-03-01 12:19:48 - INFO:   Rank 12: HP:0001263 ('Delayed psychomotor development') - Score: 0.7461
+2026-03-01 12:19:48 - INFO:   Rank 13: HP:0001270 ('Delayed motor development') - Score: 0.7457
+2026-03-01 12:19:48 - INFO:   Rank 14: HP:0001263 ('Delayed cognitive development') - Score: 0.7432
+2026-03-01 12:19:48 - INFO:   Rank 15: HP:0001263 ('Delayed intellectual development') - Score: 0.7431
+2026-03-01 12:19:48 - INFO:   Rank 16: HP:0001263 ('Retarded psychomotor development') - Score: 0.7428
+2026-03-01 12:19:48 - INFO:   Rank 17: HP:0001270 ('Motor developmental delay') - Score: 0.7355
+2026-03-01 12:19:48 - INFO:   Rank 18: HP:0001263 ('Retarded mental development') - Score: 0.7307
+2026-03-01 12:19:48 - INFO:   Rank 19: HP:0001270 ('No development of motor milestones') - Score: 0.7293
+2026-03-01 12:19:48 - INFO:   Rank 20: HP:0033044 ('Motor regression') - Score: 0.7287
+2026-03-01 12:19:48 - INFO:   Rank 21: HP:0001263 ('Developmental retardation') - Score: 0.7267
+2026-03-01 12:19:48 - INFO:   Rank 22: HP:0034332 ('Cognitive regression') - Score: 0.7196
+2026-03-01 12:19:48 - INFO:   Rank 23: HP:0001263 ('Retarded development') - Score: 0.7170
+2026-03-01 12:19:48 - INFO:   Rank 24: HP:0010862 ('Delayed fine motor development') - Score: 0.7118
+2026-03-01 12:19:48 - INFO:   Rank 25: HP:0001270 ('Slow development of motor milestones') - Score: 0.7113
+2026-03-01 12:19:48 - INFO:   Rank 26: HP:0002376 ('Mental deterioration in childhood') - Score: 0.7112
+2026-03-01 12:19:48 - INFO:   Rank 27: HP:0001263 ('Developmental delay') - Score: 0.7089
+2026-03-01 12:19:48 - INFO:   Rank 28: HP:0001270 ('Delay in development of motor milestones') - Score: 0.7075
+2026-03-01 12:19:48 - INFO:   Rank 29: HP:0001270 ('Delayed development of motor milestones') - Score: 0.7035
+2026-03-01 12:19:48 - INFO:   Rank 30: HP:0001263 ('Delayed development') - Score: 0.7024
+2026-03-01 12:19:48 - INFO:   Rank 31: HP:0001263 ('Psychomotor developmental delay') - Score: 0.7019
+2026-03-01 12:19:48 - INFO:   Rank 32: HP:0001263 ('Motormental retardation') - Score: 0.7005
+2026-03-01 12:19:48 - INFO:   Rank 33: HP:0002376 ('Psychomotor regression, progressive') - Score: 0.6956
+2026-03-01 12:19:48 - INFO:   Rank 34: HP:0001268 ('Intellectual deterioration') - Score: 0.6934
+2026-03-01 12:19:48 - INFO:   Rank 35: HP:0001263 ('Motor and developmental delay') - Score: 0.6856
+2026-03-01 12:19:48 - INFO:   Rank 36: HP:0012434 ('Delayed social development') - Score: 0.6851
+2026-03-01 12:19:48 - INFO:   Rank 37: HP:0012758 ('neurodevelopmental delay') - Score: 0.6823
+2026-03-01 12:19:48 - INFO:   Rank 38: HP:0012758 ('Neurodevelopmental delay') - Score: 0.6823
+2026-03-01 12:19:48 - INFO:   Rank 39: HP:0002376 ('Loss of developmental milestones') - Score: 0.6743
+2026-03-01 12:19:48 - INFO:   Rank 40: HP:0001263 ('Psychomotor delay') - Score: 0.6731
+2026-03-01 12:19:48 - INFO:   Rank 41: HP:0001256 ('mild intellectual development disorder') - Score: 0.6721
+2026-03-01 12:19:48 - INFO:   Rank 42: HP:0002194 ('Delayed gross motor development') - Score: 0.6715
+2026-03-01 12:19:48 - INFO:   Rank 43: HP:0012434 ('Delayed milestone development') - Score: 0.6712
+2026-03-01 12:19:48 - INFO:   Rank 44: HP:0001270 ('Motor retardation') - Score: 0.6700
+2026-03-01 12:19:48 - INFO: --- Final Search Results for 'neuropsychomotor regression of development' (Top 11) ---
+2026-03-01 12:19:48 - INFO:   Final Rank 0: HP:0002376 (Synonym: 'Neurodevelopmental regression') - Score: 0.8093
+2026-03-01 12:19:48 - INFO:   Final Rank 1: HP:0033044 (Synonym: 'Regression of motor skills') - Score: 0.7928
+2026-03-01 12:19:48 - INFO:   Final Rank 2: HP:0001263 (Synonym: 'Lack of psychomotor development') - Score: 0.7739
+2026-03-01 12:19:48 - INFO:   Final Rank 3: HP:0001270 (Synonym: 'Delay in motor development') - Score: 0.7464
+2026-03-01 12:19:48 - INFO:   Final Rank 4: HP:0034332 (Synonym: 'Cognitive regression') - Score: 0.7196
+2026-03-01 12:19:48 - INFO:   Final Rank 5: HP:0010862 (Synonym: 'Delayed fine motor development') - Score: 0.7118
+2026-03-01 12:19:48 - INFO:   Final Rank 6: HP:0001268 (Synonym: 'Intellectual deterioration') - Score: 0.6934
+2026-03-01 12:19:48 - INFO:   Final Rank 7: HP:0012434 (Synonym: 'Delayed social development') - Score: 0.6851
+2026-03-01 12:19:48 - INFO:   Final Rank 8: HP:0012758 (Synonym: 'neurodevelopmental delay') - Score: 0.6823
+2026-03-01 12:19:48 - INFO:   Final Rank 9: HP:0001256 (Synonym: 'mild intellectual development disorder') - Score: 0.6721
+2026-03-01 12:19:48 - INFO:   Final Rank 10: HP:0002194 (Synonym: 'Delayed gross motor development') - Score: 0.6715
+2026-03-01 12:19:48 - INFO: For phrase 'neuropsychomotor regression of development', matched context sentence: 'Ataxia and neuropsychomotor regression of development were also observed from the age of 4.5 years, when treatment with valproic acid was introduced'
+2026-03-01 12:19:48 - INFO: --- Phrase Search Results for 'absence of sleep spindles' ---
+2026-03-01 12:19:48 - INFO:   Rank 0: HP:0001746 ('Absent spleen') - Score: 0.6824
+2026-03-01 12:19:48 - INFO:   Rank 1: HP:0025233 ('Sleep paralysis') - Score: 0.6662
+2026-03-01 12:19:48 - INFO:   Rank 2: HP:5200309 ('Short slow wave sleep') - Score: 0.6656
+2026-03-01 12:19:48 - INFO:   Rank 3: HP:0002293 ('Absence of scalp hair') - Score: 0.6564
+2026-03-01 12:19:48 - INFO:   Rank 4: HP:0011147 ('Typical absence seizures') - Score: 0.6514
+2026-03-01 12:19:48 - INFO:   Rank 5: HP:0007270 ('atypical absence seizures') - Score: 0.6510
+2026-03-01 12:19:48 - INFO:   Rank 6: HP:0007270 ('Atypical absence seizures') - Score: 0.6510
+2026-03-01 12:19:48 - INFO:   Rank 7: HP:0002121 ('Absence seizures') - Score: 0.6475
+2026-03-01 12:19:48 - INFO:   Rank 8: HP:0007270 ('atypical seizure absence') - Score: 0.6420
+2026-03-01 12:19:48 - INFO:   Rank 9: HP:0011147 ('Typical absence seizure') - Score: 0.6420
+2026-03-01 12:19:48 - INFO:   Rank 10: HP:0032558 ('Absent sperm flagella') - Score: 0.6408
+2026-03-01 12:19:48 - INFO:   Rank 11: HP:0033063 ('Shortened sleep phase') - Score: 0.6408
+2026-03-01 12:19:48 - INFO:   Rank 12: HP:0007270 ('atypical absence seizure') - Score: 0.6407
+2026-03-01 12:19:48 - INFO:   Rank 13: HP:0007270 ('Atypical absence seizure') - Score: 0.6407
+2026-03-01 12:19:48 - INFO:   Rank 14: HP:0002330 ('Sleep attacks') - Score: 0.6399
+2026-03-01 12:19:48 - INFO:   Rank 15: HP:0031491 ('Continuous spike and waves during slow sleep') - Score: 0.6397
+2026-03-01 12:19:48 - INFO:   Rank 16: HP:0002121 ('Absence seizure') - Score: 0.6384
+2026-03-01 12:19:48 - INFO:   Rank 17: HP:0031518 ('Absent posterior alpha rhythm') - Score: 0.6378
+2026-03-01 12:19:48 - INFO:   Rank 18: HP:0002293 ('Missing scalp hair') - Score: 0.6343
+2026-03-01 12:19:48 - INFO:   Rank 19: HP:0031849 ('Sleep-wake inversion') - Score: 0.6339
+2026-03-01 12:19:48 - INFO:   Rank 20: HP:0500023 ('Absent shoulder muscle') - Score: 0.6337
+2026-03-01 12:19:48 - INFO:   Rank 21: HP:0031873 ('Advanced sleep onset') - Score: 0.6313
+2026-03-01 12:19:48 - INFO:   Rank 22: HP:0032863 ('Typical absence status epilepticus') - Score: 0.6300
+2026-03-01 12:19:48 - INFO:   Rank 23: HP:0032863 ('Simple absence status epilepticus') - Score: 0.6288
+2026-03-01 12:19:48 - INFO:   Rank 24: HP:0033122 ('Absent P wave') - Score: 0.6285
+2026-03-01 12:19:48 - INFO:   Rank 25: HP:0031491 ('Electrical status epilepticus during slow-wave sleep') - Score: 0.6276
+2026-03-01 12:19:48 - INFO:   Rank 26: HP:5200304 ('Short N1 sleep') - Score: 0.6263
+2026-03-01 12:19:48 - INFO:   Rank 27: HP:0002330 ('Sleep attack') - Score: 0.6258
+2026-03-01 12:19:48 - INFO:   Rank 28: HP:5200293 ('Sleep-wake transition abnormality') - Score: 0.6248
+2026-03-01 12:19:48 - INFO:   Rank 29: HP:0032860 ('Absence status epilepticus') - Score: 0.6237
+2026-03-01 12:19:48 - INFO:   Rank 30: HP:5200298 ('Abnormal sleep architecture') - Score: 0.6235
+2026-03-01 12:19:48 - INFO:   Rank 31: HP:0031039 ('Spermatocytic arrest') - Score: 0.6234
+2026-03-01 12:19:48 - INFO:   Rank 32: HP:0031951 ('Sleep seizures') - Score: 0.6234
+2026-03-01 12:19:48 - INFO:   Rank 33: HP:0031874 ('Delayed sleep onset') - Score: 0.6230
+2026-03-01 12:19:48 - INFO:   Rank 34: HP:0002689 ('Missing sinuses') - Score: 0.6220
+2026-03-01 12:19:48 - INFO:   Rank 35: HP:0011147 ('Typical absence') - Score: 0.6211
+2026-03-01 12:19:48 - INFO:   Rank 36: HP:0011152 ('Early onset absence seizures') - Score: 0.6202
+2026-03-01 12:19:48 - INFO:   Rank 37: HP:0010451 ('Absent/small spleen') - Score: 0.6200
+2026-03-01 12:19:48 - INFO:   Rank 38: HP:0001344 ('Absent speech') - Score: 0.6194
+2026-03-01 12:19:48 - INFO:   Rank 39: HP:5200307 ('Short N2 sleep') - Score: 0.6187
+2026-03-01 12:19:48 - INFO:   Rank 40: HP:0100785 ('Inability to sleep') - Score: 0.6167
+2026-03-01 12:19:48 - INFO:   Rank 41: HP:0002104 ('Absence of spontaneous respiration') - Score: 0.6155
+2026-03-01 12:19:48 - INFO:   Rank 42: HP:0011150 ('Myoclonic absence') - Score: 0.6153
+2026-03-01 12:19:48 - INFO:   Rank 43: HP:0025199 ('Fragmented sleep') - Score: 0.6140
+2026-03-01 12:19:48 - INFO:   Rank 44: HP:0011151 ('atypical absence status epilepticus') - Score: 0.6139
+2026-03-01 12:19:48 - INFO: --- Final Search Results for 'absence of sleep spindles' (Top 15) ---
+2026-03-01 12:19:48 - INFO:   Final Rank 0: HP:0001746 (Synonym: 'Absent spleen') - Score: 0.6824
+2026-03-01 12:19:48 - INFO:   Final Rank 1: HP:0025233 (Synonym: 'Sleep paralysis') - Score: 0.6662
+2026-03-01 12:19:48 - INFO:   Final Rank 2: HP:5200309 (Synonym: 'Short slow wave sleep') - Score: 0.6656
+2026-03-01 12:19:48 - INFO:   Final Rank 3: HP:0002293 (Synonym: 'Absence of scalp hair') - Score: 0.6564
+2026-03-01 12:19:48 - INFO:   Final Rank 4: HP:0011147 (Synonym: 'Typical absence seizures') - Score: 0.6514
+2026-03-01 12:19:48 - INFO:   Final Rank 5: HP:0007270 (Synonym: 'atypical absence seizures') - Score: 0.6510
+2026-03-01 12:19:48 - INFO:   Final Rank 6: HP:0002121 (Synonym: 'Absence seizures') - Score: 0.6475
+2026-03-01 12:19:48 - INFO:   Final Rank 7: HP:0032558 (Synonym: 'Absent sperm flagella') - Score: 0.6408
+2026-03-01 12:19:48 - INFO:   Final Rank 8: HP:0033063 (Synonym: 'Shortened sleep phase') - Score: 0.6408
+2026-03-01 12:19:48 - INFO:   Final Rank 9: HP:0002330 (Synonym: 'Sleep attacks') - Score: 0.6399
+2026-03-01 12:19:48 - INFO:   Final Rank 10: HP:0031491 (Synonym: 'Continuous spike and waves during slow sleep') - Score: 0.6397
+2026-03-01 12:19:48 - INFO:   Final Rank 11: HP:0031518 (Synonym: 'Absent posterior alpha rhythm') - Score: 0.6378
+2026-03-01 12:19:48 - INFO:   Final Rank 12: HP:0031849 (Synonym: 'Sleep-wake inversion') - Score: 0.6339
+2026-03-01 12:19:48 - INFO:   Final Rank 13: HP:0500023 (Synonym: 'Absent shoulder muscle') - Score: 0.6337
+2026-03-01 12:19:48 - INFO:   Final Rank 14: HP:0031873 (Synonym: 'Advanced sleep onset') - Score: 0.6313
+2026-03-01 12:19:48 - INFO: For phrase 'absence of sleep spindles', matched context sentence: 'Electroencephalography evaluations as follows: a) at the age of 4 years, Electroencephalography showed absence of sleep spindles and spike-wave discharges in the posterior region of the brain'
+2026-03-01 12:19:48 - INFO: --- Phrase Search Results for 'spike-wave discharges in the posterior region of the brain' ---
+2026-03-01 12:19:48 - INFO:   Rank 0: HP:0010847 ('Electroencephalogram demonstrated spike-slow wave discharges') - Score: 0.7423
+2026-03-01 12:19:48 - INFO:   Rank 1: HP:0010850 ('EEG with spike-wave complexes') - Score: 0.7089
+2026-03-01 12:19:48 - INFO:   Rank 2: HP:0011197 ('EEG with focal spike waves') - Score: 0.6591
+2026-03-01 12:19:48 - INFO:   Rank 3: HP:0011199 ('EEG with generalized sharp slow waves') - Score: 0.6473
+2026-03-01 12:19:48 - INFO:   Rank 4: HP:0011295 ('EEG with parietal sharp waves') - Score: 0.6444
+2026-03-01 12:19:48 - INFO:   Rank 5: HP:0011199 ('EEG with generalised sharp slow waves') - Score: 0.6403
+2026-03-01 12:19:48 - INFO:   Rank 6: HP:0012012 ('EEG with parietal focal spike waves') - Score: 0.6377
+2026-03-01 12:19:48 - INFO:   Rank 7: HP:0011288 ('EEG with parietal sharp slow waves') - Score: 0.6360
+2026-03-01 12:19:48 - INFO:   Rank 8: HP:0010847 ('EEG with spike-wave complexes (<2.5 Hz)') - Score: 0.6316
+2026-03-01 12:19:48 - INFO:   Rank 9: HP:0031491 ('Continuous spike and waves during slow sleep') - Score: 0.6298
+2026-03-01 12:19:48 - INFO:   Rank 10: HP:0010849 ('EEG with 3-4-Hz spike waves') - Score: 0.6266
+2026-03-01 12:19:48 - INFO:   Rank 11: HP:0001326 ('EEG with irregular generalized spike and wave complexes') - Score: 0.6245
+2026-03-01 12:19:48 - INFO:   Rank 12: HP:0025402 ('Square-wave jerks') - Score: 0.6188
+2026-03-01 12:19:48 - INFO:   Rank 13: HP:0001326 ('EEG with irregular generalised spike and wave complexes') - Score: 0.6159
+2026-03-01 12:19:48 - INFO:   Rank 14: HP:0032411 ('Subcortical band heterotopia posterior predominant') - Score: 0.6152
+2026-03-01 12:19:48 - INFO:   Rank 15: HP:0011196 ('EEG with focal sharp waves') - Score: 0.6135
+2026-03-01 12:19:48 - INFO:   Rank 16: HP:0011182 ('Epileptiform EEG discharges') - Score: 0.6118
+2026-03-01 12:19:48 - INFO:   Rank 17: HP:0012000 ('EEG with generalized spikes') - Score: 0.6090
+2026-03-01 12:19:48 - INFO:   Rank 18: HP:0011293 ('EEG with central sharp waves') - Score: 0.6086
+2026-03-01 12:19:48 - INFO:   Rank 19: HP:0012000 ('EEG with generalised spikes') - Score: 0.6081
+2026-03-01 12:19:48 - INFO:   Rank 20: HP:0010848 ('EEG with spike-wave complexes (2.5-3.5 Hz)') - Score: 0.6039
+2026-03-01 12:19:48 - INFO:   Rank 21: HP:0011195 ('EEG with focal sharp slow waves') - Score: 0.6015
+2026-03-01 12:19:48 - INFO:   Rank 22: HP:0012009 ('EEG with central focal spike waves') - Score: 0.6009
+2026-03-01 12:19:48 - INFO:   Rank 23: HP:0011292 ('EEG with occipital sharp waves') - Score: 0.5977
+2026-03-01 12:19:48 - INFO:   Rank 24: HP:0012017 ('EEG with parietal focal spikes') - Score: 0.5930
+2026-03-01 12:19:48 - INFO:   Rank 25: HP:0011287 ('EEG with occipital sharp slow waves') - Score: 0.5924
+2026-03-01 12:19:48 - INFO:   Rank 26: HP:0031491 ('Electrical status epilepticus during slow-wave sleep') - Score: 0.5916
+2026-03-01 12:19:48 - INFO:   Rank 27: HP:0011291 ('EEG with central sharp slow waves') - Score: 0.5902
+2026-03-01 12:19:48 - INFO:   Rank 28: HP:0030007 ('EMG: positive sharp waves') - Score: 0.5893
+2026-03-01 12:19:48 - INFO:   Rank 29: HP:0030007 ('emg positive sharp waves') - Score: 0.5882
+2026-03-01 12:19:48 - INFO:   Rank 30: HP:0012011 ('EEG with occipital focal spike waves') - Score: 0.5848
+2026-03-01 12:19:48 - INFO:   Rank 31: HP:0012557 ('EEG with centrotemporal focal spike waves') - Score: 0.5821
+2026-03-01 12:19:48 - INFO:   Rank 32: HP:0032411 ('Posterior predominant subcortical band heterotopia') - Score: 0.5803
+2026-03-01 12:19:48 - INFO:   Rank 33: HP:0010849 ('EEG with spike-wave complexes (>3.5 Hz)') - Score: 0.5787
+2026-03-01 12:19:48 - INFO:   Rank 34: HP:0011294 ('EEG with frontal sharp waves') - Score: 0.5779
+2026-03-01 12:19:48 - INFO:   Rank 35: HP:0011290 ('EEG with frontal sharp slow waves') - Score: 0.5766
+2026-03-01 12:19:48 - INFO:   Rank 36: HP:0011188 ('Focal EEG discharges with secondary generalisation') - Score: 0.5763
+2026-03-01 12:19:48 - INFO:   Rank 37: HP:0032195 ('Abnormal S wave') - Score: 0.5750
+2026-03-01 12:19:48 - INFO:   Rank 38: HP:0011193 ('EEG with focal spikes') - Score: 0.5738
+2026-03-01 12:19:48 - INFO:   Rank 39: HP:0030007 ('electromyogram positive sharp waves') - Score: 0.5737
+2026-03-01 12:19:48 - INFO:   Rank 40: HP:0033719 ('EEG with parietal epileptiform discharges') - Score: 0.5728
+2026-03-01 12:19:48 - INFO:   Rank 41: HP:5200309 ('Short slow wave sleep') - Score: 0.5714
+2026-03-01 12:19:48 - INFO:   Rank 42: HP:0011180 ('Partial beta-EEG') - Score: 0.5713
+2026-03-01 12:19:48 - INFO:   Rank 43: HP:0000931 ('Thinning and bulging of posterior skull bones') - Score: 0.5709
+2026-03-01 12:19:48 - INFO:   Rank 44: HP:0011188 ('Focal EEG discharges with secondary generalization') - Score: 0.5683
+2026-03-01 12:19:48 - INFO: --- Final Search Results for 'spike-wave discharges in the posterior region of the brain' (Top 15) ---
+2026-03-01 12:19:48 - INFO:   Final Rank 0: HP:0010847 (Synonym: 'Electroencephalogram demonstrated spike-slow wave discharges') - Score: 0.7423
+2026-03-01 12:19:48 - INFO:   Final Rank 1: HP:0010850 (Synonym: 'EEG with spike-wave complexes') - Score: 0.7089
+2026-03-01 12:19:48 - INFO:   Final Rank 2: HP:0011197 (Synonym: 'EEG with focal spike waves') - Score: 0.6591
+2026-03-01 12:19:48 - INFO:   Final Rank 3: HP:0011199 (Synonym: 'EEG with generalized sharp slow waves') - Score: 0.6473
+2026-03-01 12:19:48 - INFO:   Final Rank 4: HP:0011295 (Synonym: 'EEG with parietal sharp waves') - Score: 0.6444
+2026-03-01 12:19:48 - INFO:   Final Rank 5: HP:0012012 (Synonym: 'EEG with parietal focal spike waves') - Score: 0.6377
+2026-03-01 12:19:48 - INFO:   Final Rank 6: HP:0011288 (Synonym: 'EEG with parietal sharp slow waves') - Score: 0.6360
+2026-03-01 12:19:48 - INFO:   Final Rank 7: HP:0031491 (Synonym: 'Continuous spike and waves during slow sleep') - Score: 0.6298
+2026-03-01 12:19:48 - INFO:   Final Rank 8: HP:0010849 (Synonym: 'EEG with 3-4-Hz spike waves') - Score: 0.6266
+2026-03-01 12:19:48 - INFO:   Final Rank 9: HP:0001326 (Synonym: 'EEG with irregular generalized spike and wave complexes') - Score: 0.6245
+2026-03-01 12:19:48 - INFO:   Final Rank 10: HP:0025402 (Synonym: 'Square-wave jerks') - Score: 0.6188
+2026-03-01 12:19:48 - INFO:   Final Rank 11: HP:0032411 (Synonym: 'Subcortical band heterotopia posterior predominant') - Score: 0.6152
+2026-03-01 12:19:48 - INFO:   Final Rank 12: HP:0011196 (Synonym: 'EEG with focal sharp waves') - Score: 0.6135
+2026-03-01 12:19:48 - INFO:   Final Rank 13: HP:0011182 (Synonym: 'Epileptiform EEG discharges') - Score: 0.6118
+2026-03-01 12:19:48 - INFO:   Final Rank 14: HP:0012000 (Synonym: 'EEG with generalized spikes') - Score: 0.6090
+2026-03-01 12:19:48 - INFO: For phrase 'spike-wave discharges in the posterior region of the brain', matched context sentence: 'Electroencephalography evaluations as follows: a) at the age of 4 years, Electroencephalography showed absence of sleep spindles and spike-wave discharges in the posterior region of the brain'
+2026-03-01 12:19:48 - INFO: --- Phrase Search Results for 'worsening of the background activity of sleep' ---
+2026-03-01 12:19:48 - INFO:   Rank 0: HP:0025286 ('Worsened by activity') - Score: 0.7284
+2026-03-01 12:19:48 - INFO:   Rank 1: HP:5200292 ('Unrefreshing sleep') - Score: 0.6798
+2026-03-01 12:19:48 - INFO:   Rank 2: HP:0025286 ('Aggravated by activity') - Score: 0.6707
+2026-03-01 12:19:48 - INFO:   Rank 3: HP:5200292 ('Non-refreshing sleep') - Score: 0.6414
+2026-03-01 12:19:48 - INFO:   Rank 4: HP:0025288 ('Excessive sleep') - Score: 0.6392
+2026-03-01 12:19:48 - INFO:   Rank 5: HP:6000456 ('Excessive sleep inertia') - Score: 0.6376
+2026-03-01 12:19:48 - INFO:   Rank 6: HP:0002330 ('Sleep attacks') - Score: 0.6283
+2026-03-01 12:19:48 - INFO:   Rank 7: HP:0002330 ('Sleep attack') - Score: 0.6273
+2026-03-01 12:19:48 - INFO:   Rank 8: HP:4000064 ('Poor sleep') - Score: 0.6247
+2026-03-01 12:19:48 - INFO:   Rank 9: HP:0025286 ('Worse with activity') - Score: 0.6241
+2026-03-01 12:19:48 - INFO:   Rank 10: HP:0025184 ('Arousal related sleep disturbance') - Score: 0.6236
+2026-03-01 12:19:48 - INFO:   Rank 11: HP:0001262 ('More than typical sleepiness during day') - Score: 0.6150
+2026-03-01 12:19:48 - INFO:   Rank 12: HP:0025189 ('Sleep starts') - Score: 0.6125
+2026-03-01 12:19:48 - INFO:   Rank 13: HP:6000058 ('Exacerbation of eyelid lesion by crying') - Score: 0.6123
+2026-03-01 12:19:48 - INFO:   Rank 14: HP:0031849 ('Reversed sleep-wake cycle') - Score: 0.6112
+2026-03-01 12:19:48 - INFO:   Rank 15: HP:5200300 ('Abnormal movement during sleep') - Score: 0.6098
+2026-03-01 12:19:48 - INFO:   Rank 16: HP:0002360 ('Sleep-wake disturbance') - Score: 0.6063
+2026-03-01 12:19:48 - INFO:   Rank 17: HP:0025184 ('Arousal parasomnia') - Score: 0.6054
+2026-03-01 12:19:48 - INFO:   Rank 18: HP:0002360 ('Sleep disturbance') - Score: 0.6048
+2026-03-01 12:19:48 - INFO:   Rank 19: HP:0002344 ('Worsening neurological symptoms') - Score: 0.6046
+2026-03-01 12:19:48 - INFO:   Rank 20: HP:4000064 ('Low-quality sleep') - Score: 0.6045
+2026-03-01 12:19:48 - INFO:   Rank 21: HP:5200296 ('Abnormality waking up') - Score: 0.6035
+2026-03-01 12:19:48 - INFO:   Rank 22: HP:0001262 ('Excessive daytime somnolence') - Score: 0.6005
+2026-03-01 12:19:48 - INFO:   Rank 23: HP:0031354 ('Increased sleep latency') - Score: 0.6005
+2026-03-01 12:19:48 - INFO:   Rank 24: HP:0002360 ('Sleep abnormality') - Score: 0.5981
+2026-03-01 12:19:48 - INFO:   Rank 25: HP:5200297 ('Abnormal transition from wakefulness to sleep') - Score: 0.5979
+2026-03-01 12:19:48 - INFO:   Rank 26: HP:0006979 ('Sleep-wake mistiming') - Score: 0.5978
+2026-03-01 12:19:48 - INFO:   Rank 27: HP:4000064 ('Poor sleep quality') - Score: 0.5974
+2026-03-01 12:19:48 - INFO:   Rank 28: HP:0025234 ('Event that disrupts sleep') - Score: 0.5971
+2026-03-01 12:19:48 - INFO:   Rank 29: HP:0025199 ('Broken sleep') - Score: 0.5969
+2026-03-01 12:19:48 - INFO:   Rank 30: HP:0031355 ('Waking up several times during the night') - Score: 0.5964
+2026-03-01 12:19:48 - INFO:   Rank 31: HP:0002329 ('Sleepy') - Score: 0.5961
+2026-03-01 12:19:48 - INFO:   Rank 32: HP:5200296 ('Abnormal transition from sleep to wakefulness') - Score: 0.5947
+2026-03-01 12:19:48 - INFO:   Rank 33: HP:5200283 ('Difficult respiration during sleep') - Score: 0.5942
+2026-03-01 12:19:48 - INFO:   Rank 34: HP:0002360 ('Sleep disturbances') - Score: 0.5927
+2026-03-01 12:19:48 - INFO:   Rank 35: HP:5200305 ('Paradoxical insomnia') - Score: 0.5919
+2026-03-01 12:19:48 - INFO:   Rank 36: HP:0025199 ('Interrupted sleep') - Score: 0.5916
+2026-03-01 12:19:48 - INFO:   Rank 37: HP:0034312 ('Sleep-related hypoxemia') - Score: 0.5910
+2026-03-01 12:19:48 - INFO:   Rank 38: HP:5200040 ('Excessively quiet speech') - Score: 0.5902
+2026-03-01 12:19:48 - INFO:   Rank 39: HP:5200297 ('Abnormal falling asleep') - Score: 0.5901
+2026-03-01 12:19:48 - INFO:   Rank 40: HP:0025365 ('Non-24 sleep pattern') - Score: 0.5876
+2026-03-01 12:19:48 - INFO:   Rank 41: HP:0031356 ('Late insomnia') - Score: 0.5864
+2026-03-01 12:19:48 - INFO:   Rank 42: HP:5200287 ('Disturbing dreams') - Score: 0.5853
+2026-03-01 12:19:48 - INFO:   Rank 43: HP:4000064 ('Sleeping badly') - Score: 0.5851
+2026-03-01 12:19:48 - INFO:   Rank 44: HP:0025236 ('Sleep walking') - Score: 0.5835
+2026-03-01 12:19:48 - INFO: --- Final Search Results for 'worsening of the background activity of sleep' (Top 15) ---
+2026-03-01 12:19:48 - INFO:   Final Rank 0: HP:0025286 (Synonym: 'Worsened by activity') - Score: 0.7284
+2026-03-01 12:19:48 - INFO:   Final Rank 1: HP:5200292 (Synonym: 'Unrefreshing sleep') - Score: 0.6798
+2026-03-01 12:19:48 - INFO:   Final Rank 2: HP:0025288 (Synonym: 'Excessive sleep') - Score: 0.6392
+2026-03-01 12:19:48 - INFO:   Final Rank 3: HP:6000456 (Synonym: 'Excessive sleep inertia') - Score: 0.6376
+2026-03-01 12:19:48 - INFO:   Final Rank 4: HP:0002330 (Synonym: 'Sleep attacks') - Score: 0.6283
+2026-03-01 12:19:48 - INFO:   Final Rank 5: HP:4000064 (Synonym: 'Poor sleep') - Score: 0.6247
+2026-03-01 12:19:48 - INFO:   Final Rank 6: HP:0025184 (Synonym: 'Arousal related sleep disturbance') - Score: 0.6236
+2026-03-01 12:19:48 - INFO:   Final Rank 7: HP:0001262 (Synonym: 'More than typical sleepiness during day') - Score: 0.6150
+2026-03-01 12:19:48 - INFO:   Final Rank 8: HP:0025189 (Synonym: 'Sleep starts') - Score: 0.6125
+2026-03-01 12:19:48 - INFO:   Final Rank 9: HP:6000058 (Synonym: 'Exacerbation of eyelid lesion by crying') - Score: 0.6123
+2026-03-01 12:19:48 - INFO:   Final Rank 10: HP:0031849 (Synonym: 'Reversed sleep-wake cycle') - Score: 0.6112
+2026-03-01 12:19:48 - INFO:   Final Rank 11: HP:5200300 (Synonym: 'Abnormal movement during sleep') - Score: 0.6098
+2026-03-01 12:19:48 - INFO:   Final Rank 12: HP:0002360 (Synonym: 'Sleep-wake disturbance') - Score: 0.6063
+2026-03-01 12:19:48 - INFO:   Final Rank 13: HP:0002344 (Synonym: 'Worsening neurological symptoms') - Score: 0.6046
+2026-03-01 12:19:48 - INFO:   Final Rank 14: HP:5200296 (Synonym: 'Abnormality waking up') - Score: 0.6035
+2026-03-01 12:19:48 - INFO: For phrase 'worsening of the background activity of sleep', matched context sentence: 'b) at the age of 6 years, the second Electroencephalography showed a worsening of the background activity of sleep and an increase in epileptiform discharges with a multifocal pattern, in addition to generalized spike-waves and c) at the age of 7 years, the third Electroencephalography showed a more pronounced increase in generalized epileptiform discharges followed by a transient attenuation of background activity'
+2026-03-01 12:19:48 - INFO: --- Phrase Search Results for 'increase in epileptiform discharges with a multifocal pattern' ---
+2026-03-01 12:19:48 - INFO:   Rank 0: HP:0010841 ('Multifocal epileptiform discharges') - Score: 0.8565
+2026-03-01 12:19:48 - INFO:   Rank 1: HP:0011189 ('Bilateral multifocal epileptiform discharges') - Score: 0.8018
+2026-03-01 12:19:48 - INFO:   Rank 2: HP:0011190 ('Uni- and bilateral multifocal epileptiform discharges') - Score: 0.7900
+2026-03-01 12:19:48 - INFO:   Rank 3: HP:0011191 ('Unilateral multifocal epileptiform discharges') - Score: 0.7523
+2026-03-01 12:19:48 - INFO:   Rank 4: HP:0010841 ('Multifocal EEG abnormality') - Score: 0.7505
+2026-03-01 12:19:48 - INFO:   Rank 5: HP:0011185 ('EEG with focal epileptiform discharges') - Score: 0.7195
+2026-03-01 12:19:48 - INFO:   Rank 6: HP:0011192 ('Polymorphic focal epileptiform discharges') - Score: 0.7080
+2026-03-01 12:19:48 - INFO:   Rank 7: HP:0011198 ('EEG with generalised epileptiform discharges') - Score: 0.6961
+2026-03-01 12:19:48 - INFO:   Rank 8: HP:0011198 ('EEG with generalized epileptiform discharges') - Score: 0.6902
+2026-03-01 12:19:48 - INFO:   Rank 9: HP:0011182 ('Epileptiform EEG discharges') - Score: 0.6716
+2026-03-01 12:19:48 - INFO:   Rank 10: HP:0011200 ('EEG with generalized polymorphic epileptiform discharges') - Score: 0.6651
+2026-03-01 12:19:48 - INFO:   Rank 11: HP:0011200 ('EEG with generalised polymorphic epileptiform discharges') - Score: 0.6642
+2026-03-01 12:19:48 - INFO:   Rank 12: HP:0031165 ('Multifocal onset seizures') - Score: 0.6575
+2026-03-01 12:19:48 - INFO:   Rank 13: HP:0031165 ('Multifocal seizures') - Score: 0.6545
+2026-03-01 12:19:48 - INFO:   Rank 14: HP:0032665 ('Repeated focal motor seizures') - Score: 0.6475
+2026-03-01 12:19:48 - INFO:   Rank 15: HP:0030468 ('Abnormal multifocal electroretinogram') - Score: 0.6451
+2026-03-01 12:19:48 - INFO:   Rank 16: HP:0010844 ('EEG with multifocal slow activity') - Score: 0.6444
+2026-03-01 12:19:48 - INFO:   Rank 17: HP:0033716 ('EEG with frontal epileptiform discharges') - Score: 0.6438
+2026-03-01 12:19:48 - INFO:   Rank 18: HP:0011187 ('Focal EEG discharges with propagation to ipsilateral hemisphere') - Score: 0.6391
+2026-03-01 12:19:48 - INFO:   Rank 19: HP:0011188 ('Focal EEG discharges with secondary generalization') - Score: 0.6349
+2026-03-01 12:19:48 - INFO:   Rank 20: HP:0011188 ('Focal EEG discharges with secondary generalisation') - Score: 0.6349
+2026-03-01 12:19:48 - INFO:   Rank 21: HP:0012001 ('EEG with generalised polyspikes') - Score: 0.6260
+2026-03-01 12:19:48 - INFO:   Rank 22: HP:0012001 ('EEG with generalized polyspikes') - Score: 0.6227
+2026-03-01 12:19:48 - INFO:   Rank 23: HP:0031533 ('Multifocal sub-RPE deposits') - Score: 0.6208
+2026-03-01 12:19:48 - INFO:   Rank 24: HP:0011183 ('EEG with hyperventilation-induced focal epileptiform discharges') - Score: 0.6151
+2026-03-01 12:19:48 - INFO:   Rank 25: HP:0033719 ('EEG with parietal epileptiform discharges') - Score: 0.6066
+2026-03-01 12:19:48 - INFO:   Rank 26: HP:0033720 ('EEG with occipital epileptiform discharges') - Score: 0.6064
+2026-03-01 12:19:48 - INFO:   Rank 27: HP:0033717 ('EEG with temporal epileptiform discharges') - Score: 0.6060
+2026-03-01 12:19:48 - INFO:   Rank 28: HP:0031530 ('Multifocal subretinal deposits') - Score: 0.6056
+2026-03-01 12:19:48 - INFO:   Rank 29: HP:0011701 ('ectopic atrial tachycardia, multifocal') - Score: 0.6047
+2026-03-01 12:19:48 - INFO:   Rank 30: HP:0032786 ('Migrating focal seizure') - Score: 0.6027
+2026-03-01 12:19:48 - INFO:   Rank 31: HP:0011153 ('motor focal epilepsy') - Score: 0.5987
+2026-03-01 12:19:48 - INFO:   Rank 32: HP:0030651 ('multifocal') - Score: 0.5939
+2026-03-01 12:19:48 - INFO:   Rank 33: HP:0030651 ('Multifocal') - Score: 0.5939
+2026-03-01 12:19:48 - INFO:   Rank 34: HP:0025699 ('Perisylvian hypermetabolism in FDG PET') - Score: 0.5924
+2026-03-01 12:19:48 - INFO:   Rank 35: HP:0032715 ('Focal bilateral motor seizure') - Score: 0.5923
+2026-03-01 12:19:48 - INFO:   Rank 36: HP:0011193 ('EEG with focal spikes') - Score: 0.5911
+2026-03-01 12:19:48 - INFO:   Rank 37: HP:0011168 ('Focal seizure with eyelid myoclonia') - Score: 0.5898
+2026-03-01 12:19:48 - INFO:   Rank 38: HP:0011202 ('EEG with diffuse acceleration') - Score: 0.5898
+2026-03-01 12:19:48 - INFO:   Rank 39: HP:0011166 ('focal onset myoclonic epileptic seizure') - Score: 0.5895
+2026-03-01 12:19:48 - INFO:   Rank 40: HP:0011166 ('focal-onset myoclonic epileptic seizure') - Score: 0.5885
+2026-03-01 12:19:48 - INFO:   Rank 41: HP:0011174 ('focal onset hyperkinetic epileptic seizure') - Score: 0.5877
+2026-03-01 12:19:48 - INFO:   Rank 42: HP:0011153 ('focal onset motor seizure') - Score: 0.5860
+2026-03-01 12:19:48 - INFO:   Rank 43: HP:0032662 ('Focal-onset seizure evolving into generalised convulsive status epilepticus') - Score: 0.5855
+2026-03-01 12:19:48 - INFO:   Rank 44: HP:0025699 ('Perisylvian FDG hypermetabolism') - Score: 0.5852
+2026-03-01 12:19:48 - INFO: --- Final Search Results for 'increase in epileptiform discharges with a multifocal pattern' (Top 15) ---
+2026-03-01 12:19:48 - INFO:   Final Rank 0: HP:0010841 (Synonym: 'Multifocal epileptiform discharges') - Score: 0.8565
+2026-03-01 12:19:48 - INFO:   Final Rank 1: HP:0011189 (Synonym: 'Bilateral multifocal epileptiform discharges') - Score: 0.8018
+2026-03-01 12:19:48 - INFO:   Final Rank 2: HP:0011190 (Synonym: 'Uni- and bilateral multifocal epileptiform discharges') - Score: 0.7900
+2026-03-01 12:19:48 - INFO:   Final Rank 3: HP:0011191 (Synonym: 'Unilateral multifocal epileptiform discharges') - Score: 0.7523
+2026-03-01 12:19:48 - INFO:   Final Rank 4: HP:0011185 (Synonym: 'EEG with focal epileptiform discharges') - Score: 0.7195
+2026-03-01 12:19:48 - INFO:   Final Rank 5: HP:0011192 (Synonym: 'Polymorphic focal epileptiform discharges') - Score: 0.7080
+2026-03-01 12:19:48 - INFO:   Final Rank 6: HP:0011198 (Synonym: 'EEG with generalised epileptiform discharges') - Score: 0.6961
+2026-03-01 12:19:48 - INFO:   Final Rank 7: HP:0011182 (Synonym: 'Epileptiform EEG discharges') - Score: 0.6716
+2026-03-01 12:19:48 - INFO:   Final Rank 8: HP:0011200 (Synonym: 'EEG with generalized polymorphic epileptiform discharges') - Score: 0.6651
+2026-03-01 12:19:48 - INFO:   Final Rank 9: HP:0031165 (Synonym: 'Multifocal onset seizures') - Score: 0.6575
+2026-03-01 12:19:48 - INFO:   Final Rank 10: HP:0032665 (Synonym: 'Repeated focal motor seizures') - Score: 0.6475
+2026-03-01 12:19:48 - INFO:   Final Rank 11: HP:0030468 (Synonym: 'Abnormal multifocal electroretinogram') - Score: 0.6451
+2026-03-01 12:19:48 - INFO:   Final Rank 12: HP:0010844 (Synonym: 'EEG with multifocal slow activity') - Score: 0.6444
+2026-03-01 12:19:48 - INFO:   Final Rank 13: HP:0033716 (Synonym: 'EEG with frontal epileptiform discharges') - Score: 0.6438
+2026-03-01 12:19:48 - INFO:   Final Rank 14: HP:0011187 (Synonym: 'Focal EEG discharges with propagation to ipsilateral hemisphere') - Score: 0.6391
+2026-03-01 12:19:48 - INFO: For phrase 'increase in epileptiform discharges with a multifocal pattern', matched context sentence: 'b) at the age of 6 years, the second Electroencephalography showed a worsening of the background activity of sleep and an increase in epileptiform discharges with a multifocal pattern, in addition to generalized spike-waves and c) at the age of 7 years, the third Electroencephalography showed a more pronounced increase in generalized epileptiform discharges followed by a transient attenuation of background activity'
+2026-03-01 12:19:48 - INFO: --- Phrase Search Results for 'generalized spike-waves' ---
+2026-03-01 12:19:48 - INFO:   Rank 0: HP:0012000 ('EEG with generalized spikes') - Score: 0.8431
+2026-03-01 12:19:48 - INFO:   Rank 1: HP:0012000 ('EEG with generalised spikes') - Score: 0.8400
+2026-03-01 12:19:48 - INFO:   Rank 2: HP:0011199 ('EEG with generalised sharp slow waves') - Score: 0.8144
+2026-03-01 12:19:48 - INFO:   Rank 3: HP:0011199 ('EEG with generalized sharp slow waves') - Score: 0.8053
+2026-03-01 12:19:48 - INFO:   Rank 4: HP:0001326 ('EEG with irregular generalised spike and wave complexes') - Score: 0.7811
+2026-03-01 12:19:48 - INFO:   Rank 5: HP:0001326 ('EEG with irregular generalized spike and wave complexes') - Score: 0.7795
+2026-03-01 12:19:48 - INFO:   Rank 6: HP:0010850 ('EEG with spike-wave complexes') - Score: 0.7759
+2026-03-01 12:19:48 - INFO:   Rank 7: HP:0010847 ('Electroencephalogram demonstrated spike-slow wave discharges') - Score: 0.7719
+2026-03-01 12:19:48 - INFO:   Rank 8: HP:0002197 ('Generalized seizures') - Score: 0.7512
+2026-03-01 12:19:48 - INFO:   Rank 9: HP:0002197 ('Generalized onset seizure') - Score: 0.7445
+2026-03-01 12:19:48 - INFO:   Rank 10: HP:0002197 ('Generalized-onset seizures') - Score: 0.7444
+2026-03-01 12:19:48 - INFO:   Rank 11: HP:0002197 ('Generalized-onset seizure') - Score: 0.7335
+2026-03-01 12:19:48 - INFO:   Rank 12: HP:0002197 ('Generalised seizures') - Score: 0.7319
+2026-03-01 12:19:48 - INFO:   Rank 13: HP:0002197 ('Generalised onset seizure') - Score: 0.7307
+2026-03-01 12:19:48 - INFO:   Rank 14: HP:0002197 ('Generalised-onset seizure') - Score: 0.7241
+2026-03-01 12:19:48 - INFO:   Rank 15: HP:0011197 ('EEG with focal spike waves') - Score: 0.7230
+2026-03-01 12:19:48 - INFO:   Rank 16: HP:0032842 ('Generalized onset epileptic spasm') - Score: 0.7118
+2026-03-01 12:19:48 - INFO:   Rank 17: HP:0002197 ('Primary generalized seizure') - Score: 0.7104
+2026-03-01 12:19:48 - INFO:   Rank 18: HP:0002069 ('Generalized convulsion') - Score: 0.7101
+2026-03-01 12:19:48 - INFO:   Rank 19: HP:0032677 ('Generalized onset motor seizure') - Score: 0.7078
+2026-03-01 12:19:48 - INFO:   Rank 20: HP:0011198 ('EEG with generalized epileptiform discharges') - Score: 0.7050
+2026-03-01 12:19:48 - INFO:   Rank 21: HP:0032842 ('Generalised onset epileptic spasm') - Score: 0.7017
+2026-03-01 12:19:48 - INFO:   Rank 22: HP:0010845 ('EEG with generalised slow activity') - Score: 0.7012
+2026-03-01 12:19:48 - INFO:   Rank 23: HP:0032842 ('Generalized-onset epileptic spasm') - Score: 0.6997
+2026-03-01 12:19:48 - INFO:   Rank 24: HP:0010845 ('EEG with generalized slow activity') - Score: 0.6993
+2026-03-01 12:19:48 - INFO:   Rank 25: HP:0032677 ('Generalised onset motor seizure') - Score: 0.6985
+2026-03-01 12:19:48 - INFO:   Rank 26: HP:0032677 ('Generalized-onset motor seizure') - Score: 0.6982
+2026-03-01 12:19:48 - INFO:   Rank 27: HP:0002069 ('Generalised convulsion') - Score: 0.6980
+2026-03-01 12:19:48 - INFO:   Rank 28: HP:0002197 ('Primary generalised seizure') - Score: 0.6971
+2026-03-01 12:19:48 - INFO:   Rank 29: HP:0032842 ('Generalised-onset epileptic spasm') - Score: 0.6958
+2026-03-01 12:19:48 - INFO:   Rank 30: HP:0011198 ('EEG with generalised epileptiform discharges') - Score: 0.6957
+2026-03-01 12:19:48 - INFO:   Rank 31: HP:0032677 ('Generalised-onset motor seizure') - Score: 0.6938
+2026-03-01 12:19:48 - INFO:   Rank 32: HP:0030007 ('emg positive sharp waves') - Score: 0.6917
+2026-03-01 12:19:48 - INFO:   Rank 33: HP:0010849 ('EEG with 3-4-Hz spike waves') - Score: 0.6864
+2026-03-01 12:19:48 - INFO:   Rank 34: HP:0010845 ('EEG: generalized slow activity') - Score: 0.6849
+2026-03-01 12:19:48 - INFO:   Rank 35: HP:0010845 ('EEG: generalised slow activity') - Score: 0.6840
+2026-03-01 12:19:48 - INFO:   Rank 36: HP:0002121 ('Generalised non-motor seizure') - Score: 0.6775
+2026-03-01 12:19:48 - INFO:   Rank 37: HP:0010849 ('EEG with spike-wave complexes (>3.5 Hz)') - Score: 0.6743
+2026-03-01 12:19:48 - INFO:   Rank 38: HP:0012001 ('EEG with generalized polyspikes') - Score: 0.6695
+2026-03-01 12:19:48 - INFO:   Rank 39: HP:0030007 ('EMG: positive sharp waves') - Score: 0.6692
+2026-03-01 12:19:48 - INFO:   Rank 40: HP:0030007 ('electromyogram positive sharp waves') - Score: 0.6683
+2026-03-01 12:19:48 - INFO:   Rank 41: HP:0012001 ('EEG with generalised polyspikes') - Score: 0.6676
+2026-03-01 12:19:48 - INFO:   Rank 42: HP:0007334 ('Focal seizure with secondary generalisation') - Score: 0.6651
+2026-03-01 12:19:48 - INFO:   Rank 43: HP:0025402 ('Square-wave jerks') - Score: 0.6591
+2026-03-01 12:19:48 - INFO:   Rank 44: HP:0006677 ('wide qrs complex') - Score: 0.6581
+2026-03-01 12:19:48 - INFO: --- Final Search Results for 'generalized spike-waves' (Top 15) ---
+2026-03-01 12:19:48 - INFO:   Final Rank 0: HP:0012000 (Synonym: 'EEG with generalized spikes') - Score: 0.8431
+2026-03-01 12:19:48 - INFO:   Final Rank 1: HP:0011199 (Synonym: 'EEG with generalised sharp slow waves') - Score: 0.8144
+2026-03-01 12:19:48 - INFO:   Final Rank 2: HP:0001326 (Synonym: 'EEG with irregular generalised spike and wave complexes') - Score: 0.7811
+2026-03-01 12:19:48 - INFO:   Final Rank 3: HP:0010850 (Synonym: 'EEG with spike-wave complexes') - Score: 0.7759
+2026-03-01 12:19:48 - INFO:   Final Rank 4: HP:0010847 (Synonym: 'Electroencephalogram demonstrated spike-slow wave discharges') - Score: 0.7719
+2026-03-01 12:19:48 - INFO:   Final Rank 5: HP:0002197 (Synonym: 'Generalized seizures') - Score: 0.7512
+2026-03-01 12:19:48 - INFO:   Final Rank 6: HP:0011197 (Synonym: 'EEG with focal spike waves') - Score: 0.7230
+2026-03-01 12:19:48 - INFO:   Final Rank 7: HP:0032842 (Synonym: 'Generalized onset epileptic spasm') - Score: 0.7118
+2026-03-01 12:19:48 - INFO:   Final Rank 8: HP:0002069 (Synonym: 'Generalized convulsion') - Score: 0.7101
+2026-03-01 12:19:48 - INFO:   Final Rank 9: HP:0032677 (Synonym: 'Generalized onset motor seizure') - Score: 0.7078
+2026-03-01 12:19:48 - INFO:   Final Rank 10: HP:0011198 (Synonym: 'EEG with generalized epileptiform discharges') - Score: 0.7050
+2026-03-01 12:19:48 - INFO:   Final Rank 11: HP:0010845 (Synonym: 'EEG with generalised slow activity') - Score: 0.7012
+2026-03-01 12:19:48 - INFO:   Final Rank 12: HP:0030007 (Synonym: 'emg positive sharp waves') - Score: 0.6917
+2026-03-01 12:19:48 - INFO:   Final Rank 13: HP:0010849 (Synonym: 'EEG with 3-4-Hz spike waves') - Score: 0.6864
+2026-03-01 12:19:48 - INFO:   Final Rank 14: HP:0002121 (Synonym: 'Generalised non-motor seizure') - Score: 0.6775
+2026-03-01 12:19:48 - INFO: For phrase 'generalized spike-waves', matched context sentence: 'b) at the age of 6 years, the second Electroencephalography showed a worsening of the background activity of sleep and an increase in epileptiform discharges with a multifocal pattern, in addition to generalized spike-waves and c) at the age of 7 years, the third Electroencephalography showed a more pronounced increase in generalized epileptiform discharges followed by a transient attenuation of background activity'
+2026-03-01 12:19:48 - INFO: --- Phrase Search Results for 'increase in generalized epileptiform discharges' ---
+2026-03-01 12:19:48 - INFO:   Rank 0: HP:0011198 ('EEG with generalized epileptiform discharges') - Score: 0.8763
+2026-03-01 12:19:48 - INFO:   Rank 1: HP:0011198 ('EEG with generalised epileptiform discharges') - Score: 0.8686
+2026-03-01 12:19:48 - INFO:   Rank 2: HP:0011182 ('Epileptiform EEG discharges') - Score: 0.7617
+2026-03-01 12:19:48 - INFO:   Rank 3: HP:0012000 ('EEG with generalised spikes') - Score: 0.7413
+2026-03-01 12:19:48 - INFO:   Rank 4: HP:0011200 ('EEG with generalized polymorphic epileptiform discharges') - Score: 0.7407
+2026-03-01 12:19:48 - INFO:   Rank 5: HP:0012000 ('EEG with generalized spikes') - Score: 0.7362
+2026-03-01 12:19:48 - INFO:   Rank 6: HP:0011200 ('EEG with generalised polymorphic epileptiform discharges') - Score: 0.7360
+2026-03-01 12:19:48 - INFO:   Rank 7: HP:0002197 ('Generalised onset seizure') - Score: 0.7249
+2026-03-01 12:19:48 - INFO:   Rank 8: HP:0002197 ('Generalised-onset seizure') - Score: 0.7242
+2026-03-01 12:19:48 - INFO:   Rank 9: HP:0002197 ('Generalized onset seizure') - Score: 0.7173
+2026-03-01 12:19:48 - INFO:   Rank 10: HP:0002197 ('Generalized-onset seizure') - Score: 0.7128
+2026-03-01 12:19:48 - INFO:   Rank 11: HP:0011188 ('Focal EEG discharges with secondary generalisation') - Score: 0.7092
+2026-03-01 12:19:48 - INFO:   Rank 12: HP:0002197 ('Generalized-onset seizures') - Score: 0.7060
+2026-03-01 12:19:48 - INFO:   Rank 13: HP:0011185 ('EEG with focal epileptiform discharges') - Score: 0.6980
+2026-03-01 12:19:48 - INFO:   Rank 14: HP:0002197 ('Primary generalised seizure') - Score: 0.6977
+2026-03-01 12:19:48 - INFO:   Rank 15: HP:0002197 ('Generalised seizures') - Score: 0.6935
+2026-03-01 12:19:48 - INFO:   Rank 16: HP:0002197 ('Generalized seizures') - Score: 0.6918
+2026-03-01 12:19:48 - INFO:   Rank 17: HP:0002197 ('Primary generalized seizure') - Score: 0.6902
+2026-03-01 12:19:48 - INFO:   Rank 18: HP:0011188 ('Focal EEG discharges with secondary generalization') - Score: 0.6869
+2026-03-01 12:19:48 - INFO:   Rank 19: HP:0012001 ('EEG with generalized polyspikes') - Score: 0.6847
+2026-03-01 12:19:48 - INFO:   Rank 20: HP:0010841 ('Multifocal epileptiform discharges') - Score: 0.6841
+2026-03-01 12:19:48 - INFO:   Rank 21: HP:0011184 ('EEG with hyperventilation-induced generalized epileptiform discharges') - Score: 0.6827
+2026-03-01 12:19:48 - INFO:   Rank 22: HP:0002069 ('Generalized convulsion') - Score: 0.6826
+2026-03-01 12:19:48 - INFO:   Rank 23: HP:0012001 ('EEG with generalised polyspikes') - Score: 0.6823
+2026-03-01 12:19:48 - INFO:   Rank 24: HP:0033718 ('EEG with central epileptiform discharges') - Score: 0.6813
+2026-03-01 12:19:48 - INFO:   Rank 25: HP:0002069 ('Generalised convulsion') - Score: 0.6795
+2026-03-01 12:19:48 - INFO:   Rank 26: HP:0011184 ('EEG with hyperventilation-induced generalised epileptiform discharges') - Score: 0.6771
+2026-03-01 12:19:48 - INFO:   Rank 27: HP:0032842 ('Generalised onset epileptic spasm') - Score: 0.6760
+2026-03-01 12:19:48 - INFO:   Rank 28: HP:0032842 ('Generalized onset epileptic spasm') - Score: 0.6756
+2026-03-01 12:19:48 - INFO:   Rank 29: HP:0032842 ('Generalised-onset epileptic spasm') - Score: 0.6748
+2026-03-01 12:19:48 - INFO:   Rank 30: HP:0032842 ('Generalized-onset epileptic spasm') - Score: 0.6686
+2026-03-01 12:19:48 - INFO:   Rank 31: HP:0011202 ('EEG with diffuse acceleration') - Score: 0.6667
+2026-03-01 12:19:48 - INFO:   Rank 32: HP:0033716 ('EEG with frontal epileptiform discharges') - Score: 0.6629
+2026-03-01 12:19:48 - INFO:   Rank 33: HP:0001326 ('EEG with irregular generalised spike and wave complexes') - Score: 0.6614
+2026-03-01 12:19:48 - INFO:   Rank 34: HP:0001326 ('EEG with irregular generalized spike and wave complexes') - Score: 0.6522
+2026-03-01 12:19:48 - INFO:   Rank 35: HP:0003212 ('ige increased') - Score: 0.6483
+2026-03-01 12:19:48 - INFO:   Rank 36: HP:0007334 ('Focal seizure with secondary generalisation') - Score: 0.6481
+2026-03-01 12:19:48 - INFO:   Rank 37: HP:0032677 ('Generalised-onset motor seizure') - Score: 0.6471
+2026-03-01 12:19:48 - INFO:   Rank 38: HP:0032677 ('Generalised onset motor seizure') - Score: 0.6466
+2026-03-01 12:19:48 - INFO:   Rank 39: HP:0003212 ('ige elevated') - Score: 0.6403
+2026-03-01 12:19:48 - INFO:   Rank 40: HP:0032677 ('Generalized onset motor seizure') - Score: 0.6394
+2026-03-01 12:19:48 - INFO:   Rank 41: HP:0010853 ('EEG with periodic lateralized epileptiform discharges') - Score: 0.6379
+2026-03-01 12:19:48 - INFO:   Rank 42: HP:0032677 ('Generalized-onset motor seizure') - Score: 0.6369
+2026-03-01 12:19:48 - INFO:   Rank 43: HP:0025075 ('Increased QRS voltage') - Score: 0.6357
+2026-03-01 12:19:48 - INFO:   Rank 44: HP:0003212 ('Elevated immunoglobulin E') - Score: 0.6340
+2026-03-01 12:19:48 - INFO: --- Final Search Results for 'increase in generalized epileptiform discharges' (Top 15) ---
+2026-03-01 12:19:48 - INFO:   Final Rank 0: HP:0011198 (Synonym: 'EEG with generalized epileptiform discharges') - Score: 0.8763
+2026-03-01 12:19:48 - INFO:   Final Rank 1: HP:0011182 (Synonym: 'Epileptiform EEG discharges') - Score: 0.7617
+2026-03-01 12:19:48 - INFO:   Final Rank 2: HP:0012000 (Synonym: 'EEG with generalised spikes') - Score: 0.7413
+2026-03-01 12:19:48 - INFO:   Final Rank 3: HP:0011200 (Synonym: 'EEG with generalized polymorphic epileptiform discharges') - Score: 0.7407
+2026-03-01 12:19:48 - INFO:   Final Rank 4: HP:0002197 (Synonym: 'Generalised onset seizure') - Score: 0.7249
+2026-03-01 12:19:48 - INFO:   Final Rank 5: HP:0011188 (Synonym: 'Focal EEG discharges with secondary generalisation') - Score: 0.7092
+2026-03-01 12:19:48 - INFO:   Final Rank 6: HP:0011185 (Synonym: 'EEG with focal epileptiform discharges') - Score: 0.6980
+2026-03-01 12:19:48 - INFO:   Final Rank 7: HP:0012001 (Synonym: 'EEG with generalized polyspikes') - Score: 0.6847
+2026-03-01 12:19:48 - INFO:   Final Rank 8: HP:0010841 (Synonym: 'Multifocal epileptiform discharges') - Score: 0.6841
+2026-03-01 12:19:48 - INFO:   Final Rank 9: HP:0011184 (Synonym: 'EEG with hyperventilation-induced generalized epileptiform discharges') - Score: 0.6827
+2026-03-01 12:19:48 - INFO:   Final Rank 10: HP:0002069 (Synonym: 'Generalized convulsion') - Score: 0.6826
+2026-03-01 12:19:48 - INFO:   Final Rank 11: HP:0033718 (Synonym: 'EEG with central epileptiform discharges') - Score: 0.6813
+2026-03-01 12:19:48 - INFO:   Final Rank 12: HP:0032842 (Synonym: 'Generalised onset epileptic spasm') - Score: 0.6760
+2026-03-01 12:19:48 - INFO:   Final Rank 13: HP:0011202 (Synonym: 'EEG with diffuse acceleration') - Score: 0.6667
+2026-03-01 12:19:48 - INFO:   Final Rank 14: HP:0033716 (Synonym: 'EEG with frontal epileptiform discharges') - Score: 0.6629
+2026-03-01 12:19:48 - INFO: For phrase 'increase in generalized epileptiform discharges', matched context sentence: 'b) at the age of 6 years, the second Electroencephalography showed a worsening of the background activity of sleep and an increase in epileptiform discharges with a multifocal pattern, in addition to generalized spike-waves and c) at the age of 7 years, the third Electroencephalography showed a more pronounced increase in generalized epileptiform discharges followed by a transient attenuation of background activity'
+2026-03-01 12:19:48 - INFO: --- Phrase Search Results for 'transient attenuation of background activity' ---
+2026-03-01 12:19:48 - INFO:   Rank 0: HP:0025153 ('Transient') - Score: 0.6708
+2026-03-01 12:19:48 - INFO:   Rank 1: HP:0010534 ('transient global amnesia') - Score: 0.6699
+2026-03-01 12:19:48 - INFO:   Rank 2: HP:0010534 ('Transient global amnesia') - Score: 0.6699
+2026-03-01 12:19:48 - INFO:   Rank 3: HP:0010534 ('global transient amnesia') - Score: 0.6698
+2026-03-01 12:19:48 - INFO:   Rank 4: HP:0012779 ('Transient hearing impairment') - Score: 0.6496
+2026-03-01 12:19:48 - INFO:   Rank 5: HP:0002326 ('Transient ischemic attack') - Score: 0.6432
+2026-03-01 12:19:48 - INFO:   Rank 6: HP:0002326 ('Transient ischemic attacks') - Score: 0.6432
+2026-03-01 12:19:48 - INFO:   Rank 7: HP:0002326 ('Transient ischaemic attack') - Score: 0.6360
+2026-03-01 12:19:48 - INFO:   Rank 8: HP:0002326 ('Transient ischaemic attacks') - Score: 0.6358
+2026-03-01 12:19:48 - INFO:   Rank 9: HP:0010534 ('tga - transient global amnesia') - Score: 0.6326
+2026-03-01 12:19:48 - INFO:   Rank 10: HP:0005534 ('transient abnormal myelopoiesis') - Score: 0.6305
+2026-03-01 12:19:48 - INFO:   Rank 11: HP:0410255 ('Transient neutropenia') - Score: 0.6269
+2026-03-01 12:19:48 - INFO:   Rank 12: HP:0002326 ('tia') - Score: 0.6250
+2026-03-01 12:19:48 - INFO:   Rank 13: HP:0002326 ('TIA') - Score: 0.6250
+2026-03-01 12:19:48 - INFO:   Rank 14: HP:0033024 ('Transient decreased circulating IgA') - Score: 0.6224
+2026-03-01 12:19:48 - INFO:   Rank 15: HP:0410255 ('Transiently decreased total neutrophil count') - Score: 0.6188
+2026-03-01 12:19:48 - INFO:   Rank 16: HP:0008279 ('Transient hyperlipidemia') - Score: 0.6139
+2026-03-01 12:19:48 - INFO:   Rank 17: HP:0005828 ('Transient pulmonary infiltrates') - Score: 0.6127
+2026-03-01 12:19:48 - INFO:   Rank 18: HP:0000550 ('Extinguished electroretinogram') - Score: 0.6118
+2026-03-01 12:19:48 - INFO:   Rank 19: HP:0008273 ('Transient aminoaciduria') - Score: 0.6117
+2026-03-01 12:19:48 - INFO:   Rank 20: HP:0005964 ('Intermittent abnormally low body temperature') - Score: 0.6099
+2026-03-01 12:19:48 - INFO:   Rank 21: HP:0033021 ('Transient decreased IgE in blood') - Score: 0.6096
+2026-03-01 12:19:48 - INFO:   Rank 22: HP:0034774 ('Blinking reduced') - Score: 0.6074
+2026-03-01 12:19:48 - INFO:   Rank 23: HP:0034774 ('Decreased blink rate') - Score: 0.6072
+2026-03-01 12:19:48 - INFO:   Rank 24: HP:0012266 ('T-wave alternans') - Score: 0.6066
+2026-03-01 12:19:48 - INFO:   Rank 25: HP:0033021 ('Transient decreased circulating IgE') - Score: 0.6057
+2026-03-01 12:19:48 - INFO:   Rank 26: HP:0011205 ('EEG with intermittent slow activity') - Score: 0.6049
+2026-03-01 12:19:48 - INFO:   Rank 27: HP:0000550 ('Extinction of electroretinogram') - Score: 0.5999
+2026-03-01 12:19:48 - INFO:   Rank 28: HP:0012266 ('t wave alternans') - Score: 0.5995
+2026-03-01 12:19:48 - INFO:   Rank 29: HP:0001125 ('Transient unilateral blurring of vision') - Score: 0.5978
+2026-03-01 12:19:48 - INFO:   Rank 30: HP:0034776 ('Elevated blink rate') - Score: 0.5974
+2026-03-01 12:19:48 - INFO:   Rank 31: HP:0005510 ('Transient decrease in blood erythrocyte number') - Score: 0.5973
+2026-03-01 12:19:48 - INFO:   Rank 32: HP:0007185 ('temporary loss of consciousness') - Score: 0.5967
+2026-03-01 12:19:48 - INFO:   Rank 33: HP:0007924 ('Slow decrease in visual acuity') - Score: 0.5947
+2026-03-01 12:19:48 - INFO:   Rank 34: HP:0030465 ('Undetectable light-adapted electroretinogram') - Score: 0.5937
+2026-03-01 12:19:48 - INFO:   Rank 35: HP:0032108 ('Mildly reduced contrast sensitivity') - Score: 0.5929
+2026-03-01 12:19:48 - INFO:   Rank 36: HP:0034038 ('Silent hypoxemia') - Score: 0.5921
+2026-03-01 12:19:48 - INFO:   Rank 37: HP:0032108 ('Mild reduction in contrast sensitivity') - Score: 0.5910
+2026-03-01 12:19:48 - INFO:   Rank 38: HP:0012517 ('Reduced circulating catalase activity') - Score: 0.5909
+2026-03-01 12:19:48 - INFO:   Rank 39: HP:0000613 ('light aversion') - Score: 0.5907
+2026-03-01 12:19:48 - INFO:   Rank 40: HP:0001558 ('Decreased fetal activity') - Score: 0.5901
+2026-03-01 12:19:48 - INFO:   Rank 41: HP:0001279 ('faint') - Score: 0.5886
+2026-03-01 12:19:48 - INFO:   Rank 42: HP:0000654 ('Decreased electroretinogram amplitude') - Score: 0.5860
+2026-03-01 12:19:48 - INFO:   Rank 43: HP:0010523 ('Text blindness') - Score: 0.5852
+2026-03-01 12:19:48 - INFO:   Rank 44: HP:0030483 ('Reduced amplitude of dark-adapted bright flash electroretinogram a-wave') - Score: 0.5848
+2026-03-01 12:19:48 - INFO: --- Final Search Results for 'transient attenuation of background activity' (Top 15) ---
+2026-03-01 12:19:48 - INFO:   Final Rank 0: HP:0025153 (Synonym: 'Transient') - Score: 0.6708
+2026-03-01 12:19:48 - INFO:   Final Rank 1: HP:0010534 (Synonym: 'transient global amnesia') - Score: 0.6699
+2026-03-01 12:19:48 - INFO:   Final Rank 2: HP:0012779 (Synonym: 'Transient hearing impairment') - Score: 0.6496
+2026-03-01 12:19:48 - INFO:   Final Rank 3: HP:0002326 (Synonym: 'Transient ischemic attack') - Score: 0.6432
+2026-03-01 12:19:48 - INFO:   Final Rank 4: HP:0005534 (Synonym: 'transient abnormal myelopoiesis') - Score: 0.6305
+2026-03-01 12:19:48 - INFO:   Final Rank 5: HP:0410255 (Synonym: 'Transient neutropenia') - Score: 0.6269
+2026-03-01 12:19:48 - INFO:   Final Rank 6: HP:0033024 (Synonym: 'Transient decreased circulating IgA') - Score: 0.6224
+2026-03-01 12:19:48 - INFO:   Final Rank 7: HP:0008279 (Synonym: 'Transient hyperlipidemia') - Score: 0.6139
+2026-03-01 12:19:48 - INFO:   Final Rank 8: HP:0005828 (Synonym: 'Transient pulmonary infiltrates') - Score: 0.6127
+2026-03-01 12:19:48 - INFO:   Final Rank 9: HP:0000550 (Synonym: 'Extinguished electroretinogram') - Score: 0.6118
+2026-03-01 12:19:48 - INFO:   Final Rank 10: HP:0008273 (Synonym: 'Transient aminoaciduria') - Score: 0.6117
+2026-03-01 12:19:48 - INFO:   Final Rank 11: HP:0005964 (Synonym: 'Intermittent abnormally low body temperature') - Score: 0.6099
+2026-03-01 12:19:48 - INFO:   Final Rank 12: HP:0033021 (Synonym: 'Transient decreased IgE in blood') - Score: 0.6096
+2026-03-01 12:19:48 - INFO:   Final Rank 13: HP:0034774 (Synonym: 'Blinking reduced') - Score: 0.6074
+2026-03-01 12:19:48 - INFO:   Final Rank 14: HP:0012266 (Synonym: 'T-wave alternans') - Score: 0.6066
+2026-03-01 12:19:48 - INFO: For phrase 'transient attenuation of background activity', matched context sentence: 'b) at the age of 6 years, the second Electroencephalography showed a worsening of the background activity of sleep and an increase in epileptiform discharges with a multifocal pattern, in addition to generalized spike-waves and c) at the age of 7 years, the third Electroencephalography showed a more pronounced increase in generalized epileptiform discharges followed by a transient attenuation of background activity'
+2026-03-01 12:19:48 - INFO: --- Phrase Search Results for 'reduced enzymatic activity of TTP1' ---
+2026-03-01 12:19:48 - INFO:   Rank 0: HP:6000570 ('Reduced tissue thymidine phosphorylase activity') - Score: 0.6827
+2026-03-01 12:19:48 - INFO:   Rank 1: HP:6000571 ('Reduced tissue tripeptidyl peptidase 1 activity') - Score: 0.6773
+2026-03-01 12:19:48 - INFO:   Rank 2: HP:6000828 ('Reduced tissue peptidase D activity') - Score: 0.6617
+2026-03-01 12:19:48 - INFO:   Rank 3: HP:6000783 ('Reduced tissue palmitoyl-protein thioesterase activity') - Score: 0.6604
+2026-03-01 12:19:48 - INFO:   Rank 4: HP:6000571 ('Reduced leukocyte tripeptidyl peptidase 1 activity') - Score: 0.6489
+2026-03-01 12:19:48 - INFO:   Rank 5: HP:6000570 ('Reduced leukocyte thymidine phosphorylase activity') - Score: 0.6485
+2026-03-01 12:19:48 - INFO:   Rank 6: HP:6000828 ('Reduced tissue prolidase activity') - Score: 0.6462
+2026-03-01 12:19:48 - INFO:   Rank 7: HP:6000511 ('Reduced erythrocyte inosine triphosphatase activity') - Score: 0.6332
+2026-03-01 12:19:48 - INFO:   Rank 8: HP:6000571 ('Reduced tripeptidyl peptidase 1 activity in cultured fibroblasts') - Score: 0.6222
+2026-03-01 12:19:48 - INFO:   Rank 9: HP:0008151 ('Reduced prothrombin activity') - Score: 0.6218
+2026-03-01 12:19:48 - INFO:   Rank 10: HP:6000832 ('Reduced tissue phosphorylase kinase activity') - Score: 0.6217
+2026-03-01 12:19:48 - INFO:   Rank 11: HP:0032198 ('Decreased prothrombin time') - Score: 0.6212
+2026-03-01 12:19:48 - INFO:   Rank 12: HP:6000578 ('Reduced tissue gamma-glutamyl transpeptidase activity') - Score: 0.6148
+2026-03-01 12:19:48 - INFO:   Rank 13: HP:0040230 ('Decreased level of tPA') - Score: 0.6015
+2026-03-01 12:19:48 - INFO:   Rank 14: HP:0033527 ('Decreased plasma testosterone-to-androstenedione ratio') - Score: 0.5989
+2026-03-01 12:19:48 - INFO:   Rank 15: HP:6000562 ('Reduced circulating ADA2 activity') - Score: 0.5983
+2026-03-01 12:19:48 - INFO:   Rank 16: HP:0040230 ('Decreased level of tissue plasminogen activator') - Score: 0.5971
+2026-03-01 12:19:48 - INFO:   Rank 17: HP:6000966 ('Diminished tissue dihydropteridine reductase activity') - Score: 0.5964
+2026-03-01 12:19:48 - INFO:   Rank 18: HP:0008321 ('Decreased factor x activity') - Score: 0.5962
+2026-03-01 12:19:48 - INFO:   Rank 19: HP:0001976 ('Reduced antithrombin III activity') - Score: 0.5961
+2026-03-01 12:19:48 - INFO:   Rank 20: HP:0012517 ('Reduced circulating catalase activity') - Score: 0.5950
+2026-03-01 12:19:48 - INFO:   Rank 21: HP:6001276 ('Decreased circulating ADAMTS13 activity') - Score: 0.5947
+2026-03-01 12:19:48 - INFO:   Rank 22: HP:6000240 ('Reduced circulating pyrimidine 5-prime-nucleotidase activity') - Score: 0.5947
+2026-03-01 12:19:48 - INFO:   Rank 23: HP:0005543 ('Reduced protein C activity') - Score: 0.5930
+2026-03-01 12:19:48 - INFO:   Rank 24: HP:0011872 ('Impaired thrombin-induced platelet aggregation') - Score: 0.5921
+2026-03-01 12:19:48 - INFO:   Rank 25: HP:0012517 ('Reduced catalase level') - Score: 0.5909
+2026-03-01 12:19:48 - INFO:   Rank 26: HP:6000578 ('Reduced tissue gamma-glutamyltransferase activity') - Score: 0.5877
+2026-03-01 12:19:48 - INFO:   Rank 27: HP:0011858 ('Reduced factor IX activity') - Score: 0.5868
+2026-03-01 12:19:48 - INFO:   Rank 28: HP:0008321 ('Reduced factor X activity') - Score: 0.5862
+2026-03-01 12:19:48 - INFO:   Rank 29: HP:6000781 ('Reduced tissue phosphomannomutase activity') - Score: 0.5850
+2026-03-01 12:19:48 - INFO:   Rank 30: HP:4000163 ('Decreased phytanoyl-CoA hydroxylase activity') - Score: 0.5829
+2026-03-01 12:19:48 - INFO:   Rank 31: HP:6000782 ('Reduced tissue phosphomannose isomerase activity') - Score: 0.5802
+2026-03-01 12:19:48 - INFO:   Rank 32: HP:0040248 ('Reduced plasminogen activator inhibitor 1 activity') - Score: 0.5799
+2026-03-01 12:19:48 - INFO:   Rank 33: HP:6000968 ('Diminished circulating cationic trypsinogen concentration') - Score: 0.5786
+2026-03-01 12:19:48 - INFO:   Rank 34: HP:0032198 ('Decreased PT') - Score: 0.5779
+2026-03-01 12:19:48 - INFO:   Rank 35: HP:0012380 ('Reduced tissue carnitine O-palmitoyltransferase 2 activity') - Score: 0.5772
+2026-03-01 12:19:48 - INFO:   Rank 36: HP:0003337 ('Reduced prothrombin consumption') - Score: 0.5764
+2026-03-01 12:19:48 - INFO:   Rank 37: HP:4000164 ('Reduced bifunctional protein activity') - Score: 0.5755
+2026-03-01 12:19:48 - INFO:   Rank 38: HP:0012517 ('an abnormally decreased amount of catalase level.') - Score: 0.5747
+2026-03-01 12:19:48 - INFO:   Rank 39: HP:0010683 ('Low tissue non-specific alkaline phosphatase') - Score: 0.5747
+2026-03-01 12:19:48 - INFO:   Rank 40: HP:0010683 ('Low tissue non-specific ALP') - Score: 0.5730
+2026-03-01 12:19:48 - INFO:   Rank 41: HP:0008151 ('Reduced factor II activity') - Score: 0.5730
+2026-03-01 12:19:48 - INFO:   Rank 42: HP:0001929 ('Reduced factor XI activity') - Score: 0.5721
+2026-03-01 12:19:48 - INFO:   Rank 43: HP:6000037 ('Reduced circulating 5-hydroxytryptophan decarboxylase activity') - Score: 0.5691
+2026-03-01 12:19:48 - INFO:   Rank 44: HP:0003225 ('Reduced factor V activity') - Score: 0.5676
+2026-03-01 12:19:48 - INFO: --- Final Search Results for 'reduced enzymatic activity of TTP1' (Top 15) ---
+2026-03-01 12:19:48 - INFO:   Final Rank 0: HP:6000570 (Synonym: 'Reduced tissue thymidine phosphorylase activity') - Score: 0.6827
+2026-03-01 12:19:48 - INFO:   Final Rank 1: HP:6000571 (Synonym: 'Reduced tissue tripeptidyl peptidase 1 activity') - Score: 0.6773
+2026-03-01 12:19:48 - INFO:   Final Rank 2: HP:6000828 (Synonym: 'Reduced tissue peptidase D activity') - Score: 0.6617
+2026-03-01 12:19:48 - INFO:   Final Rank 3: HP:6000783 (Synonym: 'Reduced tissue palmitoyl-protein thioesterase activity') - Score: 0.6604
+2026-03-01 12:19:48 - INFO:   Final Rank 4: HP:6000511 (Synonym: 'Reduced erythrocyte inosine triphosphatase activity') - Score: 0.6332
+2026-03-01 12:19:48 - INFO:   Final Rank 5: HP:0008151 (Synonym: 'Reduced prothrombin activity') - Score: 0.6218
+2026-03-01 12:19:48 - INFO:   Final Rank 6: HP:6000832 (Synonym: 'Reduced tissue phosphorylase kinase activity') - Score: 0.6217
+2026-03-01 12:19:48 - INFO:   Final Rank 7: HP:0032198 (Synonym: 'Decreased prothrombin time') - Score: 0.6212
+2026-03-01 12:19:48 - INFO:   Final Rank 8: HP:6000578 (Synonym: 'Reduced tissue gamma-glutamyl transpeptidase activity') - Score: 0.6148
+2026-03-01 12:19:48 - INFO:   Final Rank 9: HP:0040230 (Synonym: 'Decreased level of tPA') - Score: 0.6015
+2026-03-01 12:19:48 - INFO:   Final Rank 10: HP:0033527 (Synonym: 'Decreased plasma testosterone-to-androstenedione ratio') - Score: 0.5989
+2026-03-01 12:19:48 - INFO:   Final Rank 11: HP:6000562 (Synonym: 'Reduced circulating ADA2 activity') - Score: 0.5983
+2026-03-01 12:19:48 - INFO:   Final Rank 12: HP:6000966 (Synonym: 'Diminished tissue dihydropteridine reductase activity') - Score: 0.5964
+2026-03-01 12:19:48 - INFO:   Final Rank 13: HP:0008321 (Synonym: 'Decreased factor x activity') - Score: 0.5962
+2026-03-01 12:19:48 - INFO:   Final Rank 14: HP:0001976 (Synonym: 'Reduced antithrombin III activity') - Score: 0.5961
+2026-03-01 12:19:48 - INFO: For phrase 'reduced enzymatic activity of TTP1', matched context sentence: 'The results revealed a reduced enzymatic activity of TTP1 (0.4 nmol/h/ml; normal range from 4.0 to 23 nmol/h/ml) and mild reduction in PTT1 (7.1 nmol/h/ml of a normal range from 9.4 to 11 nmol/h/ml)'
+2026-03-01 12:19:48 - INFO: --- Phrase Search Results for 'mild reduction in PTT1' ---
+2026-03-01 12:19:48 - INFO:   Rank 0: HP:0003645 ('increased ptt') - Score: 0.6579
+2026-03-01 12:19:48 - INFO:   Rank 1: HP:0003645 ('elevated ptt') - Score: 0.6517
+2026-03-01 12:19:48 - INFO:   Rank 2: HP:0032198 ('Decreased prothrombin time') - Score: 0.6510
+2026-03-01 12:19:48 - INFO:   Rank 3: HP:0032198 ('Decreased PT') - Score: 0.6336
+2026-03-01 12:19:48 - INFO:   Rank 4: HP:0003645 ('prolonged ptt') - Score: 0.6328
+2026-03-01 12:19:48 - INFO:   Rank 5: HP:0003645 ('Prolonged PTT') - Score: 0.6328
+2026-03-01 12:19:48 - INFO:   Rank 6: HP:6000571 ('Reduced tissue tripeptidyl peptidase 1 activity') - Score: 0.6320
+2026-03-01 12:19:48 - INFO:   Rank 7: HP:0003645 ('ptt prolonged') - Score: 0.6280
+2026-03-01 12:19:48 - INFO:   Rank 8: HP:6000828 ('Reduced tissue prolidase activity') - Score: 0.6263
+2026-03-01 12:19:48 - INFO:   Rank 9: HP:0008151 ('Reduced prothrombin activity') - Score: 0.6201
+2026-03-01 12:19:48 - INFO:   Rank 10: HP:0008297 ('transient mild hyperphenylalaninemia') - Score: 0.6122
+2026-03-01 12:19:48 - INFO:   Rank 11: HP:6000571 ('Reduced tripeptidyl peptidase 1 activity in cultured fibroblasts') - Score: 0.6085
+2026-03-01 12:19:48 - INFO:   Rank 12: HP:0001530 ('Postnatal onset of mild growth retardation') - Score: 0.6075
+2026-03-01 12:19:48 - INFO:   Rank 13: HP:0001530 ('Mild postnatal growth retardation') - Score: 0.6022
+2026-03-01 12:19:48 - INFO:   Rank 14: HP:0011342 ('Psychomotor retardation, mild') - Score: 0.5990
+2026-03-01 12:19:48 - INFO:   Rank 15: HP:0003645 ('prolonged activated ptt') - Score: 0.5977
+2026-03-01 12:19:48 - INFO:   Rank 16: HP:6000578 ('Reduced tissue gamma-glutamyl transpeptidase activity') - Score: 0.5931
+2026-03-01 12:19:48 - INFO:   Rank 17: HP:6000571 ('Reduced leukocyte tripeptidyl peptidase 1 activity') - Score: 0.5928
+2026-03-01 12:19:48 - INFO:   Rank 18: HP:0040250 ('Reduced prothrombin antigen') - Score: 0.5903
+2026-03-01 12:19:48 - INFO:   Rank 19: HP:0008223 ('Mild hypothyroidism') - Score: 0.5876
+2026-03-01 12:19:48 - INFO:   Rank 20: HP:6000570 ('Reduced tissue thymidine phosphorylase activity') - Score: 0.5859
+2026-03-01 12:19:48 - INFO:   Rank 21: HP:6000828 ('Reduced tissue peptidase D activity') - Score: 0.5852
+2026-03-01 12:19:48 - INFO:   Rank 22: HP:0003829 ('Reduced penetrance') - Score: 0.5817
+2026-03-01 12:19:48 - INFO:   Rank 23: HP:0008297 ('transient mild hyperphenylalaninaemia') - Score: 0.5816
+2026-03-01 12:19:48 - INFO:   Rank 24: HP:0012825 ('Mild') - Score: 0.5773
+2026-03-01 12:19:48 - INFO:   Rank 25: HP:0012825 ('Mild') - Score: 0.5773
+2026-03-01 12:19:48 - INFO:   Rank 26: HP:6000968 ('Diminished circulating cationic trypsinogen concentration') - Score: 0.5773
+2026-03-01 12:19:48 - INFO:   Rank 27: HP:0005543 ('Reduced protein C activity') - Score: 0.5752
+2026-03-01 12:19:48 - INFO:   Rank 28: HP:0034904 ('Decreased circulating TRH concentration') - Score: 0.5741
+2026-03-01 12:19:48 - INFO:   Rank 29: HP:6000832 ('Reduced tissue phosphorylase kinase activity') - Score: 0.5737
+2026-03-01 12:19:48 - INFO:   Rank 30: HP:0040230 ('Decreased level of tPA') - Score: 0.5737
+2026-03-01 12:19:48 - INFO:   Rank 31: HP:0031594 ('PTa depression') - Score: 0.5716
+2026-03-01 12:19:48 - INFO:   Rank 32: HP:0001256 ('mental retardation mild') - Score: 0.5686
+2026-03-01 12:19:48 - INFO:   Rank 33: HP:0003677 ('Slow progression') - Score: 0.5685
+2026-03-01 12:19:48 - INFO:   Rank 34: HP:0030522 ('Mild constriction of peripheral visual field') - Score: 0.5664
+2026-03-01 12:19:48 - INFO:   Rank 35: HP:0008151 ('Reduced factor II activity') - Score: 0.5638
+2026-03-01 12:19:48 - INFO:   Rank 36: HP:0001934 ('Prolonged bleeding after minor trauma') - Score: 0.5635
+2026-03-01 12:19:48 - INFO:   Rank 37: HP:0001256 ('mild intellectual disability') - Score: 0.5634
+2026-03-01 12:19:48 - INFO:   Rank 38: HP:0001256 ('Mild intellectual disability') - Score: 0.5634
+2026-03-01 12:19:48 - INFO:   Rank 39: HP:0008734 ('Small testis') - Score: 0.5632
+2026-03-01 12:19:48 - INFO:   Rank 40: HP:6000578 ('Reduced tissue gamma-glutamyltransferase activity') - Score: 0.5612
+2026-03-01 12:19:48 - INFO:   Rank 41: HP:0012595 ('Mild proteinuria') - Score: 0.5611
+2026-03-01 12:19:48 - INFO:   Rank 42: HP:0008180 ('Mildly elevated CPK') - Score: 0.5602
+2026-03-01 12:19:48 - INFO:   Rank 43: HP:6000783 ('Reduced tissue palmitoyl-protein thioesterase activity') - Score: 0.5601
+2026-03-01 12:19:48 - INFO:   Rank 44: HP:0006379 ('Proximal tibial hypoplasia') - Score: 0.5601
+2026-03-01 12:19:48 - INFO: --- Final Search Results for 'mild reduction in PTT1' (Top 15) ---
+2026-03-01 12:19:48 - INFO:   Final Rank 0: HP:0003645 (Synonym: 'increased ptt') - Score: 0.6579
+2026-03-01 12:19:48 - INFO:   Final Rank 1: HP:0032198 (Synonym: 'Decreased prothrombin time') - Score: 0.6510
+2026-03-01 12:19:48 - INFO:   Final Rank 2: HP:6000571 (Synonym: 'Reduced tissue tripeptidyl peptidase 1 activity') - Score: 0.6320
+2026-03-01 12:19:48 - INFO:   Final Rank 3: HP:6000828 (Synonym: 'Reduced tissue prolidase activity') - Score: 0.6263
+2026-03-01 12:19:48 - INFO:   Final Rank 4: HP:0008151 (Synonym: 'Reduced prothrombin activity') - Score: 0.6201
+2026-03-01 12:19:48 - INFO:   Final Rank 5: HP:0008297 (Synonym: 'transient mild hyperphenylalaninemia') - Score: 0.6122
+2026-03-01 12:19:48 - INFO:   Final Rank 6: HP:0001530 (Synonym: 'Postnatal onset of mild growth retardation') - Score: 0.6075
+2026-03-01 12:19:48 - INFO:   Final Rank 7: HP:0011342 (Synonym: 'Psychomotor retardation, mild') - Score: 0.5990
+2026-03-01 12:19:48 - INFO:   Final Rank 8: HP:6000578 (Synonym: 'Reduced tissue gamma-glutamyl transpeptidase activity') - Score: 0.5931
+2026-03-01 12:19:48 - INFO:   Final Rank 9: HP:0040250 (Synonym: 'Reduced prothrombin antigen') - Score: 0.5903
+2026-03-01 12:19:48 - INFO:   Final Rank 10: HP:0008223 (Synonym: 'Mild hypothyroidism') - Score: 0.5876
+2026-03-01 12:19:48 - INFO:   Final Rank 11: HP:6000570 (Synonym: 'Reduced tissue thymidine phosphorylase activity') - Score: 0.5859
+2026-03-01 12:19:48 - INFO:   Final Rank 12: HP:0003829 (Synonym: 'Reduced penetrance') - Score: 0.5817
+2026-03-01 12:19:48 - INFO:   Final Rank 13: HP:0012825 (Synonym: 'Mild') - Score: 0.5773
+2026-03-01 12:19:48 - INFO:   Final Rank 14: HP:6000968 (Synonym: 'Diminished circulating cationic trypsinogen concentration') - Score: 0.5773
+2026-03-01 12:19:48 - INFO: For phrase 'mild reduction in PTT1', matched context sentence: 'The results revealed a reduced enzymatic activity of TTP1 (0.4 nmol/h/ml; normal range from 4.0 to 23 nmol/h/ml) and mild reduction in PTT1 (7.1 nmol/h/ml of a normal range from 9.4 to 11 nmol/h/ml)'
+2026-03-01 12:19:49 - INFO: --- Phrase Search Results for 'lack of speech' ---
+2026-03-01 12:19:49 - INFO:   Rank 0: HP:0001344 ('Lack of speech') - Score: 1.0000
+2026-03-01 12:19:49 - INFO:   Rank 1: HP:0002371 ('loss of speech') - Score: 0.9240
+2026-03-01 12:19:49 - INFO:   Rank 2: HP:0002371 ('Loss of speech') - Score: 0.9240
+2026-03-01 12:19:49 - INFO:   Rank 3: HP:0002371 ('Loss of speech') - Score: 0.9240
+2026-03-01 12:19:49 - INFO:   Rank 4: HP:0002371 ('loss speech') - Score: 0.8978
+2026-03-01 12:19:49 - INFO:   Rank 5: HP:0001344 ('Absent speech') - Score: 0.8790
+2026-03-01 12:19:49 - INFO:   Rank 6: HP:0002371 ('speech loss') - Score: 0.8672
+2026-03-01 12:19:49 - INFO:   Rank 7: HP:0002300 ('Inability to speak') - Score: 0.8596
+2026-03-01 12:19:49 - INFO:   Rank 8: HP:0002465 ('Poor speech') - Score: 0.8395
+2026-03-01 12:19:49 - INFO:   Rank 9: HP:0002465 ('Poor speech') - Score: 0.8395
+2026-03-01 12:19:49 - INFO:   Rank 10: HP:0002167 ('defects speech') - Score: 0.8076
+2026-03-01 12:19:49 - INFO:   Rank 11: HP:0002425 ('Loss of articulate speech') - Score: 0.8022
+2026-03-01 12:19:49 - INFO:   Rank 12: HP:0000750 ('Deficiency of speech development') - Score: 0.7997
+2026-03-01 12:19:49 - INFO:   Rank 13: HP:0002381 ('Loss of words') - Score: 0.7811
+2026-03-01 12:19:49 - INFO:   Rank 14: HP:0001344 ('Absent speech development') - Score: 0.7802
+2026-03-01 12:19:49 - INFO:   Rank 15: HP:0000750 ('Speech difficulties') - Score: 0.7775
+2026-03-01 12:19:49 - INFO:   Rank 16: HP:0002427 ('Loss of expressive speech') - Score: 0.7735
+2026-03-01 12:19:49 - INFO:   Rank 17: HP:0000750 ('Speech delay') - Score: 0.7718
+2026-03-01 12:19:49 - INFO:   Rank 18: HP:0001618 ('Inability to produce voice sounds') - Score: 0.7698
+2026-03-01 12:19:49 - INFO:   Rank 19: HP:0000750 ('Delayed speech') - Score: 0.7690
+2026-03-01 12:19:49 - INFO:   Rank 20: HP:0001344 ('No speech development') - Score: 0.7689
+2026-03-01 12:19:49 - INFO:   Rank 21: HP:0001686 ('Aphonia') - Score: 0.7671
+2026-03-01 12:19:49 - INFO:   Rank 22: HP:0011098 ('Speech dyspraxia') - Score: 0.7625
+2026-03-01 12:19:49 - INFO:   Rank 23: HP:0001686 ('loss of voice') - Score: 0.7492
+2026-03-01 12:19:49 - INFO:   Rank 24: HP:0001686 ('Loss of voice') - Score: 0.7492
+2026-03-01 12:19:49 - INFO:   Rank 25: HP:0009088 ('Speech articulation difficulties') - Score: 0.7490
+2026-03-01 12:19:49 - INFO:   Rank 26: HP:0000750 ('Poor speech acquisition') - Score: 0.7457
+2026-03-01 12:19:49 - INFO:   Rank 27: HP:0002465 ('Difficulty speaking') - Score: 0.7406
+2026-03-01 12:19:49 - INFO:   Rank 28: HP:0011098 ('Apraxia of speech') - Score: 0.7389
+2026-03-01 12:19:49 - INFO:   Rank 29: HP:5200038 ('Slow speech') - Score: 0.7369
+2026-03-01 12:19:49 - INFO:   Rank 30: HP:0001686 ('loss voice') - Score: 0.7345
+2026-03-01 12:19:49 - INFO:   Rank 31: HP:0000750 ('Poor speech development') - Score: 0.7327
+2026-03-01 12:19:49 - INFO:   Rank 32: HP:0002167 ('Abnormal speech') - Score: 0.7315
+2026-03-01 12:19:49 - INFO:   Rank 33: HP:0011098 ('Speech apraxia') - Score: 0.7281
+2026-03-01 12:19:49 - INFO:   Rank 34: HP:5200055 ('Reduced co-speech gestures') - Score: 0.7212
+2026-03-01 12:19:49 - INFO:   Rank 35: HP:4000081 ('Reduced production of gestures') - Score: 0.7205
+2026-03-01 12:19:49 - INFO:   Rank 36: HP:0002546 ('Incomprehensible speech') - Score: 0.7167
+2026-03-01 12:19:49 - INFO:   Rank 37: HP:0002546 ('Incomprehensible speech') - Score: 0.7167
+2026-03-01 12:19:49 - INFO:   Rank 38: HP:0001260 ('Dysarthric speech') - Score: 0.7161
+2026-03-01 12:19:49 - INFO:   Rank 39: HP:0030261 ('Aphallia') - Score: 0.7143
+2026-03-01 12:19:49 - INFO:   Rank 40: HP:0031435 ('Flat speech') - Score: 0.7098
+2026-03-01 12:19:49 - INFO:   Rank 41: HP:0001260 ('Difficulty articulating speech') - Score: 0.7072
+2026-03-01 12:19:49 - INFO:   Rank 42: HP:0001686 ('voice loss') - Score: 0.7012
+2026-03-01 12:19:49 - INFO:   Rank 43: HP:0025769 ('Disorganized speech or communication') - Score: 0.6996
+2026-03-01 12:19:49 - INFO:   Rank 44: HP:0100271 ('Hyponasal speech') - Score: 0.6952
+2026-03-01 12:19:49 - INFO: --- Final Search Results for 'lack of speech' (Top 15) ---
+2026-03-01 12:19:49 - INFO:   Final Rank 0: HP:0001344 (Synonym: 'Lack of speech') - Score: 1.0000
+2026-03-01 12:19:49 - INFO:   Final Rank 1: HP:0002371 (Synonym: 'loss of speech') - Score: 0.9240
+2026-03-01 12:19:49 - INFO:   Final Rank 2: HP:0002300 (Synonym: 'Inability to speak') - Score: 0.8596
+2026-03-01 12:19:49 - INFO:   Final Rank 3: HP:0002465 (Synonym: 'Poor speech') - Score: 0.8395
+2026-03-01 12:19:49 - INFO:   Final Rank 4: HP:0002167 (Synonym: 'defects speech') - Score: 0.8076
+2026-03-01 12:19:49 - INFO:   Final Rank 5: HP:0002425 (Synonym: 'Loss of articulate speech') - Score: 0.8022
+2026-03-01 12:19:49 - INFO:   Final Rank 6: HP:0000750 (Synonym: 'Deficiency of speech development') - Score: 0.7997
+2026-03-01 12:19:49 - INFO:   Final Rank 7: HP:0002381 (Synonym: 'Loss of words') - Score: 0.7811
+2026-03-01 12:19:49 - INFO:   Final Rank 8: HP:0002427 (Synonym: 'Loss of expressive speech') - Score: 0.7735
+2026-03-01 12:19:49 - INFO:   Final Rank 9: HP:0001618 (Synonym: 'Inability to produce voice sounds') - Score: 0.7698
+2026-03-01 12:19:49 - INFO:   Final Rank 10: HP:0001686 (Synonym: 'Aphonia') - Score: 0.7671
+2026-03-01 12:19:49 - INFO:   Final Rank 11: HP:0011098 (Synonym: 'Speech dyspraxia') - Score: 0.7625
+2026-03-01 12:19:49 - INFO:   Final Rank 12: HP:0009088 (Synonym: 'Speech articulation difficulties') - Score: 0.7490
+2026-03-01 12:19:49 - INFO:   Final Rank 13: HP:5200038 (Synonym: 'Slow speech') - Score: 0.7369
+2026-03-01 12:19:49 - INFO:   Final Rank 14: HP:5200055 (Synonym: 'Reduced co-speech gestures') - Score: 0.7212
+2026-03-01 12:19:49 - INFO: For phrase 'lack of speech', matched context sentence: 'The patient displayed lack of speech, apathy, axial-predominant hypotonia, tetraparesis with hyperreflexia and bilateral signs of pyramidal release such as clonus and Babinski sign'
+2026-03-01 12:19:49 - INFO: --- Phrase Search Results for 'apathy' ---
+2026-03-01 12:19:49 - INFO:   Rank 0: HP:0000741 ('apathy') - Score: 1.0000
+2026-03-01 12:19:49 - INFO:   Rank 1: HP:0000741 ('Apathy') - Score: 1.0000
+2026-03-01 12:19:49 - INFO:   Rank 2: HP:0000741 ('apathetic behavior') - Score: 0.9176
+2026-03-01 12:19:49 - INFO:   Rank 3: HP:0000741 ('apathetic behaviour') - Score: 0.9158
+2026-03-01 12:19:49 - INFO:   Rank 4: HP:0000741 ('apathetic') - Score: 0.9153
+2026-03-01 12:19:49 - INFO:   Rank 5: HP:0000741 ('emotionally apathetic') - Score: 0.8770
+2026-03-01 12:19:49 - INFO:   Rank 6: HP:0012154 ('anhedonia') - Score: 0.7511
+2026-03-01 12:19:49 - INFO:   Rank 7: HP:0012154 ('Anhedonia') - Score: 0.7511
+2026-03-01 12:19:49 - INFO:   Rank 8: HP:0012154 ('Anhedonic') - Score: 0.7285
+2026-03-01 12:19:49 - INFO:   Rank 9: HP:0004396 ('poor appetite') - Score: 0.7271
+2026-03-01 12:19:49 - INFO:   Rank 10: HP:0004396 ('Poor appetite') - Score: 0.7271
+2026-03-01 12:19:49 - INFO:   Rank 11: HP:0004396 ('Poor appetite') - Score: 0.7271
+2026-03-01 12:19:49 - INFO:   Rank 12: HP:0000711 ('restlessness behavior') - Score: 0.7137
+2026-03-01 12:19:49 - INFO:   Rank 13: HP:0000741 ('State of indifference') - Score: 0.7116
+2026-03-01 12:19:49 - INFO:   Rank 14: HP:0004396 ('appetite poor') - Score: 0.7114
+2026-03-01 12:19:49 - INFO:   Rank 15: HP:0000711 ('restlessness behaviour') - Score: 0.7100
+2026-03-01 12:19:49 - INFO:   Rank 16: HP:0002304 ('akinesia') - Score: 0.7057
+2026-03-01 12:19:49 - INFO:   Rank 17: HP:0002304 ('Akinesia') - Score: 0.7057
+2026-03-01 12:19:49 - INFO:   Rank 18: HP:0001254 ('lethargic') - Score: 0.7047
+2026-03-01 12:19:49 - INFO:   Rank 19: HP:0001254 ('lethargy') - Score: 0.7019
+2026-03-01 12:19:49 - INFO:   Rank 20: HP:0001254 ('Lethargy') - Score: 0.7019
+2026-03-01 12:19:49 - INFO:   Rank 21: HP:0001254 ('Lethargy') - Score: 0.7019
+2026-03-01 12:19:49 - INFO:   Rank 22: HP:0002304 ('akinesias') - Score: 0.7011
+2026-03-01 12:19:49 - INFO:   Rank 23: HP:0000713 ('agitated behavior') - Score: 0.7007
+2026-03-01 12:19:49 - INFO:   Rank 24: HP:0006944 ('Apallesthesia') - Score: 0.6998
+2026-03-01 12:19:49 - INFO:   Rank 25: HP:0000745 ('Diminished motivation') - Score: 0.6995
+2026-03-01 12:19:49 - INFO:   Rank 26: HP:0000711 ('Restlessness') - Score: 0.6995
+2026-03-01 12:19:49 - INFO:   Rank 27: HP:0030213 ('Affective insufficiency') - Score: 0.6960
+2026-03-01 12:19:49 - INFO:   Rank 28: HP:0012672 ('mutism akinetic') - Score: 0.6956
+2026-03-01 12:19:49 - INFO:   Rank 29: HP:0000713 ('agitated behaviour') - Score: 0.6955
+2026-03-01 12:19:49 - INFO:   Rank 30: HP:5200037 ('Lack of empathy') - Score: 0.6920
+2026-03-01 12:19:49 - INFO:   Rank 31: HP:0100785 ('Inability to sleep') - Score: 0.6899
+2026-03-01 12:19:49 - INFO:   Rank 32: HP:0004396 ('reduced appetite') - Score: 0.6877
+2026-03-01 12:19:49 - INFO:   Rank 33: HP:0030213 ('Blunted Affect') - Score: 0.6874
+2026-03-01 12:19:49 - INFO:   Rank 34: HP:0000713 ('Psychomotor agitation') - Score: 0.6865
+2026-03-01 12:19:49 - INFO:   Rank 35: HP:0000757 ('lack of insight') - Score: 0.6832
+2026-03-01 12:19:49 - INFO:   Rank 36: HP:0000757 ('Lack of insight') - Score: 0.6832
+2026-03-01 12:19:49 - INFO:   Rank 37: HP:0000757 ('Lack of insight') - Score: 0.6832
+2026-03-01 12:19:49 - INFO:   Rank 38: HP:0004396 ('No appetite') - Score: 0.6819
+2026-03-01 12:19:49 - INFO:   Rank 39: HP:0004396 ('decreased appetite') - Score: 0.6811
+2026-03-01 12:19:49 - INFO:   Rank 40: HP:0004396 ('Decreased appetite') - Score: 0.6811
+2026-03-01 12:19:49 - INFO:   Rank 41: HP:0032044 ('Decreased alertness') - Score: 0.6778
+2026-03-01 12:19:49 - INFO:   Rank 42: HP:0031358 ('Unresponsive wakefulness') - Score: 0.6774
+2026-03-01 12:19:49 - INFO:   Rank 43: HP:0000713 ('agitation') - Score: 0.6772
+2026-03-01 12:19:49 - INFO:   Rank 44: HP:0000713 ('Agitation') - Score: 0.6772
+2026-03-01 12:19:49 - INFO: --- Final Search Results for 'apathy' (Top 15) ---
+2026-03-01 12:19:49 - INFO:   Final Rank 0: HP:0000741 (Synonym: 'apathy') - Score: 1.0000
+2026-03-01 12:19:49 - INFO:   Final Rank 1: HP:0012154 (Synonym: 'anhedonia') - Score: 0.7511
+2026-03-01 12:19:49 - INFO:   Final Rank 2: HP:0004396 (Synonym: 'poor appetite') - Score: 0.7271
+2026-03-01 12:19:49 - INFO:   Final Rank 3: HP:0000711 (Synonym: 'restlessness behavior') - Score: 0.7137
+2026-03-01 12:19:49 - INFO:   Final Rank 4: HP:0002304 (Synonym: 'akinesia') - Score: 0.7057
+2026-03-01 12:19:49 - INFO:   Final Rank 5: HP:0001254 (Synonym: 'lethargic') - Score: 0.7047
+2026-03-01 12:19:49 - INFO:   Final Rank 6: HP:0000713 (Synonym: 'agitated behavior') - Score: 0.7007
+2026-03-01 12:19:49 - INFO:   Final Rank 7: HP:0006944 (Synonym: 'Apallesthesia') - Score: 0.6998
+2026-03-01 12:19:49 - INFO:   Final Rank 8: HP:0000745 (Synonym: 'Diminished motivation') - Score: 0.6995
+2026-03-01 12:19:49 - INFO:   Final Rank 9: HP:0030213 (Synonym: 'Affective insufficiency') - Score: 0.6960
+2026-03-01 12:19:49 - INFO:   Final Rank 10: HP:0012672 (Synonym: 'mutism akinetic') - Score: 0.6956
+2026-03-01 12:19:49 - INFO:   Final Rank 11: HP:5200037 (Synonym: 'Lack of empathy') - Score: 0.6920
+2026-03-01 12:19:49 - INFO:   Final Rank 12: HP:0100785 (Synonym: 'Inability to sleep') - Score: 0.6899
+2026-03-01 12:19:49 - INFO:   Final Rank 13: HP:0000757 (Synonym: 'lack of insight') - Score: 0.6832
+2026-03-01 12:19:49 - INFO:   Final Rank 14: HP:0032044 (Synonym: 'Decreased alertness') - Score: 0.6778
+2026-03-01 12:19:49 - INFO: For phrase 'apathy', matched context sentence: 'The patient displayed lack of speech, apathy, axial-predominant hypotonia, tetraparesis with hyperreflexia and bilateral signs of pyramidal release such as clonus and Babinski sign'
+2026-03-01 12:19:49 - INFO: --- Phrase Search Results for 'axial-predominant hypotonia' ---
+2026-03-01 12:19:49 - INFO:   Rank 0: HP:0008936 ('Axial hypotonia') - Score: 0.9099
+2026-03-01 12:19:49 - INFO:   Rank 1: HP:0001252 ('Peripheral hypotonia') - Score: 0.7972
+2026-03-01 12:19:49 - INFO:   Rank 2: HP:0008936 ('Truncal hypotonia') - Score: 0.7919
+2026-03-01 12:19:49 - INFO:   Rank 3: HP:0006829 ('Hypotonia, severe') - Score: 0.7862
+2026-03-01 12:19:49 - INFO:   Rank 4: HP:0001252 ('Central hypotonia') - Score: 0.7856
+2026-03-01 12:19:49 - INFO:   Rank 5: HP:0001290 ('Generalized hypotonia') - Score: 0.7751
+2026-03-01 12:19:49 - INFO:   Rank 6: HP:0008947 ('Hypotonia, early') - Score: 0.7720
+2026-03-01 12:19:49 - INFO:   Rank 7: HP:0001252 ('hypotonia') - Score: 0.7704
+2026-03-01 12:19:49 - INFO:   Rank 8: HP:0001252 ('Hypotonia') - Score: 0.7704
+2026-03-01 12:19:49 - INFO:   Rank 9: HP:0001290 ('Hypotonia, generalized') - Score: 0.7696
+2026-03-01 12:19:49 - INFO:   Rank 10: HP:0008947 ('Infantile hypotonia') - Score: 0.7619
+2026-03-01 12:19:49 - INFO:   Rank 11: HP:0001290 ('Generalised hypotonia') - Score: 0.7605
+2026-03-01 12:19:49 - INFO:   Rank 12: HP:0001290 ('Hypotonia, generalised') - Score: 0.7551
+2026-03-01 12:19:49 - INFO:   Rank 13: HP:0001319 ('Congenital hypotonia') - Score: 0.7521
+2026-03-01 12:19:49 - INFO:   Rank 14: HP:0008947 ('Hypotonia early') - Score: 0.7469
+2026-03-01 12:19:49 - INFO:   Rank 15: HP:0006829 ('Severe muscular hypotonia') - Score: 0.7388
+2026-03-01 12:19:49 - INFO:   Rank 16: HP:0008947 ('Hypotonia in infancy') - Score: 0.7316
+2026-03-01 12:19:49 - INFO:   Rank 17: HP:0003327 ('Axial muscle weakness') - Score: 0.7280
+2026-03-01 12:19:49 - INFO:   Rank 18: HP:0000297 ('Facial hypotonia') - Score: 0.7277
+2026-03-01 12:19:49 - INFO:   Rank 19: HP:0001252 ('Muscle hypotonia') - Score: 0.7208
+2026-03-01 12:19:49 - INFO:   Rank 20: HP:0001290 ('Generalized muscular hypotonia') - Score: 0.7203
+2026-03-01 12:19:49 - INFO:   Rank 21: HP:0001252 ('Muscular hypotonia') - Score: 0.7188
+2026-03-01 12:19:49 - INFO:   Rank 22: HP:0008947 ('Infantile muscular hypotonia') - Score: 0.7178
+2026-03-01 12:19:49 - INFO:   Rank 23: HP:0001319 ('neonatal hypotonia') - Score: 0.7155
+2026-03-01 12:19:49 - INFO:   Rank 24: HP:0001319 ('Neonatal hypotonia') - Score: 0.7155
+2026-03-01 12:19:49 - INFO:   Rank 25: HP:0008935 ('Generalized neonatal hypotonia') - Score: 0.7121
+2026-03-01 12:19:49 - INFO:   Rank 26: HP:0006852 ('Episodic generalized hypotonia') - Score: 0.7104
+2026-03-01 12:19:49 - INFO:   Rank 27: HP:0008935 ('Generalised neonatal hypotonia') - Score: 0.7061
+2026-03-01 12:19:49 - INFO:   Rank 28: HP:0001290 ('Generalised muscular hypotonia') - Score: 0.7053
+2026-03-01 12:19:49 - INFO:   Rank 29: HP:0001319 ('Hypotonia, neonatal') - Score: 0.7047
+2026-03-01 12:19:49 - INFO:   Rank 30: HP:0012389 ('Appendicular hypotonia') - Score: 0.7040
+2026-03-01 12:19:49 - INFO:   Rank 31: HP:0001319 ('hypotonia neonatal') - Score: 0.6961
+2026-03-01 12:19:49 - INFO:   Rank 32: HP:0008936 ('Muscular hypotonia of the trunk') - Score: 0.6951
+2026-03-01 12:19:49 - INFO:   Rank 33: HP:0006852 ('Episodic generalised hypotonia') - Score: 0.6936
+2026-03-01 12:19:49 - INFO:   Rank 34: HP:0001319 ('Hypotonia, in neonatal onset') - Score: 0.6894
+2026-03-01 12:19:49 - INFO:   Rank 35: HP:0008935 ('Hypotonia, neonatal, generalised') - Score: 0.6832
+2026-03-01 12:19:49 - INFO:   Rank 36: HP:0008935 ('Hypotonia, neonatal, generalized') - Score: 0.6831
+2026-03-01 12:19:49 - INFO:   Rank 37: HP:0030190 ('Oral motor hypotonia') - Score: 0.6811
+2026-03-01 12:19:49 - INFO:   Rank 38: HP:0040287 ('Axial muscle atrophy') - Score: 0.6552
+2026-03-01 12:19:49 - INFO:   Rank 39: HP:0002509 ('Limb hypertonia') - Score: 0.6514
+2026-03-01 12:19:49 - INFO:   Rank 40: HP:0001276 ('hypertonia') - Score: 0.6453
+2026-03-01 12:19:49 - INFO:   Rank 41: HP:0001276 ('Hypertonia') - Score: 0.6453
+2026-03-01 12:19:49 - INFO:   Rank 42: HP:0003397 ('Generalized hypotonia due to defect at the neuromuscular junction') - Score: 0.6433
+2026-03-01 12:19:49 - INFO:   Rank 43: HP:0002509 ('Appendicular hypertonia') - Score: 0.6411
+2026-03-01 12:19:49 - INFO:   Rank 44: HP:0003397 ('Generalised hypotonia due to defect at the neuromuscular junction') - Score: 0.6380
+2026-03-01 12:19:49 - INFO: --- Final Search Results for 'axial-predominant hypotonia' (Top 15) ---
+2026-03-01 12:19:49 - INFO:   Final Rank 0: HP:0008936 (Synonym: 'Axial hypotonia') - Score: 0.9099
+2026-03-01 12:19:49 - INFO:   Final Rank 1: HP:0001252 (Synonym: 'Peripheral hypotonia') - Score: 0.7972
+2026-03-01 12:19:49 - INFO:   Final Rank 2: HP:0006829 (Synonym: 'Hypotonia, severe') - Score: 0.7862
+2026-03-01 12:19:49 - INFO:   Final Rank 3: HP:0001290 (Synonym: 'Generalized hypotonia') - Score: 0.7751
+2026-03-01 12:19:49 - INFO:   Final Rank 4: HP:0008947 (Synonym: 'Hypotonia, early') - Score: 0.7720
+2026-03-01 12:19:49 - INFO:   Final Rank 5: HP:0001319 (Synonym: 'Congenital hypotonia') - Score: 0.7521
+2026-03-01 12:19:49 - INFO:   Final Rank 6: HP:0003327 (Synonym: 'Axial muscle weakness') - Score: 0.7280
+2026-03-01 12:19:49 - INFO:   Final Rank 7: HP:0000297 (Synonym: 'Facial hypotonia') - Score: 0.7277
+2026-03-01 12:19:49 - INFO:   Final Rank 8: HP:0008935 (Synonym: 'Generalized neonatal hypotonia') - Score: 0.7121
+2026-03-01 12:19:49 - INFO:   Final Rank 9: HP:0006852 (Synonym: 'Episodic generalized hypotonia') - Score: 0.7104
+2026-03-01 12:19:49 - INFO:   Final Rank 10: HP:0012389 (Synonym: 'Appendicular hypotonia') - Score: 0.7040
+2026-03-01 12:19:49 - INFO:   Final Rank 11: HP:0030190 (Synonym: 'Oral motor hypotonia') - Score: 0.6811
+2026-03-01 12:19:49 - INFO:   Final Rank 12: HP:0040287 (Synonym: 'Axial muscle atrophy') - Score: 0.6552
+2026-03-01 12:19:49 - INFO:   Final Rank 13: HP:0002509 (Synonym: 'Limb hypertonia') - Score: 0.6514
+2026-03-01 12:19:49 - INFO:   Final Rank 14: HP:0001276 (Synonym: 'hypertonia') - Score: 0.6453
+2026-03-01 12:19:49 - INFO: For phrase 'axial-predominant hypotonia', matched context sentence: 'The patient displayed lack of speech, apathy, axial-predominant hypotonia, tetraparesis with hyperreflexia and bilateral signs of pyramidal release such as clonus and Babinski sign'
+2026-03-01 12:19:49 - INFO: --- Phrase Search Results for 'tetraparesis' ---
+2026-03-01 12:19:49 - INFO:   Rank 0: HP:0002273 ('tetraparesis') - Score: 1.0000
+2026-03-01 12:19:49 - INFO:   Rank 1: HP:0002273 ('Tetraparesis') - Score: 1.0000
+2026-03-01 12:19:49 - INFO:   Rank 2: HP:0002445 ('tetraplegia') - Score: 0.9216
+2026-03-01 12:19:49 - INFO:   Rank 3: HP:0002445 ('Tetraplegia') - Score: 0.9216
+2026-03-01 12:19:49 - INFO:   Rank 4: HP:0030182 ('Tetraplegia/tetraparesis') - Score: 0.9187
+2026-03-01 12:19:49 - INFO:   Rank 5: HP:0001285 ('spastic tetraparesis') - Score: 0.8416
+2026-03-01 12:19:49 - INFO:   Rank 6: HP:0001285 ('Spastic tetraparesis') - Score: 0.8416
+2026-03-01 12:19:49 - INFO:   Rank 7: HP:0002273 ('quadriparesis') - Score: 0.8412
+2026-03-01 12:19:49 - INFO:   Rank 8: HP:0002273 ('Quadriparesis') - Score: 0.8412
+2026-03-01 12:19:49 - INFO:   Rank 9: HP:0002445 ('Quadriplegia') - Score: 0.8297
+2026-03-01 12:19:49 - INFO:   Rank 10: HP:0002385 ('paraparesis') - Score: 0.8121
+2026-03-01 12:19:49 - INFO:   Rank 11: HP:0002385 ('Paraparesis') - Score: 0.8121
+2026-03-01 12:19:49 - INFO:   Rank 12: HP:0001269 ('hemiparesis') - Score: 0.7932
+2026-03-01 12:19:49 - INFO:   Rank 13: HP:0001269 ('Hemiparesis') - Score: 0.7932
+2026-03-01 12:19:49 - INFO:   Rank 14: HP:0001269 ('hemipareses') - Score: 0.7770
+2026-03-01 12:19:49 - INFO:   Rank 15: HP:0002510 ('spastic tetraplegia') - Score: 0.7696
+2026-03-01 12:19:49 - INFO:   Rank 16: HP:0002510 ('Spastic tetraplegia') - Score: 0.7696
+2026-03-01 12:19:49 - INFO:   Rank 17: HP:0002460 ('Distal paresis') - Score: 0.7675
+2026-03-01 12:19:49 - INFO:   Rank 18: HP:0002445 ('Paralysis of all four limbs') - Score: 0.7644
+2026-03-01 12:19:49 - INFO:   Rank 19: HP:0001285 ('full-body spastic tetraparesis') - Score: 0.7603
+2026-03-01 12:19:49 - INFO:   Rank 20: HP:0002301 ('hemiplegia') - Score: 0.7546
+2026-03-01 12:19:49 - INFO:   Rank 21: HP:0002301 ('Hemiplegia') - Score: 0.7546
+2026-03-01 12:19:49 - INFO:   Rank 22: HP:0001285 ('entire spastic tetraparesis') - Score: 0.7546
+2026-03-01 12:19:49 - INFO:   Rank 23: HP:0001285 ('full-range spastic tetraparesis') - Score: 0.7458
+2026-03-01 12:19:49 - INFO:   Rank 24: HP:0002510 ('Spastic quadriplegia') - Score: 0.7397
+2026-03-01 12:19:49 - INFO:   Rank 25: HP:0010550 ('paraplegia') - Score: 0.7323
+2026-03-01 12:19:49 - INFO:   Rank 26: HP:0010550 ('Paraplegia') - Score: 0.7323
+2026-03-01 12:19:49 - INFO:   Rank 27: HP:0001264 ('diplegia spastic') - Score: 0.7305
+2026-03-01 12:19:49 - INFO:   Rank 28: HP:0001285 ('spastic quadriparesis') - Score: 0.7272
+2026-03-01 12:19:49 - INFO:   Rank 29: HP:0001285 ('Spastic quadriparesis') - Score: 0.7272
+2026-03-01 12:19:49 - INFO:   Rank 30: HP:0200072 ('Episodic quadriplegia') - Score: 0.7218
+2026-03-01 12:19:49 - INFO:   Rank 31: HP:0031004 ('Hemiareflexia') - Score: 0.7212
+2026-03-01 12:19:49 - INFO:   Rank 32: HP:0010551 ('Paraplegia/paraparesis') - Score: 0.7172
+2026-03-01 12:19:49 - INFO:   Rank 33: HP:0001264 ('Spastic diparesis') - Score: 0.7168
+2026-03-01 12:19:49 - INFO:   Rank 34: HP:0004374 ('Hemiplegia/hemiparesis') - Score: 0.7127
+2026-03-01 12:19:49 - INFO:   Rank 35: HP:0003690 ('limbs weakness') - Score: 0.7122
+2026-03-01 12:19:49 - INFO:   Rank 36: HP:0010550 ('lower paraplegia') - Score: 0.7111
+2026-03-01 12:19:49 - INFO:   Rank 37: HP:0003690 ('extremities weakness') - Score: 0.7103
+2026-03-01 12:19:49 - INFO:   Rank 38: HP:0001349 ('Facial diplegia') - Score: 0.7088
+2026-03-01 12:19:49 - INFO:   Rank 39: HP:0001264 ('spastic diplegia') - Score: 0.7088
+2026-03-01 12:19:49 - INFO:   Rank 40: HP:0001264 ('Spastic diplegia') - Score: 0.7088
+2026-03-01 12:19:49 - INFO:   Rank 41: HP:0007011 ('fourth cranial nerve paresis') - Score: 0.7088
+2026-03-01 12:19:49 - INFO:   Rank 42: HP:0009113 ('Diaphragmatic paraparesis') - Score: 0.7016
+2026-03-01 12:19:49 - INFO:   Rank 43: HP:0001285 ('total spastic quadriparesis') - Score: 0.7016
+2026-03-01 12:19:49 - INFO:   Rank 44: HP:0001264 ('Spastic diplegic') - Score: 0.6966
+2026-03-01 12:19:49 - INFO: --- Final Search Results for 'tetraparesis' (Top 15) ---
+2026-03-01 12:19:49 - INFO:   Final Rank 0: HP:0002273 (Synonym: 'tetraparesis') - Score: 1.0000
+2026-03-01 12:19:49 - INFO:   Final Rank 1: HP:0002445 (Synonym: 'tetraplegia') - Score: 0.9216
+2026-03-01 12:19:49 - INFO:   Final Rank 2: HP:0030182 (Synonym: 'Tetraplegia/tetraparesis') - Score: 0.9187
+2026-03-01 12:19:49 - INFO:   Final Rank 3: HP:0001285 (Synonym: 'spastic tetraparesis') - Score: 0.8416
+2026-03-01 12:19:49 - INFO:   Final Rank 4: HP:0002385 (Synonym: 'paraparesis') - Score: 0.8121
+2026-03-01 12:19:49 - INFO:   Final Rank 5: HP:0001269 (Synonym: 'hemiparesis') - Score: 0.7932
+2026-03-01 12:19:49 - INFO:   Final Rank 6: HP:0002510 (Synonym: 'spastic tetraplegia') - Score: 0.7696
+2026-03-01 12:19:49 - INFO:   Final Rank 7: HP:0002460 (Synonym: 'Distal paresis') - Score: 0.7675
+2026-03-01 12:19:49 - INFO:   Final Rank 8: HP:0002301 (Synonym: 'hemiplegia') - Score: 0.7546
+2026-03-01 12:19:49 - INFO:   Final Rank 9: HP:0010550 (Synonym: 'paraplegia') - Score: 0.7323
+2026-03-01 12:19:49 - INFO:   Final Rank 10: HP:0001264 (Synonym: 'diplegia spastic') - Score: 0.7305
+2026-03-01 12:19:49 - INFO:   Final Rank 11: HP:0200072 (Synonym: 'Episodic quadriplegia') - Score: 0.7218
+2026-03-01 12:19:49 - INFO:   Final Rank 12: HP:0031004 (Synonym: 'Hemiareflexia') - Score: 0.7212
+2026-03-01 12:19:49 - INFO:   Final Rank 13: HP:0010551 (Synonym: 'Paraplegia/paraparesis') - Score: 0.7172
+2026-03-01 12:19:49 - INFO:   Final Rank 14: HP:0004374 (Synonym: 'Hemiplegia/hemiparesis') - Score: 0.7127
+2026-03-01 12:19:49 - INFO: For phrase 'tetraparesis', matched context sentence: 'The patient displayed lack of speech, apathy, axial-predominant hypotonia, tetraparesis with hyperreflexia and bilateral signs of pyramidal release such as clonus and Babinski sign'
+2026-03-01 12:19:49 - INFO: --- Phrase Search Results for 'hyperreflexia' ---
+2026-03-01 12:19:49 - INFO:   Rank 0: HP:0001347 ('hyperreflexia') - Score: 1.0000
+2026-03-01 12:19:49 - INFO:   Rank 1: HP:0001347 ('Hyperreflexia') - Score: 1.0000
+2026-03-01 12:19:49 - INFO:   Rank 2: HP:0001347 ('hyperreflexic') - Score: 0.9461
+2026-03-01 12:19:49 - INFO:   Rank 3: HP:0007034 ('Generalized hyperreflexia') - Score: 0.9222
+2026-03-01 12:19:49 - INFO:   Rank 4: HP:0007034 ('Generalised hyperreflexia') - Score: 0.9135
+2026-03-01 12:19:49 - INFO:   Rank 5: HP:0007054 ('Proximal hyperreflexia') - Score: 0.8967
+2026-03-01 12:19:49 - INFO:   Rank 6: HP:0007054 ('Hyperreflexia proximally') - Score: 0.8704
+2026-03-01 12:19:49 - INFO:   Rank 7: HP:0007350 ('Upper limb hyperreflexia') - Score: 0.8623
+2026-03-01 12:19:49 - INFO:   Rank 8: HP:0002395 ('Lower limb hyperreflexia') - Score: 0.8479
+2026-03-01 12:19:49 - INFO:   Rank 9: HP:0002395 ('Leg hyperreflexia') - Score: 0.8475
+2026-03-01 12:19:49 - INFO:   Rank 10: HP:0001265 ('Hyporeflexia') - Score: 0.8419
+2026-03-01 12:19:49 - INFO:   Rank 11: HP:0007350 ('Hyperreflexia in upper limbs') - Score: 0.8278
+2026-03-01 12:19:49 - INFO:   Rank 12: HP:0033683 ('Jaw hyperreflexia') - Score: 0.8267
+2026-03-01 12:19:49 - INFO:   Rank 13: HP:0002267 ('Hyperekplexia') - Score: 0.8227
+2026-03-01 12:19:49 - INFO:   Rank 14: HP:0002395 ('Hyperreflexia in lower limbs') - Score: 0.7984
+2026-03-01 12:19:49 - INFO:   Rank 15: HP:0002395 ('Hyperreflexia in the lower limbs') - Score: 0.7903
+2026-03-01 12:19:49 - INFO:   Rank 16: HP:0001347 ('Increased reflexes') - Score: 0.7841
+2026-03-01 12:19:49 - INFO:   Rank 17: HP:0001756 ('Vestibular hyporeflexia') - Score: 0.7701
+2026-03-01 12:19:49 - INFO:   Rank 18: HP:0001756 ('Vestibular hyporeflexia') - Score: 0.7701
+2026-03-01 12:19:49 - INFO:   Rank 19: HP:0033205 ('Biceps hyperreflexia') - Score: 0.7580
+2026-03-01 12:19:49 - INFO:   Rank 20: HP:0033204 ('Triceps hyperreflexia') - Score: 0.7562
+2026-03-01 12:19:49 - INFO:   Rank 21: HP:0001382 ('Joint hyperflexibility') - Score: 0.7467
+2026-03-01 12:19:49 - INFO:   Rank 22: HP:0033206 ('Hyperactive ankle reflex') - Score: 0.7401
+2026-03-01 12:19:49 - INFO:   Rank 23: HP:0003559 ('Muscle hyperirritability') - Score: 0.7368
+2026-03-01 12:19:49 - INFO:   Rank 24: HP:0007083 ('Hyperreflexia in knees') - Score: 0.7293
+2026-03-01 12:19:49 - INFO:   Rank 25: HP:0034351 ('Peripheral nerve hyperexcitability') - Score: 0.7234
+2026-03-01 12:19:49 - INFO:   Rank 26: HP:0012534 ('Hyperpathia') - Score: 0.7224
+2026-03-01 12:19:49 - INFO:   Rank 27: HP:0033031 ('Hyperpyrexia') - Score: 0.7201
+2026-03-01 12:19:49 - INFO:   Rank 28: HP:0000737 ('Hyperreactivity') - Score: 0.7145
+2026-03-01 12:19:49 - INFO:   Rank 29: HP:0012391 ('Hyporeflexia of upper limbs') - Score: 0.7109
+2026-03-01 12:19:49 - INFO:   Rank 30: HP:0012392 ('Jaw hyporeflexia') - Score: 0.7069
+2026-03-01 12:19:49 - INFO:   Rank 31: HP:0033206 ('Hyperactive Achilles reflex') - Score: 0.7027
+2026-03-01 12:19:49 - INFO:   Rank 32: HP:0033329 ('Abnormal postural reflex') - Score: 0.7021
+2026-03-01 12:19:49 - INFO:   Rank 33: HP:0033203 ('Brachioradialis hyperreflexia') - Score: 0.6975
+2026-03-01 12:19:49 - INFO:   Rank 34: HP:0100963 ('hyperesthesia (increased sensitivity)') - Score: 0.6965
+2026-03-01 12:19:49 - INFO:   Rank 35: HP:0100963 ('hyperesthesia') - Score: 0.6947
+2026-03-01 12:19:49 - INFO:   Rank 36: HP:0100963 ('Hyperesthesia') - Score: 0.6947
+2026-03-01 12:19:49 - INFO:   Rank 37: HP:0001348 ('Brisk reflexes') - Score: 0.6898
+2026-03-01 12:19:49 - INFO:   Rank 38: HP:0007083 ('Overactive knee reflex') - Score: 0.6797
+2026-03-01 12:19:49 - INFO:   Rank 39: HP:0007083 ('Hyperactive patellar reflex') - Score: 0.6788
+2026-03-01 12:19:49 - INFO:   Rank 40: HP:0012534 ('Hyperalgesia') - Score: 0.6749
+2026-03-01 12:19:49 - INFO:   Rank 41: HP:0033200 ('Triceps hyporeflexia') - Score: 0.6721
+2026-03-01 12:19:49 - INFO:   Rank 42: HP:0033201 ('Biceps hyporeflexia') - Score: 0.6701
+2026-03-01 12:19:49 - INFO:   Rank 43: HP:0031826 ('Abnormal reflex') - Score: 0.6696
+2026-03-01 12:19:49 - INFO:   Rank 44: HP:0002600 ('Hyporeflexia, lower limbs') - Score: 0.6692
+2026-03-01 12:19:49 - INFO: --- Final Search Results for 'hyperreflexia' (Top 15) ---
+2026-03-01 12:19:49 - INFO:   Final Rank 0: HP:0001347 (Synonym: 'hyperreflexia') - Score: 1.0000
+2026-03-01 12:19:49 - INFO:   Final Rank 1: HP:0007034 (Synonym: 'Generalized hyperreflexia') - Score: 0.9222
+2026-03-01 12:19:49 - INFO:   Final Rank 2: HP:0007054 (Synonym: 'Proximal hyperreflexia') - Score: 0.8967
+2026-03-01 12:19:49 - INFO:   Final Rank 3: HP:0007350 (Synonym: 'Upper limb hyperreflexia') - Score: 0.8623
+2026-03-01 12:19:49 - INFO:   Final Rank 4: HP:0002395 (Synonym: 'Lower limb hyperreflexia') - Score: 0.8479
+2026-03-01 12:19:49 - INFO:   Final Rank 5: HP:0001265 (Synonym: 'Hyporeflexia') - Score: 0.8419
+2026-03-01 12:19:49 - INFO:   Final Rank 6: HP:0033683 (Synonym: 'Jaw hyperreflexia') - Score: 0.8267
+2026-03-01 12:19:49 - INFO:   Final Rank 7: HP:0002267 (Synonym: 'Hyperekplexia') - Score: 0.8227
+2026-03-01 12:19:49 - INFO:   Final Rank 8: HP:0001756 (Synonym: 'Vestibular hyporeflexia') - Score: 0.7701
+2026-03-01 12:19:49 - INFO:   Final Rank 9: HP:0033205 (Synonym: 'Biceps hyperreflexia') - Score: 0.7580
+2026-03-01 12:19:49 - INFO:   Final Rank 10: HP:0033204 (Synonym: 'Triceps hyperreflexia') - Score: 0.7562
+2026-03-01 12:19:49 - INFO:   Final Rank 11: HP:0001382 (Synonym: 'Joint hyperflexibility') - Score: 0.7467
+2026-03-01 12:19:49 - INFO:   Final Rank 12: HP:0033206 (Synonym: 'Hyperactive ankle reflex') - Score: 0.7401
+2026-03-01 12:19:49 - INFO:   Final Rank 13: HP:0003559 (Synonym: 'Muscle hyperirritability') - Score: 0.7368
+2026-03-01 12:19:49 - INFO:   Final Rank 14: HP:0007083 (Synonym: 'Hyperreflexia in knees') - Score: 0.7293
+2026-03-01 12:19:49 - INFO: For phrase 'hyperreflexia', matched context sentence: 'The patient displayed lack of speech, apathy, axial-predominant hypotonia, tetraparesis with hyperreflexia and bilateral signs of pyramidal release such as clonus and Babinski sign'
+2026-03-01 12:19:49 - INFO: --- Phrase Search Results for 'bilateral signs of pyramidal release' ---
+2026-03-01 12:19:49 - INFO:   Rank 0: HP:0007256 ('pyramidal signs') - Score: 0.7246
+2026-03-01 12:19:49 - INFO:   Rank 1: HP:0007256 ('Pyramidal signs') - Score: 0.7246
+2026-03-01 12:19:49 - INFO:   Rank 2: HP:0007256 ('pyramidal sign') - Score: 0.7176
+2026-03-01 12:19:49 - INFO:   Rank 3: HP:0007256 ('Pyramidal tract signs') - Score: 0.6763
+2026-03-01 12:19:49 - INFO:   Rank 4: HP:0007256 ('Abnormal pyramidal sign') - Score: 0.6637
+2026-03-01 12:19:49 - INFO:   Rank 5: HP:0000743 ('Frontal release signs') - Score: 0.6528
+2026-03-01 12:19:49 - INFO:   Rank 6: HP:0002483 ('Bulbar signs') - Score: 0.6427
+2026-03-01 12:19:49 - INFO:   Rank 7: HP:0000743 ('hyperactive frontal release signs') - Score: 0.6414
+2026-03-01 12:19:49 - INFO:   Rank 8: HP:0000609 ('Double ring sign') - Score: 0.6396
+2026-03-01 12:19:49 - INFO:   Rank 9: HP:0000743 ('positive frontal release signs') - Score: 0.6352
+2026-03-01 12:19:49 - INFO:   Rank 10: HP:0032715 ('Focal bilateral motor seizure') - Score: 0.6305
+2026-03-01 12:19:49 - INFO:   Rank 11: HP:6001101 ('Crossed brainstem sign') - Score: 0.6287
+2026-03-01 12:19:49 - INFO:   Rank 12: HP:0000743 ('increased frontal release signs') - Score: 0.6230
+2026-03-01 12:19:49 - INFO:   Rank 13: HP:0003487 ('babinski signs') - Score: 0.6229
+2026-03-01 12:19:49 - INFO:   Rank 14: HP:0003487 ('babinski sign') - Score: 0.6154
+2026-03-01 12:19:49 - INFO:   Rank 15: HP:0003487 ('Babinski sign') - Score: 0.6154
+2026-03-01 12:19:49 - INFO:   Rank 16: HP:0430025 ('Bilateral facial paralysis') - Score: 0.6135
+2026-03-01 12:19:49 - INFO:   Rank 17: HP:0430025 ('Bilateral facial palsy') - Score: 0.6104
+2026-03-01 12:19:49 - INFO:   Rank 18: HP:0003487 ('babinski reflex') - Score: 0.6087
+2026-03-01 12:19:49 - INFO:   Rank 19: HP:0000242 ('Biparietal bossing') - Score: 0.6061
+2026-03-01 12:19:49 - INFO:   Rank 20: HP:0003487 ('babinskis reflex') - Score: 0.6057
+2026-03-01 12:19:49 - INFO:   Rank 21: HP:0002200 ('Pseudobulbar signs') - Score: 0.6041
+2026-03-01 12:19:49 - INFO:   Rank 22: HP:0032721 ('Focal motor seizure with paresis/paralysis') - Score: 0.6014
+2026-03-01 12:19:49 - INFO:   Rank 23: HP:0000743 ('frontal release reflexes present') - Score: 0.6007
+2026-03-01 12:19:49 - INFO:   Rank 24: HP:0003487 ('babinski's signs') - Score: 0.5962
+2026-03-01 12:19:49 - INFO:   Rank 25: HP:0100322 ('Absent pyramidal tract') - Score: 0.5953
+2026-03-01 12:19:49 - INFO:   Rank 26: HP:0001283 ('bulbar paralysis') - Score: 0.5943
+2026-03-01 12:19:49 - INFO:   Rank 27: HP:0002493 ('Pyramidal tract dysfunction') - Score: 0.5933
+2026-03-01 12:19:49 - INFO:   Rank 28: HP:0032856 ('Focal aware bilateral motor seizure') - Score: 0.5914
+2026-03-01 12:19:49 - INFO:   Rank 29: HP:0003487 ('positive babinski sign') - Score: 0.5902
+2026-03-01 12:19:49 - INFO:   Rank 30: HP:0003487 ('Positive Babinski sign') - Score: 0.5902
+2026-03-01 12:19:49 - INFO:   Rank 31: HP:0020207 ('Reflex seizure') - Score: 0.5893
+2026-03-01 12:19:49 - INFO:   Rank 32: HP:0002069 ('Bilateral convulsive seizures') - Score: 0.5892
+2026-03-01 12:19:49 - INFO:   Rank 33: HP:0001488 ('Bilateral ptosis') - Score: 0.5882
+2026-03-01 12:19:49 - INFO:   Rank 34: HP:0001264 ('Spastic diparesis') - Score: 0.5866
+2026-03-01 12:19:49 - INFO:   Rank 35: HP:0007146 ('Bilateral basal ganglia lesions') - Score: 0.5860
+2026-03-01 12:19:49 - INFO:   Rank 36: HP:0003487 ('babinski's sign') - Score: 0.5849
+2026-03-01 12:19:49 - INFO:   Rank 37: HP:0002193 ('Pseudobulbar behavioural symptoms') - Score: 0.5841
+2026-03-01 12:19:49 - INFO:   Rank 38: HP:0002071 ('extrapyramidal sign') - Score: 0.5817
+2026-03-01 12:19:49 - INFO:   Rank 39: HP:0002193 ('Pseudobulbar behavioral symptoms') - Score: 0.5798
+2026-03-01 12:19:49 - INFO:   Rank 40: HP:0032732 ('Focal motor aware seizure with paresis/paralysis') - Score: 0.5789
+2026-03-01 12:19:49 - INFO:   Rank 41: HP:0020041 ('double elevator palsy condition') - Score: 0.5782
+2026-03-01 12:19:49 - INFO:   Rank 42: HP:0430025 ('Bilateral facial muscle paralysis') - Score: 0.5762
+2026-03-01 12:19:49 - INFO:   Rank 43: HP:0001264 ('diplegia spastic') - Score: 0.5752
+2026-03-01 12:19:49 - INFO:   Rank 44: HP:0011153 ('Partial motor seizure') - Score: 0.5750
+2026-03-01 12:19:49 - INFO: --- Final Search Results for 'bilateral signs of pyramidal release' (Top 15) ---
+2026-03-01 12:19:49 - INFO:   Final Rank 0: HP:0007256 (Synonym: 'pyramidal signs') - Score: 0.7246
+2026-03-01 12:19:49 - INFO:   Final Rank 1: HP:0000743 (Synonym: 'Frontal release signs') - Score: 0.6528
+2026-03-01 12:19:49 - INFO:   Final Rank 2: HP:0002483 (Synonym: 'Bulbar signs') - Score: 0.6427
+2026-03-01 12:19:49 - INFO:   Final Rank 3: HP:0000609 (Synonym: 'Double ring sign') - Score: 0.6396
+2026-03-01 12:19:49 - INFO:   Final Rank 4: HP:0032715 (Synonym: 'Focal bilateral motor seizure') - Score: 0.6305
+2026-03-01 12:19:49 - INFO:   Final Rank 5: HP:6001101 (Synonym: 'Crossed brainstem sign') - Score: 0.6287
+2026-03-01 12:19:49 - INFO:   Final Rank 6: HP:0003487 (Synonym: 'babinski signs') - Score: 0.6229
+2026-03-01 12:19:49 - INFO:   Final Rank 7: HP:0430025 (Synonym: 'Bilateral facial paralysis') - Score: 0.6135
+2026-03-01 12:19:49 - INFO:   Final Rank 8: HP:0000242 (Synonym: 'Biparietal bossing') - Score: 0.6061
+2026-03-01 12:19:49 - INFO:   Final Rank 9: HP:0002200 (Synonym: 'Pseudobulbar signs') - Score: 0.6041
+2026-03-01 12:19:49 - INFO:   Final Rank 10: HP:0032721 (Synonym: 'Focal motor seizure with paresis/paralysis') - Score: 0.6014
+2026-03-01 12:19:49 - INFO:   Final Rank 11: HP:0100322 (Synonym: 'Absent pyramidal tract') - Score: 0.5953
+2026-03-01 12:19:49 - INFO:   Final Rank 12: HP:0001283 (Synonym: 'bulbar paralysis') - Score: 0.5943
+2026-03-01 12:19:49 - INFO:   Final Rank 13: HP:0002493 (Synonym: 'Pyramidal tract dysfunction') - Score: 0.5933
+2026-03-01 12:19:49 - INFO:   Final Rank 14: HP:0032856 (Synonym: 'Focal aware bilateral motor seizure') - Score: 0.5914
+2026-03-01 12:19:49 - INFO: For phrase 'bilateral signs of pyramidal release', matched context sentence: 'The patient displayed lack of speech, apathy, axial-predominant hypotonia, tetraparesis with hyperreflexia and bilateral signs of pyramidal release such as clonus and Babinski sign'
+2026-03-01 12:19:49 - INFO: --- Phrase Search Results for 'clonus' ---
+2026-03-01 12:19:49 - INFO:   Rank 0: HP:0002169 ('clonus') - Score: 1.0000
+2026-03-01 12:19:49 - INFO:   Rank 1: HP:0002169 ('Clonus') - Score: 1.0000
+2026-03-01 12:19:49 - INFO:   Rank 2: HP:0011449 ('Knee clonus') - Score: 0.8717
+2026-03-01 12:19:49 - INFO:   Rank 3: HP:0011448 ('ankle clonus') - Score: 0.8430
+2026-03-01 12:19:49 - INFO:   Rank 4: HP:0011448 ('Ankle clonus') - Score: 0.8430
+2026-03-01 12:19:49 - INFO:   Rank 5: HP:0011448 ('foot clonus') - Score: 0.8397
+2026-03-01 12:19:49 - INFO:   Rank 6: HP:0011449 ('Patellar clonus') - Score: 0.8110
+2026-03-01 12:19:49 - INFO:   Rank 7: HP:0011449 ('patellar clonus') - Score: 0.8110
+2026-03-01 12:19:49 - INFO:   Rank 8: HP:0011728 ('Elbow clonus') - Score: 0.7945
+2026-03-01 12:19:49 - INFO:   Rank 9: HP:0020221 ('Clonic seizure') - Score: 0.7862
+2026-03-01 12:19:49 - INFO:   Rank 10: HP:0011448 ('ankle clonus sign') - Score: 0.7593
+2026-03-01 12:19:49 - INFO:   Rank 11: HP:0011448 ('persistent ankle clonus') - Score: 0.7443
+2026-03-01 12:19:49 - INFO:   Rank 12: HP:0011449 ('abnormal patellar clonus') - Score: 0.7303
+2026-03-01 12:19:49 - INFO:   Rank 13: HP:0011449 ('persistent patellar clonus') - Score: 0.7167
+2026-03-01 12:19:49 - INFO:   Rank 14: HP:0002266 ('Focal clonic seizures') - Score: 0.7097
+2026-03-01 12:19:49 - INFO:   Rank 15: HP:0002266 ('focal clonic seizure') - Score: 0.7096
+2026-03-01 12:19:49 - INFO:   Rank 16: HP:0002266 ('Focal clonic seizure') - Score: 0.7096
+2026-03-01 12:19:49 - INFO:   Rank 17: HP:0002069 ('Tonic-clonic convulsions') - Score: 0.7062
+2026-03-01 12:19:49 - INFO:   Rank 18: HP:0002069 ('Tonic-clonic convulsion') - Score: 0.7047
+2026-03-01 12:19:49 - INFO:   Rank 19: HP:0002266 ('Partial clonic seizure') - Score: 0.7027
+2026-03-01 12:19:49 - INFO:   Rank 20: HP:0011169 ('generalized clonic seizure') - Score: 0.7023
+2026-03-01 12:19:49 - INFO:   Rank 21: HP:0011169 ('Generalized clonic seizure') - Score: 0.7023
+2026-03-01 12:19:49 - INFO:   Rank 22: HP:0011169 ('Generalized clonic seizures') - Score: 0.6994
+2026-03-01 12:19:49 - INFO:   Rank 23: HP:0002266 ('Segmental clonic seizure') - Score: 0.6981
+2026-03-01 12:19:49 - INFO:   Rank 24: HP:0002266 ('Localized clonic seizure') - Score: 0.6968
+2026-03-01 12:19:49 - INFO:   Rank 25: HP:0011728 ('elicited elbow clonus') - Score: 0.6940
+2026-03-01 12:19:49 - INFO:   Rank 26: HP:0011169 ('generalised clonic seizure') - Score: 0.6907
+2026-03-01 12:19:49 - INFO:   Rank 27: HP:0011169 ('Generalised clonic seizure') - Score: 0.6907
+2026-03-01 12:19:49 - INFO:   Rank 28: HP:0001336 ('Jerking') - Score: 0.6866
+2026-03-01 12:19:49 - INFO:   Rank 29: HP:0011169 ('Generalised clonic seizures') - Score: 0.6858
+2026-03-01 12:19:49 - INFO:   Rank 30: HP:0002069 ('Seizures, tonic-clonic') - Score: 0.6790
+2026-03-01 12:19:49 - INFO:   Rank 31: HP:0002266 ('Localised clonic seizure') - Score: 0.6771
+2026-03-01 12:19:49 - INFO:   Rank 32: HP:0032711 ('Focal aware clonic seizure') - Score: 0.6683
+2026-03-01 12:19:49 - INFO:   Rank 33: HP:0002266 ('focal onset clonic seizure') - Score: 0.6641
+2026-03-01 12:19:49 - INFO:   Rank 34: HP:0032725 ('Focal impaired awareness clonic seizure') - Score: 0.6638
+2026-03-01 12:19:49 - INFO:   Rank 35: HP:0011169 ('Generalized onset clonic seizure') - Score: 0.6597
+2026-03-01 12:19:49 - INFO:   Rank 36: HP:0011169 ('Generalised onset clonic seizure') - Score: 0.6592
+2026-03-01 12:19:49 - INFO:   Rank 37: HP:0100248 ('Ballismus') - Score: 0.6579
+2026-03-01 12:19:49 - INFO:   Rank 38: HP:0010531 ('spinal myoclonus') - Score: 0.6523
+2026-03-01 12:19:49 - INFO:   Rank 39: HP:0010531 ('Spinal myoclonus') - Score: 0.6523
+2026-03-01 12:19:49 - INFO:   Rank 40: HP:0011169 ('Generalized-onset clonic seizure') - Score: 0.6516
+2026-03-01 12:19:49 - INFO:   Rank 41: HP:0011169 ('Generalised-onset clonic seizure') - Score: 0.6494
+2026-03-01 12:19:49 - INFO:   Rank 42: HP:0100034 ('motor tic') - Score: 0.6470
+2026-03-01 12:19:49 - INFO:   Rank 43: HP:0001257 ('spasticity') - Score: 0.6468
+2026-03-01 12:19:49 - INFO:   Rank 44: HP:0001257 ('Spasticity') - Score: 0.6468
+2026-03-01 12:19:49 - INFO: --- Final Search Results for 'clonus' (Top 15) ---
+2026-03-01 12:19:49 - INFO:   Final Rank 0: HP:0002169 (Synonym: 'clonus') - Score: 1.0000
+2026-03-01 12:19:49 - INFO:   Final Rank 1: HP:0011449 (Synonym: 'Knee clonus') - Score: 0.8717
+2026-03-01 12:19:49 - INFO:   Final Rank 2: HP:0011448 (Synonym: 'ankle clonus') - Score: 0.8430
+2026-03-01 12:19:49 - INFO:   Final Rank 3: HP:0011728 (Synonym: 'Elbow clonus') - Score: 0.7945
+2026-03-01 12:19:49 - INFO:   Final Rank 4: HP:0020221 (Synonym: 'Clonic seizure') - Score: 0.7862
+2026-03-01 12:19:49 - INFO:   Final Rank 5: HP:0002266 (Synonym: 'Focal clonic seizures') - Score: 0.7097
+2026-03-01 12:19:49 - INFO:   Final Rank 6: HP:0002069 (Synonym: 'Tonic-clonic convulsions') - Score: 0.7062
+2026-03-01 12:19:49 - INFO:   Final Rank 7: HP:0011169 (Synonym: 'generalized clonic seizure') - Score: 0.7023
+2026-03-01 12:19:49 - INFO:   Final Rank 8: HP:0001336 (Synonym: 'Jerking') - Score: 0.6866
+2026-03-01 12:19:49 - INFO:   Final Rank 9: HP:0032711 (Synonym: 'Focal aware clonic seizure') - Score: 0.6683
+2026-03-01 12:19:49 - INFO:   Final Rank 10: HP:0032725 (Synonym: 'Focal impaired awareness clonic seizure') - Score: 0.6638
+2026-03-01 12:19:49 - INFO:   Final Rank 11: HP:0100248 (Synonym: 'Ballismus') - Score: 0.6579
+2026-03-01 12:19:49 - INFO:   Final Rank 12: HP:0010531 (Synonym: 'spinal myoclonus') - Score: 0.6523
+2026-03-01 12:19:49 - INFO:   Final Rank 13: HP:0100034 (Synonym: 'motor tic') - Score: 0.6470
+2026-03-01 12:19:49 - INFO:   Final Rank 14: HP:0001257 (Synonym: 'spasticity') - Score: 0.6468
+2026-03-01 12:19:49 - INFO: For phrase 'clonus', matched context sentence: 'The patient displayed lack of speech, apathy, axial-predominant hypotonia, tetraparesis with hyperreflexia and bilateral signs of pyramidal release such as clonus and Babinski sign'
+2026-03-01 12:19:49 - INFO: --- Phrase Search Results for 'Babinski sign' ---
+2026-03-01 12:19:49 - INFO:   Rank 0: HP:0003487 ('babinski sign') - Score: 1.0000
+2026-03-01 12:19:49 - INFO:   Rank 1: HP:0003487 ('Babinski sign') - Score: 1.0000
+2026-03-01 12:19:49 - INFO:   Rank 2: HP:0003487 ('babinski signs') - Score: 0.9879
+2026-03-01 12:19:49 - INFO:   Rank 3: HP:0003487 ('babinski's sign') - Score: 0.9716
+2026-03-01 12:19:49 - INFO:   Rank 4: HP:0003487 ('babinski's signs') - Score: 0.9697
+2026-03-01 12:19:49 - INFO:   Rank 5: HP:0003487 ('positive babinski sign') - Score: 0.9584
+2026-03-01 12:19:49 - INFO:   Rank 6: HP:0003487 ('Positive Babinski sign') - Score: 0.9584
+2026-03-01 12:19:49 - INFO:   Rank 7: HP:0003487 ('babinski reflex') - Score: 0.9489
+2026-03-01 12:19:49 - INFO:   Rank 8: HP:0003487 ('babinskis reflex') - Score: 0.9433
+2026-03-01 12:19:49 - INFO:   Rank 9: HP:0003487 ('positive babinski') - Score: 0.9278
+2026-03-01 12:19:49 - INFO:   Rank 10: HP:0003487 ('babinski's reflex') - Score: 0.9258
+2026-03-01 12:19:49 - INFO:   Rank 11: HP:0003487 ('babinski positive') - Score: 0.9141
+2026-03-01 12:19:49 - INFO:   Rank 12: HP:0007256 ('pyramidal sign') - Score: 0.7479
+2026-03-01 12:19:49 - INFO:   Rank 13: HP:0007256 ('Abnormal pyramidal sign') - Score: 0.7460
+2026-03-01 12:19:49 - INFO:   Rank 14: HP:0002483 ('Bulbar signs') - Score: 0.7314
+2026-03-01 12:19:49 - INFO:   Rank 15: HP:6001274 ('Thumb sign') - Score: 0.7134
+2026-03-01 12:19:49 - INFO:   Rank 16: HP:0031993 ('Hoffmann's sign') - Score: 0.7120
+2026-03-01 12:19:49 - INFO:   Rank 17: HP:0002403 ('Positive Romberg sign') - Score: 0.7094
+2026-03-01 12:19:49 - INFO:   Rank 18: HP:0007256 ('pyramidal signs') - Score: 0.7068
+2026-03-01 12:19:49 - INFO:   Rank 19: HP:0007256 ('Pyramidal signs') - Score: 0.7068
+2026-03-01 12:19:49 - INFO:   Rank 20: HP:0002403 ('romberg sign positive') - Score: 0.7054
+2026-03-01 12:19:49 - INFO:   Rank 21: HP:0030181 ('Gordon reflex') - Score: 0.7022
+2026-03-01 12:19:49 - INFO:   Rank 22: HP:0002403 ('romberg's sign positive') - Score: 0.7000
+2026-03-01 12:19:49 - INFO:   Rank 23: HP:0031993 ('Hoffmann sign') - Score: 0.6999
+2026-03-01 12:19:49 - INFO:   Rank 24: HP:0011448 ('ankle clonus sign') - Score: 0.6994
+2026-03-01 12:19:49 - INFO:   Rank 25: HP:0030181 ('Gordon sign') - Score: 0.6951
+2026-03-01 12:19:49 - INFO:   Rank 26: HP:0007256 ('Pyramidal tract signs') - Score: 0.6926
+2026-03-01 12:19:49 - INFO:   Rank 27: HP:6001396 ('Positive Finkelstein sign') - Score: 0.6866
+2026-03-01 12:19:49 - INFO:   Rank 28: HP:6000170 ('Prehn's sign') - Score: 0.6863
+2026-03-01 12:19:49 - INFO:   Rank 29: HP:6000709 ('Absent Bell phenomenon') - Score: 0.6855
+2026-03-01 12:19:49 - INFO:   Rank 30: HP:0025605 ('von Graefe sign') - Score: 0.6837
+2026-03-01 12:19:49 - INFO:   Rank 31: HP:6001216 ('Gunn sign') - Score: 0.6829
+2026-03-01 12:19:49 - INFO:   Rank 32: HP:0025091 ('Wrist sign') - Score: 0.6797
+2026-03-01 12:19:49 - INFO:   Rank 33: HP:6000724 ('Auspitz sign') - Score: 0.6796
+2026-03-01 12:19:49 - INFO:   Rank 34: HP:6001101 ('Crossed brainstem sign') - Score: 0.6755
+2026-03-01 12:19:49 - INFO:   Rank 35: HP:0031866 ('Clasp-knife sign') - Score: 0.6750
+2026-03-01 12:19:49 - INFO:   Rank 36: HP:0025081 ('elicited darier's sign') - Score: 0.6721
+2026-03-01 12:19:49 - INFO:   Rank 37: HP:0034771 ('Battle's sign') - Score: 0.6694
+2026-03-01 12:19:49 - INFO:   Rank 38: HP:0025081 ('Darier's sign') - Score: 0.6652
+2026-03-01 12:19:49 - INFO:   Rank 39: HP:0003391 ('Gower sign') - Score: 0.6636
+2026-03-01 12:19:49 - INFO:   Rank 40: HP:0032102 ('Wilson sign') - Score: 0.6626
+2026-03-01 12:19:49 - INFO:   Rank 41: HP:0030904 ('Myerson's sign') - Score: 0.6615
+2026-03-01 12:19:49 - INFO:   Rank 42: HP:0025081 ('positive darier's sign') - Score: 0.6608
+2026-03-01 12:19:49 - INFO:   Rank 43: HP:0034771 ('Battle sign') - Score: 0.6581
+2026-03-01 12:19:49 - INFO:   Rank 44: HP:0031924 ('Rope sign') - Score: 0.6572
+2026-03-01 12:19:49 - INFO: --- Final Search Results for 'Babinski sign' (Top 15) ---
+2026-03-01 12:19:49 - INFO:   Final Rank 0: HP:0003487 (Synonym: 'babinski sign') - Score: 1.0000
+2026-03-01 12:19:49 - INFO:   Final Rank 1: HP:0007256 (Synonym: 'pyramidal sign') - Score: 0.7479
+2026-03-01 12:19:49 - INFO:   Final Rank 2: HP:0002483 (Synonym: 'Bulbar signs') - Score: 0.7314
+2026-03-01 12:19:49 - INFO:   Final Rank 3: HP:6001274 (Synonym: 'Thumb sign') - Score: 0.7134
+2026-03-01 12:19:49 - INFO:   Final Rank 4: HP:0031993 (Synonym: 'Hoffmann's sign') - Score: 0.7120
+2026-03-01 12:19:49 - INFO:   Final Rank 5: HP:0002403 (Synonym: 'Positive Romberg sign') - Score: 0.7094
+2026-03-01 12:19:49 - INFO:   Final Rank 6: HP:0030181 (Synonym: 'Gordon reflex') - Score: 0.7022
+2026-03-01 12:19:49 - INFO:   Final Rank 7: HP:0011448 (Synonym: 'ankle clonus sign') - Score: 0.6994
+2026-03-01 12:19:49 - INFO:   Final Rank 8: HP:6001396 (Synonym: 'Positive Finkelstein sign') - Score: 0.6866
+2026-03-01 12:19:49 - INFO:   Final Rank 9: HP:6000170 (Synonym: 'Prehn's sign') - Score: 0.6863
+2026-03-01 12:19:49 - INFO:   Final Rank 10: HP:6000709 (Synonym: 'Absent Bell phenomenon') - Score: 0.6855
+2026-03-01 12:19:49 - INFO:   Final Rank 11: HP:0025605 (Synonym: 'von Graefe sign') - Score: 0.6837
+2026-03-01 12:19:49 - INFO:   Final Rank 12: HP:6001216 (Synonym: 'Gunn sign') - Score: 0.6829
+2026-03-01 12:19:49 - INFO:   Final Rank 13: HP:0025091 (Synonym: 'Wrist sign') - Score: 0.6797
+2026-03-01 12:19:49 - INFO:   Final Rank 14: HP:6000724 (Synonym: 'Auspitz sign') - Score: 0.6796
+2026-03-01 12:19:49 - INFO: For phrase 'Babinski sign', matched context sentence: 'The patient displayed lack of speech, apathy, axial-predominant hypotonia, tetraparesis with hyperreflexia and bilateral signs of pyramidal release such as clonus and Babinski sign'
+Processing Log for Patient ID: 72
+============================================================
+2026-03-01 13:29:03 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'refractory epilepsy'
+2026-03-01 13:29:06 - INFO: Mapping Result: Phrase='refractory epilepsy' -> HPO='HP:0012392' (Reason: hp_not_in_candidates)
+2026-03-01 13:29:06 - INFO: Generated HPO Term for index 1208: HP:0012392
+Processing Log for Patient ID: 72
+============================================================
+2026-03-01 13:29:06 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'generalized tonic-clonic seizures'
+2026-03-01 13:29:08 - INFO: Mapping Result: Phrase='generalized tonic-clonic seizures' -> HPO='HP:0025190' (Reason: ok)
+2026-03-01 13:29:08 - INFO: Generated HPO Term for index 1209: HP:0025190
+Processing Log for Patient ID: 72
+============================================================
+2026-03-01 13:29:08 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'neuropsychomotor regression of development'
+2026-03-01 13:29:11 - INFO: Mapping Result: Phrase='neuropsychomotor regression of development' -> HPO='HP:0002376' (Reason: ok)
+2026-03-01 13:29:11 - INFO: Generated HPO Term for index 1214: HP:0002376
+Processing Log for Patient ID: 72
+============================================================
+2026-03-01 13:29:11 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'absence of sleep spindles'
+2026-03-01 13:29:13 - INFO: Mapping Result: Phrase='absence of sleep spindles' -> HPO='None' (Reason: no_hpo_found)
+2026-03-01 13:29:13 - INFO: Generated HPO Term for index 1215: None
+Processing Log for Patient ID: 72
+============================================================
+2026-03-01 13:29:13 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'spike-wave discharges in the posterior region of the brain'
+2026-03-01 13:29:16 - INFO: Mapping Result: Phrase='spike-wave discharges in the posterior region of the brain' -> HPO='HP:0011197' (Reason: ok)
+2026-03-01 13:29:16 - INFO: Generated HPO Term for index 1216: HP:0011197
+Processing Log for Patient ID: 72
+============================================================
+2026-03-01 13:29:16 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'worsening of the background activity of sleep'
+2026-03-01 13:29:18 - INFO: Mapping Result: Phrase='worsening of the background activity of sleep' -> HPO='None' (Reason: no_hpo_found)
+2026-03-01 13:29:18 - INFO: Generated HPO Term for index 1217: None
+Processing Log for Patient ID: 72
+============================================================
+2026-03-01 13:29:18 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'increase in epileptiform discharges with a multifocal pattern'
+2026-03-01 13:29:21 - INFO: Mapping Result: Phrase='increase in epileptiform discharges with a multifocal pattern' -> HPO='HP:0010841' (Reason: ok)
+2026-03-01 13:29:21 - INFO: Generated HPO Term for index 1218: HP:0010841
+Processing Log for Patient ID: 72
+============================================================
+2026-03-01 13:29:21 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'generalized spike-waves'
+2026-03-01 13:29:24 - INFO: Mapping Result: Phrase='generalized spike-waves' -> HPO='HP:0012000' (Reason: ok)
+2026-03-01 13:29:24 - INFO: Generated HPO Term for index 1219: HP:0012000
+Processing Log for Patient ID: 72
+============================================================
+2026-03-01 13:29:24 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'increase in generalized epileptiform discharges'
+2026-03-01 13:29:27 - INFO: Mapping Result: Phrase='increase in generalized epileptiform discharges' -> HPO='HP:0011198' (Reason: ok)
+2026-03-01 13:29:27 - INFO: Generated HPO Term for index 1220: HP:0011198
+Processing Log for Patient ID: 72
+============================================================
+2026-03-01 13:29:27 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'transient attenuation of background activity'
+2026-03-01 13:29:29 - INFO: Mapping Result: Phrase='transient attenuation of background activity' -> HPO='None' (Reason: no_hpo_found)
+2026-03-01 13:29:29 - INFO: Generated HPO Term for index 1221: None
+Processing Log for Patient ID: 72
+============================================================
+2026-03-01 13:29:29 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'reduced enzymatic activity of TTP1'
+2026-03-01 13:29:33 - INFO: Mapping Result: Phrase='reduced enzymatic activity of TTP1' -> HPO='HP:6000571' (Reason: ok)
+2026-03-01 13:29:33 - INFO: Generated HPO Term for index 1222: HP:6000571
+Processing Log for Patient ID: 72
+============================================================
+2026-03-01 13:29:33 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'mild reduction in PTT1'
+2026-03-01 13:29:36 - INFO: Mapping Result: Phrase='mild reduction in PTT1' -> HPO='None' (Reason: no_hpo_found)
+2026-03-01 13:29:36 - INFO: Generated HPO Term for index 1223: None
+Processing Log for Patient ID: 72
+============================================================
+2026-03-01 13:29:36 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'axial-predominant hypotonia'
+2026-03-01 13:29:39 - INFO: Mapping Result: Phrase='axial-predominant hypotonia' -> HPO='HP:0008936' (Reason: ok)
+2026-03-01 13:29:39 - INFO: Generated HPO Term for index 1226: HP:0008936
+Processing Log for Patient ID: 72
+============================================================
+2026-03-01 13:29:39 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'bilateral signs of pyramidal release'
+2026-03-01 13:29:42 - INFO: Mapping Result: Phrase='bilateral signs of pyramidal release' -> HPO='HP:0007256' (Reason: ok)
+2026-03-01 13:29:42 - INFO: Generated HPO Term for index 1229: HP:0007256

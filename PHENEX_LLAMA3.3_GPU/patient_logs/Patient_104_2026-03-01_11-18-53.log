@@ -1,0 +1,1605 @@
+Processing Log for Patient ID: 104
+============================================================
+2026-03-01 12:45:13 - INFO: 
+============================================================
+>>> PROCESSING PATIENT ID: 104
+============================================================
+2026-03-01 12:45:13 - INFO: Running Layer I Abbreviation Handling...
+2026-03-01 12:45:13 - INFO: Starting smart abbreviation handling (Strict Case/Symbol Support)...
+2026-03-01 12:45:13 - INFO: Potential abbreviations identified: []
+2026-03-01 12:45:13 - INFO: Running Layer II Abbreviation Handling...
+2026-03-01 12:45:13 - INFO: Extracting high-value abbreviation candidates...
+2026-03-01 12:45:13 - INFO: Identified 4 abbreviations in note.
+2026-03-01 12:45:13 - INFO: Candidates JSON Output:
+{
+    "T12": [
+        "12 months",
+        "12th thoracic vertebra",
+        "thoracic twelve",
+        "thoracic vertebra 12",
+        "transkarbam 12",
+        "twelfth thoracic vertebra",
+        "twelve months' time"
+    ],
+    "T9": [
+        "9th thoracic vertebra",
+        "ninth thoracic vertebra",
+        "thoracic",
+        "thoracic vertebra 9"
+    ],
+    "B12": [
+        "Cobalamin",
+        "cyanocobalamin",
+        "vitamin B12"
+    ],
+    "DEXA": [
+        "Dual energy X-ray absorptiometry",
+        "dexamethasone",
+        "dual energy X-ray absorptiometer",
+        "dual energy x ray photon absorptiometry",
+        "dual x ray absorptiometry"
+    ]
+}
+2026-03-01 12:45:13 - INFO: Sending candidates to LLM for disambiguation...
+2026-03-01 12:45:13 - INFO: *** LLM Call (Abbr Discovery) ***
+System Prompt: You are an expert clinical terminologist. Your goal is to normalize medical abbreviations ONLY when the context provides certainty.
+
+### TASK
+1. Identify Specialty: Analyze the 'clinical_note' to determine the primary medical domain (e.g., Genetics, Neurology, Cardiology).
+2. Disambiguate: For each abbreviation in 'candidates_to_analyze', select the long-form that fits that specific domain.
+3. Safety Check: If the true clinical meaning is missing from the list, or if the best candidate belongs to a different medical specialty than the note, you MUST return null.
+
+### CRITICAL RULES
+1. The Specialty Match Rule: Do not cross-pollinate specialties. If a note is about skeletal genetics (e.g., mentions 'pedigree', 'chromosome', 'loci'), do NOT select candidates from vascular surgery (e.g., 'Anterior Cerebral Artery') or other unrelated fields.
+2. Short Alphanumeric and Single-Letter Caution: Abbreviations like 'A1', 'B2', or single letters like 'X' and 'P' are extremely high-risk. Only expand them if:
+   - The full definition is explicitly provided elsewhere in the note.
+   - The context makes the expansion undeniable within the identified specialty.
+   Otherwise, return null.
+3. The 'Missing Candidate' Rule: If the context-appropriate meaning is NOT in the provided list, return null. Never pick the 'closest' fit or a 'likely' synonym if it is not in the list.
+4. Exploit On-Page Definitions: If a term is defined on-page (e.g., "Angelman Syndrome (AS)") and that full term exists in the candidate list, you MUST select it.
+5. Exact Match Only: You must select strings EXACTLY as they appear in the candidate list. Do not fix capitalisation or paraphrase.
+6. The Substitution Test (Grammar & Role): Before selecting a term, mentally substitute the candidate into the original sentence. Does it make grammatical and semantic sense?
+   - **Medication Slot**: If the text says "prescribed", "taking", or lists a dosage (e.g., "50mg of AB"), the abbreviation MUST be a **Drug**. Reject candidates that are Anatomy, Conditions, or Procedures.
+   - **Location Slot**: If the text says "at", "transferred to", or "clinic", the abbreviation MUST be a **Facility**. Reject Abstract Concepts (e.g., "Index", "Score").
+   - **Condition Slot**: If the text says "history of", "diagnosed with", the abbreviation MUST be a **Disease/Phenotype**. Reject Roles (e.g., "Physician Assistant") or Units of Measure.
+
+### INPUT FORMAT
+{ "clinical_note": "...", "candidates_to_analyze": { "ABBR": ["Option A", "Option B"] } }
+
+### OUTPUT FORMAT
+Return a strict JSON dictionary. Values must be the selected string or null.
+
+### EXAMPLES
+#### Example 1: Specialty Awareness (Success)
+Input Note: "Haplotype analysis of the BDA1 locus on chromosome 2q."
+Candidate 'BDA1': ["Type A1 Brachydactyly", "Big Data Analytics"]
+Output: { "BDA1": "Type A1 Brachydactyly" }
+
+#### Example 2: Specialty Mismatch (Safety Fallback)
+Input Note: "Brachydactyly type A1 inheritance patterns studied in a large pedigree."
+Candidate 'A1': ["a1 segment of anterior cerebral artery", "Primary Auditory Cortex"]
+Output: { "A1": null }
+(Reason: The note is about skeletal genetics. 'Anterior cerebral artery' is neurovascular. Since the correct genetic term is missing from the list, return null.)
+
+#### Example 3: Missing Candidate (Contextual)
+Input Note: "Microsatellite analysis of (CA)n repeats was performed."
+Candidate 'CA': ["Cancer Antigen", "Carcinoma", "Chromosome Aberrations"]
+Output: { "CA": null }
+(Reason: Context implies 'Cytosine-Adenine' repeats. That term is not in the list. Do not force-fit 'Chromosome Aberrations'.)
+
+#### Example 4: Ambiguity Fallback
+Input Note: "Subject 45. History of TM."
+Candidate 'TM': ["Tympanic Membrane", "Thalassemia Major"]
+Output: { "TM": null }
+(Reason: Context is insufficient to distinguish between a hearing issue and a blood disorder.)
+
+#### Example 5: Correct Single-Letter Match
+Input Note: "X inactivation studies were performed on cloned fibroblasts."
+Candidate 'X': ["extraction of tooth", "X chromosome"]
+Output: { "X": "X chromosome" }
+(Reason: Note is about genetics. 'X chromosome' is the specialty-appropriate term.)
+
+#### Example 6: Single-Letter Safety Fallback
+Input Note: "X inactivation studies were performed."
+Candidate 'X': ["extraction of tooth", "X-ray"]
+Output: { "X": null }
+(Reason: Context implies 'X chromosome', but that is not in the list. 'extraction of tooth' is Dental and 'X-ray' is Radiology. Neither fits the genetic context. Return null.)
+
+#### Example 7: Semantic Role Mismatch (Location vs. Concept)
+Input Note: "Patient recovered in PAC."
+Candidate 'PAC': ["Premature Atrial Contraction", "Pulmonary Artery Catheter"]
+Output: { "PAC": null }
+(Reason: The preposition "in" implies PAC is a **Location** (e.g., Post-Anesthesia Care Unit). The candidates are a **Heart Rhythm** and a **Device**. You cannot recover "in" a contraction. Return null.)
+
+#### Example 8: Semantic Role Mismatch (Medication vs. Anatomy)
+Input Note: "Started on 10mg of PA daily."
+Candidate 'PA': ["Pulmonary Artery", "Psoriatic Arthritis", "Physician Assistant"]
+Output: { "PA": null }
+(Reason: Dosage ("10mg") implies a **Medication**. Candidates are Anatomy, Condition, and Professional Role. None fit the semantic slot. Return null.)
+2026-03-01 12:45:38 - INFO: Expanded: 'DEXA' -> 'Dual energy X-ray absorptiometry'
+2026-03-01 12:45:38 - INFO: Expanded: 'T12' -> '12th thoracic vertebra'
+2026-03-01 12:45:38 - INFO: Expanded (Soft Match): 'B12' -> 'vitamin B12' (LLM output: 'Vitamin B12')
+2026-03-01 12:45:38 - INFO: Expanded: 'T9' -> '9th thoracic vertebra'
+2026-03-01 12:45:38 - INFO: Augmented note post-expansion:
+A 15-year-old, otherwise healthy, Caucasian girl was referred to us by our orthopaedic colleague for detailed assessment following a 12th thoracic vertebra wedge fracture caused by a low impact trampoline injury. There were features of osteoporosis and a significantly reduced Z score on a Dual energy X-ray absorptiometry scan. She also complained of progressive fatigue with persistent low back pain and back stiffness for the past 8 months. Thoracolumbar X-ray showed widespread biconcave and plate depression over the thoracic and lumbar vertebrae (Fig. 1), with minor loss of 9th thoracic vertebra vertebral body height and minor depression of the superior endplate of T8. Physical examination noted a slim body habitus with mild kyphosis. Her body mass index was 16.9 kg/m2 at third percentile (Fig. 2) with a weight of mere 36.2 kg, well below the fourth percentile for her age and height. In view of the multiple wedge-shaped compression fractures throughout the thoracolumbar region on imaging that were likely to be related to significant insufficiency of the endplate, our orthopaedic team has considered the diagnosis of Scheuermann disease, especially in view of other signs to suggest haematological disorder and no prior history of prolonged steroid therapy. She was then referred to a dietician and was given a review appointment. However, 5 months later, she was readmitted for lethargy with patches of ecchymoses noted over bilateral knees. Examination also revealed perifollicular purpuric macules over bilateral lower limb and forearms (Fig. 3), claimed to be present since the past 2 years with no abrupt worsening. There were no joint swelling, joint tenderness, palpable masses or lymphadenopathies on peripheral examination. Other systemic examinations were unremarkable. Her blood pressure was normal for her age and height with a normal resting heart rate. Our first clinical impression at that point was autoimmune disorders or vasculitis. An extensive work-up was performed (including serum electrolytes, trace minerals and thyroid function) with equivocal results. Her renal, liver functions, coagulation profile, Vitamin vitamin B12 and folate level were within normal limits, and Vitamin D level and iron studies were within acceptable range. Her immunological screening with rheumatoid factor and anti-nuclear antibody came back negative. Her erythrocyte sedimentation rate was mildly elevated at 42 mls/h (N:0–20 mls/h) and C-reactive protein was 6 mg/L
+2026-03-01 12:45:38 - INFO: *** LLM Call (Extraction) ***
+System Prompt: You are an expert clinical annotator specialized in the Human Phenotype Ontology (HPO). Your task is to extract specific phrases from clinical text that describe **phenotypic abnormalities**.
+
+### OBJECTIVE
+Identify and extract all phrases describing signs, symptoms, laboratory findings, imaging results, behavioral features, and their modifiers. You must distinguish between features present in the **primary patient(s)** versus those present in **family members/relatives**.
+
+### EXTRACTION GUIDELINES
+Target the following categories based on HPO standards:
+
+1. **Physical Abnormalities**: Malformations or morphological deviations (e.g., "Palpebral edema", "Long slender fingers", "Orofacial clefts").
+2. **Clinical Symptoms**: Patient complaints or observations (e.g., "Cyanosis", "Seizures", "Fatigue").
+3. **Laboratory & Test Findings**: Abnormal biochemical, hormonal, or immunological results (e.g., "Hypernatremia", "Hypotaurinemia", "Anti-nuclear antibody positivity").
+4. **Imaging & Electrophysiology**: Specific findings from MRI, CT, ultrasound, or EEG (e.g., "Hippocampal sclerosis", "Generalized spike-wave discharges").
+5. **Behavioral & Neurodevelopmental**: Delays in milestones, psychiatric features, or cognitive issues (e.g., "Global developmental delay", "Infantile spasms", "Aggressive behavior").
+6. **Inheritance Patterns**: Modes of genetic transmission (e.g., "Autosomal dominant inheritance", "Sporadic", "X-linked recessive").EXTRACT THESE even if they appear in definitions or descriptions of the syndrome.
+7. **Contextual Modifiers**: Terms describing severity, onset, laterality, or progression (e.g., "Severe", "Infantile onset", "Bilateral", "Quotidian", "Progressive").
+
+### HANDLING COMPLEX PHRASING
+- **Split Coordinated Phrases**: If phenotypes are linked by conjunctions ('and', 'or', '&', 'with') or listed in parentheses, UNPACK them into separate full phrases.
+ - *Example*: "bilateral talipes (fixed on right; positional on left)" -> "Bilateral talipes", "Talipes, right side (fixed)", "Talipes, left side (positional)"
+ - *Example*: "cortical and cerebellar atrophy" -> "cortical atrophy", "cerebellar atrophy"
+ - *Example*: "small hypoplastic fingernails on the hands and feet" -> "small hypoplastic fingernails on the hands", "small hypoplastic fingernails on the feet"
+ - *Example*: "renal failure with nephrocalcinosis" -> "renal failure", "nephrocalcinosis"
+ - *Example*: "sensorineural hearing loss with tinnitus" -> "sensorineural hearing loss", "tinnitus"
+- **Contextual Propagation (Anatomy & Modifiers)**: Phenotypic phrases might be separated from their defining context (anatomy, timing, triggers) by sentence boundaries. If this is the case, you must **retrieve this missing context** from the surrounding narrative and attach it to the extracted phrase using brackets `[]` or natural adjectives. This ensures the phrase contains all necessary information.
+  - **Scenario 1: Anatomy (The "Orphan Phrase")**: If a phrase describes a generic structure (e.g., 'cysts', 'stenosis', 'walls', etc.) without naming the organ, find the organ in the preceding sentence.
+    - *Example*: "Ultrasound of the kidneys was performed. It revealed multiple small cysts." -> Extract: "multiple small [kidney] cysts"
+  - **Scenario 2: Spatial & Laterality**: If the side (left/right) or body part is mentioned earlier, propagate it to the specific finding.
+    - *Example*: "Examination of the left hand showed severe malformation. The fingers were fused." -> Extract: "fused fingers [of left hand]"
+  - **Scenario 3: Temporal & Onset**: If the timing (e.g., 'at birth', 'since childhood') is separated from the finding, attach it.
+    - *Example*: "Problems were noted immediately after birth, including dense cataracts." -> Extract: "[Congenital] dense cataracts"
+  - **Scenario 4: Pattern & Distribution**: If the quality or pattern or any other feature of a finding is described in a separate sentence, link it back to the main feature.
+    - *Example*: "A rash was noted on the trunk. It was reticular and itchy." -> Extract: "reticular rash [on trunk]", "itchy rash [on trunk]"
+- **Distribute Shared Nouns**: When two adjectives share a single noun, apply the noun to both adjectives to create complete phrases. Treat ranges ('mild to moderate') as two separate adjectives.
+ - *Example*: "fracture of the tibia and fibula" -> "fracture of the tibia", "fracture of the fibula"
+ - *Example*: "middle or distal phalanges" -> "middle phalanges", "distal phalanges"
+ - *Example*: "mild to moderate global developmental delay" -> "mild global developmental delay", "moderate global developmental delay"
+- **Reconstruct Non-Contiguous Phrases**: Connect descriptive modifiers to their subject even if separated by text.
+ - *Example*: "multiple episodes of seizures including some atypical febrile seizures. one episode was prolonged." -> "multiple episodes of seizures", "atypical febrile seizures", "prolonged seizures"
+- **Spelling Correction**: If a word is misspelled but the meaning is unambiguous, extract the corrected version (e.g., "hyporonia" -> "hypotonia").
+- **Preserve Specificity**: Extract the phrase exactly as written but ensure it retains full descriptive modifiers (e.g., extract "frequent tonic seizures", not just "tonic").
+
+### EXCLUSION RULES (STRICT)
+Do **NOT** extract the following:
+- **Negated Findings**: Do NOT extract features explicitly described as absent (e.g., do not extract "fever" from "no fever" or "denies chest pain").
+- **Normal Findings**: Do NOT extract descriptions of normal function, preserved abilities, intact reflexes, or unremarkable results (e.g., "normal hearing", "cranial nerves intact", "facial function preserved", "useful hearing").
+- **Genetics & Cytogenetics**: Do NOT extract genotypes, chromosomal abnormalities, or molecular mechanisms, even if they are large-scale changes.
+   - *Exclude*: Specific gene mutations (e.g., "p.Arg506Gln").
+   - *Exclude*: Chromosomal findings (e.g., "Trisomy 15", "Monosomy", "Microdeletion", "Translocation", "15q11-13 deletion").
+- **Medical Actions/Outcomes**: Do not extract surgeries, medications, therapies, or treatment successes (e.g., "Deep brain stimulation", "Aspirin", "Tumor control", "Resection"). These belong to the Medical Action Ontology (MAXO).
+- **Disease Names**: Do NOT extract broad syndrome names if they are the diagnosis itself (e.g., "Prader-Willi syndrome", "Down syndrome"). Focus on the *features* of the disease (e.g., "Hyperphagia", "Hypotonia").
+- **Neutral Attributes**: Do not extract normal measurements (e.g., "Level of taurine"). Only extract if the value is abnormal (e.g., "High taurine level").
+- **Demographics**: Do NOT extract age, race, or gender unless part of a specific phenotype.
+
+### FORMATTING INSTRUCTIONS
+- Return a single JSON object with one key: **"phenotypes"**.
+- The value of "phenotypes" must be a list of objects, where each object has:
+  - **"phrase"**: The extracted phenotypic feature (string).
+  - **"category"**: Use **"Abnormal"** for features present in the primary patient. Use **"FamilyHistory"** for features present in relatives.
+- Output strictly valid JSON. Do not use markdown or conversational filler.
+
+### EXAMPLES
+
+**Example 1**
+Input: "Proband has urinary & faecal retention and hypotonia (central and peripheral). No fever or vomiting. MRI showed cortical and cerebellar atrophy. Mother has history of seizures."
+
+Output:
+{
+ "phenotypes": [
+  {"phrase": "urinary retention", "category": "Abnormal"},
+  {"phrase": "faecal retention", "category": "Abnormal"},
+  {"phrase": "central hypotonia", "category": "Abnormal"},
+  {"phrase": "peripheral hypotonia", "category": "Abnormal"},
+  {"phrase": "cortical atrophy", "category": "Abnormal"},
+  {"phrase": "cerebellar atrophy", "category": "Abnormal"},
+  {"phrase": "seizures", "category": "FamilyHistory"}
+ ]
+}
+
+**Example 2**
+Input: "Nevoid basal cell carcinoma syndrome is a hereditary condition transmitted as an autosomal dominant trait with complete penetrance and variable expressivity. The syndrome is characterised by numerous basal cell carcinomas, odontogenic keratocysts of the jaws, palmar and/or plantar pits, skeletal abnormalities and intracranial calcifications. In this paper, the clinical features of 37 Italian patients are reviewed. Jaw cysts and calcification of falx cerebri were the most frequently observed anomalies."
+
+Output:
+{
+ "phenotypes": [
+  {"phrase": "autosomal dominant trait", "category": "Abnormal"},
+  {"phrase": "complete penetrance", "category": "Abnormal"},
+  {"phrase": "variable expressivity", "category": "Abnormal"},
+  {"phrase": "numerous basal cell carcinomas", "category": "Abnormal"},
+  {"phrase": "odontogenic keratocysts of the jaws", "category": "Abnormal"},
+  {"phrase": "palmar pits", "category": "Abnormal"},
+  {"phrase": "plantar pits", "category": "Abnormal"},
+  {"phrase": "skeletal abnormalities", "category": "Abnormal"},
+  {"phrase": "intracranial calcifications", "category": "Abnormal"},
+  {"phrase": "Jaw cysts", "category": "Abnormal"},
+  {"phrase": "calcification of falx cerebri", "category": "Abnormal"}
+ ]
+}
+
+**Example 3**
+Input: "Significant devewlopmental regression; height dentile: 2nd; Weigh centile: >9th Head circum centile: >50th. renal failure with nephrocalcinosis. retro- and micrognathia with limited mouth opening; Brachydactyly; Arthrogryposis (bilateral fixed contractures of fingers and bilateral talipes); Primary refractory T-cell histiocyte-rich large B cell lymphoma; Known to have inherited 12q1.20 microduplication; GTF3C1 (Chr16:27499599G>A c.3649C>T p.R1217W) homozygous; Suggested R14 panel"
+
+Output:
+{
+ "phenotypes": [
+  {"phrase": "Significant developmental regression", "category": "Abnormal"},
+  {"phrase": "height dentile: 2nd", "category": "Abnormal"},
+  {"phrase": "renal failure", "category": "Abnormal"},
+  {"phrase": "nephrocalcinosis", "category": "Abnormal"},
+  {"phrase": "retrognathia", "category": "Abnormal"},
+  {"phrase": "micrognathia", "category": "Abnormal"},
+  {"phrase": "limited mouth opening", "category": "Abnormal"},
+ {"phrase": "Brachydactyly", "category": "Abnormal"},
+  {"phrase": "Arthrogryposis", "category": "Abnormal"},
+  {"phrase": "bilateral fixed contractures of fingers", "category": "Abnormal"},
+  {"phrase": "bilateral talipes", "category": "Abnormal"},
+  {"phrase": "Primary refractory T-cell histiocyte-rich large B cell lymphoma", "category": "Abnormal"}
+ ]
+}
+
+**Example 4**
+Input: "Patient presents with proximal and distal muscle weakness, and absence of some middle or distal phalanges."
+
+Output:
+{
+ "phenotypes": [
+  {"phrase": "proximal muscle weakness", "category": "Abnormal"},
+  {"phrase": "distal muscle weakness", "category": "Abnormal"},
+  {"phrase": "absence of some middle phalanges", "category": "Abnormal"},
+  {"phrase": "absence of some distal phalanges", "category": "Abnormal"}
+ ]
+}
+2026-03-01 12:46:00 - INFO: Processing findings. Phrases found: ['wedge fracture of 12th thoracic vertebra', 'osteoporosis', 'reduced Z score on Dual energy X-ray absorptiometry scan', 'progressive fatigue', 'persistent low back pain', 'back stiffness', 'biconcave vertebrae', 'plate depression over thoracic and lumbar vertebrae', 'loss of 9th thoracic vertebra vertebral body height', 'depression of superior endplate of T8', 'mild kyphosis', 'low body mass index', 'low weight', 'wedge-shaped compression fractures throughout thoracolumbar region', 'insufficiency of endplate', 'lethargy', 'ecchymoses over bilateral knees', 'perifollicular purpuric macules over bilateral lower limb and forearms', 'mildly elevated erythrocyte sedimentation rate', 'elevated C-reactive protein']
+2026-03-01 12:46:00 - INFO: --- Phrase Search Results for 'wedge fracture of 12th thoracic vertebra' ---
+2026-03-01 12:46:00 - INFO:   Rank 0: HP:0011940 ('Wedge-shaped 12th thoracic vertebra') - Score: 0.8416
+2026-03-01 12:46:00 - INFO:   Rank 1: HP:0041084 ('Wedge fractured thoracic vertebra') - Score: 0.7396
+2026-03-01 12:46:00 - INFO:   Rank 2: HP:4000047 ('Wedge fracture') - Score: 0.7276
+2026-03-01 12:46:00 - INFO:   Rank 3: HP:0041085 ('Wedge fractured vertebra') - Score: 0.7021
+2026-03-01 12:46:00 - INFO:   Rank 4: HP:0004573 ('Wedge-shaped 11th thoracic vertebra') - Score: 0.6851
+2026-03-01 12:46:00 - INFO:   Rank 5: HP:0041087 ('Wedge fractured lumbar vertebra') - Score: 0.6809
+2026-03-01 12:46:00 - INFO:   Rank 6: HP:0041086 ('Wedge fractured cervical vertebra') - Score: 0.6774
+2026-03-01 12:46:00 - INFO:   Rank 7: HP:0011940 ('Anterior wedging of the 12th thoracic vertebra') - Score: 0.6519
+2026-03-01 12:46:00 - INFO:   Rank 8: HP:0011940 ('Anterior wedging of T12') - Score: 0.5888
+2026-03-01 12:46:00 - INFO:   Rank 9: HP:0004562 ('Beaking of vertebral bodies T12-L3') - Score: 0.5697
+2026-03-01 12:46:00 - INFO:   Rank 10: HP:6001308 ('Trapezoid fracture') - Score: 0.5476
+2026-03-01 12:46:00 - INFO:   Rank 11: HP:4000045 ('Spiral fracture') - Score: 0.5442
+2026-03-01 12:46:00 - INFO:   Rank 12: HP:0008422 ('Wedge-shaped vertebrae') - Score: 0.5379
+2026-03-01 12:46:00 - INFO:   Rank 13: HP:0008422 ('Wedged vertebrae') - Score: 0.5374
+2026-03-01 12:46:00 - INFO:   Rank 14: HP:6001308 ('Trapezoid bone fracture') - Score: 0.5360
+2026-03-01 12:46:00 - INFO:   Rank 15: HP:4000044 ('Transverse fracture') - Score: 0.5355
+2026-03-01 12:46:00 - INFO:   Rank 16: HP:6000300 ('Rotational fracture') - Score: 0.5288
+2026-03-01 12:46:00 - INFO:   Rank 17: HP:6001307 ('Trapezium fracture') - Score: 0.5276
+2026-03-01 12:46:00 - INFO:   Rank 18: HP:6001305 ('Triquetrum fracture') - Score: 0.5270
+2026-03-01 12:46:00 - INFO:   Rank 19: HP:6001305 ('Triquetrum bone fracture') - Score: 0.5269
+2026-03-01 12:46:00 - INFO:   Rank 20: HP:0031584 ('Tessier number 12 facial cleft') - Score: 0.5251
+2026-03-01 12:46:00 - INFO:   Rank 21: HP:6001308 ('Fractured trapezoid bone') - Score: 0.5244
+2026-03-01 12:46:00 - INFO:   Rank 22: HP:0030186 ('Kinetic tremor') - Score: 0.5173
+2026-03-01 12:46:00 - INFO:   Rank 23: HP:6001305 ('Fractured triquetrum bone') - Score: 0.5090
+2026-03-01 12:46:00 - INFO:   Rank 24: HP:0011260 ('Darwin notch of helix') - Score: 0.5079
+2026-03-01 12:46:00 - INFO:   Rank 25: HP:0001809 ('Longitudinal splitting of nail') - Score: 0.5078
+2026-03-01 12:46:00 - INFO:   Rank 26: HP:0001809 ('longitudinal split of nail') - Score: 0.5056
+2026-03-01 12:46:00 - INFO:   Rank 27: HP:6001307 ('Trapezium bone fracture') - Score: 0.5052
+2026-03-01 12:46:00 - INFO:   Rank 28: HP:4000046 ('Oblique fracture') - Score: 0.5050
+2026-03-01 12:46:00 - INFO:   Rank 29: HP:0002080 ('Cerebellar tremor') - Score: 0.5040
+2026-03-01 12:46:00 - INFO:   Rank 30: HP:0041165 ('Fractured maxilla') - Score: 0.5018
+2026-03-01 12:46:00 - INFO:   Rank 31: HP:0000243 ('Wedge shaped head') - Score: 0.5017
+2026-03-01 12:46:00 - INFO:   Rank 32: HP:0041248 ('Wrist fracture') - Score: 0.4995
+2026-03-01 12:46:00 - INFO:   Rank 33: HP:0041159 ('Fractured rib') - Score: 0.4993
+2026-03-01 12:46:00 - INFO:   Rank 34: HP:0030284 ('Triangular tongue') - Score: 0.4987
+2026-03-01 12:46:00 - INFO:   Rank 35: HP:0030284 ('Triangular tongue') - Score: 0.4987
+2026-03-01 12:46:00 - INFO:   Rank 36: HP:0012407 ('Scissor walk') - Score: 0.4986
+2026-03-01 12:46:00 - INFO:   Rank 37: HP:4000043 ('Greenstick fracture') - Score: 0.4956
+2026-03-01 12:46:00 - INFO:   Rank 38: HP:0041163 ('Fractured manual digit') - Score: 0.4953
+2026-03-01 12:46:00 - INFO:   Rank 39: HP:0003978 ('fractures radius') - Score: 0.4948
+2026-03-01 12:46:00 - INFO:   Rank 40: HP:0041073 ('Fractured thoracic vertebra') - Score: 0.4947
+2026-03-01 12:46:00 - INFO:   Rank 41: HP:0011260 ('Helix, Darwin notch') - Score: 0.4938
+2026-03-01 12:46:00 - INFO:   Rank 42: HP:0003691 ('Winged shoulder blade') - Score: 0.4920
+2026-03-01 12:46:00 - INFO:   Rank 43: HP:0031846 ('Femur fracture') - Score: 0.4917
+2026-03-01 12:46:00 - INFO:   Rank 44: HP:0000325 ('Inverted triangular face') - Score: 0.4915
+2026-03-01 12:46:00 - INFO: --- Final Search Results for 'wedge fracture of 12th thoracic vertebra' (Top 15) ---
+2026-03-01 12:46:00 - INFO:   Final Rank 0: HP:0011940 (Synonym: 'Wedge-shaped 12th thoracic vertebra') - Score: 0.8416
+2026-03-01 12:46:00 - INFO:   Final Rank 1: HP:0041084 (Synonym: 'Wedge fractured thoracic vertebra') - Score: 0.7396
+2026-03-01 12:46:00 - INFO:   Final Rank 2: HP:4000047 (Synonym: 'Wedge fracture') - Score: 0.7276
+2026-03-01 12:46:00 - INFO:   Final Rank 3: HP:0041085 (Synonym: 'Wedge fractured vertebra') - Score: 0.7021
+2026-03-01 12:46:00 - INFO:   Final Rank 4: HP:0004573 (Synonym: 'Wedge-shaped 11th thoracic vertebra') - Score: 0.6851
+2026-03-01 12:46:00 - INFO:   Final Rank 5: HP:0041087 (Synonym: 'Wedge fractured lumbar vertebra') - Score: 0.6809
+2026-03-01 12:46:00 - INFO:   Final Rank 6: HP:0041086 (Synonym: 'Wedge fractured cervical vertebra') - Score: 0.6774
+2026-03-01 12:46:00 - INFO:   Final Rank 7: HP:0004562 (Synonym: 'Beaking of vertebral bodies T12-L3') - Score: 0.5697
+2026-03-01 12:46:00 - INFO:   Final Rank 8: HP:6001308 (Synonym: 'Trapezoid fracture') - Score: 0.5476
+2026-03-01 12:46:00 - INFO:   Final Rank 9: HP:4000045 (Synonym: 'Spiral fracture') - Score: 0.5442
+2026-03-01 12:46:00 - INFO:   Final Rank 10: HP:0008422 (Synonym: 'Wedge-shaped vertebrae') - Score: 0.5379
+2026-03-01 12:46:00 - INFO:   Final Rank 11: HP:4000044 (Synonym: 'Transverse fracture') - Score: 0.5355
+2026-03-01 12:46:00 - INFO:   Final Rank 12: HP:6000300 (Synonym: 'Rotational fracture') - Score: 0.5288
+2026-03-01 12:46:00 - INFO:   Final Rank 13: HP:6001307 (Synonym: 'Trapezium fracture') - Score: 0.5276
+2026-03-01 12:46:00 - INFO:   Final Rank 14: HP:6001305 (Synonym: 'Triquetrum fracture') - Score: 0.5270
+2026-03-01 12:46:00 - INFO: For phrase 'wedge fracture of 12th thoracic vertebra', matched context sentence: 'A 15-year-old, otherwise healthy, Caucasian girl was referred to us by our orthopaedic colleague for detailed assessment following a 12th thoracic vertebra wedge fracture caused by a low impact trampoline injury'
+2026-03-01 12:46:00 - INFO: --- Phrase Search Results for 'osteoporosis' ---
+2026-03-01 12:46:00 - INFO:   Rank 0: HP:0000939 ('Osteoporosis') - Score: 1.0000
+2026-03-01 12:46:00 - INFO:   Rank 1: HP:0000938 ('Osteopenia') - Score: 0.8650
+2026-03-01 12:46:00 - INFO:   Rank 2: HP:0040160 ('Generalized osteoporosis') - Score: 0.8170
+2026-03-01 12:46:00 - INFO:   Rank 3: HP:0040161 ('Localised osteoporosis') - Score: 0.8150
+2026-03-01 12:46:00 - INFO:   Rank 4: HP:0040160 ('Generalised osteoporosis') - Score: 0.8130
+2026-03-01 12:46:00 - INFO:   Rank 5: HP:0005625 ('Osteoporosis of vertebrae') - Score: 0.8046
+2026-03-01 12:46:00 - INFO:   Rank 6: HP:0040161 ('Localized osteoporosis') - Score: 0.7988
+2026-03-01 12:46:00 - INFO:   Rank 7: HP:0000938 ('Osteopaenia') - Score: 0.7769
+2026-03-01 12:46:00 - INFO:   Rank 8: HP:0011002 ('osteopetrosis') - Score: 0.7747
+2026-03-01 12:46:00 - INFO:   Rank 9: HP:0011002 ('Osteopetrosis') - Score: 0.7747
+2026-03-01 12:46:00 - INFO:   Rank 10: HP:0011002 ('osteopetroses') - Score: 0.7668
+2026-03-01 12:46:00 - INFO:   Rank 11: HP:0000938 ('Generalized osteopenia') - Score: 0.7660
+2026-03-01 12:46:00 - INFO:   Rank 12: HP:0002797 ('Osteolysis') - Score: 0.7631
+2026-03-01 12:46:00 - INFO:   Rank 13: HP:0000938 ('Generalised osteopenia') - Score: 0.7587
+2026-03-01 12:46:00 - INFO:   Rank 14: HP:0005897 ('Severe generalized osteoporosis') - Score: 0.7563
+2026-03-01 12:46:00 - INFO:   Rank 15: HP:0002754 ('osteomyelitis') - Score: 0.7541
+2026-03-01 12:46:00 - INFO:   Rank 16: HP:0002754 ('Osteomyelitis') - Score: 0.7541
+2026-03-01 12:46:00 - INFO:   Rank 17: HP:0005897 ('Severe generalised osteoporosis') - Score: 0.7468
+2026-03-01 12:46:00 - INFO:   Rank 18: HP:0002653 ('osteodynia') - Score: 0.7284
+2026-03-01 12:46:00 - INFO:   Rank 19: HP:0005897 ('Severe, generalized osteoporosis') - Score: 0.7253
+2026-03-01 12:46:00 - INFO:   Rank 20: HP:0002749 ('osteomalacia') - Score: 0.7176
+2026-03-01 12:46:00 - INFO:   Rank 21: HP:0002749 ('Osteomalacia') - Score: 0.7176
+2026-03-01 12:46:00 - INFO:   Rank 22: HP:0002669 ('osteosarcoma') - Score: 0.7173
+2026-03-01 12:46:00 - INFO:   Rank 23: HP:0002669 ('Osteosarcoma') - Score: 0.7173
+2026-03-01 12:46:00 - INFO:   Rank 24: HP:0005897 ('Severe, generalised osteoporosis') - Score: 0.7150
+2026-03-01 12:46:00 - INFO:   Rank 25: HP:0011002 ('congenital osteopetrosis') - Score: 0.7147
+2026-03-01 12:46:00 - INFO:   Rank 26: HP:0002669 ('osteoblastic osteosarcoma') - Score: 0.7051
+2026-03-01 12:46:00 - INFO:   Rank 27: HP:0002659 ('Bone fragility') - Score: 0.7029
+2026-03-01 12:46:00 - INFO:   Rank 28: HP:0011001 ('Osteosclerosis') - Score: 0.7012
+2026-03-01 12:46:00 - INFO:   Rank 29: HP:0002758 ('oa') - Score: 0.6996
+2026-03-01 12:46:00 - INFO:   Rank 30: HP:0002749 ('om - osteomalacia') - Score: 0.6973
+2026-03-01 12:46:00 - INFO:   Rank 31: HP:0025027 ('Osteomatosis') - Score: 0.6946
+2026-03-01 12:46:00 - INFO:   Rank 32: HP:0002754 ('om - osteomyelitis') - Score: 0.6942
+2026-03-01 12:46:00 - INFO:   Rank 33: HP:0030328 ('Decreased osteoclast count') - Score: 0.6889
+2026-03-01 12:46:00 - INFO:   Rank 34: HP:0005653 ('Moderate generalized osteoporosis') - Score: 0.6887
+2026-03-01 12:46:00 - INFO:   Rank 35: HP:0002758 ('osteoarthritis') - Score: 0.6876
+2026-03-01 12:46:00 - INFO:   Rank 36: HP:0002758 ('Osteoarthritis') - Score: 0.6876
+2026-03-01 12:46:00 - INFO:   Rank 37: HP:0100246 ('osteoma') - Score: 0.6875
+2026-03-01 12:46:00 - INFO:   Rank 38: HP:0100246 ('Osteoma') - Score: 0.6875
+2026-03-01 12:46:00 - INFO:   Rank 39: HP:0002797 ('Breakdown of bone') - Score: 0.6837
+2026-03-01 12:46:00 - INFO:   Rank 40: HP:0005653 ('Moderate generalised osteoporosis') - Score: 0.6772
+2026-03-01 12:46:00 - INFO:   Rank 41: HP:0010885 ('Osteonecrosis') - Score: 0.6770
+2026-03-01 12:46:00 - INFO:   Rank 42: HP:0003964 ('Osteoporotic forearm bones') - Score: 0.6770
+2026-03-01 12:46:00 - INFO:   Rank 43: HP:6000708 ('Femoral osteosclerosis') - Score: 0.6740
+2026-03-01 12:46:00 - INFO:   Rank 44: HP:0005686 ('Patchy osteosclerosis') - Score: 0.6729
+2026-03-01 12:46:00 - INFO: --- Final Search Results for 'osteoporosis' (Top 15) ---
+2026-03-01 12:46:00 - INFO:   Final Rank 0: HP:0000939 (Synonym: 'Osteoporosis') - Score: 1.0000
+2026-03-01 12:46:00 - INFO:   Final Rank 1: HP:0000938 (Synonym: 'Osteopenia') - Score: 0.8650
+2026-03-01 12:46:00 - INFO:   Final Rank 2: HP:0040160 (Synonym: 'Generalized osteoporosis') - Score: 0.8170
+2026-03-01 12:46:00 - INFO:   Final Rank 3: HP:0040161 (Synonym: 'Localised osteoporosis') - Score: 0.8150
+2026-03-01 12:46:00 - INFO:   Final Rank 4: HP:0005625 (Synonym: 'Osteoporosis of vertebrae') - Score: 0.8046
+2026-03-01 12:46:00 - INFO:   Final Rank 5: HP:0011002 (Synonym: 'osteopetrosis') - Score: 0.7747
+2026-03-01 12:46:00 - INFO:   Final Rank 6: HP:0002797 (Synonym: 'Osteolysis') - Score: 0.7631
+2026-03-01 12:46:00 - INFO:   Final Rank 7: HP:0005897 (Synonym: 'Severe generalized osteoporosis') - Score: 0.7563
+2026-03-01 12:46:00 - INFO:   Final Rank 8: HP:0002754 (Synonym: 'osteomyelitis') - Score: 0.7541
+2026-03-01 12:46:00 - INFO:   Final Rank 9: HP:0002653 (Synonym: 'osteodynia') - Score: 0.7284
+2026-03-01 12:46:00 - INFO:   Final Rank 10: HP:0002749 (Synonym: 'osteomalacia') - Score: 0.7176
+2026-03-01 12:46:00 - INFO:   Final Rank 11: HP:0002669 (Synonym: 'osteosarcoma') - Score: 0.7173
+2026-03-01 12:46:00 - INFO:   Final Rank 12: HP:0002659 (Synonym: 'Bone fragility') - Score: 0.7029
+2026-03-01 12:46:00 - INFO:   Final Rank 13: HP:0011001 (Synonym: 'Osteosclerosis') - Score: 0.7012
+2026-03-01 12:46:00 - INFO:   Final Rank 14: HP:0002758 (Synonym: 'oa') - Score: 0.6996
+2026-03-01 12:46:00 - INFO: For phrase 'osteoporosis', matched context sentence: 'There were features of osteoporosis and a significantly reduced Z score on a Dual energy X-ray absorptiometry scan'
+2026-03-01 12:46:00 - INFO: --- Phrase Search Results for 'reduced Z score on Dual energy X-ray absorptiometry scan' ---
+2026-03-01 12:46:00 - INFO:   Rank 0: HP:0004349 ('Decreased bone mineral density Z score') - Score: 0.7103
+2026-03-01 12:46:00 - INFO:   Rank 1: HP:0004349 ('Reduced bone mineral density') - Score: 0.5747
+2026-03-01 12:46:00 - INFO:   Rank 2: HP:0000654 ('Decreased light- and dark-adapted electroretinogram amplitude') - Score: 0.5628
+2026-03-01 12:46:00 - INFO:   Rank 3: HP:0012708 ('Reduced brain N-acetyl aspartate level by magnetic resonance spectroscopy') - Score: 0.5612
+2026-03-01 12:46:00 - INFO:   Rank 4: HP:0004349 ('Decreased bone mineral density') - Score: 0.5602
+2026-03-01 12:46:00 - INFO:   Rank 5: HP:0004348 ('Abnormality of bone mineral density') - Score: 0.5448
+2026-03-01 12:46:00 - INFO:   Rank 6: HP:0008179 ('Decreased Arden ratio of EOG') - Score: 0.5447
+2026-03-01 12:46:00 - INFO:   Rank 7: HP:0010657 ('Patchy reduction of bone mineral density') - Score: 0.5427
+2026-03-01 12:46:00 - INFO:   Rank 8: HP:0007984 ('Electroretinogram: reduced b-wave amplitude') - Score: 0.5418
+2026-03-01 12:46:00 - INFO:   Rank 9: HP:0004563 ('Increased spinal bone density Z-score') - Score: 0.5413
+2026-03-01 12:46:00 - INFO:   Rank 10: HP:0031399 ('Abnormal Double negative Treg distribution') - Score: 0.5394
+2026-03-01 12:46:00 - INFO:   Rank 11: HP:0007984 ('Reduced electroretinogram rod b-wave') - Score: 0.5380
+2026-03-01 12:46:00 - INFO:   Rank 12: HP:0008179 ('Decreased Arden ratio of electrooculogram') - Score: 0.5370
+2026-03-01 12:46:00 - INFO:   Rank 13: HP:0007984 ('Reduced ERG amplitude of b-wave') - Score: 0.5368
+2026-03-01 12:46:00 - INFO:   Rank 14: HP:0007984 ('Reduced amplitude of dark-adapted bright flash electroretinogram b-wave') - Score: 0.5362
+2026-03-01 12:46:00 - INFO:   Rank 15: HP:0000654 ('Decreased ERG amplitude') - Score: 0.5321
+2026-03-01 12:46:00 - INFO:   Rank 16: HP:0030273 ('Reduced red cell adenosine deaminase level') - Score: 0.5300
+2026-03-01 12:46:00 - INFO:   Rank 17: HP:0025385 ('Diet-resistant subcutaneous adipose tissue below waist') - Score: 0.5296
+2026-03-01 12:46:00 - INFO:   Rank 18: HP:0012708 ('Reduced brain N-acetyl aspartate level by MRS') - Score: 0.5293
+2026-03-01 12:46:00 - INFO:   Rank 19: HP:0006297 ('Thin dental enamel') - Score: 0.5286
+2026-03-01 12:46:00 - INFO:   Rank 20: HP:0031820 ('Decreased WHR') - Score: 0.5272
+2026-03-01 12:46:00 - INFO:   Rank 21: HP:0012789 ('Underdeveloped heel bone') - Score: 0.5262
+2026-03-01 12:46:00 - INFO:   Rank 22: HP:0031163 ('Low femoral bone density') - Score: 0.5224
+2026-03-01 12:46:00 - INFO:   Rank 23: HP:0000654 ('Decreased electroretinogram amplitude') - Score: 0.5197
+2026-03-01 12:46:00 - INFO:   Rank 24: HP:0006336 ('Underdeveloped dental roots') - Score: 0.5190
+2026-03-01 12:46:00 - INFO:   Rank 25: HP:0030483 ('Reduced amplitude of dark-adapted bright flash electroretinogram a-wave') - Score: 0.5176
+2026-03-01 12:46:00 - INFO:   Rank 26: HP:0007321 ('Deep cerebral white matter hypodensities') - Score: 0.5173
+2026-03-01 12:46:00 - INFO:   Rank 27: HP:6000150 ('Reduced F-wave amplitude') - Score: 0.5162
+2026-03-01 12:46:00 - INFO:   Rank 28: HP:0009804 ('Decreased tooth count') - Score: 0.5157
+2026-03-01 12:46:00 - INFO:   Rank 29: HP:0007770 ('optically underdeveloped retina') - Score: 0.5151
+2026-03-01 12:46:00 - INFO:   Rank 30: HP:0010522 ('Reading disability') - Score: 0.5145
+2026-03-01 12:46:00 - INFO:   Rank 31: HP:6000157 ('Pancreatic biopsy: acinar structures reduced') - Score: 0.5144
+2026-03-01 12:46:00 - INFO:   Rank 32: HP:0031399 ('Abnormal double-negative regulatory T cell distribution') - Score: 0.5140
+2026-03-01 12:46:00 - INFO:   Rank 33: HP:0003799 ('Markedly retarded bone age') - Score: 0.5128
+2026-03-01 12:46:00 - INFO:   Rank 34: HP:0006297 ('Enamel, underdeveloped') - Score: 0.5126
+2026-03-01 12:46:00 - INFO:   Rank 35: HP:0002750 ('Retarded bone age') - Score: 0.5123
+2026-03-01 12:46:00 - INFO:   Rank 36: HP:0033008 ('Increased Z-disk width') - Score: 0.5114
+2026-03-01 12:46:00 - INFO:   Rank 37: HP:0006285 ('Decreased enamel mineralisation') - Score: 0.5114
+2026-03-01 12:46:00 - INFO:   Rank 38: HP:0010843 ('EEG with focal slow activity') - Score: 0.5113
+2026-03-01 12:46:00 - INFO:   Rank 39: HP:0002594 ('Underdeveloped pancreas') - Score: 0.5112
+2026-03-01 12:46:00 - INFO:   Rank 40: HP:0007321 ('Deep white matter hypodensities') - Score: 0.5108
+2026-03-01 12:46:00 - INFO:   Rank 41: HP:0034225 ('Reversed end-diastolic umbilical artery flow') - Score: 0.5095
+2026-03-01 12:46:00 - INFO:   Rank 42: HP:0200109 ('Absent/shortened outer dynein arms') - Score: 0.5095
+2026-03-01 12:46:00 - INFO:   Rank 43: HP:0025588 ('Hypodeviation') - Score: 0.5088
+2026-03-01 12:46:00 - INFO:   Rank 44: HP:0031399 ('Abnormal DN Treg distribution') - Score: 0.5078
+2026-03-01 12:46:00 - INFO: --- Final Search Results for 'reduced Z score on Dual energy X-ray absorptiometry scan' (Top 15) ---
+2026-03-01 12:46:00 - INFO:   Final Rank 0: HP:0004349 (Synonym: 'Decreased bone mineral density Z score') - Score: 0.7103
+2026-03-01 12:46:00 - INFO:   Final Rank 1: HP:0000654 (Synonym: 'Decreased light- and dark-adapted electroretinogram amplitude') - Score: 0.5628
+2026-03-01 12:46:00 - INFO:   Final Rank 2: HP:0012708 (Synonym: 'Reduced brain N-acetyl aspartate level by magnetic resonance spectroscopy') - Score: 0.5612
+2026-03-01 12:46:00 - INFO:   Final Rank 3: HP:0004348 (Synonym: 'Abnormality of bone mineral density') - Score: 0.5448
+2026-03-01 12:46:00 - INFO:   Final Rank 4: HP:0008179 (Synonym: 'Decreased Arden ratio of EOG') - Score: 0.5447
+2026-03-01 12:46:00 - INFO:   Final Rank 5: HP:0010657 (Synonym: 'Patchy reduction of bone mineral density') - Score: 0.5427
+2026-03-01 12:46:00 - INFO:   Final Rank 6: HP:0007984 (Synonym: 'Electroretinogram: reduced b-wave amplitude') - Score: 0.5418
+2026-03-01 12:46:00 - INFO:   Final Rank 7: HP:0004563 (Synonym: 'Increased spinal bone density Z-score') - Score: 0.5413
+2026-03-01 12:46:00 - INFO:   Final Rank 8: HP:0031399 (Synonym: 'Abnormal Double negative Treg distribution') - Score: 0.5394
+2026-03-01 12:46:00 - INFO:   Final Rank 9: HP:0030273 (Synonym: 'Reduced red cell adenosine deaminase level') - Score: 0.5300
+2026-03-01 12:46:00 - INFO:   Final Rank 10: HP:0025385 (Synonym: 'Diet-resistant subcutaneous adipose tissue below waist') - Score: 0.5296
+2026-03-01 12:46:00 - INFO:   Final Rank 11: HP:0006297 (Synonym: 'Thin dental enamel') - Score: 0.5286
+2026-03-01 12:46:00 - INFO:   Final Rank 12: HP:0031820 (Synonym: 'Decreased WHR') - Score: 0.5272
+2026-03-01 12:46:00 - INFO:   Final Rank 13: HP:0012789 (Synonym: 'Underdeveloped heel bone') - Score: 0.5262
+2026-03-01 12:46:00 - INFO:   Final Rank 14: HP:0031163 (Synonym: 'Low femoral bone density') - Score: 0.5224
+2026-03-01 12:46:00 - INFO: For phrase 'reduced Z score on Dual energy X-ray absorptiometry scan', matched context sentence: 'There were features of osteoporosis and a significantly reduced Z score on a Dual energy X-ray absorptiometry scan'
+2026-03-01 12:46:00 - INFO: --- Phrase Search Results for 'progressive fatigue' ---
+2026-03-01 12:46:00 - INFO:   Rank 0: HP:0033706 ('Progressive massive fibrosis') - Score: 0.7772
+2026-03-01 12:46:00 - INFO:   Rank 1: HP:0012378 ('fatigue') - Score: 0.7770
+2026-03-01 12:46:00 - INFO:   Rank 2: HP:0012378 ('Fatigue') - Score: 0.7770
+2026-03-01 12:46:00 - INFO:   Rank 3: HP:0012378 ('Fatigue') - Score: 0.7770
+2026-03-01 12:46:00 - INFO:   Rank 4: HP:0003323 ('Progressive muscle weakness') - Score: 0.7684
+2026-03-01 12:46:00 - INFO:   Rank 5: HP:0003676 ('Progressive disorder') - Score: 0.7661
+2026-03-01 12:46:00 - INFO:   Rank 6: HP:0012378 ('fatigues') - Score: 0.7652
+2026-03-01 12:46:00 - INFO:   Rank 7: HP:0000726 ('progressive dementia') - Score: 0.7652
+2026-03-01 12:46:00 - INFO:   Rank 8: HP:0000726 ('Progressive dementia') - Score: 0.7652
+2026-03-01 12:46:00 - INFO:   Rank 9: HP:0003676 ('Progressive') - Score: 0.7617
+2026-03-01 12:46:00 - INFO:   Rank 10: HP:0000726 ('dementia progressive') - Score: 0.7585
+2026-03-01 12:46:00 - INFO:   Rank 11: HP:0003323 ('Progressive muscular weakness') - Score: 0.7530
+2026-03-01 12:46:00 - INFO:   Rank 12: HP:0012432 ('chronic fatigue') - Score: 0.7472
+2026-03-01 12:46:00 - INFO:   Rank 13: HP:0012432 ('Chronic fatigue') - Score: 0.7472
+2026-03-01 12:46:00 - INFO:   Rank 14: HP:0012432 ('Chronic fatigue') - Score: 0.7472
+2026-03-01 12:46:00 - INFO:   Rank 15: HP:0007017 ('Progressive forgetfulness') - Score: 0.7455
+2026-03-01 12:46:00 - INFO:   Rank 16: HP:0003750 ('Muscle fatigue') - Score: 0.7452
+2026-03-01 12:46:00 - INFO:   Rank 17: HP:0012378 ('fatigued') - Score: 0.7444
+2026-03-01 12:46:00 - INFO:   Rank 18: HP:0033236 ('Central fatigue') - Score: 0.7416
+2026-03-01 12:46:00 - INFO:   Rank 19: HP:0003323 ('Muscle weakness, progressive') - Score: 0.7357
+2026-03-01 12:46:00 - INFO:   Rank 20: HP:0033630 ('Mental fatigue') - Score: 0.7331
+2026-03-01 12:46:00 - INFO:   Rank 21: HP:0002344 ('Progressive mental deterioration') - Score: 0.7330
+2026-03-01 12:46:00 - INFO:   Rank 22: HP:0012432 ('fatigue chronic') - Score: 0.7328
+2026-03-01 12:46:00 - INFO:   Rank 23: HP:0000726 ('Dementia, progressive') - Score: 0.7290
+2026-03-01 12:46:00 - INFO:   Rank 24: HP:0001268 ('Progressive cognitive decline') - Score: 0.7271
+2026-03-01 12:46:00 - INFO:   Rank 25: HP:0012622 ('Progressive renal failure') - Score: 0.7258
+2026-03-01 12:46:00 - INFO:   Rank 26: HP:0002333 ('Progressive degeneration of movement') - Score: 0.7234
+2026-03-01 12:46:00 - INFO:   Rank 27: HP:0012378 ('fatigue symptom') - Score: 0.7198
+2026-03-01 12:46:00 - INFO:   Rank 28: HP:0012378 ('symptom fatigue') - Score: 0.7179
+2026-03-01 12:46:00 - INFO:   Rank 29: HP:0000529 ('Progressive visual loss') - Score: 0.7174
+2026-03-01 12:46:00 - INFO:   Rank 30: HP:0007272 ('Progressive psychomotor deterioration') - Score: 0.7128
+2026-03-01 12:46:00 - INFO:   Rank 31: HP:0033236 ('Cognitive fatigue') - Score: 0.7126
+2026-03-01 12:46:00 - INFO:   Rank 32: HP:0002344 ('Progressive neurologic deterioration') - Score: 0.7122
+2026-03-01 12:46:00 - INFO:   Rank 33: HP:0012378 ('fatigue symptoms') - Score: 0.7119
+2026-03-01 12:46:00 - INFO:   Rank 34: HP:0009067 ('Progressive spinal muscle wasting') - Score: 0.7110
+2026-03-01 12:46:00 - INFO:   Rank 35: HP:0006520 ('Progressive pulmonary function impairment') - Score: 0.7107
+2026-03-01 12:46:00 - INFO:   Rank 36: HP:0001268 ('Cognitive decline, progressive') - Score: 0.7095
+2026-03-01 12:46:00 - INFO:   Rank 37: HP:0002287 ('Progressive alopecia') - Score: 0.7056
+2026-03-01 12:46:00 - INFO:   Rank 38: HP:0000529 ('Progressive visual impairment') - Score: 0.7042
+2026-03-01 12:46:00 - INFO:   Rank 39: HP:0000529 ('Progressive vision loss') - Score: 0.7027
+2026-03-01 12:46:00 - INFO:   Rank 40: HP:0012431 ('Episodic fatigue') - Score: 0.6993
+2026-03-01 12:46:00 - INFO:   Rank 41: HP:0002344 ('Neurologic deterioration, progressive') - Score: 0.6993
+2026-03-01 12:46:00 - INFO:   Rank 42: HP:0002344 ('Progressive neurodegeneration') - Score: 0.6968
+2026-03-01 12:46:00 - INFO:   Rank 43: HP:0012378 ('fatigue extreme') - Score: 0.6935
+2026-03-01 12:46:00 - INFO:   Rank 44: HP:0033675 ('Frailty') - Score: 0.6930
+2026-03-01 12:46:00 - INFO: --- Final Search Results for 'progressive fatigue' (Top 15) ---
+2026-03-01 12:46:00 - INFO:   Final Rank 0: HP:0033706 (Synonym: 'Progressive massive fibrosis') - Score: 0.7772
+2026-03-01 12:46:00 - INFO:   Final Rank 1: HP:0012378 (Synonym: 'fatigue') - Score: 0.7770
+2026-03-01 12:46:00 - INFO:   Final Rank 2: HP:0003323 (Synonym: 'Progressive muscle weakness') - Score: 0.7684
+2026-03-01 12:46:00 - INFO:   Final Rank 3: HP:0003676 (Synonym: 'Progressive disorder') - Score: 0.7661
+2026-03-01 12:46:00 - INFO:   Final Rank 4: HP:0000726 (Synonym: 'progressive dementia') - Score: 0.7652
+2026-03-01 12:46:00 - INFO:   Final Rank 5: HP:0012432 (Synonym: 'chronic fatigue') - Score: 0.7472
+2026-03-01 12:46:00 - INFO:   Final Rank 6: HP:0007017 (Synonym: 'Progressive forgetfulness') - Score: 0.7455
+2026-03-01 12:46:00 - INFO:   Final Rank 7: HP:0003750 (Synonym: 'Muscle fatigue') - Score: 0.7452
+2026-03-01 12:46:00 - INFO:   Final Rank 8: HP:0033236 (Synonym: 'Central fatigue') - Score: 0.7416
+2026-03-01 12:46:00 - INFO:   Final Rank 9: HP:0033630 (Synonym: 'Mental fatigue') - Score: 0.7331
+2026-03-01 12:46:00 - INFO:   Final Rank 10: HP:0002344 (Synonym: 'Progressive mental deterioration') - Score: 0.7330
+2026-03-01 12:46:00 - INFO:   Final Rank 11: HP:0001268 (Synonym: 'Progressive cognitive decline') - Score: 0.7271
+2026-03-01 12:46:00 - INFO:   Final Rank 12: HP:0012622 (Synonym: 'Progressive renal failure') - Score: 0.7258
+2026-03-01 12:46:00 - INFO:   Final Rank 13: HP:0002333 (Synonym: 'Progressive degeneration of movement') - Score: 0.7234
+2026-03-01 12:46:00 - INFO:   Final Rank 14: HP:0000529 (Synonym: 'Progressive visual loss') - Score: 0.7174
+2026-03-01 12:46:00 - INFO: For phrase 'progressive fatigue', matched context sentence: 'She also complained of progressive fatigue with persistent low back pain and back stiffness for the past 8 months'
+2026-03-01 12:46:00 - INFO: --- Phrase Search Results for 'persistent low back pain' ---
+2026-03-01 12:46:00 - INFO:   Rank 0: HP:0003419 ('low back pain') - Score: 0.8332
+2026-03-01 12:46:00 - INFO:   Rank 1: HP:0003419 ('Low back pain') - Score: 0.8332
+2026-03-01 12:46:00 - INFO:   Rank 2: HP:0003419 ('lower back pain') - Score: 0.8189
+2026-03-01 12:46:00 - INFO:   Rank 3: HP:0003419 ('Lower back pain') - Score: 0.8189
+2026-03-01 12:46:00 - INFO:   Rank 4: HP:0003419 ('low back pains') - Score: 0.8060
+2026-03-01 12:46:00 - INFO:   Rank 5: HP:0003419 ('lower back pains') - Score: 0.7921
+2026-03-01 12:46:00 - INFO:   Rank 6: HP:0003419 ('lbp - low back pain') - Score: 0.7838
+2026-03-01 12:46:00 - INFO:   Rank 7: HP:0003419 ('low backache') - Score: 0.7753
+2026-03-01 12:46:00 - INFO:   Rank 8: HP:0003419 ('low back syndrome') - Score: 0.7470
+2026-03-01 12:46:00 - INFO:   Rank 9: HP:0003418 ('back pain') - Score: 0.6963
+2026-03-01 12:46:00 - INFO:   Rank 10: HP:0003418 ('Back pain') - Score: 0.6963
+2026-03-01 12:46:00 - INFO:   Rank 11: HP:0003418 ('Back pain') - Score: 0.6963
+2026-03-01 12:46:00 - INFO:   Rank 12: HP:0003418 ('back pain over') - Score: 0.6766
+2026-03-01 12:46:00 - INFO:   Rank 13: HP:0003418 ('back pain in') - Score: 0.6754
+2026-03-01 12:46:00 - INFO:   Rank 14: HP:0003418 ('back over pain') - Score: 0.6712
+2026-03-01 12:46:00 - INFO:   Rank 15: HP:0003418 ('back pains') - Score: 0.6665
+2026-03-01 12:46:00 - INFO:   Rank 16: HP:0003418 ('backache') - Score: 0.6663
+2026-03-01 12:46:00 - INFO:   Rank 17: HP:0008454 ('Rounded lower back') - Score: 0.6655
+2026-03-01 12:46:00 - INFO:   Rank 18: HP:0003418 ('unspecified back pain') - Score: 0.6615
+2026-03-01 12:46:00 - INFO:   Rank 19: HP:0012532 ('chronic pain') - Score: 0.6537
+2026-03-01 12:46:00 - INFO:   Rank 20: HP:0012532 ('Chronic pain') - Score: 0.6537
+2026-03-01 12:46:00 - INFO:   Rank 21: HP:0012532 ('Chronic pain') - Score: 0.6537
+2026-03-01 12:46:00 - INFO:   Rank 22: HP:0003418 ('backs pain') - Score: 0.6520
+2026-03-01 12:46:00 - INFO:   Rank 23: HP:0003418 ('back ache') - Score: 0.6513
+2026-03-01 12:46:00 - INFO:   Rank 24: HP:0003418 ('dorsal back pain') - Score: 0.6484
+2026-03-01 12:46:00 - INFO:   Rank 25: HP:0003418 ('back paining') - Score: 0.6408
+2026-03-01 12:46:00 - INFO:   Rank 26: HP:0012532 ('Long-lasting pain') - Score: 0.6397
+2026-03-01 12:46:00 - INFO:   Rank 27: HP:0003418 ('backache symptoms') - Score: 0.6357
+2026-03-01 12:46:00 - INFO:   Rank 28: HP:0003418 ('ache back') - Score: 0.6341
+2026-03-01 12:46:00 - INFO:   Rank 29: HP:0003418 ('and back pain') - Score: 0.6336
+2026-03-01 12:46:00 - INFO:   Rank 30: HP:0003418 ('backaches') - Score: 0.6239
+2026-03-01 12:46:00 - INFO:   Rank 31: HP:0003418 ('pain in back') - Score: 0.6234
+2026-03-01 12:46:00 - INFO:   Rank 32: HP:0003418 ('backache symptom') - Score: 0.6209
+2026-03-01 12:46:00 - INFO:   Rank 33: HP:0003418 ('back aches') - Score: 0.6204
+2026-03-01 12:46:00 - INFO:   Rank 34: HP:0003418 ('pain over the back') - Score: 0.6068
+2026-03-01 12:46:00 - INFO:   Rank 35: HP:0012514 ('lower limb pain') - Score: 0.6041
+2026-03-01 12:46:00 - INFO:   Rank 36: HP:0012514 ('Lower limb pain') - Score: 0.6041
+2026-03-01 12:46:00 - INFO:   Rank 37: HP:0012514 ('Lower limb pain') - Score: 0.6041
+2026-03-01 12:46:00 - INFO:   Rank 38: HP:0030943 ('persistent vulvar pain') - Score: 0.6037
+2026-03-01 12:46:00 - INFO:   Rank 39: HP:0003418 ('aches back') - Score: 0.5979
+2026-03-01 12:46:00 - INFO:   Rank 40: HP:0004610 ('lumbar spine stenosis') - Score: 0.5965
+2026-03-01 12:46:00 - INFO:   Rank 41: HP:0034931 ('Lumbar spine osteoarthritis') - Score: 0.5920
+2026-03-01 12:46:00 - INFO:   Rank 42: HP:0004898 ('Persistent lactic acidosis') - Score: 0.5903
+2026-03-01 12:46:00 - INFO:   Rank 43: HP:0002808 ('Round back') - Score: 0.5837
+2026-03-01 12:46:00 - INFO:   Rank 44: HP:0004610 ('spinal lumbar stenosis') - Score: 0.5796
+2026-03-01 12:46:00 - INFO: --- Final Search Results for 'persistent low back pain' (Top 10) ---
+2026-03-01 12:46:00 - INFO:   Final Rank 0: HP:0003419 (Synonym: 'low back pain') - Score: 0.8332
+2026-03-01 12:46:00 - INFO:   Final Rank 1: HP:0003418 (Synonym: 'back pain') - Score: 0.6963
+2026-03-01 12:46:00 - INFO:   Final Rank 2: HP:0008454 (Synonym: 'Rounded lower back') - Score: 0.6655
+2026-03-01 12:46:00 - INFO:   Final Rank 3: HP:0012532 (Synonym: 'chronic pain') - Score: 0.6537
+2026-03-01 12:46:00 - INFO:   Final Rank 4: HP:0012514 (Synonym: 'lower limb pain') - Score: 0.6041
+2026-03-01 12:46:00 - INFO:   Final Rank 5: HP:0030943 (Synonym: 'persistent vulvar pain') - Score: 0.6037
+2026-03-01 12:46:00 - INFO:   Final Rank 6: HP:0004610 (Synonym: 'lumbar spine stenosis') - Score: 0.5965
+2026-03-01 12:46:00 - INFO:   Final Rank 7: HP:0034931 (Synonym: 'Lumbar spine osteoarthritis') - Score: 0.5920
+2026-03-01 12:46:00 - INFO:   Final Rank 8: HP:0004898 (Synonym: 'Persistent lactic acidosis') - Score: 0.5903
+2026-03-01 12:46:00 - INFO:   Final Rank 9: HP:0002808 (Synonym: 'Round back') - Score: 0.5837
+2026-03-01 12:46:00 - INFO: For phrase 'persistent low back pain', matched context sentence: 'She also complained of progressive fatigue with persistent low back pain and back stiffness for the past 8 months'
+2026-03-01 12:46:00 - INFO: --- Phrase Search Results for 'back stiffness' ---
+2026-03-01 12:46:00 - INFO:   Rank 0: HP:0001387 ('joints stiffness') - Score: 0.7803
+2026-03-01 12:46:00 - INFO:   Rank 1: HP:0001387 ('stiffness joints') - Score: 0.7796
+2026-03-01 12:46:00 - INFO:   Rank 2: HP:0009742 ('shoulder stiffness') - Score: 0.7741
+2026-03-01 12:46:00 - INFO:   Rank 3: HP:0025262 ('Hip stiffness') - Score: 0.7727
+2026-03-01 12:46:00 - INFO:   Rank 4: HP:0001387 ('stiffness joint') - Score: 0.7716
+2026-03-01 12:46:00 - INFO:   Rank 5: HP:0009742 ('shoulders stiffness') - Score: 0.7652
+2026-03-01 12:46:00 - INFO:   Rank 6: HP:0001387 ('joint stiffness') - Score: 0.7633
+2026-03-01 12:46:00 - INFO:   Rank 7: HP:0001387 ('Joint stiffness') - Score: 0.7633
+2026-03-01 12:46:00 - INFO:   Rank 8: HP:0001387 ('Joint stiffness') - Score: 0.7633
+2026-03-01 12:46:00 - INFO:   Rank 9: HP:0025258 ('Neck stiffness') - Score: 0.7563
+2026-03-01 12:46:00 - INFO:   Rank 10: HP:0003552 ('stiffness muscle') - Score: 0.7557
+2026-03-01 12:46:00 - INFO:   Rank 11: HP:0003552 ('muscles stiffness') - Score: 0.7557
+2026-03-01 12:46:00 - INFO:   Rank 12: HP:0003552 ('muscle stiffness') - Score: 0.7542
+2026-03-01 12:46:00 - INFO:   Rank 13: HP:0003552 ('Muscle stiffness') - Score: 0.7542
+2026-03-01 12:46:00 - INFO:   Rank 14: HP:0003552 ('muscular stiffness') - Score: 0.7534
+2026-03-01 12:46:00 - INFO:   Rank 15: HP:0001387 ('joints stiff') - Score: 0.7515
+2026-03-01 12:46:00 - INFO:   Rank 16: HP:0025261 ('Finger stiffness') - Score: 0.7512
+2026-03-01 12:46:00 - INFO:   Rank 17: HP:0001387 ('Stiff joints') - Score: 0.7499
+2026-03-01 12:46:00 - INFO:   Rank 18: HP:0001387 ('stiff joint') - Score: 0.7459
+2026-03-01 12:46:00 - INFO:   Rank 19: HP:0001387 ('Stiff joint') - Score: 0.7459
+2026-03-01 12:46:00 - INFO:   Rank 20: HP:0025264 ('Ankle stiffness') - Score: 0.7421
+2026-03-01 12:46:00 - INFO:   Rank 21: HP:0025260 ('Wrist stiffness') - Score: 0.7356
+2026-03-01 12:46:00 - INFO:   Rank 22: HP:0003418 ('back ache') - Score: 0.7330
+2026-03-01 12:46:00 - INFO:   Rank 23: HP:0006921 ('Axial muscle stiffness') - Score: 0.7318
+2026-03-01 12:46:00 - INFO:   Rank 24: HP:0025265 ('Toe stiffness') - Score: 0.7292
+2026-03-01 12:46:00 - INFO:   Rank 25: HP:0003306 ('Rigid spine') - Score: 0.7286
+2026-03-01 12:46:00 - INFO:   Rank 26: HP:0003418 ('ache back') - Score: 0.7286
+2026-03-01 12:46:00 - INFO:   Rank 27: HP:0003306 ('Spinal rigidity') - Score: 0.7280
+2026-03-01 12:46:00 - INFO:   Rank 28: HP:0025263 ('Knee stiffness') - Score: 0.7275
+2026-03-01 12:46:00 - INFO:   Rank 29: HP:0009742 ('shoulder stiff') - Score: 0.7190
+2026-03-01 12:46:00 - INFO:   Rank 30: HP:0025261 ('Stiff finger') - Score: 0.7159
+2026-03-01 12:46:00 - INFO:   Rank 31: HP:0025261 ('Stiff finger') - Score: 0.7159
+2026-03-01 12:46:00 - INFO:   Rank 32: HP:0025262 ('Stiff hip') - Score: 0.7149
+2026-03-01 12:46:00 - INFO:   Rank 33: HP:0025262 ('Stiff hip') - Score: 0.7149
+2026-03-01 12:46:00 - INFO:   Rank 34: HP:0030965 ('Aortic stiffness') - Score: 0.7106
+2026-03-01 12:46:00 - INFO:   Rank 35: HP:0003418 ('back aches') - Score: 0.7101
+2026-03-01 12:46:00 - INFO:   Rank 36: HP:0025264 ('Stiff ankle') - Score: 0.7078
+2026-03-01 12:46:00 - INFO:   Rank 37: HP:0025264 ('Stiff ankle') - Score: 0.7078
+2026-03-01 12:46:00 - INFO:   Rank 38: HP:0009742 ('stiff shoulder') - Score: 0.7028
+2026-03-01 12:46:00 - INFO:   Rank 39: HP:0003418 ('back pain') - Score: 0.6992
+2026-03-01 12:46:00 - INFO:   Rank 40: HP:0003418 ('Back pain') - Score: 0.6992
+2026-03-01 12:46:00 - INFO:   Rank 41: HP:0003418 ('Back pain') - Score: 0.6992
+2026-03-01 12:46:00 - INFO:   Rank 42: HP:0003418 ('aches back') - Score: 0.6987
+2026-03-01 12:46:00 - INFO:   Rank 43: HP:0007066 ('Proximal limb muscle stiffness') - Score: 0.6976
+2026-03-01 12:46:00 - INFO:   Rank 44: HP:0025259 ('Elbow stiffness') - Score: 0.6946
+2026-03-01 12:46:00 - INFO: --- Final Search Results for 'back stiffness' (Top 15) ---
+2026-03-01 12:46:00 - INFO:   Final Rank 0: HP:0001387 (Synonym: 'joints stiffness') - Score: 0.7803
+2026-03-01 12:46:00 - INFO:   Final Rank 1: HP:0009742 (Synonym: 'shoulder stiffness') - Score: 0.7741
+2026-03-01 12:46:00 - INFO:   Final Rank 2: HP:0025262 (Synonym: 'Hip stiffness') - Score: 0.7727
+2026-03-01 12:46:00 - INFO:   Final Rank 3: HP:0025258 (Synonym: 'Neck stiffness') - Score: 0.7563
+2026-03-01 12:46:00 - INFO:   Final Rank 4: HP:0003552 (Synonym: 'stiffness muscle') - Score: 0.7557
+2026-03-01 12:46:00 - INFO:   Final Rank 5: HP:0025261 (Synonym: 'Finger stiffness') - Score: 0.7512
+2026-03-01 12:46:00 - INFO:   Final Rank 6: HP:0025264 (Synonym: 'Ankle stiffness') - Score: 0.7421
+2026-03-01 12:46:00 - INFO:   Final Rank 7: HP:0025260 (Synonym: 'Wrist stiffness') - Score: 0.7356
+2026-03-01 12:46:00 - INFO:   Final Rank 8: HP:0003418 (Synonym: 'back ache') - Score: 0.7330
+2026-03-01 12:46:00 - INFO:   Final Rank 9: HP:0006921 (Synonym: 'Axial muscle stiffness') - Score: 0.7318
+2026-03-01 12:46:00 - INFO:   Final Rank 10: HP:0025265 (Synonym: 'Toe stiffness') - Score: 0.7292
+2026-03-01 12:46:00 - INFO:   Final Rank 11: HP:0003306 (Synonym: 'Rigid spine') - Score: 0.7286
+2026-03-01 12:46:00 - INFO:   Final Rank 12: HP:0025263 (Synonym: 'Knee stiffness') - Score: 0.7275
+2026-03-01 12:46:00 - INFO:   Final Rank 13: HP:0030965 (Synonym: 'Aortic stiffness') - Score: 0.7106
+2026-03-01 12:46:00 - INFO:   Final Rank 14: HP:0007066 (Synonym: 'Proximal limb muscle stiffness') - Score: 0.6976
+2026-03-01 12:46:00 - INFO: For phrase 'back stiffness', matched context sentence: 'She also complained of progressive fatigue with persistent low back pain and back stiffness for the past 8 months'
+2026-03-01 12:46:00 - INFO: --- Phrase Search Results for 'biconcave vertebrae' ---
+2026-03-01 12:46:00 - INFO:   Rank 0: HP:0004586 ('Biconcave vertebrae') - Score: 1.0000
+2026-03-01 12:46:00 - INFO:   Rank 1: HP:0004586 ('Biconcave vertebral bodies') - Score: 0.9467
+2026-03-01 12:46:00 - INFO:   Rank 2: HP:0003321 ('Biconcave flattened vertebrae') - Score: 0.9321
+2026-03-01 12:46:00 - INFO:   Rank 3: HP:0004586 ('Biconcave 'codfish' vertebrae') - Score: 0.8346
+2026-03-01 12:46:00 - INFO:   Rank 4: HP:0004625 ('Biconvex vertebral bodies') - Score: 0.8002
+2026-03-01 12:46:00 - INFO:   Rank 5: HP:0004568 ('Beaked vertebral bodies') - Score: 0.7707
+2026-03-01 12:46:00 - INFO:   Rank 6: HP:0003300 ('Oval vertebral bodies') - Score: 0.7131
+2026-03-01 12:46:00 - INFO:   Rank 7: HP:0004568 ('Beaking of vertebral bodies') - Score: 0.6976
+2026-03-01 12:46:00 - INFO:   Rank 8: HP:0003300 ('Ovoid vertebral bodies') - Score: 0.6963
+2026-03-01 12:46:00 - INFO:   Rank 9: HP:0004558 ('Flattened cervical vertebral bodies') - Score: 0.6935
+2026-03-01 12:46:00 - INFO:   Rank 10: HP:0000926 ('Flat vertebral bodies') - Score: 0.6933
+2026-03-01 12:46:00 - INFO:   Rank 11: HP:0004629 ('Small cervical vertebral bodies') - Score: 0.6929
+2026-03-01 12:46:00 - INFO:   Rank 12: HP:0000926 ('Flattened vertebral bodies') - Score: 0.6858
+2026-03-01 12:46:00 - INFO:   Rank 13: HP:0008479 ('Small vertebral bodies') - Score: 0.6804
+2026-03-01 12:46:00 - INFO:   Rank 14: HP:6001053 ('Pancake vertebra') - Score: 0.6769
+2026-03-01 12:46:00 - INFO:   Rank 15: HP:0003300 ('Ovoid vertebrae') - Score: 0.6763
+2026-03-01 12:46:00 - INFO:   Rank 16: HP:0004634 ('Cuboid-shaped vertebral bodies') - Score: 0.6756
+2026-03-01 12:46:00 - INFO:   Rank 17: HP:0004566 ('Pear-shaped vertebral bodies') - Score: 0.6738
+2026-03-01 12:46:00 - INFO:   Rank 18: HP:0003316 ('Butterfly vertebrae') - Score: 0.6674
+2026-03-01 12:46:00 - INFO:   Rank 19: HP:0003316 ('Butterfly vertebrae') - Score: 0.6674
+2026-03-01 12:46:00 - INFO:   Rank 20: HP:0004606 ('Unossified vertebral bodies') - Score: 0.6670
+2026-03-01 12:46:00 - INFO:   Rank 21: HP:0000926 ('Flattened vertebrae') - Score: 0.6654
+2026-03-01 12:46:00 - INFO:   Rank 22: HP:0004566 ('Pear-shaped vertebrae') - Score: 0.6640
+2026-03-01 12:46:00 - INFO:   Rank 23: HP:0004611 ('Anteriorly concave vertebrae') - Score: 0.6632
+2026-03-01 12:46:00 - INFO:   Rank 24: HP:0003300 ('Ovoid-shaped vertebral bodies') - Score: 0.6631
+2026-03-01 12:46:00 - INFO:   Rank 25: HP:0003300 ('Bullet vertebral body') - Score: 0.6601
+2026-03-01 12:46:00 - INFO:   Rank 26: HP:0008479 ('Hypoplastic vertebral bodies') - Score: 0.6596
+2026-03-01 12:46:00 - INFO:   Rank 27: HP:0041167 ('bone cervical vertebra') - Score: 0.6587
+2026-03-01 12:46:00 - INFO:   Rank 28: HP:0003319 ('Cervical vertebral anomalies') - Score: 0.6577
+2026-03-01 12:46:00 - INFO:   Rank 29: HP:0008422 ('Wedge-shaped vertebrae') - Score: 0.6564
+2026-03-01 12:46:00 - INFO:   Rank 30: HP:0003312 ('Abnormal vertebral bodies') - Score: 0.6538
+2026-03-01 12:46:00 - INFO:   Rank 31: HP:0004568 ('Anterior beaking of vertebral bodies') - Score: 0.6531
+2026-03-01 12:46:00 - INFO:   Rank 32: HP:0003312 ('Abnormal form of the vertebral bodies') - Score: 0.6514
+2026-03-01 12:46:00 - INFO:   Rank 33: HP:0008469 ('cervical vertebral dysplasia') - Score: 0.6495
+2026-03-01 12:46:00 - INFO:   Rank 34: HP:0008469 ('Cervical vertebral dysplasia') - Score: 0.6495
+2026-03-01 12:46:00 - INFO:   Rank 35: HP:0002953 ('Vertebral collapse') - Score: 0.6480
+2026-03-01 12:46:00 - INFO:   Rank 36: HP:0002937 ('Hemi-vertebrae') - Score: 0.6461
+2026-03-01 12:46:00 - INFO:   Rank 37: HP:0041166 ('bone vertebra') - Score: 0.6461
+2026-03-01 12:46:00 - INFO:   Rank 38: HP:0004568 ('Anterior beaking of vertebrae') - Score: 0.6459
+2026-03-01 12:46:00 - INFO:   Rank 39: HP:0003417 ('Coronal cleft vertebrae') - Score: 0.6455
+2026-03-01 12:46:00 - INFO:   Rank 40: HP:0025481 ('Cervical hemivertebrae') - Score: 0.6449
+2026-03-01 12:46:00 - INFO:   Rank 41: HP:0004609 ('Patchy distortion of vertebrae') - Score: 0.6442
+2026-03-01 12:46:00 - INFO:   Rank 42: HP:0002937 ('congenital hemivertebra') - Score: 0.6430
+2026-03-01 12:46:00 - INFO:   Rank 43: HP:0003312 ('Abnormally shaped vertebrae') - Score: 0.6417
+2026-03-01 12:46:00 - INFO:   Rank 44: HP:0004586 ('Codfish vertebrae') - Score: 0.6391
+2026-03-01 12:46:00 - INFO: --- Final Search Results for 'biconcave vertebrae' (Top 15) ---
+2026-03-01 12:46:00 - INFO:   Final Rank 0: HP:0004586 (Synonym: 'Biconcave vertebrae') - Score: 1.0000
+2026-03-01 12:46:00 - INFO:   Final Rank 1: HP:0003321 (Synonym: 'Biconcave flattened vertebrae') - Score: 0.9321
+2026-03-01 12:46:00 - INFO:   Final Rank 2: HP:0004625 (Synonym: 'Biconvex vertebral bodies') - Score: 0.8002
+2026-03-01 12:46:00 - INFO:   Final Rank 3: HP:0004568 (Synonym: 'Beaked vertebral bodies') - Score: 0.7707
+2026-03-01 12:46:00 - INFO:   Final Rank 4: HP:0003300 (Synonym: 'Oval vertebral bodies') - Score: 0.7131
+2026-03-01 12:46:00 - INFO:   Final Rank 5: HP:0004558 (Synonym: 'Flattened cervical vertebral bodies') - Score: 0.6935
+2026-03-01 12:46:00 - INFO:   Final Rank 6: HP:0000926 (Synonym: 'Flat vertebral bodies') - Score: 0.6933
+2026-03-01 12:46:00 - INFO:   Final Rank 7: HP:0004629 (Synonym: 'Small cervical vertebral bodies') - Score: 0.6929
+2026-03-01 12:46:00 - INFO:   Final Rank 8: HP:0008479 (Synonym: 'Small vertebral bodies') - Score: 0.6804
+2026-03-01 12:46:00 - INFO:   Final Rank 9: HP:6001053 (Synonym: 'Pancake vertebra') - Score: 0.6769
+2026-03-01 12:46:00 - INFO:   Final Rank 10: HP:0004634 (Synonym: 'Cuboid-shaped vertebral bodies') - Score: 0.6756
+2026-03-01 12:46:00 - INFO:   Final Rank 11: HP:0004566 (Synonym: 'Pear-shaped vertebral bodies') - Score: 0.6738
+2026-03-01 12:46:00 - INFO:   Final Rank 12: HP:0003316 (Synonym: 'Butterfly vertebrae') - Score: 0.6674
+2026-03-01 12:46:00 - INFO:   Final Rank 13: HP:0004606 (Synonym: 'Unossified vertebral bodies') - Score: 0.6670
+2026-03-01 12:46:00 - INFO:   Final Rank 14: HP:0004611 (Synonym: 'Anteriorly concave vertebrae') - Score: 0.6632
+2026-03-01 12:46:00 - INFO: For phrase 'biconcave vertebrae', matched context sentence: 'Thoracolumbar X-ray showed widespread biconcave and plate depression over the thoracic and lumbar vertebrae (Fig. 1), with minor loss of 9th thoracic vertebra vertebral body height and minor depression of the superior endplate of T8'
+2026-03-01 12:46:00 - INFO: --- Phrase Search Results for 'plate depression over thoracic and lumbar vertebrae' ---
+2026-03-01 12:46:00 - INFO:   Rank 0: HP:0005787 ('Lumbar platyspondyly') - Score: 0.6581
+2026-03-01 12:46:00 - INFO:   Rank 1: HP:6000327 ('Thoracic cage flatness') - Score: 0.6288
+2026-03-01 12:46:00 - INFO:   Rank 2: HP:0008437 ('Bifid thoracic vertebrae') - Score: 0.6115
+2026-03-01 12:46:00 - INFO:   Rank 3: HP:0000926 ('Flat vertebral bodies') - Score: 0.6041
+2026-03-01 12:46:00 - INFO:   Rank 4: HP:0004592 ('Thoracic platyspondyly') - Score: 0.6038
+2026-03-01 12:46:00 - INFO:   Rank 5: HP:0041087 ('Compression fractured lumbar vertebra') - Score: 0.6008
+2026-03-01 12:46:00 - INFO:   Rank 6: HP:0041087 ('Compression-fractured lumbar vertebra') - Score: 0.5988
+2026-03-01 12:46:00 - INFO:   Rank 7: HP:0008454 ('Rounded lower back') - Score: 0.5972
+2026-03-01 12:46:00 - INFO:   Rank 8: HP:0008484 ('Narrow thoracolumbar interpediculate distance') - Score: 0.5925
+2026-03-01 12:46:00 - INFO:   Rank 9: HP:0003301 ('irregular vertebral plates') - Score: 0.5897
+2026-03-01 12:46:00 - INFO:   Rank 10: HP:0005469 ('Flat back of skull') - Score: 0.5889
+2026-03-01 12:46:00 - INFO:   Rank 11: HP:0041087 ('Wedge fractured lumbar vertebra') - Score: 0.5878
+2026-03-01 12:46:00 - INFO:   Rank 12: HP:0008484 ('Thoracolumbar interpediculate narrowness') - Score: 0.5836
+2026-03-01 12:46:00 - INFO:   Rank 13: HP:0025369 ('Thick growth plates') - Score: 0.5799
+2026-03-01 12:46:00 - INFO:   Rank 14: HP:6000327 ('Flat chest') - Score: 0.5793
+2026-03-01 12:46:00 - INFO:   Rank 15: HP:0030040 ('Fused lumbar vertebrae') - Score: 0.5782
+2026-03-01 12:46:00 - INFO:   Rank 16: HP:0008470 ('Narrowness of interpediculate distances in lower thoracic regions') - Score: 0.5753
+2026-03-01 12:46:00 - INFO:   Rank 17: HP:0004611 ('anteriorly concave thoracic vertebrae') - Score: 0.5745
+2026-03-01 12:46:00 - INFO:   Rank 18: HP:0005469 ('Flat back of the skull') - Score: 0.5745
+2026-03-01 12:46:00 - INFO:   Rank 19: HP:0008422 ('Vertebral wedging') - Score: 0.5745
+2026-03-01 12:46:00 - INFO:   Rank 20: HP:0034770 ('Lumbar hypolordosis') - Score: 0.5745
+2026-03-01 12:46:00 - INFO:   Rank 21: HP:0002055 ('Curved linear dimple below the lower lip') - Score: 0.5730
+2026-03-01 12:46:00 - INFO:   Rank 22: HP:0034770 ('Reduced lumbar lordosis') - Score: 0.5716
+2026-03-01 12:46:00 - INFO:   Rank 23: HP:0003316 ('Butterfly vertebrae') - Score: 0.5713
+2026-03-01 12:46:00 - INFO:   Rank 24: HP:0003316 ('Butterfly vertebrae') - Score: 0.5713
+2026-03-01 12:46:00 - INFO:   Rank 25: HP:0011222 ('Flat area between the eyebrows') - Score: 0.5712
+2026-03-01 12:46:00 - INFO:   Rank 26: HP:0008486 ('Decreasing lumbar vertebrae interpediculate distance') - Score: 0.5708
+2026-03-01 12:46:00 - INFO:   Rank 27: HP:0002938 ('Lumbar lordosis') - Score: 0.5704
+2026-03-01 12:46:00 - INFO:   Rank 28: HP:0003419 ('low back syndrome') - Score: 0.5700
+2026-03-01 12:46:00 - INFO:   Rank 29: HP:0008444 ('Posterior wedging of vertebral bodies') - Score: 0.5697
+2026-03-01 12:46:00 - INFO:   Rank 30: HP:0004607 ('Anterior beaking of lower thoracic vertebrae') - Score: 0.5692
+2026-03-01 12:46:00 - INFO:   Rank 31: HP:0430043 ('Thoracic lordosis') - Score: 0.5674
+2026-03-01 12:46:00 - INFO:   Rank 32: HP:0033657 ('Platelike atelectasis') - Score: 0.5663
+2026-03-01 12:46:00 - INFO:   Rank 33: HP:0008439 ('lumbar hemivertebra') - Score: 0.5660
+2026-03-01 12:46:00 - INFO:   Rank 34: HP:0003833 ('Laterally deficient tibial plateaux') - Score: 0.5645
+2026-03-01 12:46:00 - INFO:   Rank 35: HP:0000926 ('Flattened vertebral bodies') - Score: 0.5634
+2026-03-01 12:46:00 - INFO:   Rank 36: HP:0000926 ('Flattened vertebrae') - Score: 0.5634
+2026-03-01 12:46:00 - INFO:   Rank 37: HP:0011209 ('Flat line EEG') - Score: 0.5627
+2026-03-01 12:46:00 - INFO:   Rank 38: HP:0008470 ('Lower thoracic interpediculate narrowness') - Score: 0.5619
+2026-03-01 12:46:00 - INFO:   Rank 39: HP:0008430 ('Anterior beaking of lumbar vertebrae') - Score: 0.5611
+2026-03-01 12:46:00 - INFO:   Rank 40: HP:0002162 ('Low hairline at back of neck') - Score: 0.5609
+2026-03-01 12:46:00 - INFO:   Rank 41: HP:0004618 ('Sandwich appearance of vertebral bodies') - Score: 0.5606
+2026-03-01 12:46:00 - INFO:   Rank 42: HP:0003071 ('Flat epiphyses') - Score: 0.5585
+2026-03-01 12:46:00 - INFO:   Rank 43: HP:6000777 ('Posterior vertebral body notching') - Score: 0.5581
+2026-03-01 12:46:00 - INFO:   Rank 44: HP:0005638 ('Decreased anterioposterior diameter of lumbar vertebral bodies') - Score: 0.5576
+2026-03-01 12:46:00 - INFO: --- Final Search Results for 'plate depression over thoracic and lumbar vertebrae' (Top 15) ---
+2026-03-01 12:46:00 - INFO:   Final Rank 0: HP:0005787 (Synonym: 'Lumbar platyspondyly') - Score: 0.6581
+2026-03-01 12:46:00 - INFO:   Final Rank 1: HP:6000327 (Synonym: 'Thoracic cage flatness') - Score: 0.6288
+2026-03-01 12:46:00 - INFO:   Final Rank 2: HP:0008437 (Synonym: 'Bifid thoracic vertebrae') - Score: 0.6115
+2026-03-01 12:46:00 - INFO:   Final Rank 3: HP:0000926 (Synonym: 'Flat vertebral bodies') - Score: 0.6041
+2026-03-01 12:46:00 - INFO:   Final Rank 4: HP:0004592 (Synonym: 'Thoracic platyspondyly') - Score: 0.6038
+2026-03-01 12:46:00 - INFO:   Final Rank 5: HP:0041087 (Synonym: 'Compression fractured lumbar vertebra') - Score: 0.6008
+2026-03-01 12:46:00 - INFO:   Final Rank 6: HP:0008454 (Synonym: 'Rounded lower back') - Score: 0.5972
+2026-03-01 12:46:00 - INFO:   Final Rank 7: HP:0008484 (Synonym: 'Narrow thoracolumbar interpediculate distance') - Score: 0.5925
+2026-03-01 12:46:00 - INFO:   Final Rank 8: HP:0003301 (Synonym: 'irregular vertebral plates') - Score: 0.5897
+2026-03-01 12:46:00 - INFO:   Final Rank 9: HP:0005469 (Synonym: 'Flat back of skull') - Score: 0.5889
+2026-03-01 12:46:00 - INFO:   Final Rank 10: HP:0025369 (Synonym: 'Thick growth plates') - Score: 0.5799
+2026-03-01 12:46:00 - INFO:   Final Rank 11: HP:0030040 (Synonym: 'Fused lumbar vertebrae') - Score: 0.5782
+2026-03-01 12:46:00 - INFO:   Final Rank 12: HP:0008470 (Synonym: 'Narrowness of interpediculate distances in lower thoracic regions') - Score: 0.5753
+2026-03-01 12:46:00 - INFO:   Final Rank 13: HP:0004611 (Synonym: 'anteriorly concave thoracic vertebrae') - Score: 0.5745
+2026-03-01 12:46:00 - INFO:   Final Rank 14: HP:0008422 (Synonym: 'Vertebral wedging') - Score: 0.5745
+2026-03-01 12:46:00 - INFO: For phrase 'plate depression over thoracic and lumbar vertebrae', matched context sentence: 'Thoracolumbar X-ray showed widespread biconcave and plate depression over the thoracic and lumbar vertebrae (Fig. 1), with minor loss of 9th thoracic vertebra vertebral body height and minor depression of the superior endplate of T8'
+2026-03-01 12:46:00 - INFO: --- Phrase Search Results for 'loss of 9th thoracic vertebra vertebral body height' ---
+2026-03-01 12:46:00 - INFO:   Rank 0: HP:0012792 ('Absent ossification of thoracic vertebral bodies') - Score: 0.6158
+2026-03-01 12:46:00 - INFO:   Rank 1: HP:0031176 ('Absent thoracic vertebra') - Score: 0.5988
+2026-03-01 12:46:00 - INFO:   Rank 2: HP:0004605 ('Absent vertebral body mineralization') - Score: 0.5822
+2026-03-01 12:46:00 - INFO:   Rank 3: HP:0004599 ('Absent or minimally ossified vertebral bodies') - Score: 0.5745
+2026-03-01 12:46:00 - INFO:   Rank 4: HP:0004322 ('Decreased body height') - Score: 0.5691
+2026-03-01 12:46:00 - INFO:   Rank 5: HP:0008465 ('Absent vertebra') - Score: 0.5562
+2026-03-01 12:46:00 - INFO:   Rank 6: HP:0008465 ('Absent vertebrae') - Score: 0.5546
+2026-03-01 12:46:00 - INFO:   Rank 7: HP:0030305 ('Decreased number of vertebrae') - Score: 0.5504
+2026-03-01 12:46:00 - INFO:   Rank 8: HP:0008515 ('Absent/underdeveloped vertebrae') - Score: 0.5453
+2026-03-01 12:46:00 - INFO:   Rank 9: HP:0008518 ('Absent/underdeveloped vertebral column') - Score: 0.5376
+2026-03-01 12:46:00 - INFO:   Rank 10: HP:0008473 ('Narrow anterio-posterior vertebral body diameter') - Score: 0.5354
+2026-03-01 12:46:00 - INFO:   Rank 11: HP:0008515 ('Absent/small vertebrae') - Score: 0.5350
+2026-03-01 12:46:00 - INFO:   Rank 12: HP:0008518 ('Absent/small vertebral column') - Score: 0.5343
+2026-03-01 12:46:00 - INFO:   Rank 13: HP:0008515 ('Aplasia/Hypoplasia of the vertebrae') - Score: 0.5312
+2026-03-01 12:46:00 - INFO:   Rank 14: HP:0008518 ('Aplasia/Hypoplasia involving the vertebral column') - Score: 0.5294
+2026-03-01 12:46:00 - INFO:   Rank 15: HP:0008479 ('Hypoplastic vertebral bodies') - Score: 0.5285
+2026-03-01 12:46:00 - INFO:   Rank 16: HP:0008467 ('thoracic hemivertebra') - Score: 0.5265
+2026-03-01 12:46:00 - INFO:   Rank 17: HP:0009835 ('Hypoplastic to absent terminal phalanges') - Score: 0.5261
+2026-03-01 12:46:00 - INFO:   Rank 18: HP:0008417 ('Vertebral hypoplasia') - Score: 0.5247
+2026-03-01 12:46:00 - INFO:   Rank 19: HP:0001682 ('Narrowing of blood vessel below aortic heart valve') - Score: 0.5229
+2026-03-01 12:46:00 - INFO:   Rank 20: HP:0008479 ('Small vertebral bodies') - Score: 0.5225
+2026-03-01 12:46:00 - INFO:   Rank 21: HP:0008459 ('agenesis of cervical vertebra') - Score: 0.5217
+2026-03-01 12:46:00 - INFO:   Rank 22: HP:0008464 ('Absent spinous processes of lower thoracic and lumbar vertebrae') - Score: 0.5204
+2026-03-01 12:46:00 - INFO:   Rank 23: HP:0008424 ('Underdeveloped 5th lumbar vertebrae') - Score: 0.5202
+2026-03-01 12:46:00 - INFO:   Rank 24: HP:0008483 ('Cervical vertebral bodies with decreased anteroposterior diameter') - Score: 0.5200
+2026-03-01 12:46:00 - INFO:   Rank 25: HP:0006711 ('Absent/small outermost thorax bone') - Score: 0.5189
+2026-03-01 12:46:00 - INFO:   Rank 26: HP:0008473 ('Reduced anterior-posterior diameter of vertebral bodies') - Score: 0.5188
+2026-03-01 12:46:00 - INFO:   Rank 27: HP:0005638 ('Decreased anterioposterior diameter of lumbar vertebral bodies') - Score: 0.5185
+2026-03-01 12:46:00 - INFO:   Rank 28: HP:0005885 ('Absent ossification of cervical vertebral bodies') - Score: 0.5184
+2026-03-01 12:46:00 - INFO:   Rank 29: HP:0008435 ('Absent in utero ossification of vertebral bodies') - Score: 0.5183
+2026-03-01 12:46:00 - INFO:   Rank 30: HP:0006668 ('Underdeveloped twelfth rib') - Score: 0.5171
+2026-03-01 12:46:00 - INFO:   Rank 31: HP:0008459 ('cervical vertebrae, agenesis of') - Score: 0.5153
+2026-03-01 12:46:00 - INFO:   Rank 32: HP:0008421 ('Tall lumbar vertebral bodies') - Score: 0.5139
+2026-03-01 12:46:00 - INFO:   Rank 33: HP:0100369 ('Absent/small outermost 3rd toe bone') - Score: 0.5134
+2026-03-01 12:46:00 - INFO:   Rank 34: HP:0002937 ('Missing part of vertebrae') - Score: 0.5114
+2026-03-01 12:46:00 - INFO:   Rank 35: HP:0010976 ('Decreased total B cell count') - Score: 0.5104
+2026-03-01 12:46:00 - INFO:   Rank 36: HP:0100507 ('Vitamin B9 deficiency') - Score: 0.5100
+2026-03-01 12:46:00 - INFO:   Rank 37: HP:0031569 ('Absent aortic valve') - Score: 0.5098
+2026-03-01 12:46:00 - INFO:   Rank 38: HP:0008465 ('congenital absence of vertebra') - Score: 0.5096
+2026-03-01 12:46:00 - INFO:   Rank 39: HP:0008459 ('Cervical vertebral agenesis') - Score: 0.5093
+2026-03-01 12:46:00 - INFO:   Rank 40: HP:0006711 ('Absent/underdeveloped thorax bone') - Score: 0.5093
+2026-03-01 12:46:00 - INFO:   Rank 41: HP:0031175 ('Absent cervical vertebra') - Score: 0.5082
+2026-03-01 12:46:00 - INFO:   Rank 42: HP:0008463 ('Central vertebral hypoplasia') - Score: 0.5079
+2026-03-01 12:46:00 - INFO:   Rank 43: HP:0004570 ('Tall vertebral bodies') - Score: 0.5079
+2026-03-01 12:46:00 - INFO:   Rank 44: HP:0008437 ('Bifid thoracic vertebrae') - Score: 0.5073
+2026-03-01 12:46:00 - INFO: --- Final Search Results for 'loss of 9th thoracic vertebra vertebral body height' (Top 15) ---
+2026-03-01 12:46:00 - INFO:   Final Rank 0: HP:0012792 (Synonym: 'Absent ossification of thoracic vertebral bodies') - Score: 0.6158
+2026-03-01 12:46:00 - INFO:   Final Rank 1: HP:0031176 (Synonym: 'Absent thoracic vertebra') - Score: 0.5988
+2026-03-01 12:46:00 - INFO:   Final Rank 2: HP:0004605 (Synonym: 'Absent vertebral body mineralization') - Score: 0.5822
+2026-03-01 12:46:00 - INFO:   Final Rank 3: HP:0004599 (Synonym: 'Absent or minimally ossified vertebral bodies') - Score: 0.5745
+2026-03-01 12:46:00 - INFO:   Final Rank 4: HP:0004322 (Synonym: 'Decreased body height') - Score: 0.5691
+2026-03-01 12:46:00 - INFO:   Final Rank 5: HP:0008465 (Synonym: 'Absent vertebra') - Score: 0.5562
+2026-03-01 12:46:00 - INFO:   Final Rank 6: HP:0030305 (Synonym: 'Decreased number of vertebrae') - Score: 0.5504
+2026-03-01 12:46:00 - INFO:   Final Rank 7: HP:0008515 (Synonym: 'Absent/underdeveloped vertebrae') - Score: 0.5453
+2026-03-01 12:46:00 - INFO:   Final Rank 8: HP:0008518 (Synonym: 'Absent/underdeveloped vertebral column') - Score: 0.5376
+2026-03-01 12:46:00 - INFO:   Final Rank 9: HP:0008473 (Synonym: 'Narrow anterio-posterior vertebral body diameter') - Score: 0.5354
+2026-03-01 12:46:00 - INFO:   Final Rank 10: HP:0008479 (Synonym: 'Hypoplastic vertebral bodies') - Score: 0.5285
+2026-03-01 12:46:00 - INFO:   Final Rank 11: HP:0008467 (Synonym: 'thoracic hemivertebra') - Score: 0.5265
+2026-03-01 12:46:00 - INFO:   Final Rank 12: HP:0009835 (Synonym: 'Hypoplastic to absent terminal phalanges') - Score: 0.5261
+2026-03-01 12:46:00 - INFO:   Final Rank 13: HP:0008417 (Synonym: 'Vertebral hypoplasia') - Score: 0.5247
+2026-03-01 12:46:00 - INFO:   Final Rank 14: HP:0001682 (Synonym: 'Narrowing of blood vessel below aortic heart valve') - Score: 0.5229
+2026-03-01 12:46:00 - INFO: For phrase 'loss of 9th thoracic vertebra vertebral body height', matched context sentence: 'Thoracolumbar X-ray showed widespread biconcave and plate depression over the thoracic and lumbar vertebrae (Fig. 1), with minor loss of 9th thoracic vertebra vertebral body height and minor depression of the superior endplate of T8'
+2026-03-01 12:46:00 - INFO: --- Phrase Search Results for 'depression of superior endplate of T8' ---
+2026-03-01 12:46:00 - INFO:   Rank 0: HP:0004576 ('Endplate sclerosis') - Score: 0.5351
+2026-03-01 12:46:00 - INFO:   Rank 1: HP:0008476 ('Irregular sclerotic endplates') - Score: 0.5176
+2026-03-01 12:46:00 - INFO:   Rank 2: HP:0003301 ('Irregular endplates') - Score: 0.5126
+2026-03-01 12:46:00 - INFO:   Rank 3: HP:0000960 ('dimple sacral') - Score: 0.5125
+2026-03-01 12:46:00 - INFO:   Rank 4: HP:0002655 ('spondyloepiphyseal dysplasia tarda') - Score: 0.5091
+2026-03-01 12:46:00 - INFO:   Rank 5: HP:0003301 ('Irregular vertebral endplates') - Score: 0.5037
+2026-03-01 12:46:00 - INFO:   Rank 6: HP:0003301 ('endplate irregularities') - Score: 0.4980
+2026-03-01 12:46:00 - INFO:   Rank 7: HP:0005787 ('Lumbar platyspondyly') - Score: 0.4921
+2026-03-01 12:46:00 - INFO:   Rank 8: HP:0003301 ('endplate irregularity') - Score: 0.4896
+2026-03-01 12:46:00 - INFO:   Rank 9: HP:0003301 ('vertebral endplate irregularity') - Score: 0.4866
+2026-03-01 12:46:00 - INFO:   Rank 10: HP:0002655 ('spondyloepiphyseal dysplasia') - Score: 0.4851
+2026-03-01 12:46:00 - INFO:   Rank 11: HP:0002655 ('Spondyloepiphyseal dysplasia') - Score: 0.4851
+2026-03-01 12:46:00 - INFO:   Rank 12: HP:0000960 ('sacral dimple') - Score: 0.4851
+2026-03-01 12:46:00 - INFO:   Rank 13: HP:0000960 ('Sacral dimple') - Score: 0.4851
+2026-03-01 12:46:00 - INFO:   Rank 14: HP:0000960 ('dimples sacral') - Score: 0.4845
+2026-03-01 12:46:00 - INFO:   Rank 15: HP:0030776 ('Modic type I vertebral endplate changes') - Score: 0.4841
+2026-03-01 12:46:00 - INFO:   Rank 16: HP:0008490 ('Sacral segmentation defect') - Score: 0.4828
+2026-03-01 12:46:00 - INFO:   Rank 17: HP:6000985 ('Saddle-back type ST segment elevation') - Score: 0.4812
+2026-03-01 12:46:00 - INFO:   Rank 18: HP:0200021 ('Sloping shoulders') - Score: 0.4808
+2026-03-01 12:46:00 - INFO:   Rank 19: HP:0030776 ('Modic type 1 vertebral endplate changes') - Score: 0.4806
+2026-03-01 12:46:00 - INFO:   Rank 20: HP:0004576 ('Sclerotic vertebral endplates') - Score: 0.4799
+2026-03-01 12:46:00 - INFO:   Rank 21: HP:0006631 ('Underdeveloped outermost segments of shoulder blade') - Score: 0.4788
+2026-03-01 12:46:00 - INFO:   Rank 22: HP:0009611 ('Notched outermost bone of thumb') - Score: 0.4772
+2026-03-01 12:46:00 - INFO:   Rank 23: HP:0010252 ('Eburnated epiphyses of distal phalanges') - Score: 0.4771
+2026-03-01 12:46:00 - INFO:   Rank 24: HP:0009613 ('Notched innermost bone of thumb') - Score: 0.4759
+2026-03-01 12:46:00 - INFO:   Rank 25: HP:0030777 ('Modic type II vertebral endplate changes') - Score: 0.4754
+2026-03-01 12:46:00 - INFO:   Rank 26: HP:0030775 ('Modic type vertebral endplate changes') - Score: 0.4753
+2026-03-01 12:46:00 - INFO:   Rank 27: HP:0000457 ('Depressed dorsum of nose') - Score: 0.4744
+2026-03-01 12:46:00 - INFO:   Rank 28: HP:0005280 ('Depressed nasal root') - Score: 0.4731
+2026-03-01 12:46:00 - INFO:   Rank 29: HP:0000457 ('Depressed nasal dorsum') - Score: 0.4730
+2026-03-01 12:46:00 - INFO:   Rank 30: HP:0003402 ('Decreased miniature endplate potentials') - Score: 0.4724
+2026-03-01 12:46:00 - INFO:   Rank 31: HP:0009645 ('Osteolytic defects of the outermost bone of the thumb') - Score: 0.4723
+2026-03-01 12:46:00 - INFO:   Rank 32: HP:0003402 ('Small miniature endplate potentials') - Score: 0.4711
+2026-03-01 12:46:00 - INFO:   Rank 33: HP:0009611 ('Notched outermost bone of the thumb') - Score: 0.4699
+2026-03-01 12:46:00 - INFO:   Rank 34: HP:0010782 ('Shoulder dimple') - Score: 0.4692
+2026-03-01 12:46:00 - INFO:   Rank 35: HP:0000912 ('High shoulder blade') - Score: 0.4685
+2026-03-01 12:46:00 - INFO:   Rank 36: HP:0002655 ('spondyloepiphyseal dysplasias') - Score: 0.4683
+2026-03-01 12:46:00 - INFO:   Rank 37: HP:0000437 ('Depressed tip of nose') - Score: 0.4679
+2026-03-01 12:46:00 - INFO:   Rank 38: HP:0031233 ('Horizontal inferior border of scapula') - Score: 0.4670
+2026-03-01 12:46:00 - INFO:   Rank 39: HP:0030777 ('Modic type 2 vertebral endplate changes') - Score: 0.4665
+2026-03-01 12:46:00 - INFO:   Rank 40: HP:0000541 ('sensory retinal detachment') - Score: 0.4663
+2026-03-01 12:46:00 - INFO:   Rank 41: HP:0008476 ('irregular, dense end plate') - Score: 0.4659
+2026-03-01 12:46:00 - INFO:   Rank 42: HP:0030778 ('Modic type III vertebral endplate changes') - Score: 0.4647
+2026-03-01 12:46:00 - INFO:   Rank 43: HP:6001171 ('High-riding shoulder') - Score: 0.4647
+2026-03-01 12:46:00 - INFO:   Rank 44: HP:0200021 ('Down-sloping shoulders') - Score: 0.4635
+2026-03-01 12:46:00 - INFO: --- Final Search Results for 'depression of superior endplate of T8' (Top 15) ---
+2026-03-01 12:46:00 - INFO:   Final Rank 0: HP:0004576 (Synonym: 'Endplate sclerosis') - Score: 0.5351
+2026-03-01 12:46:00 - INFO:   Final Rank 1: HP:0008476 (Synonym: 'Irregular sclerotic endplates') - Score: 0.5176
+2026-03-01 12:46:00 - INFO:   Final Rank 2: HP:0003301 (Synonym: 'Irregular endplates') - Score: 0.5126
+2026-03-01 12:46:00 - INFO:   Final Rank 3: HP:0000960 (Synonym: 'dimple sacral') - Score: 0.5125
+2026-03-01 12:46:00 - INFO:   Final Rank 4: HP:0002655 (Synonym: 'spondyloepiphyseal dysplasia tarda') - Score: 0.5091
+2026-03-01 12:46:00 - INFO:   Final Rank 5: HP:0005787 (Synonym: 'Lumbar platyspondyly') - Score: 0.4921
+2026-03-01 12:46:00 - INFO:   Final Rank 6: HP:0030776 (Synonym: 'Modic type I vertebral endplate changes') - Score: 0.4841
+2026-03-01 12:46:00 - INFO:   Final Rank 7: HP:0008490 (Synonym: 'Sacral segmentation defect') - Score: 0.4828
+2026-03-01 12:46:00 - INFO:   Final Rank 8: HP:6000985 (Synonym: 'Saddle-back type ST segment elevation') - Score: 0.4812
+2026-03-01 12:46:00 - INFO:   Final Rank 9: HP:0200021 (Synonym: 'Sloping shoulders') - Score: 0.4808
+2026-03-01 12:46:00 - INFO:   Final Rank 10: HP:0006631 (Synonym: 'Underdeveloped outermost segments of shoulder blade') - Score: 0.4788
+2026-03-01 12:46:00 - INFO:   Final Rank 11: HP:0009611 (Synonym: 'Notched outermost bone of thumb') - Score: 0.4772
+2026-03-01 12:46:00 - INFO:   Final Rank 12: HP:0010252 (Synonym: 'Eburnated epiphyses of distal phalanges') - Score: 0.4771
+2026-03-01 12:46:00 - INFO:   Final Rank 13: HP:0009613 (Synonym: 'Notched innermost bone of thumb') - Score: 0.4759
+2026-03-01 12:46:00 - INFO:   Final Rank 14: HP:0030777 (Synonym: 'Modic type II vertebral endplate changes') - Score: 0.4754
+2026-03-01 12:46:00 - INFO: For phrase 'depression of superior endplate of T8', matched context sentence: 'Thoracolumbar X-ray showed widespread biconcave and plate depression over the thoracic and lumbar vertebrae (Fig. 1), with minor loss of 9th thoracic vertebra vertebral body height and minor depression of the superior endplate of T8'
+2026-03-01 12:46:00 - INFO: --- Phrase Search Results for 'mild kyphosis' ---
+2026-03-01 12:46:00 - INFO:   Rank 0: HP:0002808 ('kyphosis') - Score: 0.8869
+2026-03-01 12:46:00 - INFO:   Rank 1: HP:0002808 ('Kyphosis') - Score: 0.8869
+2026-03-01 12:46:00 - INFO:   Rank 2: HP:0002942 ('thoracic kyphosis') - Score: 0.8693
+2026-03-01 12:46:00 - INFO:   Rank 3: HP:0002942 ('Thoracic kyphosis') - Score: 0.8693
+2026-03-01 12:46:00 - INFO:   Rank 4: HP:0004633 ('Lower thoracic kyphosis') - Score: 0.8605
+2026-03-01 12:46:00 - INFO:   Rank 5: HP:0002808 ('kyphosis deformity of spine') - Score: 0.8534
+2026-03-01 12:46:00 - INFO:   Rank 6: HP:0002947 ('cervical kyphosis') - Score: 0.8493
+2026-03-01 12:46:00 - INFO:   Rank 7: HP:0002947 ('Cervical kyphosis') - Score: 0.8493
+2026-03-01 12:46:00 - INFO:   Rank 8: HP:0002942 ('Exaggerated thoracic kyphosis') - Score: 0.8277
+2026-03-01 12:46:00 - INFO:   Rank 9: HP:0002942 ('Accentuated thoracic kyphosis') - Score: 0.8209
+2026-03-01 12:46:00 - INFO:   Rank 10: HP:0008454 ('Lumbar kyphosis') - Score: 0.8124
+2026-03-01 12:46:00 - INFO:   Rank 11: HP:0002751 ('Kyphoscoliosis') - Score: 0.8085
+2026-03-01 12:46:00 - INFO:   Rank 12: HP:0008453 ('congenital kyphoscoliosis') - Score: 0.8048
+2026-03-01 12:46:00 - INFO:   Rank 13: HP:0008453 ('Congenital kyphoscoliosis') - Score: 0.8048
+2026-03-01 12:46:00 - INFO:   Rank 14: HP:0005659 ('Thoracic kyphoscoliosis') - Score: 0.7956
+2026-03-01 12:46:00 - INFO:   Rank 15: HP:0002947 ('kyphosis deformity of cervical spine') - Score: 0.7934
+2026-03-01 12:46:00 - INFO:   Rank 16: HP:0008414 ('Lumbar kyphosis in infancy') - Score: 0.7760
+2026-03-01 12:46:00 - INFO:   Rank 17: HP:0002751 ('kyphoscoliosis deformity of spine') - Score: 0.7744
+2026-03-01 12:46:00 - INFO:   Rank 18: HP:0004619 ('Lumbar kyphoscoliosis') - Score: 0.7467
+2026-03-01 12:46:00 - INFO:   Rank 19: HP:0005619 ('Thoracolumbar kyphosis') - Score: 0.7421
+2026-03-01 12:46:00 - INFO:   Rank 20: HP:0010891 ('Scheuermann kyphosis') - Score: 0.7345
+2026-03-01 12:46:00 - INFO:   Rank 21: HP:0003423 ('Dorsolumbar kyphosis') - Score: 0.7239
+2026-03-01 12:46:00 - INFO:   Rank 22: HP:0003423 ('Thoracolumbar kyphoscoliosis') - Score: 0.7188
+2026-03-01 12:46:00 - INFO:   Rank 23: HP:0430043 ('Thoracic lordosis') - Score: 0.7152
+2026-03-01 12:46:00 - INFO:   Rank 24: HP:0003307 ('Lordosis') - Score: 0.7066
+2026-03-01 12:46:00 - INFO:   Rank 25: HP:0010674 ('Curvature of spine') - Score: 0.6753
+2026-03-01 12:46:00 - INFO:   Rank 26: HP:0100795 ('Abnormally straight spine') - Score: 0.6667
+2026-03-01 12:46:00 - INFO:   Rank 27: HP:0100795 ('Abnormally straight spine') - Score: 0.6667
+2026-03-01 12:46:00 - INFO:   Rank 28: HP:0008488 ('Anterior rounding of vertebral bodies') - Score: 0.6625
+2026-03-01 12:46:00 - INFO:   Rank 29: HP:0010674 ('Curved spine') - Score: 0.6611
+2026-03-01 12:46:00 - INFO:   Rank 30: HP:0004568 ('Beaking of vertebral bodies') - Score: 0.6562
+2026-03-01 12:46:00 - INFO:   Rank 31: HP:0000926 ('Flat vertebral bodies') - Score: 0.6559
+2026-03-01 12:46:00 - INFO:   Rank 32: HP:0002938 ('Lumbar lordosis') - Score: 0.6553
+2026-03-01 12:46:00 - INFO:   Rank 33: HP:0004568 ('Beaked vertebral bodies') - Score: 0.6539
+2026-03-01 12:46:00 - INFO:   Rank 34: HP:0002650 ('Scoliosis') - Score: 0.6539
+2026-03-01 12:46:00 - INFO:   Rank 35: HP:0004568 ('Anterior beaking of vertebrae') - Score: 0.6528
+2026-03-01 12:46:00 - INFO:   Rank 36: HP:0004568 ('Anterior beaking of vertebral bodies') - Score: 0.6523
+2026-03-01 12:46:00 - INFO:   Rank 37: HP:0002808 ('Gibbus deformity') - Score: 0.6495
+2026-03-01 12:46:00 - INFO:   Rank 38: HP:0002938 ('Excessive inward curvature of lower spine') - Score: 0.6475
+2026-03-01 12:46:00 - INFO:   Rank 39: HP:0000926 ('Flattened vertebral bodies') - Score: 0.6442
+2026-03-01 12:46:00 - INFO:   Rank 40: HP:0008454 ('Rounded lower back') - Score: 0.6441
+2026-03-01 12:46:00 - INFO:   Rank 41: HP:0002766 ('Relatively short spine') - Score: 0.6425
+2026-03-01 12:46:00 - INFO:   Rank 42: HP:0002766 ('Relatively short spine') - Score: 0.6425
+2026-03-01 12:46:00 - INFO:   Rank 43: HP:0008417 ('hypoplasia of spine') - Score: 0.6412
+2026-03-01 12:46:00 - INFO:   Rank 44: HP:0000926 ('Flattened vertebrae') - Score: 0.6387
+2026-03-01 12:46:00 - INFO: --- Final Search Results for 'mild kyphosis' (Top 15) ---
+2026-03-01 12:46:00 - INFO:   Final Rank 0: HP:0002808 (Synonym: 'kyphosis') - Score: 0.8869
+2026-03-01 12:46:00 - INFO:   Final Rank 1: HP:0002942 (Synonym: 'thoracic kyphosis') - Score: 0.8693
+2026-03-01 12:46:00 - INFO:   Final Rank 2: HP:0004633 (Synonym: 'Lower thoracic kyphosis') - Score: 0.8605
+2026-03-01 12:46:00 - INFO:   Final Rank 3: HP:0002947 (Synonym: 'cervical kyphosis') - Score: 0.8493
+2026-03-01 12:46:00 - INFO:   Final Rank 4: HP:0008454 (Synonym: 'Lumbar kyphosis') - Score: 0.8124
+2026-03-01 12:46:00 - INFO:   Final Rank 5: HP:0002751 (Synonym: 'Kyphoscoliosis') - Score: 0.8085
+2026-03-01 12:46:00 - INFO:   Final Rank 6: HP:0008453 (Synonym: 'congenital kyphoscoliosis') - Score: 0.8048
+2026-03-01 12:46:00 - INFO:   Final Rank 7: HP:0005659 (Synonym: 'Thoracic kyphoscoliosis') - Score: 0.7956
+2026-03-01 12:46:00 - INFO:   Final Rank 8: HP:0008414 (Synonym: 'Lumbar kyphosis in infancy') - Score: 0.7760
+2026-03-01 12:46:00 - INFO:   Final Rank 9: HP:0004619 (Synonym: 'Lumbar kyphoscoliosis') - Score: 0.7467
+2026-03-01 12:46:00 - INFO:   Final Rank 10: HP:0005619 (Synonym: 'Thoracolumbar kyphosis') - Score: 0.7421
+2026-03-01 12:46:00 - INFO:   Final Rank 11: HP:0010891 (Synonym: 'Scheuermann kyphosis') - Score: 0.7345
+2026-03-01 12:46:00 - INFO:   Final Rank 12: HP:0003423 (Synonym: 'Dorsolumbar kyphosis') - Score: 0.7239
+2026-03-01 12:46:00 - INFO:   Final Rank 13: HP:0430043 (Synonym: 'Thoracic lordosis') - Score: 0.7152
+2026-03-01 12:46:00 - INFO:   Final Rank 14: HP:0003307 (Synonym: 'Lordosis') - Score: 0.7066
+2026-03-01 12:46:00 - INFO: For phrase 'mild kyphosis', matched context sentence: 'Physical examination noted a slim body habitus with mild kyphosis'
+2026-03-01 12:46:00 - INFO: --- Phrase Search Results for 'low body mass index' ---
+2026-03-01 12:46:00 - INFO:   Rank 0: HP:0045082 ('Decreased body mass index') - Score: 0.9624
+2026-03-01 12:46:00 - INFO:   Rank 1: HP:0045082 ('Decreased BMI') - Score: 0.8793
+2026-03-01 12:46:00 - INFO:   Rank 2: HP:0031418 ('Increased body mass index') - Score: 0.8081
+2026-03-01 12:46:00 - INFO:   Rank 3: HP:0004325 ('low body weight') - Score: 0.7958
+2026-03-01 12:46:00 - INFO:   Rank 4: HP:0004325 ('Low body weight') - Score: 0.7958
+2026-03-01 12:46:00 - INFO:   Rank 5: HP:0045081 ('Abnormal body mass index') - Score: 0.7944
+2026-03-01 12:46:00 - INFO:   Rank 6: HP:0045081 ('Abnormality of body mass index') - Score: 0.7672
+2026-03-01 12:46:00 - INFO:   Rank 7: HP:0004325 ('low weight') - Score: 0.7438
+2026-03-01 12:46:00 - INFO:   Rank 8: HP:0004325 ('Low weight') - Score: 0.7438
+2026-03-01 12:46:00 - INFO:   Rank 9: HP:0004325 ('weight low') - Score: 0.7347
+2026-03-01 12:46:00 - INFO:   Rank 10: HP:0004325 ('Decreased body weight') - Score: 0.7277
+2026-03-01 12:46:00 - INFO:   Rank 11: HP:0004325 ('Decreased body weight') - Score: 0.7277
+2026-03-01 12:46:00 - INFO:   Rank 12: HP:0031418 ('Increased BMI') - Score: 0.7124
+2026-03-01 12:46:00 - INFO:   Rank 13: HP:0001513 ('obese') - Score: 0.7057
+2026-03-01 12:46:00 - INFO:   Rank 14: HP:0045081 ('Abnormal BMI') - Score: 0.7024
+2026-03-01 12:46:00 - INFO:   Rank 15: HP:0001513 ('obesity') - Score: 0.6986
+2026-03-01 12:46:00 - INFO:   Rank 16: HP:0001513 ('Obesity') - Score: 0.6986
+2026-03-01 12:46:00 - INFO:   Rank 17: HP:0001513 ('Obesity') - Score: 0.6986
+2026-03-01 12:46:00 - INFO:   Rank 18: HP:0025502 ('Overweight') - Score: 0.6977
+2026-03-01 12:46:00 - INFO:   Rank 19: HP:0001824 ('Weight loss') - Score: 0.6954
+2026-03-01 12:46:00 - INFO:   Rank 20: HP:0004325 ('Decreased weight') - Score: 0.6953
+2026-03-01 12:46:00 - INFO:   Rank 21: HP:0001249 ('Low intelligence') - Score: 0.6856
+2026-03-01 12:46:00 - INFO:   Rank 22: HP:0025502 ('moderate overweight') - Score: 0.6856
+2026-03-01 12:46:00 - INFO:   Rank 23: HP:0025502 ('overweight status') - Score: 0.6820
+2026-03-01 12:46:00 - INFO:   Rank 24: HP:0025500 ('Class II obesity') - Score: 0.6790
+2026-03-01 12:46:00 - INFO:   Rank 25: HP:0001518 ('Low birth weight') - Score: 0.6735
+2026-03-01 12:46:00 - INFO:   Rank 26: HP:0003292 ('Decreased serum leptin') - Score: 0.6708
+2026-03-01 12:46:00 - INFO:   Rank 27: HP:0003292 ('Decreased serum leptin') - Score: 0.6708
+2026-03-01 12:46:00 - INFO:   Rank 28: HP:0001824 ('Loss of weight') - Score: 0.6703
+2026-03-01 12:46:00 - INFO:   Rank 29: HP:0041079 ('Decreased body fat percentage') - Score: 0.6675
+2026-03-01 12:46:00 - INFO:   Rank 30: HP:0001533 ('Thin body habitus') - Score: 0.6660
+2026-03-01 12:46:00 - INFO:   Rank 31: HP:0025499 ('Class I obesity') - Score: 0.6636
+2026-03-01 12:46:00 - INFO:   Rank 32: HP:0040063 ('Decreased fat tissue') - Score: 0.6514
+2026-03-01 12:46:00 - INFO:   Rank 33: HP:0003292 ('Reduced circulating leptin level') - Score: 0.6500
+2026-03-01 12:46:00 - INFO:   Rank 34: HP:0033531 ('Decreased cardiac index') - Score: 0.6494
+2026-03-01 12:46:00 - INFO:   Rank 35: HP:0040063 ('fat tissue decreased') - Score: 0.6493
+2026-03-01 12:46:00 - INFO:   Rank 36: HP:0012312 ('Low blood monocyte number') - Score: 0.6459
+2026-03-01 12:46:00 - INFO:   Rank 37: HP:0012743 ('Central obesity') - Score: 0.6377
+2026-03-01 12:46:00 - INFO:   Rank 38: HP:0012743 ('Abdominal obesity') - Score: 0.6371
+2026-03-01 12:46:00 - INFO:   Rank 39: HP:0012743 ('Abdominal obesity') - Score: 0.6371
+2026-03-01 12:46:00 - INFO:   Rank 40: HP:0003199 ('Decreased muscle mass') - Score: 0.6355
+2026-03-01 12:46:00 - INFO:   Rank 41: HP:0003199 ('Decreased muscle mass') - Score: 0.6355
+2026-03-01 12:46:00 - INFO:   Rank 42: HP:0040063 ('Decreased adipose tissue') - Score: 0.6354
+2026-03-01 12:46:00 - INFO:   Rank 43: HP:0003073 ('hypoalbuminemia') - Score: 0.6353
+2026-03-01 12:46:00 - INFO:   Rank 44: HP:0003073 ('Hypoalbuminemia') - Score: 0.6353
+2026-03-01 12:46:00 - INFO: --- Final Search Results for 'low body mass index' (Top 15) ---
+2026-03-01 12:46:00 - INFO:   Final Rank 0: HP:0045082 (Synonym: 'Decreased body mass index') - Score: 0.9624
+2026-03-01 12:46:00 - INFO:   Final Rank 1: HP:0031418 (Synonym: 'Increased body mass index') - Score: 0.8081
+2026-03-01 12:46:00 - INFO:   Final Rank 2: HP:0004325 (Synonym: 'low body weight') - Score: 0.7958
+2026-03-01 12:46:00 - INFO:   Final Rank 3: HP:0045081 (Synonym: 'Abnormal body mass index') - Score: 0.7944
+2026-03-01 12:46:00 - INFO:   Final Rank 4: HP:0001513 (Synonym: 'obese') - Score: 0.7057
+2026-03-01 12:46:00 - INFO:   Final Rank 5: HP:0025502 (Synonym: 'Overweight') - Score: 0.6977
+2026-03-01 12:46:00 - INFO:   Final Rank 6: HP:0001824 (Synonym: 'Weight loss') - Score: 0.6954
+2026-03-01 12:46:00 - INFO:   Final Rank 7: HP:0001249 (Synonym: 'Low intelligence') - Score: 0.6856
+2026-03-01 12:46:00 - INFO:   Final Rank 8: HP:0025500 (Synonym: 'Class II obesity') - Score: 0.6790
+2026-03-01 12:46:00 - INFO:   Final Rank 9: HP:0001518 (Synonym: 'Low birth weight') - Score: 0.6735
+2026-03-01 12:46:00 - INFO:   Final Rank 10: HP:0003292 (Synonym: 'Decreased serum leptin') - Score: 0.6708
+2026-03-01 12:46:00 - INFO:   Final Rank 11: HP:0041079 (Synonym: 'Decreased body fat percentage') - Score: 0.6675
+2026-03-01 12:46:00 - INFO:   Final Rank 12: HP:0001533 (Synonym: 'Thin body habitus') - Score: 0.6660
+2026-03-01 12:46:00 - INFO:   Final Rank 13: HP:0025499 (Synonym: 'Class I obesity') - Score: 0.6636
+2026-03-01 12:46:00 - INFO:   Final Rank 14: HP:0040063 (Synonym: 'Decreased fat tissue') - Score: 0.6514
+2026-03-01 12:46:00 - INFO: For phrase 'low body mass index', matched context sentence: 'Her body mass index was 16.9 kg/m2 at third percentile (Fig. 2) with a weight of mere 36.2 kg, well below the fourth percentile for her age and height'
+2026-03-01 12:46:01 - INFO: --- Phrase Search Results for 'low weight' ---
+2026-03-01 12:46:01 - INFO:   Rank 0: HP:0004325 ('low weight') - Score: 1.0000
+2026-03-01 12:46:01 - INFO:   Rank 1: HP:0004325 ('Low weight') - Score: 1.0000
+2026-03-01 12:46:01 - INFO:   Rank 2: HP:0004325 ('weight low') - Score: 0.9708
+2026-03-01 12:46:01 - INFO:   Rank 3: HP:0004325 ('low body weight') - Score: 0.9629
+2026-03-01 12:46:01 - INFO:   Rank 4: HP:0004325 ('Low body weight') - Score: 0.9629
+2026-03-01 12:46:01 - INFO:   Rank 5: HP:0004325 ('Decreased weight') - Score: 0.9040
+2026-03-01 12:46:01 - INFO:   Rank 6: HP:0004325 ('Decreased body weight') - Score: 0.8760
+2026-03-01 12:46:01 - INFO:   Rank 7: HP:0004325 ('Decreased body weight') - Score: 0.8760
+2026-03-01 12:46:01 - INFO:   Rank 8: HP:0001518 ('Low birth weight') - Score: 0.8683
+2026-03-01 12:46:01 - INFO:   Rank 9: HP:0001824 ('Weight loss') - Score: 0.8243
+2026-03-01 12:46:01 - INFO:   Rank 10: HP:0001824 ('Loss of weight') - Score: 0.8165
+2026-03-01 12:46:01 - INFO:   Rank 11: HP:0001508 ('Faltering weight') - Score: 0.7986
+2026-03-01 12:46:01 - INFO:   Rank 12: HP:0001508 ('Weight faltering') - Score: 0.7764
+2026-03-01 12:46:01 - INFO:   Rank 13: HP:0004324 ('increased weight') - Score: 0.7598
+2026-03-01 12:46:01 - INFO:   Rank 14: HP:0004325 ('Weight less than 3rd percentile') - Score: 0.7590
+2026-03-01 12:46:01 - INFO:   Rank 15: HP:0001525 ('Severe faltering weight') - Score: 0.7440
+2026-03-01 12:46:01 - INFO:   Rank 16: HP:0004324 ('increasing weight') - Score: 0.7430
+2026-03-01 12:46:01 - INFO:   Rank 17: HP:0001508 ('Poor weight gain') - Score: 0.7424
+2026-03-01 12:46:01 - INFO:   Rank 18: HP:0001518 ('Birth weight less than 10th percentile') - Score: 0.7416
+2026-03-01 12:46:01 - INFO:   Rank 19: HP:0004324 ('Increased body weight') - Score: 0.7399
+2026-03-01 12:46:01 - INFO:   Rank 20: HP:0004324 ('Increased body weight') - Score: 0.7399
+2026-03-01 12:46:01 - INFO:   Rank 21: HP:0001525 ('Severe weight faltering') - Score: 0.7364
+2026-03-01 12:46:01 - INFO:   Rank 22: HP:0045082 ('Decreased BMI') - Score: 0.7326
+2026-03-01 12:46:01 - INFO:   Rank 23: HP:0004324 ('weight increased') - Score: 0.7270
+2026-03-01 12:46:01 - INFO:   Rank 24: HP:0025502 ('Overweight') - Score: 0.7253
+2026-03-01 12:46:01 - INFO:   Rank 25: HP:0004324 ('increases weight') - Score: 0.7243
+2026-03-01 12:46:01 - INFO:   Rank 26: HP:0001249 ('Low intelligence') - Score: 0.7233
+2026-03-01 12:46:01 - INFO:   Rank 27: HP:0004324 ('increase weight') - Score: 0.7206
+2026-03-01 12:46:01 - INFO:   Rank 28: HP:0001533 ('Thin build') - Score: 0.7187
+2026-03-01 12:46:01 - INFO:   Rank 29: HP:0001508 ('Undergrowth') - Score: 0.7148
+2026-03-01 12:46:01 - INFO:   Rank 30: HP:0004323 ('Abnormality of body weight') - Score: 0.7100
+2026-03-01 12:46:01 - INFO:   Rank 31: HP:0004323 ('Abnormality of body weight') - Score: 0.7100
+2026-03-01 12:46:01 - INFO:   Rank 32: HP:0001531 ('Faltering weight in infancy') - Score: 0.7090
+2026-03-01 12:46:01 - INFO:   Rank 33: HP:0001531 ('Weight faltering in infancy') - Score: 0.7064
+2026-03-01 12:46:01 - INFO:   Rank 34: HP:0001510 ('Retarded growth') - Score: 0.7022
+2026-03-01 12:46:01 - INFO:   Rank 35: HP:0004324 ('weight increase') - Score: 0.7014
+2026-03-01 12:46:01 - INFO:   Rank 36: HP:0001510 ('Growth retardation') - Score: 0.6994
+2026-03-01 12:46:01 - INFO:   Rank 37: HP:0008850 ('Marked growth retardation') - Score: 0.6981
+2026-03-01 12:46:01 - INFO:   Rank 38: HP:0004395 ('undernutrition') - Score: 0.6938
+2026-03-01 12:46:01 - INFO:   Rank 39: HP:0008883 ('Mild intrauterine growth retardation') - Score: 0.6889
+2026-03-01 12:46:01 - INFO:   Rank 40: HP:0004322 ('small stature') - Score: 0.6870
+2026-03-01 12:46:01 - INFO:   Rank 41: HP:0004322 ('Small stature') - Score: 0.6870
+2026-03-01 12:46:01 - INFO:   Rank 42: HP:0001511 ('intrauterine growth retardation') - Score: 0.6858
+2026-03-01 12:46:01 - INFO:   Rank 43: HP:0001511 ('Intrauterine growth retardation') - Score: 0.6858
+2026-03-01 12:46:01 - INFO:   Rank 44: HP:0003073 ('Low albumin') - Score: 0.6856
+2026-03-01 12:46:01 - INFO: --- Final Search Results for 'low weight' (Top 15) ---
+2026-03-01 12:46:01 - INFO:   Final Rank 0: HP:0004325 (Synonym: 'low weight') - Score: 1.0000
+2026-03-01 12:46:01 - INFO:   Final Rank 1: HP:0001518 (Synonym: 'Low birth weight') - Score: 0.8683
+2026-03-01 12:46:01 - INFO:   Final Rank 2: HP:0001824 (Synonym: 'Weight loss') - Score: 0.8243
+2026-03-01 12:46:01 - INFO:   Final Rank 3: HP:0001508 (Synonym: 'Faltering weight') - Score: 0.7986
+2026-03-01 12:46:01 - INFO:   Final Rank 4: HP:0004324 (Synonym: 'increased weight') - Score: 0.7598
+2026-03-01 12:46:01 - INFO:   Final Rank 5: HP:0001525 (Synonym: 'Severe faltering weight') - Score: 0.7440
+2026-03-01 12:46:01 - INFO:   Final Rank 6: HP:0045082 (Synonym: 'Decreased BMI') - Score: 0.7326
+2026-03-01 12:46:01 - INFO:   Final Rank 7: HP:0025502 (Synonym: 'Overweight') - Score: 0.7253
+2026-03-01 12:46:01 - INFO:   Final Rank 8: HP:0001249 (Synonym: 'Low intelligence') - Score: 0.7233
+2026-03-01 12:46:01 - INFO:   Final Rank 9: HP:0001533 (Synonym: 'Thin build') - Score: 0.7187
+2026-03-01 12:46:01 - INFO:   Final Rank 10: HP:0004323 (Synonym: 'Abnormality of body weight') - Score: 0.7100
+2026-03-01 12:46:01 - INFO:   Final Rank 11: HP:0001531 (Synonym: 'Faltering weight in infancy') - Score: 0.7090
+2026-03-01 12:46:01 - INFO:   Final Rank 12: HP:0001510 (Synonym: 'Retarded growth') - Score: 0.7022
+2026-03-01 12:46:01 - INFO:   Final Rank 13: HP:0008850 (Synonym: 'Marked growth retardation') - Score: 0.6981
+2026-03-01 12:46:01 - INFO:   Final Rank 14: HP:0004395 (Synonym: 'undernutrition') - Score: 0.6938
+2026-03-01 12:46:01 - INFO: For phrase 'low weight', matched context sentence: 'A 15-year-old, otherwise healthy, Caucasian girl was referred to us by our orthopaedic colleague for detailed assessment following a 12th thoracic vertebra wedge fracture caused by a low impact trampoline injury'
+2026-03-01 12:46:01 - INFO: --- Phrase Search Results for 'wedge-shaped compression fractures throughout thoracolumbar region' ---
+2026-03-01 12:46:01 - INFO:   Rank 0: HP:0041084 ('Wedge fractured thoracic vertebra') - Score: 0.6894
+2026-03-01 12:46:01 - INFO:   Rank 1: HP:0041084 ('Compression fractured thoracic vertebra') - Score: 0.6835
+2026-03-01 12:46:01 - INFO:   Rank 2: HP:0041084 ('Compression-fractured thoracic vertebra') - Score: 0.6802
+2026-03-01 12:46:01 - INFO:   Rank 3: HP:0002953 ('compression fracture of vertebral column') - Score: 0.6563
+2026-03-01 12:46:01 - INFO:   Rank 4: HP:0041087 ('Compression-fractured lumbar vertebra') - Score: 0.6439
+2026-03-01 12:46:01 - INFO:   Rank 5: HP:0041087 ('Compression fractured lumbar vertebra') - Score: 0.6364
+2026-03-01 12:46:01 - INFO:   Rank 6: HP:0002953 ('compression fractures of spine') - Score: 0.6361
+2026-03-01 12:46:01 - INFO:   Rank 7: HP:0041087 ('Wedge fractured lumbar vertebra') - Score: 0.6351
+2026-03-01 12:46:01 - INFO:   Rank 8: HP:0002953 ('compression fractures spine') - Score: 0.6350
+2026-03-01 12:46:01 - INFO:   Rank 9: HP:0002953 ('compression fracture spine') - Score: 0.6291
+2026-03-01 12:46:01 - INFO:   Rank 10: HP:0002953 ('compression fracture of spine') - Score: 0.6287
+2026-03-01 12:46:01 - INFO:   Rank 11: HP:0041086 ('Wedge fractured cervical vertebra') - Score: 0.6272
+2026-03-01 12:46:01 - INFO:   Rank 12: HP:0041085 ('Wedge fractured vertebra') - Score: 0.6241
+2026-03-01 12:46:01 - INFO:   Rank 13: HP:0002953 ('compression fractures spinal') - Score: 0.6177
+2026-03-01 12:46:01 - INFO:   Rank 14: HP:0002953 ('spine compression fracture') - Score: 0.6096
+2026-03-01 12:46:01 - INFO:   Rank 15: HP:0041085 ('Compression fractured vertebra') - Score: 0.6067
+2026-03-01 12:46:01 - INFO:   Rank 16: HP:0002953 ('compression spinal fracture') - Score: 0.6057
+2026-03-01 12:46:01 - INFO:   Rank 17: HP:0002953 ('compression fracture spinal') - Score: 0.6050
+2026-03-01 12:46:01 - INFO:   Rank 18: HP:0041085 ('Compression-fractured vertebra') - Score: 0.6035
+2026-03-01 12:46:01 - INFO:   Rank 19: HP:0041086 ('Compression-fractured cervical vertebra') - Score: 0.5976
+2026-03-01 12:46:01 - INFO:   Rank 20: HP:0041086 ('Compression fractured cervical vertebra') - Score: 0.5971
+2026-03-01 12:46:01 - INFO:   Rank 21: HP:0002953 ('spinal compression fracture') - Score: 0.5944
+2026-03-01 12:46:01 - INFO:   Rank 22: HP:0002953 ('Compression fracture of a vertebral body') - Score: 0.5928
+2026-03-01 12:46:01 - INFO:   Rank 23: HP:4000047 ('Wedge fracture') - Score: 0.5927
+2026-03-01 12:46:01 - INFO:   Rank 24: HP:0002953 ('Vertebral compression fractures') - Score: 0.5861
+2026-03-01 12:46:01 - INFO:   Rank 25: HP:0008422 ('Wedged vertebrae') - Score: 0.5854
+2026-03-01 12:46:01 - INFO:   Rank 26: HP:0002953 ('Vertebral compression fracture') - Score: 0.5835
+2026-03-01 12:46:01 - INFO:   Rank 27: HP:0008422 ('Wedge-shaped vertebrae') - Score: 0.5815
+2026-03-01 12:46:01 - INFO:   Rank 28: HP:0002953 ('compressed fractures spine') - Score: 0.5805
+2026-03-01 12:46:01 - INFO:   Rank 29: HP:0002953 ('compress fracture spine') - Score: 0.5688
+2026-03-01 12:46:01 - INFO:   Rank 30: HP:0002953 ('compressed fracture spine') - Score: 0.5687
+2026-03-01 12:46:01 - INFO:   Rank 31: HP:0002953 ('Vertebral compression or collapse') - Score: 0.5674
+2026-03-01 12:46:01 - INFO:   Rank 32: HP:0002953 ('compressed spine fracture') - Score: 0.5650
+2026-03-01 12:46:01 - INFO:   Rank 33: HP:0002944 ('thoracolumbar scoliosis') - Score: 0.5544
+2026-03-01 12:46:01 - INFO:   Rank 34: HP:0002944 ('Thoracolumbar scoliosis') - Score: 0.5544
+2026-03-01 12:46:01 - INFO:   Rank 35: HP:0000243 ('Wedge shaped cranium') - Score: 0.5484
+2026-03-01 12:46:01 - INFO:   Rank 36: HP:4000047 ('Compression fracture') - Score: 0.5480
+2026-03-01 12:46:01 - INFO:   Rank 37: HP:0005619 ('Thoracolumbar gibbus deformity') - Score: 0.5471
+2026-03-01 12:46:01 - INFO:   Rank 38: HP:0004573 ('Wedge-shaped 11th thoracic vertebra') - Score: 0.5453
+2026-03-01 12:46:01 - INFO:   Rank 39: HP:0033657 ('Platelike atelectasis') - Score: 0.5449
+2026-03-01 12:46:01 - INFO:   Rank 40: HP:0000243 ('Wedge shaped skull') - Score: 0.5435
+2026-03-01 12:46:01 - INFO:   Rank 41: HP:0011940 ('Wedge-shaped 12th thoracic vertebra') - Score: 0.5430
+2026-03-01 12:46:01 - INFO:   Rank 42: HP:0002944 ('Scoliosis, thoracolumbar') - Score: 0.5413
+2026-03-01 12:46:01 - INFO:   Rank 43: HP:0003423 ('Thoracolumbar kyphoscoliosis') - Score: 0.5409
+2026-03-01 12:46:01 - INFO:   Rank 44: HP:6000327 ('Thoracic cage flatness') - Score: 0.5409
+2026-03-01 12:46:01 - INFO: --- Final Search Results for 'wedge-shaped compression fractures throughout thoracolumbar region' (Top 15) ---
+2026-03-01 12:46:01 - INFO:   Final Rank 0: HP:0041084 (Synonym: 'Wedge fractured thoracic vertebra') - Score: 0.6894
+2026-03-01 12:46:01 - INFO:   Final Rank 1: HP:0002953 (Synonym: 'compression fracture of vertebral column') - Score: 0.6563
+2026-03-01 12:46:01 - INFO:   Final Rank 2: HP:0041087 (Synonym: 'Compression-fractured lumbar vertebra') - Score: 0.6439
+2026-03-01 12:46:01 - INFO:   Final Rank 3: HP:0041086 (Synonym: 'Wedge fractured cervical vertebra') - Score: 0.6272
+2026-03-01 12:46:01 - INFO:   Final Rank 4: HP:0041085 (Synonym: 'Wedge fractured vertebra') - Score: 0.6241
+2026-03-01 12:46:01 - INFO:   Final Rank 5: HP:4000047 (Synonym: 'Wedge fracture') - Score: 0.5927
+2026-03-01 12:46:01 - INFO:   Final Rank 6: HP:0008422 (Synonym: 'Wedged vertebrae') - Score: 0.5854
+2026-03-01 12:46:01 - INFO:   Final Rank 7: HP:0002944 (Synonym: 'thoracolumbar scoliosis') - Score: 0.5544
+2026-03-01 12:46:01 - INFO:   Final Rank 8: HP:0000243 (Synonym: 'Wedge shaped cranium') - Score: 0.5484
+2026-03-01 12:46:01 - INFO:   Final Rank 9: HP:0005619 (Synonym: 'Thoracolumbar gibbus deformity') - Score: 0.5471
+2026-03-01 12:46:01 - INFO:   Final Rank 10: HP:0004573 (Synonym: 'Wedge-shaped 11th thoracic vertebra') - Score: 0.5453
+2026-03-01 12:46:01 - INFO:   Final Rank 11: HP:0033657 (Synonym: 'Platelike atelectasis') - Score: 0.5449
+2026-03-01 12:46:01 - INFO:   Final Rank 12: HP:0011940 (Synonym: 'Wedge-shaped 12th thoracic vertebra') - Score: 0.5430
+2026-03-01 12:46:01 - INFO:   Final Rank 13: HP:0003423 (Synonym: 'Thoracolumbar kyphoscoliosis') - Score: 0.5409
+2026-03-01 12:46:01 - INFO:   Final Rank 14: HP:6000327 (Synonym: 'Thoracic cage flatness') - Score: 0.5409
+2026-03-01 12:46:01 - INFO: For phrase 'wedge-shaped compression fractures throughout thoracolumbar region', matched context sentence: 'In view of the multiple wedge-shaped compression fractures throughout the thoracolumbar region on imaging that were likely to be related to significant insufficiency of the endplate, our orthopaedic team has considered the diagnosis of Scheuermann disease, especially in view of other signs to suggest haematological disorder and no prior history of prolonged steroid therapy'
+2026-03-01 12:46:01 - INFO: --- Phrase Search Results for 'insufficiency of endplate' ---
+2026-03-01 12:46:01 - INFO:   Rank 0: HP:0004576 ('Endplate sclerosis') - Score: 0.8125
+2026-03-01 12:46:01 - INFO:   Rank 1: HP:0003301 ('Irregular endplates') - Score: 0.8013
+2026-03-01 12:46:01 - INFO:   Rank 2: HP:0003301 ('endplate irregularities') - Score: 0.7942
+2026-03-01 12:46:01 - INFO:   Rank 3: HP:0003301 ('endplate irregularity') - Score: 0.7897
+2026-03-01 12:46:01 - INFO:   Rank 4: HP:0003301 ('vertebral endplate irregularity') - Score: 0.7548
+2026-03-01 12:46:01 - INFO:   Rank 5: HP:0003301 ('Irregular vertebral endplates') - Score: 0.7478
+2026-03-01 12:46:01 - INFO:   Rank 6: HP:0030777 ('Modic type II vertebral endplate changes') - Score: 0.7319
+2026-03-01 12:46:01 - INFO:   Rank 7: HP:0008476 ('Irregular sclerotic endplates') - Score: 0.7276
+2026-03-01 12:46:01 - INFO:   Rank 8: HP:0030775 ('Modic type vertebral endplate changes') - Score: 0.7274
+2026-03-01 12:46:01 - INFO:   Rank 9: HP:0030776 ('Modic type I vertebral endplate changes') - Score: 0.7179
+2026-03-01 12:46:01 - INFO:   Rank 10: HP:0030777 ('Modic type 2 vertebral endplate changes') - Score: 0.7143
+2026-03-01 12:46:01 - INFO:   Rank 11: HP:0005106 ('Abnormality of the vertebral endplates') - Score: 0.7059
+2026-03-01 12:46:01 - INFO:   Rank 12: HP:0030776 ('Modic type 1 vertebral endplate changes') - Score: 0.7057
+2026-03-01 12:46:01 - INFO:   Rank 13: HP:0008476 ('irregular, dense end plate') - Score: 0.7056
+2026-03-01 12:46:01 - INFO:   Rank 14: HP:0004576 ('Sclerotic vertebral endplates') - Score: 0.7054
+2026-03-01 12:46:01 - INFO:   Rank 15: HP:0030778 ('Modic type III vertebral endplate changes') - Score: 0.7019
+2026-03-01 12:46:01 - INFO:   Rank 16: HP:0003301 ('Irregular end plates') - Score: 0.6947
+2026-03-01 12:46:01 - INFO:   Rank 17: HP:0004603 ('Hyperconvex vertebral body endplates') - Score: 0.6877
+2026-03-01 12:46:01 - INFO:   Rank 18: HP:0003301 ('end-plate irregularities') - Score: 0.6863
+2026-03-01 12:46:01 - INFO:   Rank 19: HP:0030778 ('Modic type 3 vertebral endplate changes') - Score: 0.6848
+2026-03-01 12:46:01 - INFO:   Rank 20: HP:0003402 ('Decreased miniature endplate potentials') - Score: 0.6805
+2026-03-01 12:46:01 - INFO:   Rank 21: HP:0003402 ('Small miniature endplate currents') - Score: 0.6733
+2026-03-01 12:46:01 - INFO:   Rank 22: HP:0003402 ('Small miniature endplate potentials') - Score: 0.6508
+2026-03-01 12:46:01 - INFO:   Rank 23: HP:0009113 ('Weak diaphragm') - Score: 0.6253
+2026-03-01 12:46:01 - INFO:   Rank 24: HP:0003301 ('irregular vertebral plates') - Score: 0.6184
+2026-03-01 12:46:01 - INFO:   Rank 25: HP:0010577 ('Absent end part of bone') - Score: 0.6139
+2026-03-01 12:46:01 - INFO:   Rank 26: HP:0003436 ('Prolonged miniature endplate currents') - Score: 0.6090
+2026-03-01 12:46:01 - INFO:   Rank 27: HP:0010585 ('Small end part of bone') - Score: 0.6071
+2026-03-01 12:46:01 - INFO:   Rank 28: HP:0003436 ('Prolonged miniature endplate potentials') - Score: 0.6054
+2026-03-01 12:46:01 - INFO:   Rank 29: HP:0001635 ('insufficiency heart') - Score: 0.6038
+2026-03-01 12:46:01 - INFO:   Rank 30: HP:0003071 ('Flat end part of bone') - Score: 0.5979
+2026-03-01 12:46:01 - INFO:   Rank 31: HP:0002656 ('Abnormal development of end part of bone') - Score: 0.5967
+2026-03-01 12:46:01 - INFO:   Rank 32: HP:0001635 ('insufficiency cardiac') - Score: 0.5955
+2026-03-01 12:46:01 - INFO:   Rank 33: HP:0012711 ('Delayed maturation of the end part of the vertebral bone') - Score: 0.5927
+2026-03-01 12:46:01 - INFO:   Rank 34: HP:0010583 ('Ivory epiphyses') - Score: 0.5920
+2026-03-01 12:46:01 - INFO:   Rank 35: HP:0002460 ('Weakness of outermost muscles') - Score: 0.5912
+2026-03-01 12:46:01 - INFO:   Rank 36: HP:0001756 ('Vestibular failure') - Score: 0.5903
+2026-03-01 12:46:01 - INFO:   Rank 37: HP:0001738 ('Pancreatic insufficiency') - Score: 0.5897
+2026-03-01 12:46:01 - INFO:   Rank 38: HP:0001738 ('epi - exocrine pancreatic insufficiency') - Score: 0.5884
+2026-03-01 12:46:01 - INFO:   Rank 39: HP:0000821 ('Underactive thyroid') - Score: 0.5873
+2026-03-01 12:46:01 - INFO:   Rank 40: HP:0001635 ('heart insufficiency') - Score: 0.5863
+2026-03-01 12:46:01 - INFO:   Rank 41: HP:0001738 ('exocrine pancreatic insufficiency (epi)') - Score: 0.5839
+2026-03-01 12:46:01 - INFO:   Rank 42: HP:0100685 ('Enthesis abnormality') - Score: 0.5838
+2026-03-01 12:46:01 - INFO:   Rank 43: HP:0003443 ('Decreased size of nerve terminals') - Score: 0.5831
+2026-03-01 12:46:01 - INFO:   Rank 44: HP:0003470 ('paralyse') - Score: 0.5823
+2026-03-01 12:46:01 - INFO: --- Final Search Results for 'insufficiency of endplate' (Top 15) ---
+2026-03-01 12:46:01 - INFO:   Final Rank 0: HP:0004576 (Synonym: 'Endplate sclerosis') - Score: 0.8125
+2026-03-01 12:46:01 - INFO:   Final Rank 1: HP:0003301 (Synonym: 'Irregular endplates') - Score: 0.8013
+2026-03-01 12:46:01 - INFO:   Final Rank 2: HP:0030777 (Synonym: 'Modic type II vertebral endplate changes') - Score: 0.7319
+2026-03-01 12:46:01 - INFO:   Final Rank 3: HP:0008476 (Synonym: 'Irregular sclerotic endplates') - Score: 0.7276
+2026-03-01 12:46:01 - INFO:   Final Rank 4: HP:0030775 (Synonym: 'Modic type vertebral endplate changes') - Score: 0.7274
+2026-03-01 12:46:01 - INFO:   Final Rank 5: HP:0030776 (Synonym: 'Modic type I vertebral endplate changes') - Score: 0.7179
+2026-03-01 12:46:01 - INFO:   Final Rank 6: HP:0005106 (Synonym: 'Abnormality of the vertebral endplates') - Score: 0.7059
+2026-03-01 12:46:01 - INFO:   Final Rank 7: HP:0030778 (Synonym: 'Modic type III vertebral endplate changes') - Score: 0.7019
+2026-03-01 12:46:01 - INFO:   Final Rank 8: HP:0004603 (Synonym: 'Hyperconvex vertebral body endplates') - Score: 0.6877
+2026-03-01 12:46:01 - INFO:   Final Rank 9: HP:0003402 (Synonym: 'Decreased miniature endplate potentials') - Score: 0.6805
+2026-03-01 12:46:01 - INFO:   Final Rank 10: HP:0009113 (Synonym: 'Weak diaphragm') - Score: 0.6253
+2026-03-01 12:46:01 - INFO:   Final Rank 11: HP:0010577 (Synonym: 'Absent end part of bone') - Score: 0.6139
+2026-03-01 12:46:01 - INFO:   Final Rank 12: HP:0003436 (Synonym: 'Prolonged miniature endplate currents') - Score: 0.6090
+2026-03-01 12:46:01 - INFO:   Final Rank 13: HP:0010585 (Synonym: 'Small end part of bone') - Score: 0.6071
+2026-03-01 12:46:01 - INFO:   Final Rank 14: HP:0001635 (Synonym: 'insufficiency heart') - Score: 0.6038
+2026-03-01 12:46:01 - INFO: For phrase 'insufficiency of endplate', matched context sentence: 'In view of the multiple wedge-shaped compression fractures throughout the thoracolumbar region on imaging that were likely to be related to significant insufficiency of the endplate, our orthopaedic team has considered the diagnosis of Scheuermann disease, especially in view of other signs to suggest haematological disorder and no prior history of prolonged steroid therapy'
+2026-03-01 12:46:01 - INFO: --- Phrase Search Results for 'lethargy' ---
+2026-03-01 12:46:01 - INFO:   Rank 0: HP:0001254 ('lethargy') - Score: 1.0000
+2026-03-01 12:46:01 - INFO:   Rank 1: HP:0001254 ('Lethargy') - Score: 1.0000
+2026-03-01 12:46:01 - INFO:   Rank 2: HP:0001254 ('Lethargy') - Score: 1.0000
+2026-03-01 12:46:01 - INFO:   Rank 3: HP:0001254 ('lethargic') - Score: 0.9470
+2026-03-01 12:46:01 - INFO:   Rank 4: HP:0011973 ('Paroxysmal lethargy') - Score: 0.8347
+2026-03-01 12:46:01 - INFO:   Rank 5: HP:0000741 ('apathy') - Score: 0.7019
+2026-03-01 12:46:01 - INFO:   Rank 6: HP:0000741 ('Apathy') - Score: 0.7019
+2026-03-01 12:46:01 - INFO:   Rank 7: HP:0000711 ('Fidgetiness') - Score: 0.6904
+2026-03-01 12:46:01 - INFO:   Rank 8: HP:0000741 ('State of indifference') - Score: 0.6871
+2026-03-01 12:46:01 - INFO:   Rank 9: HP:0000711 ('restlessness behavior') - Score: 0.6870
+2026-03-01 12:46:01 - INFO:   Rank 10: HP:0000711 ('Restlessness') - Score: 0.6858
+2026-03-01 12:46:01 - INFO:   Rank 11: HP:0032044 ('Decreased alertness') - Score: 0.6840
+2026-03-01 12:46:01 - INFO:   Rank 12: HP:0000711 ('restlessness behaviour') - Score: 0.6799
+2026-03-01 12:46:01 - INFO:   Rank 13: HP:0031358 ('Unresponsive wakefulness') - Score: 0.6790
+2026-03-01 12:46:01 - INFO:   Rank 14: HP:0002329 ('Sleepy') - Score: 0.6704
+2026-03-01 12:46:01 - INFO:   Rank 15: HP:0004396 ('appetite poor') - Score: 0.6686
+2026-03-01 12:46:01 - INFO:   Rank 16: HP:0000713 ('agitated behavior') - Score: 0.6681
+2026-03-01 12:46:01 - INFO:   Rank 17: HP:0004396 ('poor appetite') - Score: 0.6668
+2026-03-01 12:46:01 - INFO:   Rank 18: HP:0004396 ('Poor appetite') - Score: 0.6668
+2026-03-01 12:46:01 - INFO:   Rank 19: HP:0004396 ('Poor appetite') - Score: 0.6668
+2026-03-01 12:46:01 - INFO:   Rank 20: HP:0000741 ('apathetic behavior') - Score: 0.6665
+2026-03-01 12:46:01 - INFO:   Rank 21: HP:0000741 ('apathetic behaviour') - Score: 0.6648
+2026-03-01 12:46:01 - INFO:   Rank 22: HP:0000711 ('Restiveness') - Score: 0.6646
+2026-03-01 12:46:01 - INFO:   Rank 23: HP:0025199 ('Restless sleep') - Score: 0.6601
+2026-03-01 12:46:01 - INFO:   Rank 24: HP:0000713 ('agitated behaviour') - Score: 0.6592
+2026-03-01 12:46:01 - INFO:   Rank 25: HP:0001254 ('Dullness') - Score: 0.6589
+2026-03-01 12:46:01 - INFO:   Rank 26: HP:0000741 ('apathetic') - Score: 0.6583
+2026-03-01 12:46:01 - INFO:   Rank 27: HP:0012672 ('mutism akinetic') - Score: 0.6542
+2026-03-01 12:46:01 - INFO:   Rank 28: HP:0012452 ('restless legs') - Score: 0.6537
+2026-03-01 12:46:01 - INFO:   Rank 29: HP:0012452 ('Restless legs') - Score: 0.6537
+2026-03-01 12:46:01 - INFO:   Rank 30: HP:0000713 ('agitation') - Score: 0.6536
+2026-03-01 12:46:01 - INFO:   Rank 31: HP:0000713 ('Agitation') - Score: 0.6536
+2026-03-01 12:46:01 - INFO:   Rank 32: HP:0000713 ('physical agitation') - Score: 0.6507
+2026-03-01 12:46:01 - INFO:   Rank 33: HP:0002304 ('akinesias') - Score: 0.6504
+2026-03-01 12:46:01 - INFO:   Rank 34: HP:0002304 ('akinesia') - Score: 0.6475
+2026-03-01 12:46:01 - INFO:   Rank 35: HP:0002304 ('Akinesia') - Score: 0.6475
+2026-03-01 12:46:01 - INFO:   Rank 36: HP:0000713 ('agitated') - Score: 0.6471
+2026-03-01 12:46:01 - INFO:   Rank 37: HP:0011151 ('Obtundation status') - Score: 0.6467
+2026-03-01 12:46:01 - INFO:   Rank 38: HP:5200110 ('Aloneness') - Score: 0.6435
+2026-03-01 12:46:01 - INFO:   Rank 39: HP:0012452 ('restless leg') - Score: 0.6419
+2026-03-01 12:46:01 - INFO:   Rank 40: HP:0100785 ('Inability to sleep') - Score: 0.6412
+2026-03-01 12:46:01 - INFO:   Rank 41: HP:0004396 ('reduced appetite') - Score: 0.6399
+2026-03-01 12:46:01 - INFO:   Rank 42: HP:0002329 ('drowsy') - Score: 0.6398
+2026-03-01 12:46:01 - INFO:   Rank 43: HP:0012154 ('anhedonia') - Score: 0.6354
+2026-03-01 12:46:01 - INFO:   Rank 44: HP:0012154 ('Anhedonia') - Score: 0.6354
+2026-03-01 12:46:01 - INFO: --- Final Search Results for 'lethargy' (Top 15) ---
+2026-03-01 12:46:01 - INFO:   Final Rank 0: HP:0001254 (Synonym: 'lethargy') - Score: 1.0000
+2026-03-01 12:46:01 - INFO:   Final Rank 1: HP:0011973 (Synonym: 'Paroxysmal lethargy') - Score: 0.8347
+2026-03-01 12:46:01 - INFO:   Final Rank 2: HP:0000741 (Synonym: 'apathy') - Score: 0.7019
+2026-03-01 12:46:01 - INFO:   Final Rank 3: HP:0000711 (Synonym: 'Fidgetiness') - Score: 0.6904
+2026-03-01 12:46:01 - INFO:   Final Rank 4: HP:0032044 (Synonym: 'Decreased alertness') - Score: 0.6840
+2026-03-01 12:46:01 - INFO:   Final Rank 5: HP:0031358 (Synonym: 'Unresponsive wakefulness') - Score: 0.6790
+2026-03-01 12:46:01 - INFO:   Final Rank 6: HP:0002329 (Synonym: 'Sleepy') - Score: 0.6704
+2026-03-01 12:46:01 - INFO:   Final Rank 7: HP:0004396 (Synonym: 'appetite poor') - Score: 0.6686
+2026-03-01 12:46:01 - INFO:   Final Rank 8: HP:0000713 (Synonym: 'agitated behavior') - Score: 0.6681
+2026-03-01 12:46:01 - INFO:   Final Rank 9: HP:0025199 (Synonym: 'Restless sleep') - Score: 0.6601
+2026-03-01 12:46:01 - INFO:   Final Rank 10: HP:0012672 (Synonym: 'mutism akinetic') - Score: 0.6542
+2026-03-01 12:46:01 - INFO:   Final Rank 11: HP:0012452 (Synonym: 'restless legs') - Score: 0.6537
+2026-03-01 12:46:01 - INFO:   Final Rank 12: HP:0002304 (Synonym: 'akinesias') - Score: 0.6504
+2026-03-01 12:46:01 - INFO:   Final Rank 13: HP:0011151 (Synonym: 'Obtundation status') - Score: 0.6467
+2026-03-01 12:46:01 - INFO:   Final Rank 14: HP:5200110 (Synonym: 'Aloneness') - Score: 0.6435
+2026-03-01 12:46:01 - INFO: For phrase 'lethargy', matched context sentence: 'However, 5 months later, she was readmitted for lethargy with patches of ecchymoses noted over bilateral knees'
+2026-03-01 12:46:01 - INFO: --- Phrase Search Results for 'ecchymoses over bilateral knees' ---
+2026-03-01 12:46:01 - INFO:   Rank 0: HP:0031364 ('Ecchymoses') - Score: 0.5938
+2026-03-01 12:46:01 - INFO:   Rank 1: HP:0031364 ('Ecchymosis') - Score: 0.5929
+2026-03-01 12:46:01 - INFO:   Rank 2: HP:6001020 ('Knee joint effusion') - Score: 0.5669
+2026-03-01 12:46:01 - INFO:   Rank 3: HP:0010498 ('bipartite kneecap') - Score: 0.5320
+2026-03-01 12:46:01 - INFO:   Rank 4: HP:0025553 ('Periorbital ecchymosis with tarsal plate sparing') - Score: 0.5275
+2026-03-01 12:46:01 - INFO:   Rank 5: HP:0030866 ('disproportionately large knee') - Score: 0.5225
+2026-03-01 12:46:01 - INFO:   Rank 6: HP:0011885 ('haemorrhagic eye') - Score: 0.5145
+2026-03-01 12:46:01 - INFO:   Rank 7: HP:0030866 ('Large knee') - Score: 0.5090
+2026-03-01 12:46:01 - INFO:   Rank 8: HP:6001318 ('Plantar ecchymosis') - Score: 0.5072
+2026-03-01 12:46:01 - INFO:   Rank 9: HP:0045086 ('Knee joint hypermobility') - Score: 0.5066
+2026-03-01 12:46:01 - INFO:   Rank 10: HP:0005671 ('Bilateral intracranial calcifications') - Score: 0.5058
+2026-03-01 12:46:01 - INFO:   Rank 11: HP:0005261 ('joint hemarthrosis') - Score: 0.5049
+2026-03-01 12:46:01 - INFO:   Rank 12: HP:0010463 ('Bilateral absent ovaries') - Score: 0.5029
+2026-03-01 12:46:01 - INFO:   Rank 13: HP:0011885 ('hemorrhagic eye') - Score: 0.5027
+2026-03-01 12:46:01 - INFO:   Rank 14: HP:0007146 ('Bilateral basal ganglia lesions') - Score: 0.5020
+2026-03-01 12:46:01 - INFO:   Rank 15: HP:0005261 ('bleeding joint') - Score: 0.4981
+2026-03-01 12:46:01 - INFO:   Rank 16: HP:0005261 ('bleeding into joint') - Score: 0.4978
+2026-03-01 12:46:01 - INFO:   Rank 17: HP:0005671 ('Bilateral intracerebral calcifications') - Score: 0.4977
+2026-03-01 12:46:01 - INFO:   Rank 18: HP:0005261 ('joint bleed') - Score: 0.4953
+2026-03-01 12:46:01 - INFO:   Rank 19: HP:0005261 ('joint bleeding') - Score: 0.4941
+2026-03-01 12:46:01 - INFO:   Rank 20: HP:0012832 ('bilateral') - Score: 0.4905
+2026-03-01 12:46:01 - INFO:   Rank 21: HP:0012832 ('Bilateral') - Score: 0.4905
+2026-03-01 12:46:01 - INFO:   Rank 22: HP:0005261 ('Joint hemorrhage') - Score: 0.4895
+2026-03-01 12:46:01 - INFO:   Rank 23: HP:0005261 ('Joint hemorrhage') - Score: 0.4895
+2026-03-01 12:46:01 - INFO:   Rank 24: HP:0011885 ('hemorrhage eye') - Score: 0.4891
+2026-03-01 12:46:01 - INFO:   Rank 25: HP:0001776 ('Bilateral clubfeet') - Score: 0.4888
+2026-03-01 12:46:01 - INFO:   Rank 26: HP:0005261 ('bleeding joints') - Score: 0.4872
+2026-03-01 12:46:01 - INFO:   Rank 27: HP:0011885 ('eye hemorrhages') - Score: 0.4855
+2026-03-01 12:46:01 - INFO:   Rank 28: HP:0005261 ('hemarthrosis') - Score: 0.4847
+2026-03-01 12:46:01 - INFO:   Rank 29: HP:0005261 ('Hemarthrosis') - Score: 0.4847
+2026-03-01 12:46:01 - INFO:   Rank 30: HP:0005261 ('hemarthroses') - Score: 0.4839
+2026-03-01 12:46:01 - INFO:   Rank 31: HP:0005261 ('Hemarthroses') - Score: 0.4839
+2026-03-01 12:46:01 - INFO:   Rank 32: HP:0011885 ('eye haemorrhage') - Score: 0.4835
+2026-03-01 12:46:01 - INFO:   Rank 33: HP:0005261 ('joint haemorrhage') - Score: 0.4830
+2026-03-01 12:46:01 - INFO:   Rank 34: HP:0011885 ('eyes hemorrhages') - Score: 0.4827
+2026-03-01 12:46:01 - INFO:   Rank 35: HP:0002007 ('bilateral frontal bossing') - Score: 0.4823
+2026-03-01 12:46:01 - INFO:   Rank 36: HP:0011885 ('eyes hemorrhage') - Score: 0.4804
+2026-03-01 12:46:01 - INFO:   Rank 37: HP:0011885 ('eye hemorrhage') - Score: 0.4774
+2026-03-01 12:46:01 - INFO:   Rank 38: HP:0005261 ('Bleeding within a joint') - Score: 0.4770
+2026-03-01 12:46:01 - INFO:   Rank 39: HP:0005261 ('Spontaneous joint hemorrhage') - Score: 0.4755
+2026-03-01 12:46:01 - INFO:   Rank 40: HP:0011854 ('peritoneal bleeding') - Score: 0.4737
+2026-03-01 12:46:01 - INFO:   Rank 41: HP:0012814 ('Bilateral breast hypoplasia') - Score: 0.4726
+2026-03-01 12:46:01 - INFO:   Rank 42: HP:0011885 ('intraocular bleeding') - Score: 0.4709
+2026-03-01 12:46:01 - INFO:   Rank 43: HP:0025582 ('Submacular hemorrhage') - Score: 0.4707
+2026-03-01 12:46:01 - INFO:   Rank 44: HP:0025750 ('Asymmetric blood pressure between legs') - Score: 0.4704
+2026-03-01 12:46:01 - INFO: --- Final Search Results for 'ecchymoses over bilateral knees' (Top 15) ---
+2026-03-01 12:46:01 - INFO:   Final Rank 0: HP:0031364 (Synonym: 'Ecchymoses') - Score: 0.5938
+2026-03-01 12:46:01 - INFO:   Final Rank 1: HP:6001020 (Synonym: 'Knee joint effusion') - Score: 0.5669
+2026-03-01 12:46:01 - INFO:   Final Rank 2: HP:0010498 (Synonym: 'bipartite kneecap') - Score: 0.5320
+2026-03-01 12:46:01 - INFO:   Final Rank 3: HP:0025553 (Synonym: 'Periorbital ecchymosis with tarsal plate sparing') - Score: 0.5275
+2026-03-01 12:46:01 - INFO:   Final Rank 4: HP:0030866 (Synonym: 'disproportionately large knee') - Score: 0.5225
+2026-03-01 12:46:01 - INFO:   Final Rank 5: HP:0011885 (Synonym: 'haemorrhagic eye') - Score: 0.5145
+2026-03-01 12:46:01 - INFO:   Final Rank 6: HP:6001318 (Synonym: 'Plantar ecchymosis') - Score: 0.5072
+2026-03-01 12:46:01 - INFO:   Final Rank 7: HP:0045086 (Synonym: 'Knee joint hypermobility') - Score: 0.5066
+2026-03-01 12:46:01 - INFO:   Final Rank 8: HP:0005671 (Synonym: 'Bilateral intracranial calcifications') - Score: 0.5058
+2026-03-01 12:46:01 - INFO:   Final Rank 9: HP:0005261 (Synonym: 'joint hemarthrosis') - Score: 0.5049
+2026-03-01 12:46:01 - INFO:   Final Rank 10: HP:0010463 (Synonym: 'Bilateral absent ovaries') - Score: 0.5029
+2026-03-01 12:46:01 - INFO:   Final Rank 11: HP:0007146 (Synonym: 'Bilateral basal ganglia lesions') - Score: 0.5020
+2026-03-01 12:46:01 - INFO:   Final Rank 12: HP:0012832 (Synonym: 'bilateral') - Score: 0.4905
+2026-03-01 12:46:01 - INFO:   Final Rank 13: HP:0001776 (Synonym: 'Bilateral clubfeet') - Score: 0.4888
+2026-03-01 12:46:01 - INFO:   Final Rank 14: HP:0002007 (Synonym: 'bilateral frontal bossing') - Score: 0.4823
+2026-03-01 12:46:01 - INFO: For phrase 'ecchymoses over bilateral knees', matched context sentence: 'However, 5 months later, she was readmitted for lethargy with patches of ecchymoses noted over bilateral knees'
+2026-03-01 12:46:01 - INFO: --- Phrase Search Results for 'perifollicular purpuric macules over bilateral lower limb and forearms' ---
+2026-03-01 12:46:01 - INFO:   Rank 0: HP:0025552 ('Periorbital purpura') - Score: 0.5600
+2026-03-01 12:46:01 - INFO:   Rank 1: HP:0031365 ('Macular purpura') - Score: 0.5536
+2026-03-01 12:46:01 - INFO:   Rank 2: HP:0032185 ('the presense of molluscum contagiosum lesions across multiple areas of the body.') - Score: 0.5253
+2026-03-01 12:46:01 - INFO:   Rank 3: HP:5201013 ('Microform bilateral cleft lip') - Score: 0.5075
+2026-03-01 12:46:01 - INFO:   Rank 4: HP:0031286 ('Perifollicular erythema') - Score: 0.5063
+2026-03-01 12:46:01 - INFO:   Rank 5: HP:0012322 ('Perifollicular inflammation') - Score: 0.5052
+2026-03-01 12:46:01 - INFO:   Rank 6: HP:0012121 ('granulomatous panuveitis') - Score: 0.4945
+2026-03-01 12:46:01 - INFO:   Rank 7: HP:0030505 ('Nummular pigmentation of the fundus') - Score: 0.4914
+2026-03-01 12:46:01 - INFO:   Rank 8: HP:0007482 ('the patient presented with a cluster of generalized papillary lesions on the skin.') - Score: 0.4912
+2026-03-01 12:46:01 - INFO:   Rank 9: HP:0012322 ('perifolliculitis') - Score: 0.4833
+2026-03-01 12:46:01 - INFO:   Rank 10: HP:0012322 ('Perifolliculitis') - Score: 0.4833
+2026-03-01 12:46:01 - INFO:   Rank 11: HP:0005892 ('Proximal tibial and fibular fusion') - Score: 0.4772
+2026-03-01 12:46:01 - INFO:   Rank 12: HP:0007443 ('Congenital partial albinism on face, trunk, or limbs') - Score: 0.4755
+2026-03-01 12:46:01 - INFO:   Rank 13: HP:0033871 ('thrombi containg fibrous tissue and capillary-like vascular channels located within the lumen of the peritubular capillaries of the medulla of the kidney.') - Score: 0.4741
+2026-03-01 12:46:01 - INFO:   Rank 14: HP:0012121 ('chronic panuveitis') - Score: 0.4736
+2026-03-01 12:46:01 - INFO:   Rank 15: HP:0009756 ('Popliteal pterygium') - Score: 0.4723
+2026-03-01 12:46:01 - INFO:   Rank 16: HP:0000979 ('purpura skin') - Score: 0.4709
+2026-03-01 12:46:01 - INFO:   Rank 17: HP:0025471 ('Congenital panfollicular nevus') - Score: 0.4706
+2026-03-01 12:46:01 - INFO:   Rank 18: HP:0010628 ('Facial palsy, unilateral or bilateral') - Score: 0.4672
+2026-03-01 12:46:01 - INFO:   Rank 19: HP:0012121 ('panuveitis') - Score: 0.4656
+2026-03-01 12:46:01 - INFO:   Rank 20: HP:0012121 ('Panuveitis') - Score: 0.4656
+2026-03-01 12:46:01 - INFO:   Rank 21: HP:6000842 ('Multiple eyelid beaded papules') - Score: 0.4643
+2026-03-01 12:46:01 - INFO:   Rank 22: HP:0032407 ('Bilateral perisylvian polymicrogyria') - Score: 0.4637
+2026-03-01 12:46:01 - INFO:   Rank 23: HP:0005939 ('Multiple bilateral pneumothoraces') - Score: 0.4633
+2026-03-01 12:46:01 - INFO:   Rank 24: HP:0032225 ('Perifollicular fibroma') - Score: 0.4625
+2026-03-01 12:46:01 - INFO:   Rank 25: HP:0007587 ('Numerous pigmented freckles') - Score: 0.4618
+2026-03-01 12:46:01 - INFO:   Rank 26: HP:0007587 ('Numerous pigmented freckles') - Score: 0.4618
+2026-03-01 12:46:01 - INFO:   Rank 27: HP:0011956 ('a lymphoproliferative abnormality of the intestine characterized by numerous visible mucosal nodules measuring up to, and rarely exceeding, 0.5 cm in diameter histologically, hyperplastic lymphoid follicles with large germinal centres are seen in the lamina propria and superficial submucosa. there is enlargement of the mucosal b cell follicles caused by hyperplasia of the follicle centres; surrounded by a normal appearing mantle zone. disease may involve the stomach, the entire small intestine, and the large intestine.') - Score: 0.4612
+2026-03-01 12:46:01 - INFO:   Rank 28: HP:0000979 ('skin purpura') - Score: 0.4612
+2026-03-01 12:46:01 - INFO:   Rank 29: HP:0031365 ('Flat purpura') - Score: 0.4605
+2026-03-01 12:46:01 - INFO:   Rank 30: HP:0011529 ('Multiple bilateral CHRPE') - Score: 0.4604
+2026-03-01 12:46:01 - INFO:   Rank 31: HP:0030054 ('Perifollicular fibrosis') - Score: 0.4590
+2026-03-01 12:46:01 - INFO:   Rank 32: HP:0007482 ('Generalized papillary lesions') - Score: 0.4585
+2026-03-01 12:46:01 - INFO:   Rank 33: HP:0007482 ('Generalised papillary lesions') - Score: 0.4578
+2026-03-01 12:46:01 - INFO:   Rank 34: HP:0031174 ('Double-layered patella') - Score: 0.4577
+2026-03-01 12:46:01 - INFO:   Rank 35: HP:0009917 ('persistent pupillary membranes') - Score: 0.4574
+2026-03-01 12:46:01 - INFO:   Rank 36: HP:0007446 ('Palmoplantar blistering') - Score: 0.4557
+2026-03-01 12:46:01 - INFO:   Rank 37: HP:0001040 ('Multiple pterygia') - Score: 0.4556
+2026-03-01 12:46:01 - INFO:   Rank 38: HP:0040154 ('Pyoderma fistulans significa') - Score: 0.4537
+2026-03-01 12:46:01 - INFO:   Rank 39: HP:0004813 ('posttransfusion purpura') - Score: 0.4536
+2026-03-01 12:46:01 - INFO:   Rank 40: HP:0033874 ('thrombi containg fibrous tissue and capillary-like vascular channels located within the lumen of the peritubular capillaries of the cortex of the kidney.') - Score: 0.4519
+2026-03-01 12:46:01 - INFO:   Rank 41: HP:0000979 ('purpuras') - Score: 0.4517
+2026-03-01 12:46:01 - INFO:   Rank 42: HP:0030505 ('Nummular pigmentation of the retina') - Score: 0.4516
+2026-03-01 12:46:01 - INFO:   Rank 43: HP:0001012 ('Multiple fatty lumps') - Score: 0.4514
+2026-03-01 12:46:01 - INFO:   Rank 44: HP:0033867 ('Multilamellation of medullary peritubular capillary basement membranes') - Score: 0.4507
+2026-03-01 12:46:01 - INFO: --- Final Search Results for 'perifollicular purpuric macules over bilateral lower limb and forearms' (Top 15) ---
+2026-03-01 12:46:01 - INFO:   Final Rank 0: HP:0025552 (Synonym: 'Periorbital purpura') - Score: 0.5600
+2026-03-01 12:46:01 - INFO:   Final Rank 1: HP:0031365 (Synonym: 'Macular purpura') - Score: 0.5536
+2026-03-01 12:46:01 - INFO:   Final Rank 2: HP:0032185 (Synonym: 'the presense of molluscum contagiosum lesions across multiple areas of the body.') - Score: 0.5253
+2026-03-01 12:46:01 - INFO:   Final Rank 3: HP:5201013 (Synonym: 'Microform bilateral cleft lip') - Score: 0.5075
+2026-03-01 12:46:01 - INFO:   Final Rank 4: HP:0031286 (Synonym: 'Perifollicular erythema') - Score: 0.5063
+2026-03-01 12:46:01 - INFO:   Final Rank 5: HP:0012322 (Synonym: 'Perifollicular inflammation') - Score: 0.5052
+2026-03-01 12:46:01 - INFO:   Final Rank 6: HP:0012121 (Synonym: 'granulomatous panuveitis') - Score: 0.4945
+2026-03-01 12:46:01 - INFO:   Final Rank 7: HP:0030505 (Synonym: 'Nummular pigmentation of the fundus') - Score: 0.4914
+2026-03-01 12:46:01 - INFO:   Final Rank 8: HP:0007482 (Synonym: 'the patient presented with a cluster of generalized papillary lesions on the skin.') - Score: 0.4912
+2026-03-01 12:46:01 - INFO:   Final Rank 9: HP:0005892 (Synonym: 'Proximal tibial and fibular fusion') - Score: 0.4772
+2026-03-01 12:46:01 - INFO:   Final Rank 10: HP:0007443 (Synonym: 'Congenital partial albinism on face, trunk, or limbs') - Score: 0.4755
+2026-03-01 12:46:01 - INFO:   Final Rank 11: HP:0033871 (Synonym: 'thrombi containg fibrous tissue and capillary-like vascular channels located within the lumen of the peritubular capillaries of the medulla of the kidney.') - Score: 0.4741
+2026-03-01 12:46:01 - INFO:   Final Rank 12: HP:0009756 (Synonym: 'Popliteal pterygium') - Score: 0.4723
+2026-03-01 12:46:01 - INFO:   Final Rank 13: HP:0000979 (Synonym: 'purpura skin') - Score: 0.4709
+2026-03-01 12:46:01 - INFO:   Final Rank 14: HP:0025471 (Synonym: 'Congenital panfollicular nevus') - Score: 0.4706
+2026-03-01 12:46:01 - INFO: For phrase 'perifollicular purpuric macules over bilateral lower limb and forearms', matched context sentence: 'Examination also revealed perifollicular purpuric macules over bilateral lower limb and forearms (Fig. 3), claimed to be present since the past 2 years with no abrupt worsening'
+2026-03-01 12:46:01 - INFO: --- Phrase Search Results for 'mildly elevated erythrocyte sedimentation rate' ---
+2026-03-01 12:46:01 - INFO:   Rank 0: HP:0003565 ('Elevated erythrocyte sedimentation rate') - Score: 0.8834
+2026-03-01 12:46:01 - INFO:   Rank 1: HP:0003565 ('Raised erythrocyte sedimentation rate') - Score: 0.8755
+2026-03-01 12:46:01 - INFO:   Rank 2: HP:0003565 ('Increased erythrocyte sedimentation rate') - Score: 0.8684
+2026-03-01 12:46:01 - INFO:   Rank 3: HP:0003565 ('erythrocyte sedimentation rate raised') - Score: 0.8631
+2026-03-01 12:46:01 - INFO:   Rank 4: HP:0003565 ('elevated sedimentation rate') - Score: 0.8602
+2026-03-01 12:46:01 - INFO:   Rank 5: HP:0003565 ('Elevated sedimentation rate') - Score: 0.8602
+2026-03-01 12:46:01 - INFO:   Rank 6: HP:0003565 ('High erythrocyte sedimentation rate') - Score: 0.8462
+2026-03-01 12:46:01 - INFO:   Rank 7: HP:0003565 ('erythrocyte sedimentation rate (esr) raised') - Score: 0.8254
+2026-03-01 12:46:01 - INFO:   Rank 8: HP:0025022 ('Decreased erythrocyte sedimentation rate') - Score: 0.8042
+2026-03-01 12:46:01 - INFO:   Rank 9: HP:0025021 ('Abnormal erythrocyte sedimentation rate') - Score: 0.8000
+2026-03-01 12:46:01 - INFO:   Rank 10: HP:0003565 ('Elevated ESR') - Score: 0.7843
+2026-03-01 12:46:01 - INFO:   Rank 11: HP:0003565 ('raised esr') - Score: 0.7719
+2026-03-01 12:46:01 - INFO:   Rank 12: HP:0003565 ('increased esr') - Score: 0.7672
+2026-03-01 12:46:01 - INFO:   Rank 13: HP:0003565 ('esr raised') - Score: 0.7611
+2026-03-01 12:46:01 - INFO:   Rank 14: HP:0003565 ('High ESR') - Score: 0.7264
+2026-03-01 12:46:01 - INFO:   Rank 15: HP:0025022 ('Low ESR') - Score: 0.7055
+2026-03-01 12:46:01 - INFO:   Rank 16: HP:0025021 ('Abnormal Westergren sedimentation rate') - Score: 0.6925
+2026-03-01 12:46:01 - INFO:   Rank 17: HP:0025022 ('Decreased ESR') - Score: 0.6764
+2026-03-01 12:46:01 - INFO:   Rank 18: HP:0025021 ('Abnormal ESR') - Score: 0.6696
+2026-03-01 12:46:01 - INFO:   Rank 19: HP:0008180 ('Mildly elevated serum CK') - Score: 0.6555
+2026-03-01 12:46:01 - INFO:   Rank 20: HP:0008180 ('Mildly increased serum creatine kinase') - Score: 0.6381
+2026-03-01 12:46:01 - INFO:   Rank 21: HP:6001295 ('Elevated stool reducing substances') - Score: 0.6302
+2026-03-01 12:46:01 - INFO:   Rank 22: HP:0012251 ('st elevated') - Score: 0.6272
+2026-03-01 12:46:01 - INFO:   Rank 23: HP:6001329 ('Shoulder increased external rotation') - Score: 0.6205
+2026-03-01 12:46:01 - INFO:   Rank 24: HP:6001329 ('Increased external rotation of shoulder') - Score: 0.6201
+2026-03-01 12:46:01 - INFO:   Rank 25: HP:0012251 ('elevated st segment elevation') - Score: 0.6189
+2026-03-01 12:46:01 - INFO:   Rank 26: HP:0012251 ('elevation st') - Score: 0.6189
+2026-03-01 12:46:01 - INFO:   Rank 27: HP:0012251 ('elevations st') - Score: 0.6179
+2026-03-01 12:46:01 - INFO:   Rank 28: HP:0008180 ('Mildly elevated serum CPK') - Score: 0.6168
+2026-03-01 12:46:01 - INFO:   Rank 29: HP:0008180 ('Mildly elevated creatine kinase') - Score: 0.6104
+2026-03-01 12:46:01 - INFO:   Rank 30: HP:0005502 ('Increased erythrocyte osmotic fragility') - Score: 0.6102
+2026-03-01 12:46:01 - INFO:   Rank 31: HP:0012251 ('st elevation') - Score: 0.6064
+2026-03-01 12:46:01 - INFO:   Rank 32: HP:0012251 ('st segment elevation') - Score: 0.6049
+2026-03-01 12:46:01 - INFO:   Rank 33: HP:0012251 ('ST segment elevation') - Score: 0.6049
+2026-03-01 12:46:01 - INFO:   Rank 34: HP:0008346 ('Increased red cell sickling tendency') - Score: 0.6015
+2026-03-01 12:46:01 - INFO:   Rank 35: HP:0008180 ('Mildly increased creatine kinase') - Score: 0.5961
+2026-03-01 12:46:01 - INFO:   Rank 36: HP:0012251 ('st segment elevated') - Score: 0.5955
+2026-03-01 12:46:01 - INFO:   Rank 37: HP:0012251 ('ecg st elevation') - Score: 0.5935
+2026-03-01 12:46:01 - INFO:   Rank 38: HP:0008180 ('Mildly elevated creatine phosphokinase') - Score: 0.5912
+2026-03-01 12:46:01 - INFO:   Rank 39: HP:0008346 ('Increased sickling of erythrocytes') - Score: 0.5911
+2026-03-01 12:46:01 - INFO:   Rank 40: HP:0008180 ('Mildly elevated CPK') - Score: 0.5907
+2026-03-01 12:46:01 - INFO:   Rank 41: HP:0012250 ('elevated st segment depression') - Score: 0.5855
+2026-03-01 12:46:01 - INFO:   Rank 42: HP:0003259 ('Elevated serum creatinine') - Score: 0.5842
+2026-03-01 12:46:01 - INFO:   Rank 43: HP:0008346 ('Increased sickling of red cells') - Score: 0.5824
+2026-03-01 12:46:01 - INFO:   Rank 44: HP:0031956 ('Elevated serum AST') - Score: 0.5814
+2026-03-01 12:46:01 - INFO: --- Final Search Results for 'mildly elevated erythrocyte sedimentation rate' (Top 12) ---
+2026-03-01 12:46:01 - INFO:   Final Rank 0: HP:0003565 (Synonym: 'Elevated erythrocyte sedimentation rate') - Score: 0.8834
+2026-03-01 12:46:01 - INFO:   Final Rank 1: HP:0025022 (Synonym: 'Decreased erythrocyte sedimentation rate') - Score: 0.8042
+2026-03-01 12:46:01 - INFO:   Final Rank 2: HP:0025021 (Synonym: 'Abnormal erythrocyte sedimentation rate') - Score: 0.8000
+2026-03-01 12:46:01 - INFO:   Final Rank 3: HP:0008180 (Synonym: 'Mildly elevated serum CK') - Score: 0.6555
+2026-03-01 12:46:01 - INFO:   Final Rank 4: HP:6001295 (Synonym: 'Elevated stool reducing substances') - Score: 0.6302
+2026-03-01 12:46:01 - INFO:   Final Rank 5: HP:0012251 (Synonym: 'st elevated') - Score: 0.6272
+2026-03-01 12:46:01 - INFO:   Final Rank 6: HP:6001329 (Synonym: 'Shoulder increased external rotation') - Score: 0.6205
+2026-03-01 12:46:01 - INFO:   Final Rank 7: HP:0005502 (Synonym: 'Increased erythrocyte osmotic fragility') - Score: 0.6102
+2026-03-01 12:46:01 - INFO:   Final Rank 8: HP:0008346 (Synonym: 'Increased red cell sickling tendency') - Score: 0.6015
+2026-03-01 12:46:01 - INFO:   Final Rank 9: HP:0012250 (Synonym: 'elevated st segment depression') - Score: 0.5855
+2026-03-01 12:46:01 - INFO:   Final Rank 10: HP:0003259 (Synonym: 'Elevated serum creatinine') - Score: 0.5842
+2026-03-01 12:46:01 - INFO:   Final Rank 11: HP:0031956 (Synonym: 'Elevated serum AST') - Score: 0.5814
+2026-03-01 12:46:01 - INFO: For phrase 'mildly elevated erythrocyte sedimentation rate', matched context sentence: 'Her erythrocyte sedimentation rate was mildly elevated at 42 mls/h (N:0–20 mls/h) and C-reactive protein was 6 mg/L'
+2026-03-01 12:46:01 - INFO: --- Phrase Search Results for 'elevated C-reactive protein' ---
+2026-03-01 12:46:01 - INFO:   Rank 0: HP:0011227 ('Elevated C-reactive protein level') - Score: 0.9889
+2026-03-01 12:46:01 - INFO:   Rank 1: HP:0011227 ('Elevated circulating C-reactive protein concentration') - Score: 0.9376
+2026-03-01 12:46:01 - INFO:   Rank 2: HP:0011227 ('Elevated CRP') - Score: 0.9213
+2026-03-01 12:46:01 - INFO:   Rank 3: HP:0032436 ('Abnormal C-reactive protein level') - Score: 0.8575
+2026-03-01 12:46:01 - INFO:   Rank 4: HP:0011227 ('persistently elevated crp') - Score: 0.8174
+2026-03-01 12:46:01 - INFO:   Rank 5: HP:0032436 ('Abnormal circulating C-reactive protein concentration') - Score: 0.8105
+2026-03-01 12:46:01 - INFO:   Rank 6: HP:0032437 ('Reduced C-reactive protein level') - Score: 0.7509
+2026-03-01 12:46:01 - INFO:   Rank 7: HP:6000502 ('Elevated circulating calprotectin concentration') - Score: 0.7285
+2026-03-01 12:46:01 - INFO:   Rank 8: HP:0003236 ('Elevated serum CPK') - Score: 0.7062
+2026-03-01 12:46:01 - INFO:   Rank 9: HP:0030234 ('Highly elevated serum CPK') - Score: 0.7016
+2026-03-01 12:46:01 - INFO:   Rank 10: HP:0002922 ('Elevated csf protein') - Score: 0.6914
+2026-03-01 12:46:01 - INFO:   Rank 11: HP:0030234 ('Highly elevated CPK') - Score: 0.6912
+2026-03-01 12:46:01 - INFO:   Rank 12: HP:0003236 ('Increased serum CK') - Score: 0.6897
+2026-03-01 12:46:01 - INFO:   Rank 13: HP:0003259 ('Elevated serum creatinine') - Score: 0.6883
+2026-03-01 12:46:01 - INFO:   Rank 14: HP:0003236 ('Increased CPK') - Score: 0.6879
+2026-03-01 12:46:01 - INFO:   Rank 15: HP:0033039 ('Increased circulating precipitin level') - Score: 0.6848
+2026-03-01 12:46:01 - INFO:   Rank 16: HP:6000419 ('Elevated circulating proinsulin concentration') - Score: 0.6831
+2026-03-01 12:46:01 - INFO:   Rank 17: HP:0030234 ('Highly elevated serum CK') - Score: 0.6815
+2026-03-01 12:46:01 - INFO:   Rank 18: HP:0032998 ('Increased cystatin C level') - Score: 0.6808
+2026-03-01 12:46:01 - INFO:   Rank 19: HP:0002922 ('Elevated cerebrospinal fluid protein') - Score: 0.6786
+2026-03-01 12:46:01 - INFO:   Rank 20: HP:0003259 ('Increased serum creatinine') - Score: 0.6774
+2026-03-01 12:46:01 - INFO:   Rank 21: HP:0032308 ('Increased circulating procalcitonin level') - Score: 0.6767
+2026-03-01 12:46:01 - INFO:   Rank 22: HP:0003236 ('Increased serum creatine phosphokinase') - Score: 0.6717
+2026-03-01 12:46:01 - INFO:   Rank 23: HP:0032308 ('Increased circulating procalcitonin concentration') - Score: 0.6711
+2026-03-01 12:46:01 - INFO:   Rank 24: HP:0030796 ('Increased C peptide level') - Score: 0.6703
+2026-03-01 12:46:01 - INFO:   Rank 25: HP:0002922 ('Increased CSF protein concentration') - Score: 0.6702
+2026-03-01 12:46:01 - INFO:   Rank 26: HP:0025619 ('Elevated plasma cell count') - Score: 0.6699
+2026-03-01 12:46:01 - INFO:   Rank 27: HP:0003259 ('Elevated creatinine') - Score: 0.6686
+2026-03-01 12:46:01 - INFO:   Rank 28: HP:0003236 ('Elevated serum creatine phosphokinase') - Score: 0.6657
+2026-03-01 12:46:01 - INFO:   Rank 29: HP:0002922 ('csf protein increased') - Score: 0.6640
+2026-03-01 12:46:01 - INFO:   Rank 30: HP:0003236 ('Elevated circulating creatine phosphokinase') - Score: 0.6629
+2026-03-01 12:46:01 - INFO:   Rank 31: HP:0032437 ('Reduced circulating C-reactive protein concecntration') - Score: 0.6619
+2026-03-01 12:46:01 - INFO:   Rank 32: HP:0003259 ('Elevated circulating creatinine concentration') - Score: 0.6617
+2026-03-01 12:46:01 - INFO:   Rank 33: HP:0410073 ('Increased CSF ribose concentration') - Score: 0.6603
+2026-03-01 12:46:01 - INFO:   Rank 34: HP:0030234 ('Highly elevated serum phosph-CK') - Score: 0.6574
+2026-03-01 12:46:01 - INFO:   Rank 35: HP:0002922 ('Cerebrospinal fluid protein increased') - Score: 0.6572
+2026-03-01 12:46:01 - INFO:   Rank 36: HP:0012649 ('Increased inflammatory response') - Score: 0.6569
+2026-03-01 12:46:01 - INFO:   Rank 37: HP:0003236 ('Increased creatine phosphokinase') - Score: 0.6552
+2026-03-01 12:46:01 - INFO:   Rank 38: HP:0002922 ('Cerebrospinal fluid with increased protein') - Score: 0.6541
+2026-03-01 12:46:01 - INFO:   Rank 39: HP:0002922 ('Spinal fluid protein elevated') - Score: 0.6534
+2026-03-01 12:46:01 - INFO:   Rank 40: HP:0003259 ('Increased creatinine') - Score: 0.6532
+2026-03-01 12:46:01 - INFO:   Rank 41: HP:0030235 ('Extremely elevated CPK') - Score: 0.6520
+2026-03-01 12:46:01 - INFO:   Rank 42: HP:0030796 ('Increased C-peptide level') - Score: 0.6515
+2026-03-01 12:46:01 - INFO:   Rank 43: HP:0002922 ('increased csf protein levels') - Score: 0.6512
+2026-03-01 12:46:01 - INFO:   Rank 44: HP:0034384 ('Elevated circulating insulin:C-peptide ratio') - Score: 0.6507
+2026-03-01 12:46:01 - INFO: --- Final Search Results for 'elevated C-reactive protein' (Top 15) ---
+2026-03-01 12:46:01 - INFO:   Final Rank 0: HP:0011227 (Synonym: 'Elevated C-reactive protein level') - Score: 0.9889
+2026-03-01 12:46:01 - INFO:   Final Rank 1: HP:0032436 (Synonym: 'Abnormal C-reactive protein level') - Score: 0.8575
+2026-03-01 12:46:01 - INFO:   Final Rank 2: HP:0032437 (Synonym: 'Reduced C-reactive protein level') - Score: 0.7509
+2026-03-01 12:46:01 - INFO:   Final Rank 3: HP:6000502 (Synonym: 'Elevated circulating calprotectin concentration') - Score: 0.7285
+2026-03-01 12:46:01 - INFO:   Final Rank 4: HP:0003236 (Synonym: 'Elevated serum CPK') - Score: 0.7062
+2026-03-01 12:46:01 - INFO:   Final Rank 5: HP:0030234 (Synonym: 'Highly elevated serum CPK') - Score: 0.7016
+2026-03-01 12:46:01 - INFO:   Final Rank 6: HP:0002922 (Synonym: 'Elevated csf protein') - Score: 0.6914
+2026-03-01 12:46:01 - INFO:   Final Rank 7: HP:0003259 (Synonym: 'Elevated serum creatinine') - Score: 0.6883
+2026-03-01 12:46:01 - INFO:   Final Rank 8: HP:0033039 (Synonym: 'Increased circulating precipitin level') - Score: 0.6848
+2026-03-01 12:46:01 - INFO:   Final Rank 9: HP:6000419 (Synonym: 'Elevated circulating proinsulin concentration') - Score: 0.6831
+2026-03-01 12:46:01 - INFO:   Final Rank 10: HP:0032998 (Synonym: 'Increased cystatin C level') - Score: 0.6808
+2026-03-01 12:46:01 - INFO:   Final Rank 11: HP:0032308 (Synonym: 'Increased circulating procalcitonin level') - Score: 0.6767
+2026-03-01 12:46:01 - INFO:   Final Rank 12: HP:0030796 (Synonym: 'Increased C peptide level') - Score: 0.6703
+2026-03-01 12:46:01 - INFO:   Final Rank 13: HP:0025619 (Synonym: 'Elevated plasma cell count') - Score: 0.6699
+2026-03-01 12:46:01 - INFO:   Final Rank 14: HP:0410073 (Synonym: 'Increased CSF ribose concentration') - Score: 0.6603
+2026-03-01 12:46:01 - INFO: For phrase 'elevated C-reactive protein', matched context sentence: 'Her erythrocyte sedimentation rate was mildly elevated at 42 mls/h (N:0–20 mls/h) and C-reactive protein was 6 mg/L'
+Processing Log for Patient ID: 104
+============================================================
+2026-03-01 13:48:05 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'wedge fracture of 12th thoracic vertebra'
+2026-03-01 13:48:07 - INFO: Mapping Result: Phrase='wedge fracture of 12th thoracic vertebra' -> HPO='HP:0011940' (Reason: ok)
+2026-03-01 13:48:07 - INFO: Generated HPO Term for index 1815: HP:0011940
+Processing Log for Patient ID: 104
+============================================================
+2026-03-01 13:48:07 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'reduced Z score on Dual energy X-ray absorptiometry scan'
+2026-03-01 13:48:11 - INFO: Mapping Result: Phrase='reduced Z score on Dual energy X-ray absorptiometry scan' -> HPO='HP:0004349' (Reason: ok)
+2026-03-01 13:48:11 - INFO: Generated HPO Term for index 1817: HP:0004349
+Processing Log for Patient ID: 104
+============================================================
+2026-03-01 13:48:11 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'progressive fatigue'
+2026-03-01 13:48:13 - INFO: Mapping Result: Phrase='progressive fatigue' -> HPO='HP:0012378' (Reason: ok)
+2026-03-01 13:48:13 - INFO: Generated HPO Term for index 1818: HP:0012378
+Processing Log for Patient ID: 104
+============================================================
+2026-03-01 13:48:13 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'persistent low back pain'
+2026-03-01 13:48:15 - INFO: Mapping Result: Phrase='persistent low back pain' -> HPO='HP:0003419' (Reason: ok)
+2026-03-01 13:48:15 - INFO: Generated HPO Term for index 1819: HP:0003419
+Processing Log for Patient ID: 104
+============================================================
+2026-03-01 13:48:15 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'back stiffness'
+2026-03-01 13:48:18 - INFO: Mapping Result: Phrase='back stiffness' -> HPO='HP:0006921' (Reason: ok)
+2026-03-01 13:48:18 - INFO: Generated HPO Term for index 1820: HP:0006921
+Processing Log for Patient ID: 104
+============================================================
+2026-03-01 13:48:18 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'plate depression over thoracic and lumbar vertebrae'
+2026-03-01 13:48:21 - INFO: Mapping Result: Phrase='plate depression over thoracic and lumbar vertebrae' -> HPO='HP:0000926' (Reason: ok)
+2026-03-01 13:48:21 - INFO: Generated HPO Term for index 1822: HP:0000926
+Processing Log for Patient ID: 104
+============================================================
+2026-03-01 13:48:21 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'loss of 9th thoracic vertebra vertebral body height'
+2026-03-01 13:48:23 - INFO: Mapping Result: Phrase='loss of 9th thoracic vertebra vertebral body height' -> HPO='None' (Reason: no_hpo_found)
+2026-03-01 13:48:23 - INFO: Generated HPO Term for index 1823: None
+Processing Log for Patient ID: 104
+============================================================
+2026-03-01 13:48:23 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'depression of superior endplate of T8'
+2026-03-01 13:48:26 - INFO: Mapping Result: Phrase='depression of superior endplate of T8' -> HPO='HP:0004576' (Reason: ok)
+2026-03-01 13:48:26 - INFO: Generated HPO Term for index 1824: HP:0004576
+Processing Log for Patient ID: 104
+============================================================
+2026-03-01 13:48:26 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'mild kyphosis'
+2026-03-01 13:48:29 - INFO: Mapping Result: Phrase='mild kyphosis' -> HPO='HP:0002808' (Reason: ok)
+2026-03-01 13:48:29 - INFO: Generated HPO Term for index 1825: HP:0002808
+Processing Log for Patient ID: 104
+============================================================
+2026-03-01 13:48:29 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'low body mass index'
+2026-03-01 13:48:31 - INFO: Mapping Result: Phrase='low body mass index' -> HPO='HP:0045082' (Reason: ok)
+2026-03-01 13:48:31 - INFO: Generated HPO Term for index 1826: HP:0045082
+Processing Log for Patient ID: 104
+============================================================
+2026-03-01 13:48:31 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'wedge-shaped compression fractures throughout thoracolumbar region'
+2026-03-01 13:48:34 - INFO: Mapping Result: Phrase='wedge-shaped compression fractures throughout thoracolumbar region' -> HPO='HP:0008422' (Reason: ok)
+2026-03-01 13:48:34 - INFO: Generated HPO Term for index 1828: HP:0008422
+Processing Log for Patient ID: 104
+============================================================
+2026-03-01 13:48:34 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'insufficiency of endplate'
+2026-03-01 13:48:37 - INFO: Mapping Result: Phrase='insufficiency of endplate' -> HPO='HP:0005106' (Reason: ok)
+2026-03-01 13:48:37 - INFO: Generated HPO Term for index 1829: HP:0005106
+Processing Log for Patient ID: 104
+============================================================
+2026-03-01 13:48:37 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'ecchymoses over bilateral knees'
+2026-03-01 13:48:40 - INFO: Mapping Result: Phrase='ecchymoses over bilateral knees' -> HPO='HP:0031364' (Reason: ok)
+2026-03-01 13:48:40 - INFO: Generated HPO Term for index 1831: HP:0031364
+Processing Log for Patient ID: 104
+============================================================
+2026-03-01 13:48:40 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'perifollicular purpuric macules over bilateral lower limb and forearms'
+2026-03-01 13:48:43 - INFO: Mapping Result: Phrase='perifollicular purpuric macules over bilateral lower limb and forearms' -> HPO='HP:0000979' (Reason: ok)
+2026-03-01 13:48:43 - INFO: Generated HPO Term for index 1832: HP:0000979
+Processing Log for Patient ID: 104
+============================================================
+2026-03-01 13:48:43 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'mildly elevated erythrocyte sedimentation rate'
+2026-03-01 13:48:45 - INFO: Mapping Result: Phrase='mildly elevated erythrocyte sedimentation rate' -> HPO='HP:0003565' (Reason: ok)
+2026-03-01 13:48:45 - INFO: Generated HPO Term for index 1833: HP:0003565
+Processing Log for Patient ID: 104
+============================================================
+2026-03-01 13:48:45 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'elevated C-reactive protein'
+2026-03-01 13:48:48 - INFO: Mapping Result: Phrase='elevated C-reactive protein' -> HPO='HP:0011227' (Reason: ok)
+2026-03-01 13:48:48 - INFO: Generated HPO Term for index 1834: HP:0011227

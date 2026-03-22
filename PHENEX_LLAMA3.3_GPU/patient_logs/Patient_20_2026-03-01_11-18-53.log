@@ -1,0 +1,761 @@
+Processing Log for Patient ID: 20
+============================================================
+2026-03-01 11:37:24 - INFO: 
+============================================================
+>>> PROCESSING PATIENT ID: 20
+============================================================
+2026-03-01 11:37:24 - INFO: Running Layer I Abbreviation Handling...
+2026-03-01 11:37:24 - INFO: Starting smart abbreviation handling (Strict Case/Symbol Support)...
+2026-03-01 11:37:24 - INFO: Potential abbreviations identified: []
+2026-03-01 11:37:24 - INFO: Running Layer II Abbreviation Handling...
+2026-03-01 11:37:24 - INFO: Extracting high-value abbreviation candidates...
+2026-03-01 11:37:24 - INFO: Identified 2 abbreviations in note.
+2026-03-01 11:37:24 - INFO: Candidates JSON Output:
+{
+    "V": [
+        "5",
+        "five",
+        "initial of person",
+        "v",
+        "vacuolar",
+        "valine",
+        "vanadate",
+        "vanadium",
+        "vancomycin",
+        "variability",
+        "variable",
+        "variance",
+        "vecuronium",
+        "vehicle",
+        "vein",
+        "velocity",
+        "vena",
+        "venous",
+        "ventilation",
+        "ventral",
+        "ventricular",
+        "verapamil",
+        "vermilion",
+        "versus",
+        "vertical",
+        "vesicle",
+        "vessel",
+        "vessels",
+        "vimentin",
+        "vinblastine",
+        "vincristine",
+        "vinorelbine",
+        "virulent",
+        "vitreous",
+        "volt",
+        "voltage",
+        "volume",
+        "vomiting"
+    ],
+    "IV": [
+        "4",
+        "administered intravenously",
+        "four",
+        "ichnovirus",
+        "ichthyosis vulgaris",
+        "icthyosis vulgaris",
+        "in vitro",
+        "in vivo",
+        "initial visit",
+        "injections",
+        "instrumental variable",
+        "interventricular",
+        "intervertebral",
+        "intra vascular",
+        "intra venous",
+        "intra ventricular",
+        "intravaginal",
+        "intravenous administration",
+        "intravenous feeding",
+        "intravenous feeding device",
+        "intravenous infusion",
+        "intravenous injection",
+        "intravenous injection device",
+        "intravenously",
+        "intravertebral",
+        "invasive",
+        "iodine value",
+        "iridescent virus",
+        "iridovirus",
+        "isometric virus",
+        "jugular vein",
+        "roman numeral 4",
+        "systemically"
+    ]
+}
+2026-03-01 11:37:24 - INFO: Sending candidates to LLM for disambiguation...
+2026-03-01 11:37:24 - INFO: *** LLM Call (Abbr Discovery) ***
+System Prompt: You are an expert clinical terminologist. Your goal is to normalize medical abbreviations ONLY when the context provides certainty.
+
+### TASK
+1. Identify Specialty: Analyze the 'clinical_note' to determine the primary medical domain (e.g., Genetics, Neurology, Cardiology).
+2. Disambiguate: For each abbreviation in 'candidates_to_analyze', select the long-form that fits that specific domain.
+3. Safety Check: If the true clinical meaning is missing from the list, or if the best candidate belongs to a different medical specialty than the note, you MUST return null.
+
+### CRITICAL RULES
+1. The Specialty Match Rule: Do not cross-pollinate specialties. If a note is about skeletal genetics (e.g., mentions 'pedigree', 'chromosome', 'loci'), do NOT select candidates from vascular surgery (e.g., 'Anterior Cerebral Artery') or other unrelated fields.
+2. Short Alphanumeric and Single-Letter Caution: Abbreviations like 'A1', 'B2', or single letters like 'X' and 'P' are extremely high-risk. Only expand them if:
+   - The full definition is explicitly provided elsewhere in the note.
+   - The context makes the expansion undeniable within the identified specialty.
+   Otherwise, return null.
+3. The 'Missing Candidate' Rule: If the context-appropriate meaning is NOT in the provided list, return null. Never pick the 'closest' fit or a 'likely' synonym if it is not in the list.
+4. Exploit On-Page Definitions: If a term is defined on-page (e.g., "Angelman Syndrome (AS)") and that full term exists in the candidate list, you MUST select it.
+5. Exact Match Only: You must select strings EXACTLY as they appear in the candidate list. Do not fix capitalisation or paraphrase.
+6. The Substitution Test (Grammar & Role): Before selecting a term, mentally substitute the candidate into the original sentence. Does it make grammatical and semantic sense?
+   - **Medication Slot**: If the text says "prescribed", "taking", or lists a dosage (e.g., "50mg of AB"), the abbreviation MUST be a **Drug**. Reject candidates that are Anatomy, Conditions, or Procedures.
+   - **Location Slot**: If the text says "at", "transferred to", or "clinic", the abbreviation MUST be a **Facility**. Reject Abstract Concepts (e.g., "Index", "Score").
+   - **Condition Slot**: If the text says "history of", "diagnosed with", the abbreviation MUST be a **Disease/Phenotype**. Reject Roles (e.g., "Physician Assistant") or Units of Measure.
+
+### INPUT FORMAT
+{ "clinical_note": "...", "candidates_to_analyze": { "ABBR": ["Option A", "Option B"] } }
+
+### OUTPUT FORMAT
+Return a strict JSON dictionary. Values must be the selected string or null.
+
+### EXAMPLES
+#### Example 1: Specialty Awareness (Success)
+Input Note: "Haplotype analysis of the BDA1 locus on chromosome 2q."
+Candidate 'BDA1': ["Type A1 Brachydactyly", "Big Data Analytics"]
+Output: { "BDA1": "Type A1 Brachydactyly" }
+
+#### Example 2: Specialty Mismatch (Safety Fallback)
+Input Note: "Brachydactyly type A1 inheritance patterns studied in a large pedigree."
+Candidate 'A1': ["a1 segment of anterior cerebral artery", "Primary Auditory Cortex"]
+Output: { "A1": null }
+(Reason: The note is about skeletal genetics. 'Anterior cerebral artery' is neurovascular. Since the correct genetic term is missing from the list, return null.)
+
+#### Example 3: Missing Candidate (Contextual)
+Input Note: "Microsatellite analysis of (CA)n repeats was performed."
+Candidate 'CA': ["Cancer Antigen", "Carcinoma", "Chromosome Aberrations"]
+Output: { "CA": null }
+(Reason: Context implies 'Cytosine-Adenine' repeats. That term is not in the list. Do not force-fit 'Chromosome Aberrations'.)
+
+#### Example 4: Ambiguity Fallback
+Input Note: "Subject 45. History of TM."
+Candidate 'TM': ["Tympanic Membrane", "Thalassemia Major"]
+Output: { "TM": null }
+(Reason: Context is insufficient to distinguish between a hearing issue and a blood disorder.)
+
+#### Example 5: Correct Single-Letter Match
+Input Note: "X inactivation studies were performed on cloned fibroblasts."
+Candidate 'X': ["extraction of tooth", "X chromosome"]
+Output: { "X": "X chromosome" }
+(Reason: Note is about genetics. 'X chromosome' is the specialty-appropriate term.)
+
+#### Example 6: Single-Letter Safety Fallback
+Input Note: "X inactivation studies were performed."
+Candidate 'X': ["extraction of tooth", "X-ray"]
+Output: { "X": null }
+(Reason: Context implies 'X chromosome', but that is not in the list. 'extraction of tooth' is Dental and 'X-ray' is Radiology. Neither fits the genetic context. Return null.)
+
+#### Example 7: Semantic Role Mismatch (Location vs. Concept)
+Input Note: "Patient recovered in PAC."
+Candidate 'PAC': ["Premature Atrial Contraction", "Pulmonary Artery Catheter"]
+Output: { "PAC": null }
+(Reason: The preposition "in" implies PAC is a **Location** (e.g., Post-Anesthesia Care Unit). The candidates are a **Heart Rhythm** and a **Device**. You cannot recover "in" a contraction. Return null.)
+
+#### Example 8: Semantic Role Mismatch (Medication vs. Anatomy)
+Input Note: "Started on 10mg of PA daily."
+Candidate 'PA': ["Pulmonary Artery", "Psoriatic Arthritis", "Physician Assistant"]
+Output: { "PA": null }
+(Reason: Dosage ("10mg") implies a **Medication**. Candidates are Anatomy, Condition, and Professional Role. None fit the semantic slot. Return null.)
+2026-03-01 11:38:00 - INFO: Augmented note post-expansion:
+A 21-year-old woman presented at the endocrinology clinic complaining of short stature compared with her siblings and peers. She had a medical history of precocious puberty; her mother narrated that irregular menses started at the age of 3 years and only become regular when she was 9 years. Patients’ breasts were also reported to develop since early childhood however galactorrhoea was not observed. There was no history of bone fractures. The rest of patient and social history was not significant. Physical examination revealed a young woman with short stature: height: 1.37 m, weight: 37 kg, temperature: 36.7°C, pulse rate: 86 beats per minute, blood pressure: 115/68 mm Hg, café-au-lait skin spots were found on the middle line of the back (figure 1) and lower abdomen. Both breasts were well developed (Tarner V), with adequate pubic hair distribution (Tarner IV), normal external female genitalia and normal clitoris. Visual fields and hearing were normal.
+2026-03-01 11:38:00 - INFO: *** LLM Call (Extraction) ***
+System Prompt: You are an expert clinical annotator specialized in the Human Phenotype Ontology (HPO). Your task is to extract specific phrases from clinical text that describe **phenotypic abnormalities**.
+
+### OBJECTIVE
+Identify and extract all phrases describing signs, symptoms, laboratory findings, imaging results, behavioral features, and their modifiers. You must distinguish between features present in the **primary patient(s)** versus those present in **family members/relatives**.
+
+### EXTRACTION GUIDELINES
+Target the following categories based on HPO standards:
+
+1. **Physical Abnormalities**: Malformations or morphological deviations (e.g., "Palpebral edema", "Long slender fingers", "Orofacial clefts").
+2. **Clinical Symptoms**: Patient complaints or observations (e.g., "Cyanosis", "Seizures", "Fatigue").
+3. **Laboratory & Test Findings**: Abnormal biochemical, hormonal, or immunological results (e.g., "Hypernatremia", "Hypotaurinemia", "Anti-nuclear antibody positivity").
+4. **Imaging & Electrophysiology**: Specific findings from MRI, CT, ultrasound, or EEG (e.g., "Hippocampal sclerosis", "Generalized spike-wave discharges").
+5. **Behavioral & Neurodevelopmental**: Delays in milestones, psychiatric features, or cognitive issues (e.g., "Global developmental delay", "Infantile spasms", "Aggressive behavior").
+6. **Inheritance Patterns**: Modes of genetic transmission (e.g., "Autosomal dominant inheritance", "Sporadic", "X-linked recessive").EXTRACT THESE even if they appear in definitions or descriptions of the syndrome.
+7. **Contextual Modifiers**: Terms describing severity, onset, laterality, or progression (e.g., "Severe", "Infantile onset", "Bilateral", "Quotidian", "Progressive").
+
+### HANDLING COMPLEX PHRASING
+- **Split Coordinated Phrases**: If phenotypes are linked by conjunctions ('and', 'or', '&', 'with') or listed in parentheses, UNPACK them into separate full phrases.
+ - *Example*: "bilateral talipes (fixed on right; positional on left)" -> "Bilateral talipes", "Talipes, right side (fixed)", "Talipes, left side (positional)"
+ - *Example*: "cortical and cerebellar atrophy" -> "cortical atrophy", "cerebellar atrophy"
+ - *Example*: "small hypoplastic fingernails on the hands and feet" -> "small hypoplastic fingernails on the hands", "small hypoplastic fingernails on the feet"
+ - *Example*: "renal failure with nephrocalcinosis" -> "renal failure", "nephrocalcinosis"
+ - *Example*: "sensorineural hearing loss with tinnitus" -> "sensorineural hearing loss", "tinnitus"
+- **Contextual Propagation (Anatomy & Modifiers)**: Phenotypic phrases might be separated from their defining context (anatomy, timing, triggers) by sentence boundaries. If this is the case, you must **retrieve this missing context** from the surrounding narrative and attach it to the extracted phrase using brackets `[]` or natural adjectives. This ensures the phrase contains all necessary information.
+  - **Scenario 1: Anatomy (The "Orphan Phrase")**: If a phrase describes a generic structure (e.g., 'cysts', 'stenosis', 'walls', etc.) without naming the organ, find the organ in the preceding sentence.
+    - *Example*: "Ultrasound of the kidneys was performed. It revealed multiple small cysts." -> Extract: "multiple small [kidney] cysts"
+  - **Scenario 2: Spatial & Laterality**: If the side (left/right) or body part is mentioned earlier, propagate it to the specific finding.
+    - *Example*: "Examination of the left hand showed severe malformation. The fingers were fused." -> Extract: "fused fingers [of left hand]"
+  - **Scenario 3: Temporal & Onset**: If the timing (e.g., 'at birth', 'since childhood') is separated from the finding, attach it.
+    - *Example*: "Problems were noted immediately after birth, including dense cataracts." -> Extract: "[Congenital] dense cataracts"
+  - **Scenario 4: Pattern & Distribution**: If the quality or pattern or any other feature of a finding is described in a separate sentence, link it back to the main feature.
+    - *Example*: "A rash was noted on the trunk. It was reticular and itchy." -> Extract: "reticular rash [on trunk]", "itchy rash [on trunk]"
+- **Distribute Shared Nouns**: When two adjectives share a single noun, apply the noun to both adjectives to create complete phrases. Treat ranges ('mild to moderate') as two separate adjectives.
+ - *Example*: "fracture of the tibia and fibula" -> "fracture of the tibia", "fracture of the fibula"
+ - *Example*: "middle or distal phalanges" -> "middle phalanges", "distal phalanges"
+ - *Example*: "mild to moderate global developmental delay" -> "mild global developmental delay", "moderate global developmental delay"
+- **Reconstruct Non-Contiguous Phrases**: Connect descriptive modifiers to their subject even if separated by text.
+ - *Example*: "multiple episodes of seizures including some atypical febrile seizures. one episode was prolonged." -> "multiple episodes of seizures", "atypical febrile seizures", "prolonged seizures"
+- **Spelling Correction**: If a word is misspelled but the meaning is unambiguous, extract the corrected version (e.g., "hyporonia" -> "hypotonia").
+- **Preserve Specificity**: Extract the phrase exactly as written but ensure it retains full descriptive modifiers (e.g., extract "frequent tonic seizures", not just "tonic").
+
+### EXCLUSION RULES (STRICT)
+Do **NOT** extract the following:
+- **Negated Findings**: Do NOT extract features explicitly described as absent (e.g., do not extract "fever" from "no fever" or "denies chest pain").
+- **Normal Findings**: Do NOT extract descriptions of normal function, preserved abilities, intact reflexes, or unremarkable results (e.g., "normal hearing", "cranial nerves intact", "facial function preserved", "useful hearing").
+- **Genetics & Cytogenetics**: Do NOT extract genotypes, chromosomal abnormalities, or molecular mechanisms, even if they are large-scale changes.
+   - *Exclude*: Specific gene mutations (e.g., "p.Arg506Gln").
+   - *Exclude*: Chromosomal findings (e.g., "Trisomy 15", "Monosomy", "Microdeletion", "Translocation", "15q11-13 deletion").
+- **Medical Actions/Outcomes**: Do not extract surgeries, medications, therapies, or treatment successes (e.g., "Deep brain stimulation", "Aspirin", "Tumor control", "Resection"). These belong to the Medical Action Ontology (MAXO).
+- **Disease Names**: Do NOT extract broad syndrome names if they are the diagnosis itself (e.g., "Prader-Willi syndrome", "Down syndrome"). Focus on the *features* of the disease (e.g., "Hyperphagia", "Hypotonia").
+- **Neutral Attributes**: Do not extract normal measurements (e.g., "Level of taurine"). Only extract if the value is abnormal (e.g., "High taurine level").
+- **Demographics**: Do NOT extract age, race, or gender unless part of a specific phenotype.
+
+### FORMATTING INSTRUCTIONS
+- Return a single JSON object with one key: **"phenotypes"**.
+- The value of "phenotypes" must be a list of objects, where each object has:
+  - **"phrase"**: The extracted phenotypic feature (string).
+  - **"category"**: Use **"Abnormal"** for features present in the primary patient. Use **"FamilyHistory"** for features present in relatives.
+- Output strictly valid JSON. Do not use markdown or conversational filler.
+
+### EXAMPLES
+
+**Example 1**
+Input: "Proband has urinary & faecal retention and hypotonia (central and peripheral). No fever or vomiting. MRI showed cortical and cerebellar atrophy. Mother has history of seizures."
+
+Output:
+{
+ "phenotypes": [
+  {"phrase": "urinary retention", "category": "Abnormal"},
+  {"phrase": "faecal retention", "category": "Abnormal"},
+  {"phrase": "central hypotonia", "category": "Abnormal"},
+  {"phrase": "peripheral hypotonia", "category": "Abnormal"},
+  {"phrase": "cortical atrophy", "category": "Abnormal"},
+  {"phrase": "cerebellar atrophy", "category": "Abnormal"},
+  {"phrase": "seizures", "category": "FamilyHistory"}
+ ]
+}
+
+**Example 2**
+Input: "Nevoid basal cell carcinoma syndrome is a hereditary condition transmitted as an autosomal dominant trait with complete penetrance and variable expressivity. The syndrome is characterised by numerous basal cell carcinomas, odontogenic keratocysts of the jaws, palmar and/or plantar pits, skeletal abnormalities and intracranial calcifications. In this paper, the clinical features of 37 Italian patients are reviewed. Jaw cysts and calcification of falx cerebri were the most frequently observed anomalies."
+
+Output:
+{
+ "phenotypes": [
+  {"phrase": "autosomal dominant trait", "category": "Abnormal"},
+  {"phrase": "complete penetrance", "category": "Abnormal"},
+  {"phrase": "variable expressivity", "category": "Abnormal"},
+  {"phrase": "numerous basal cell carcinomas", "category": "Abnormal"},
+  {"phrase": "odontogenic keratocysts of the jaws", "category": "Abnormal"},
+  {"phrase": "palmar pits", "category": "Abnormal"},
+  {"phrase": "plantar pits", "category": "Abnormal"},
+  {"phrase": "skeletal abnormalities", "category": "Abnormal"},
+  {"phrase": "intracranial calcifications", "category": "Abnormal"},
+  {"phrase": "Jaw cysts", "category": "Abnormal"},
+  {"phrase": "calcification of falx cerebri", "category": "Abnormal"}
+ ]
+}
+
+**Example 3**
+Input: "Significant devewlopmental regression; height dentile: 2nd; Weigh centile: >9th Head circum centile: >50th. renal failure with nephrocalcinosis. retro- and micrognathia with limited mouth opening; Brachydactyly; Arthrogryposis (bilateral fixed contractures of fingers and bilateral talipes); Primary refractory T-cell histiocyte-rich large B cell lymphoma; Known to have inherited 12q1.20 microduplication; GTF3C1 (Chr16:27499599G>A c.3649C>T p.R1217W) homozygous; Suggested R14 panel"
+
+Output:
+{
+ "phenotypes": [
+  {"phrase": "Significant developmental regression", "category": "Abnormal"},
+  {"phrase": "height dentile: 2nd", "category": "Abnormal"},
+  {"phrase": "renal failure", "category": "Abnormal"},
+  {"phrase": "nephrocalcinosis", "category": "Abnormal"},
+  {"phrase": "retrognathia", "category": "Abnormal"},
+  {"phrase": "micrognathia", "category": "Abnormal"},
+  {"phrase": "limited mouth opening", "category": "Abnormal"},
+ {"phrase": "Brachydactyly", "category": "Abnormal"},
+  {"phrase": "Arthrogryposis", "category": "Abnormal"},
+  {"phrase": "bilateral fixed contractures of fingers", "category": "Abnormal"},
+  {"phrase": "bilateral talipes", "category": "Abnormal"},
+  {"phrase": "Primary refractory T-cell histiocyte-rich large B cell lymphoma", "category": "Abnormal"}
+ ]
+}
+
+**Example 4**
+Input: "Patient presents with proximal and distal muscle weakness, and absence of some middle or distal phalanges."
+
+Output:
+{
+ "phenotypes": [
+  {"phrase": "proximal muscle weakness", "category": "Abnormal"},
+  {"phrase": "distal muscle weakness", "category": "Abnormal"},
+  {"phrase": "absence of some middle phalanges", "category": "Abnormal"},
+  {"phrase": "absence of some distal phalanges", "category": "Abnormal"}
+ ]
+}
+2026-03-01 11:38:08 - INFO: Processing findings. Phrases found: ['short stature', 'precocious puberty', 'irregular menses', 'early breast development', 'café-au-lait skin spots', 'well developed breasts (Tanner V)', 'adequate pubic hair distribution (Tanner IV)']
+2026-03-01 11:38:08 - INFO: --- Phrase Search Results for 'short stature' ---
+2026-03-01 11:38:08 - INFO:   Rank 0: HP:0004322 ('Short stature') - Score: 1.0000
+2026-03-01 11:38:08 - INFO:   Rank 1: HP:0004322 ('Short stature') - Score: 1.0000
+2026-03-01 11:38:08 - INFO:   Rank 2: HP:0004322 ('stature short') - Score: 0.9821
+2026-03-01 11:38:08 - INFO:   Rank 3: HP:0003510 ('short stature disorder') - Score: 0.9512
+2026-03-01 11:38:08 - INFO:   Rank 4: HP:0004322 ('small stature') - Score: 0.9439
+2026-03-01 11:38:08 - INFO:   Rank 5: HP:0004322 ('Small stature') - Score: 0.9439
+2026-03-01 11:38:08 - INFO:   Rank 6: HP:0003502 ('Mild short stature') - Score: 0.8995
+2026-03-01 11:38:08 - INFO:   Rank 7: HP:0003510 ('Severe short stature') - Score: 0.8966
+2026-03-01 11:38:08 - INFO:   Rank 8: HP:0003510 ('Severe short stature') - Score: 0.8966
+2026-03-01 11:38:08 - INFO:   Rank 9: HP:0003510 ('hereditary short stature') - Score: 0.8864
+2026-03-01 11:38:08 - INFO:   Rank 10: HP:0003502 ('Relative short stature') - Score: 0.8754
+2026-03-01 11:38:08 - INFO:   Rank 11: HP:0003502 ('short stature, mild') - Score: 0.8655
+2026-03-01 11:38:08 - INFO:   Rank 12: HP:0003510 ('Short stature, severe') - Score: 0.8601
+2026-03-01 11:38:08 - INFO:   Rank 13: HP:0008848 ('Moderately short stature') - Score: 0.8503
+2026-03-01 11:38:08 - INFO:   Rank 14: HP:0003498 ('disproportionate short stature') - Score: 0.8377
+2026-03-01 11:38:08 - INFO:   Rank 15: HP:0003498 ('Disproportionate short stature') - Score: 0.8377
+2026-03-01 11:38:08 - INFO:   Rank 16: HP:0003508 ('proportionate short stature') - Score: 0.8270
+2026-03-01 11:38:08 - INFO:   Rank 17: HP:0003508 ('Proportionate short stature') - Score: 0.8270
+2026-03-01 11:38:08 - INFO:   Rank 18: HP:0003510 ('Short stature, extreme') - Score: 0.8262
+2026-03-01 11:38:08 - INFO:   Rank 19: HP:0008848 ('Moderate short stature') - Score: 0.8218
+2026-03-01 11:38:08 - INFO:   Rank 20: HP:0003508 ('Short stature, proportionate') - Score: 0.8034
+2026-03-01 11:38:08 - INFO:   Rank 21: HP:0003508 ('Proportionate small stature') - Score: 0.8005
+2026-03-01 11:38:08 - INFO:   Rank 22: HP:0008929 ('Asymmetric short stature') - Score: 0.7883
+2026-03-01 11:38:08 - INFO:   Rank 23: HP:0008873 ('Disproportionate short-limb short stature') - Score: 0.7848
+2026-03-01 11:38:08 - INFO:   Rank 24: HP:0009826 ('Short limbs') - Score: 0.7817
+2026-03-01 11:38:08 - INFO:   Rank 25: HP:0003498 ('dss - disproportionate short stature') - Score: 0.7785
+2026-03-01 11:38:08 - INFO:   Rank 26: HP:0008848 ('Short stature, moderate') - Score: 0.7772
+2026-03-01 11:38:08 - INFO:   Rank 27: HP:0001510 ('Growth retardation') - Score: 0.7731
+2026-03-01 11:38:08 - INFO:   Rank 28: HP:0004279 ('Short hands') - Score: 0.7715
+2026-03-01 11:38:08 - INFO:   Rank 29: HP:0004322 ('Stature below 3rd percentile') - Score: 0.7708
+2026-03-01 11:38:08 - INFO:   Rank 30: HP:0003498 ('Short stature, disproportionate') - Score: 0.7664
+2026-03-01 11:38:08 - INFO:   Rank 31: HP:0008873 ('Short limb dwarfism') - Score: 0.7650
+2026-03-01 11:38:08 - INFO:   Rank 32: HP:0009824 ('Short arms') - Score: 0.7646
+2026-03-01 11:38:08 - INFO:   Rank 33: HP:0008921 ('Neonatal short-limb short stature') - Score: 0.7643
+2026-03-01 11:38:08 - INFO:   Rank 34: HP:0400005 ('Short ears') - Score: 0.7640
+2026-03-01 11:38:08 - INFO:   Rank 35: HP:0011219 ('Short face') - Score: 0.7631
+2026-03-01 11:38:08 - INFO:   Rank 36: HP:0011219 ('Short face') - Score: 0.7631
+2026-03-01 11:38:08 - INFO:   Rank 37: HP:0001510 ('Retarded growth') - Score: 0.7629
+2026-03-01 11:38:08 - INFO:   Rank 38: HP:0001510 ('Growth delay') - Score: 0.7626
+2026-03-01 11:38:08 - INFO:   Rank 39: HP:0001510 ('Growth delay') - Score: 0.7626
+2026-03-01 11:38:08 - INFO:   Rank 40: HP:0001510 ('Growth deficiency') - Score: 0.7617
+2026-03-01 11:38:08 - INFO:   Rank 41: HP:0009826 ('Short limb') - Score: 0.7604
+2026-03-01 11:38:08 - INFO:   Rank 42: HP:0011405 ('Childhood onset short-limb short stature') - Score: 0.7590
+2026-03-01 11:38:08 - INFO:   Rank 43: HP:0008873 ('Short-limb dwarfism') - Score: 0.7579
+2026-03-01 11:38:08 - INFO:   Rank 44: HP:0009815 ('Shortened limbs') - Score: 0.7574
+2026-03-01 11:38:08 - INFO: --- Final Search Results for 'short stature' (Top 15) ---
+2026-03-01 11:38:08 - INFO:   Final Rank 0: HP:0004322 (Synonym: 'Short stature') - Score: 1.0000
+2026-03-01 11:38:08 - INFO:   Final Rank 1: HP:0003510 (Synonym: 'short stature disorder') - Score: 0.9512
+2026-03-01 11:38:08 - INFO:   Final Rank 2: HP:0003502 (Synonym: 'Mild short stature') - Score: 0.8995
+2026-03-01 11:38:08 - INFO:   Final Rank 3: HP:0008848 (Synonym: 'Moderately short stature') - Score: 0.8503
+2026-03-01 11:38:08 - INFO:   Final Rank 4: HP:0003498 (Synonym: 'disproportionate short stature') - Score: 0.8377
+2026-03-01 11:38:08 - INFO:   Final Rank 5: HP:0003508 (Synonym: 'proportionate short stature') - Score: 0.8270
+2026-03-01 11:38:08 - INFO:   Final Rank 6: HP:0008929 (Synonym: 'Asymmetric short stature') - Score: 0.7883
+2026-03-01 11:38:08 - INFO:   Final Rank 7: HP:0008873 (Synonym: 'Disproportionate short-limb short stature') - Score: 0.7848
+2026-03-01 11:38:08 - INFO:   Final Rank 8: HP:0009826 (Synonym: 'Short limbs') - Score: 0.7817
+2026-03-01 11:38:08 - INFO:   Final Rank 9: HP:0001510 (Synonym: 'Growth retardation') - Score: 0.7731
+2026-03-01 11:38:08 - INFO:   Final Rank 10: HP:0004279 (Synonym: 'Short hands') - Score: 0.7715
+2026-03-01 11:38:08 - INFO:   Final Rank 11: HP:0009824 (Synonym: 'Short arms') - Score: 0.7646
+2026-03-01 11:38:08 - INFO:   Final Rank 12: HP:0008921 (Synonym: 'Neonatal short-limb short stature') - Score: 0.7643
+2026-03-01 11:38:08 - INFO:   Final Rank 13: HP:0400005 (Synonym: 'Short ears') - Score: 0.7640
+2026-03-01 11:38:08 - INFO:   Final Rank 14: HP:0011219 (Synonym: 'Short face') - Score: 0.7631
+2026-03-01 11:38:08 - INFO: For phrase 'short stature', matched context sentence: 'A 21-year-old woman presented at the endocrinology clinic complaining of short stature compared with her siblings and peers'
+2026-03-01 11:38:08 - INFO: --- Phrase Search Results for 'precocious puberty' ---
+2026-03-01 11:38:08 - INFO:   Rank 0: HP:0000826 ('precocious puberty') - Score: 1.0000
+2026-03-01 11:38:08 - INFO:   Rank 1: HP:0000826 ('Precocious puberty') - Score: 1.0000
+2026-03-01 11:38:08 - INFO:   Rank 2: HP:0000826 ('puberty precocious') - Score: 0.9841
+2026-03-01 11:38:08 - INFO:   Rank 3: HP:0000826 ('true precocious puberty') - Score: 0.9758
+2026-03-01 11:38:08 - INFO:   Rank 4: HP:0008185 ('Male precocious puberty') - Score: 0.9372
+2026-03-01 11:38:08 - INFO:   Rank 5: HP:0008185 ('Precocious puberty in males') - Score: 0.9285
+2026-03-01 11:38:08 - INFO:   Rank 6: HP:0000826 ('premature puberty') - Score: 0.9119
+2026-03-01 11:38:08 - INFO:   Rank 7: HP:0010465 ('Precocious puberty in females') - Score: 0.9100
+2026-03-01 11:38:08 - INFO:   Rank 8: HP:0010465 ('precocious female puberty') - Score: 0.8917
+2026-03-01 11:38:08 - INFO:   Rank 9: HP:0000826 ('Early onset of puberty') - Score: 0.8420
+2026-03-01 11:38:08 - INFO:   Rank 10: HP:0012411 ('Premature pubarche') - Score: 0.8363
+2026-03-01 11:38:08 - INFO:   Rank 11: HP:0000826 ('Early puberty') - Score: 0.8318
+2026-03-01 11:38:08 - INFO:   Rank 12: HP:0000823 ('delayed puberty') - Score: 0.8275
+2026-03-01 11:38:08 - INFO:   Rank 13: HP:0000823 ('Delayed puberty') - Score: 0.8275
+2026-03-01 11:38:08 - INFO:   Rank 14: HP:0000823 ('Delayed puberty') - Score: 0.8275
+2026-03-01 11:38:08 - INFO:   Rank 15: HP:0000823 ('puberty delayed') - Score: 0.8242
+2026-03-01 11:38:08 - INFO:   Rank 16: HP:0000823 ('delay puberty') - Score: 0.8084
+2026-03-01 11:38:08 - INFO:   Rank 17: HP:0008236 ('isosexual precocious puberty') - Score: 0.7974
+2026-03-01 11:38:08 - INFO:   Rank 18: HP:0008236 ('Isosexual precocious puberty') - Score: 0.7974
+2026-03-01 11:38:08 - INFO:   Rank 19: HP:0008185 ('Early onset of puberty in males') - Score: 0.7812
+2026-03-01 11:38:08 - INFO:   Rank 20: HP:0000823 ('Pubertal delay') - Score: 0.7724
+2026-03-01 11:38:08 - INFO:   Rank 21: HP:0010314 ('precocious thelarche') - Score: 0.7657
+2026-03-01 11:38:08 - INFO:   Rank 22: HP:0012412 ('premature adrenarche') - Score: 0.7603
+2026-03-01 11:38:08 - INFO:   Rank 23: HP:0012412 ('Premature adrenarche') - Score: 0.7603
+2026-03-01 11:38:08 - INFO:   Rank 24: HP:0006337 ('Precocious eruption of secondary teeth') - Score: 0.7538
+2026-03-01 11:38:08 - INFO:   Rank 25: HP:0000823 ('Delayed pubertal development') - Score: 0.7529
+2026-03-01 11:38:08 - INFO:   Rank 26: HP:0012411 ('Premature pubic hair growth') - Score: 0.7504
+2026-03-01 11:38:08 - INFO:   Rank 27: HP:0002750 ('Delayed bone age before puberty') - Score: 0.7363
+2026-03-01 11:38:08 - INFO:   Rank 28: HP:0008197 ('Absence of pubertal development') - Score: 0.7141
+2026-03-01 11:38:08 - INFO:   Rank 29: HP:0012569 ('delayed menarche') - Score: 0.7088
+2026-03-01 11:38:08 - INFO:   Rank 30: HP:0012569 ('Delayed menarche') - Score: 0.7088
+2026-03-01 11:38:08 - INFO:   Rank 31: HP:0008236 ('isosexual precocity') - Score: 0.7063
+2026-03-01 11:38:08 - INFO:   Rank 32: HP:0000823 ('Delayed pubertal growth') - Score: 0.7049
+2026-03-01 11:38:08 - INFO:   Rank 33: HP:0100000 ('Early onset of sexual maturation') - Score: 0.7044
+2026-03-01 11:38:08 - INFO:   Rank 34: HP:0100000 ('Early onset of sexual maturation') - Score: 0.7044
+2026-03-01 11:38:08 - INFO:   Rank 35: HP:0004416 ('Precocious atherosclerosis') - Score: 0.7033
+2026-03-01 11:38:08 - INFO:   Rank 36: HP:0008209 ('Premature menopause') - Score: 0.7016
+2026-03-01 11:38:08 - INFO:   Rank 37: HP:0006288 ('Premature eruption of teeth') - Score: 0.6988
+2026-03-01 11:38:08 - INFO:   Rank 38: HP:0006337 ('Premature eruption of adult teeth') - Score: 0.6972
+2026-03-01 11:38:08 - INFO:   Rank 39: HP:0031087 ('Absent pubertal growth spurt') - Score: 0.6962
+2026-03-01 11:38:08 - INFO:   Rank 40: HP:0006337 ('Precocious eruption of secondary dentition') - Score: 0.6962
+2026-03-01 11:38:08 - INFO:   Rank 41: HP:0002805 ('Accelerated bone age after puberty') - Score: 0.6884
+2026-03-01 11:38:08 - INFO:   Rank 42: HP:0002805 ('Accelerated bone age after puberty') - Score: 0.6884
+2026-03-01 11:38:08 - INFO:   Rank 43: HP:0012569 ('menarche delayed') - Score: 0.6874
+2026-03-01 11:38:08 - INFO:   Rank 44: HP:0025453 ('Delayed adrenarche') - Score: 0.6860
+2026-03-01 11:38:08 - INFO: --- Final Search Results for 'precocious puberty' (Top 15) ---
+2026-03-01 11:38:08 - INFO:   Final Rank 0: HP:0000826 (Synonym: 'precocious puberty') - Score: 1.0000
+2026-03-01 11:38:08 - INFO:   Final Rank 1: HP:0008185 (Synonym: 'Male precocious puberty') - Score: 0.9372
+2026-03-01 11:38:08 - INFO:   Final Rank 2: HP:0010465 (Synonym: 'Precocious puberty in females') - Score: 0.9100
+2026-03-01 11:38:08 - INFO:   Final Rank 3: HP:0012411 (Synonym: 'Premature pubarche') - Score: 0.8363
+2026-03-01 11:38:08 - INFO:   Final Rank 4: HP:0000823 (Synonym: 'delayed puberty') - Score: 0.8275
+2026-03-01 11:38:08 - INFO:   Final Rank 5: HP:0008236 (Synonym: 'isosexual precocious puberty') - Score: 0.7974
+2026-03-01 11:38:08 - INFO:   Final Rank 6: HP:0010314 (Synonym: 'precocious thelarche') - Score: 0.7657
+2026-03-01 11:38:08 - INFO:   Final Rank 7: HP:0012412 (Synonym: 'premature adrenarche') - Score: 0.7603
+2026-03-01 11:38:08 - INFO:   Final Rank 8: HP:0006337 (Synonym: 'Precocious eruption of secondary teeth') - Score: 0.7538
+2026-03-01 11:38:08 - INFO:   Final Rank 9: HP:0002750 (Synonym: 'Delayed bone age before puberty') - Score: 0.7363
+2026-03-01 11:38:08 - INFO:   Final Rank 10: HP:0008197 (Synonym: 'Absence of pubertal development') - Score: 0.7141
+2026-03-01 11:38:08 - INFO:   Final Rank 11: HP:0012569 (Synonym: 'delayed menarche') - Score: 0.7088
+2026-03-01 11:38:08 - INFO:   Final Rank 12: HP:0100000 (Synonym: 'Early onset of sexual maturation') - Score: 0.7044
+2026-03-01 11:38:08 - INFO:   Final Rank 13: HP:0004416 (Synonym: 'Precocious atherosclerosis') - Score: 0.7033
+2026-03-01 11:38:08 - INFO:   Final Rank 14: HP:0008209 (Synonym: 'Premature menopause') - Score: 0.7016
+2026-03-01 11:38:08 - INFO: For phrase 'precocious puberty', matched context sentence: 'She had a medical history of precocious puberty'
+2026-03-01 11:38:08 - INFO: --- Phrase Search Results for 'irregular menses' ---
+2026-03-01 11:38:08 - INFO:   Rank 0: HP:0000858 ('irregular menses') - Score: 1.0000
+2026-03-01 11:38:08 - INFO:   Rank 1: HP:0000858 ('Irregular menses') - Score: 1.0000
+2026-03-01 11:38:08 - INFO:   Rank 2: HP:0000858 ('irregular menstruation') - Score: 0.9581
+2026-03-01 11:38:08 - INFO:   Rank 3: HP:0000858 ('Irregular menstruation') - Score: 0.9581
+2026-03-01 11:38:08 - INFO:   Rank 4: HP:0000858 ('irregular menstruations') - Score: 0.9573
+2026-03-01 11:38:08 - INFO:   Rank 5: HP:0000858 ('irregular menstrual period') - Score: 0.9516
+2026-03-01 11:38:08 - INFO:   Rank 6: HP:0000858 ('irregular menstrual periods') - Score: 0.9478
+2026-03-01 11:38:08 - INFO:   Rank 7: HP:0000858 ('irregular menstrual cycle') - Score: 0.9428
+2026-03-01 11:38:08 - INFO:   Rank 8: HP:0000858 ('menstrual irregularity') - Score: 0.9388
+2026-03-01 11:38:08 - INFO:   Rank 9: HP:0000858 ('Menstrual irregularity') - Score: 0.9388
+2026-03-01 11:38:08 - INFO:   Rank 10: HP:0000858 ('Menstrual irregularities') - Score: 0.9345
+2026-03-01 11:38:08 - INFO:   Rank 11: HP:0000858 ('menstrual periods irregular') - Score: 0.9289
+2026-03-01 11:38:08 - INFO:   Rank 12: HP:0000858 ('irregular menstrual bleeding') - Score: 0.9041
+2026-03-01 11:38:08 - INFO:   Rank 13: HP:0000858 ('irregular periods') - Score: 0.9031
+2026-03-01 11:38:08 - INFO:   Rank 14: HP:0000858 ('Irregular periods') - Score: 0.9031
+2026-03-01 11:38:08 - INFO:   Rank 15: HP:0000858 ('irregular period') - Score: 0.8992
+2026-03-01 11:38:08 - INFO:   Rank 16: HP:0000140 ('Menstrual abnormalities') - Score: 0.7963
+2026-03-01 11:38:08 - INFO:   Rank 17: HP:0000140 ('Abnormality of the menstrual cycle') - Score: 0.7914
+2026-03-01 11:38:08 - INFO:   Rank 18: HP:0000140 ('Abnormality of the menstrual cycle') - Score: 0.7914
+2026-03-01 11:38:08 - INFO:   Rank 19: HP:0100607 ('painful menses') - Score: 0.7667
+2026-03-01 11:38:08 - INFO:   Rank 20: HP:0100607 ('dysmenorrhoea') - Score: 0.7376
+2026-03-01 11:38:08 - INFO:   Rank 21: HP:0000876 ('Light or infrequent menstrual periods') - Score: 0.7302
+2026-03-01 11:38:08 - INFO:   Rank 22: HP:0100607 ('dysmenorrhea') - Score: 0.7284
+2026-03-01 11:38:08 - INFO:   Rank 23: HP:0100607 ('Dysmenorrhea') - Score: 0.7284
+2026-03-01 11:38:08 - INFO:   Rank 24: HP:0100608 ('Intermenstrual bleeding') - Score: 0.7282
+2026-03-01 11:38:08 - INFO:   Rank 25: HP:0400007 ('polymenorrhea') - Score: 0.7176
+2026-03-01 11:38:08 - INFO:   Rank 26: HP:0400007 ('Polymenorrhea') - Score: 0.7176
+2026-03-01 11:38:08 - INFO:   Rank 27: HP:0400007 ('polymenorrheas') - Score: 0.7161
+2026-03-01 11:38:08 - INFO:   Rank 28: HP:0000132 ('menorrhagia') - Score: 0.7151
+2026-03-01 11:38:08 - INFO:   Rank 29: HP:0000132 ('Menorrhagia') - Score: 0.7151
+2026-03-01 11:38:08 - INFO:   Rank 30: HP:0000876 ('oligomenorrhoea') - Score: 0.7143
+2026-03-01 11:38:08 - INFO:   Rank 31: HP:0100607 ('Painful menstruation') - Score: 0.7119
+2026-03-01 11:38:08 - INFO:   Rank 32: HP:0000141 ('Abnormal absence of menstruation') - Score: 0.7098
+2026-03-01 11:38:08 - INFO:   Rank 33: HP:0000876 ('oligomenorrhea') - Score: 0.7087
+2026-03-01 11:38:08 - INFO:   Rank 34: HP:0000876 ('Oligomenorrhea') - Score: 0.7087
+2026-03-01 11:38:08 - INFO:   Rank 35: HP:0000132 ('Abnormally heavy periods') - Score: 0.7072
+2026-03-01 11:38:08 - INFO:   Rank 36: HP:0011675 ('Irregular heart beat') - Score: 0.7039
+2026-03-01 11:38:08 - INFO:   Rank 37: HP:0100608 ('Menstrual spotting') - Score: 0.7023
+2026-03-01 11:38:08 - INFO:   Rank 38: HP:0100607 ('menstrual pain') - Score: 0.6975
+2026-03-01 11:38:08 - INFO:   Rank 39: HP:0011675 ('Irregular heartbeat') - Score: 0.6945
+2026-03-01 11:38:08 - INFO:   Rank 40: HP:0012195 ('Irregular respiration') - Score: 0.6904
+2026-03-01 11:38:08 - INFO:   Rank 41: HP:0000132 ('heavy menstrual bleeding') - Score: 0.6889
+2026-03-01 11:38:08 - INFO:   Rank 42: HP:0000132 ('Hypermenorrhea') - Score: 0.6867
+2026-03-01 11:38:08 - INFO:   Rank 43: HP:0000132 ('Abnormally heavy bleeding during menstruation') - Score: 0.6850
+2026-03-01 11:38:08 - INFO:   Rank 44: HP:0100607 ('menstrual pains') - Score: 0.6832
+2026-03-01 11:38:08 - INFO: --- Final Search Results for 'irregular menses' (Top 10) ---
+2026-03-01 11:38:08 - INFO:   Final Rank 0: HP:0000858 (Synonym: 'irregular menses') - Score: 1.0000
+2026-03-01 11:38:08 - INFO:   Final Rank 1: HP:0000140 (Synonym: 'Menstrual abnormalities') - Score: 0.7963
+2026-03-01 11:38:08 - INFO:   Final Rank 2: HP:0100607 (Synonym: 'painful menses') - Score: 0.7667
+2026-03-01 11:38:08 - INFO:   Final Rank 3: HP:0000876 (Synonym: 'Light or infrequent menstrual periods') - Score: 0.7302
+2026-03-01 11:38:08 - INFO:   Final Rank 4: HP:0100608 (Synonym: 'Intermenstrual bleeding') - Score: 0.7282
+2026-03-01 11:38:08 - INFO:   Final Rank 5: HP:0400007 (Synonym: 'polymenorrhea') - Score: 0.7176
+2026-03-01 11:38:08 - INFO:   Final Rank 6: HP:0000132 (Synonym: 'menorrhagia') - Score: 0.7151
+2026-03-01 11:38:08 - INFO:   Final Rank 7: HP:0000141 (Synonym: 'Abnormal absence of menstruation') - Score: 0.7098
+2026-03-01 11:38:08 - INFO:   Final Rank 8: HP:0011675 (Synonym: 'Irregular heart beat') - Score: 0.7039
+2026-03-01 11:38:08 - INFO:   Final Rank 9: HP:0012195 (Synonym: 'Irregular respiration') - Score: 0.6904
+2026-03-01 11:38:08 - INFO: For phrase 'irregular menses', matched context sentence: 'her mother narrated that irregular menses started at the age of 3 years and only become regular when she was 9 years'
+2026-03-01 11:38:08 - INFO: --- Phrase Search Results for 'early breast development' ---
+2026-03-01 11:38:08 - INFO:   Rank 0: HP:0010314 ('Premature breast development') - Score: 0.8944
+2026-03-01 11:38:08 - INFO:   Rank 1: HP:0005616 ('Early bone maturation') - Score: 0.7272
+2026-03-01 11:38:08 - INFO:   Rank 2: HP:0003187 ('hypoplasia breast') - Score: 0.7126
+2026-03-01 11:38:08 - INFO:   Rank 3: HP:0003187 ('breast hypoplasia') - Score: 0.7117
+2026-03-01 11:38:08 - INFO:   Rank 4: HP:0003187 ('Breast hypoplasia') - Score: 0.7117
+2026-03-01 11:38:08 - INFO:   Rank 5: HP:0002234 ('Early balding') - Score: 0.7031
+2026-03-01 11:38:08 - INFO:   Rank 6: HP:0002234 ('Early balding') - Score: 0.7031
+2026-03-01 11:38:08 - INFO:   Rank 7: HP:0000771 ('gynecomastia development') - Score: 0.6955
+2026-03-01 11:38:08 - INFO:   Rank 8: HP:0100783 ('Congenital absence of breast') - Score: 0.6953
+2026-03-01 11:38:08 - INFO:   Rank 9: HP:0000826 ('Early puberty') - Score: 0.6953
+2026-03-01 11:38:08 - INFO:   Rank 10: HP:0003187 ('hypoplasia of breast') - Score: 0.6941
+2026-03-01 11:38:08 - INFO:   Rank 11: HP:0003187 ('congenital hypoplasia of breast') - Score: 0.6897
+2026-03-01 11:38:08 - INFO:   Rank 12: HP:0003593 ('Onset in first year of life') - Score: 0.6890
+2026-03-01 11:38:08 - INFO:   Rank 13: HP:0012412 ('premature adrenarche') - Score: 0.6840
+2026-03-01 11:38:08 - INFO:   Rank 14: HP:0012412 ('Premature adrenarche') - Score: 0.6840
+2026-03-01 11:38:08 - INFO:   Rank 15: HP:0003187 ('Underdeveloped breasts') - Score: 0.6744
+2026-03-01 11:38:08 - INFO:   Rank 16: HP:0012411 ('Premature pubarche') - Score: 0.6742
+2026-03-01 11:38:08 - INFO:   Rank 17: HP:0100783 ('Breast aplasia') - Score: 0.6738
+2026-03-01 11:38:08 - INFO:   Rank 18: HP:0011863 ('Abnormal maturation of breastbone') - Score: 0.6726
+2026-03-01 11:38:08 - INFO:   Rank 19: HP:0100783 ('Absent breast') - Score: 0.6665
+2026-03-01 11:38:08 - INFO:   Rank 20: HP:0030674 ('Onset in utero') - Score: 0.6658
+2026-03-01 11:38:08 - INFO:   Rank 21: HP:0003623 ('Onset in first weeks of life') - Score: 0.6647
+2026-03-01 11:38:08 - INFO:   Rank 22: HP:0006288 ('Early eruption of teeth') - Score: 0.6614
+2026-03-01 11:38:08 - INFO:   Rank 23: HP:0034199 ('Early foetal onset') - Score: 0.6587
+2026-03-01 11:38:08 - INFO:   Rank 24: HP:0012814 ('Bilateral breast hypoplasia') - Score: 0.6576
+2026-03-01 11:38:08 - INFO:   Rank 25: HP:0034199 ('Early fetal onset') - Score: 0.6575
+2026-03-01 11:38:08 - INFO:   Rank 26: HP:0030674 ('Prenatal onset') - Score: 0.6574
+2026-03-01 11:38:08 - INFO:   Rank 27: HP:0010313 ('breast enlargement') - Score: 0.6570
+2026-03-01 11:38:08 - INFO:   Rank 28: HP:0010313 ('Breast enlargement') - Score: 0.6570
+2026-03-01 11:38:08 - INFO:   Rank 29: HP:0006323 ('Early loss of baby teeth') - Score: 0.6556
+2026-03-01 11:38:08 - INFO:   Rank 30: HP:0030674 ('Antenatal onset') - Score: 0.6554
+2026-03-01 11:38:08 - INFO:   Rank 31: HP:0100013 ('breast neoplasms') - Score: 0.6548
+2026-03-01 11:38:08 - INFO:   Rank 32: HP:0100000 ('Early onset of sexual maturation') - Score: 0.6532
+2026-03-01 11:38:08 - INFO:   Rank 33: HP:0100000 ('Early onset of sexual maturation') - Score: 0.6532
+2026-03-01 11:38:08 - INFO:   Rank 34: HP:0010313 ('breast hypertrophy') - Score: 0.6524
+2026-03-01 11:38:08 - INFO:   Rank 35: HP:0010313 ('Breast hypertrophy') - Score: 0.6524
+2026-03-01 11:38:08 - INFO:   Rank 36: HP:0025453 ('Delayed adrenarche') - Score: 0.6511
+2026-03-01 11:38:08 - INFO:   Rank 37: HP:0008209 ('Early menopause') - Score: 0.6501
+2026-03-01 11:38:08 - INFO:   Rank 38: HP:0012813 ('One underdeveloped breast') - Score: 0.6497
+2026-03-01 11:38:08 - INFO:   Rank 39: HP:0010311 ('Absent/underdeveloped breasts') - Score: 0.6465
+2026-03-01 11:38:08 - INFO:   Rank 40: HP:0001622 ('premature birth') - Score: 0.6461
+2026-03-01 11:38:08 - INFO:   Rank 41: HP:0001622 ('Premature birth') - Score: 0.6461
+2026-03-01 11:38:08 - INFO:   Rank 42: HP:0001622 ('Premature birth') - Score: 0.6461
+2026-03-01 11:38:08 - INFO:   Rank 43: HP:0006288 ('Early dental eruption') - Score: 0.6455
+2026-03-01 11:38:08 - INFO:   Rank 44: HP:0001522 ('Death in early childhood') - Score: 0.6454
+2026-03-01 11:38:08 - INFO: --- Final Search Results for 'early breast development' (Top 15) ---
+2026-03-01 11:38:08 - INFO:   Final Rank 0: HP:0010314 (Synonym: 'Premature breast development') - Score: 0.8944
+2026-03-01 11:38:08 - INFO:   Final Rank 1: HP:0005616 (Synonym: 'Early bone maturation') - Score: 0.7272
+2026-03-01 11:38:08 - INFO:   Final Rank 2: HP:0003187 (Synonym: 'hypoplasia breast') - Score: 0.7126
+2026-03-01 11:38:08 - INFO:   Final Rank 3: HP:0002234 (Synonym: 'Early balding') - Score: 0.7031
+2026-03-01 11:38:08 - INFO:   Final Rank 4: HP:0000771 (Synonym: 'gynecomastia development') - Score: 0.6955
+2026-03-01 11:38:08 - INFO:   Final Rank 5: HP:0100783 (Synonym: 'Congenital absence of breast') - Score: 0.6953
+2026-03-01 11:38:08 - INFO:   Final Rank 6: HP:0000826 (Synonym: 'Early puberty') - Score: 0.6953
+2026-03-01 11:38:08 - INFO:   Final Rank 7: HP:0003593 (Synonym: 'Onset in first year of life') - Score: 0.6890
+2026-03-01 11:38:08 - INFO:   Final Rank 8: HP:0012412 (Synonym: 'premature adrenarche') - Score: 0.6840
+2026-03-01 11:38:08 - INFO:   Final Rank 9: HP:0012411 (Synonym: 'Premature pubarche') - Score: 0.6742
+2026-03-01 11:38:08 - INFO:   Final Rank 10: HP:0011863 (Synonym: 'Abnormal maturation of breastbone') - Score: 0.6726
+2026-03-01 11:38:08 - INFO:   Final Rank 11: HP:0030674 (Synonym: 'Onset in utero') - Score: 0.6658
+2026-03-01 11:38:08 - INFO:   Final Rank 12: HP:0003623 (Synonym: 'Onset in first weeks of life') - Score: 0.6647
+2026-03-01 11:38:08 - INFO:   Final Rank 13: HP:0006288 (Synonym: 'Early eruption of teeth') - Score: 0.6614
+2026-03-01 11:38:08 - INFO:   Final Rank 14: HP:0034199 (Synonym: 'Early foetal onset') - Score: 0.6587
+2026-03-01 11:38:08 - INFO: For phrase 'early breast development', matched context sentence: 'Patients’ breasts were also reported to develop since early childhood however galactorrhoea was not observed'
+2026-03-01 11:38:08 - INFO: --- Phrase Search Results for 'café-au-lait skin spots' ---
+2026-03-01 11:38:08 - INFO:   Rank 0: HP:0000957 ('Cafe-au-lait spots') - Score: 0.9836
+2026-03-01 11:38:08 - INFO:   Rank 1: HP:0000957 ('Cafe au lait spots') - Score: 0.9728
+2026-03-01 11:38:08 - INFO:   Rank 2: HP:0000957 ('cafe-au-lait spot') - Score: 0.9655
+2026-03-01 11:38:08 - INFO:   Rank 3: HP:0000957 ('Cafe-au-lait spot') - Score: 0.9655
+2026-03-01 11:38:08 - INFO:   Rank 4: HP:0000957 ('café au lait spot') - Score: 0.9552
+2026-03-01 11:38:08 - INFO:   Rank 5: HP:0000957 ('cafe au lait spot') - Score: 0.9552
+2026-03-01 11:38:08 - INFO:   Rank 6: HP:0007429 ('Few cafe-au-lait spots') - Score: 0.9265
+2026-03-01 11:38:08 - INFO:   Rank 7: HP:0000957 ('Cafe-au-lait macules') - Score: 0.9174
+2026-03-01 11:38:08 - INFO:   Rank 8: HP:0007565 ('multiple café-au-lait spots') - Score: 0.9074
+2026-03-01 11:38:08 - INFO:   Rank 9: HP:0007565 ('Multiple cafe-au-lait spots') - Score: 0.9074
+2026-03-01 11:38:08 - INFO:   Rank 10: HP:0007565 ('cafe-au-lait spots, multiple') - Score: 0.9012
+2026-03-01 11:38:08 - INFO:   Rank 11: HP:0000957 ('Cafe-au-lait macule') - Score: 0.8965
+2026-03-01 11:38:08 - INFO:   Rank 12: HP:0007565 ('multiple isolated café-au-lait spots') - Score: 0.8854
+2026-03-01 11:38:08 - INFO:   Rank 13: HP:0007565 ('multiple café-au-lait syndrome') - Score: 0.8558
+2026-03-01 11:38:08 - INFO:   Rank 14: HP:0007565 ('multiple isolated café-au-lait syndrome') - Score: 0.8316
+2026-03-01 11:38:08 - INFO:   Rank 15: HP:0005605 ('Large cafe-au-lait macules with irregular margins') - Score: 0.8002
+2026-03-01 11:38:08 - INFO:   Rank 16: HP:0001003 ('Liver spots') - Score: 0.5960
+2026-03-01 11:38:08 - INFO:   Rank 17: HP:0001034 ('Hyperpigmented spots') - Score: 0.5720
+2026-03-01 11:38:08 - INFO:   Rank 18: HP:0030679 ('Ash-leaf spot') - Score: 0.5707
+2026-03-01 11:38:08 - INFO:   Rank 19: HP:0011369 ('blue mongolian spots') - Score: 0.5692
+2026-03-01 11:38:08 - INFO:   Rank 20: HP:0007462 ('bitot's spots') - Score: 0.5633
+2026-03-01 11:38:08 - INFO:   Rank 21: HP:0007462 ('Bitot's spots') - Score: 0.5633
+2026-03-01 11:38:08 - INFO:   Rank 22: HP:0030497 ('Macular cotton wool spot') - Score: 0.5548
+2026-03-01 11:38:08 - INFO:   Rank 23: HP:0010609 ('cutaneous tags') - Score: 0.5526
+2026-03-01 11:38:08 - INFO:   Rank 24: HP:0005585 ('Spotty hyperpigmentation') - Score: 0.5521
+2026-03-01 11:38:08 - INFO:   Rank 25: HP:0011369 ('mongolian spots') - Score: 0.5481
+2026-03-01 11:38:08 - INFO:   Rank 26: HP:6000793 ('Black spot') - Score: 0.5470
+2026-03-01 11:38:08 - INFO:   Rank 27: HP:0002232 ('Alopecia areata') - Score: 0.5462
+2026-03-01 11:38:08 - INFO:   Rank 28: HP:0011369 ('blue sacral spot') - Score: 0.5447
+2026-03-01 11:38:08 - INFO:   Rank 29: HP:0025474 ('Violaceous plaque') - Score: 0.5442
+2026-03-01 11:38:08 - INFO:   Rank 30: HP:0007449 ('Confetti-like hypopigmented macules') - Score: 0.5436
+2026-03-01 11:38:08 - INFO:   Rank 31: HP:0001088 ('Brushfield spots') - Score: 0.5436
+2026-03-01 11:38:08 - INFO:   Rank 32: HP:0010609 ('skin tags') - Score: 0.5436
+2026-03-01 11:38:08 - INFO:   Rank 33: HP:0010609 ('Skin tags') - Score: 0.5436
+2026-03-01 11:38:08 - INFO:   Rank 34: HP:0007462 ('bitot's spot') - Score: 0.5421
+2026-03-01 11:38:08 - INFO:   Rank 35: HP:0031606 ('Retinal cotton wool spot') - Score: 0.5393
+2026-03-01 11:38:08 - INFO:   Rank 36: HP:0025528 ('Annular cutaneous lesion') - Score: 0.5387
+2026-03-01 11:38:08 - INFO:   Rank 37: HP:0001073 ('Cigarette-paper scars') - Score: 0.5380
+2026-03-01 11:38:08 - INFO:   Rank 38: HP:0001073 ('Cigarette-paper scars') - Score: 0.5380
+2026-03-01 11:38:08 - INFO:   Rank 39: HP:0007383 ('Congenital localised skin absence') - Score: 0.5362
+2026-03-01 11:38:08 - INFO:   Rank 40: HP:0007462 ('bitot's spots on the eye') - Score: 0.5351
+2026-03-01 11:38:08 - INFO:   Rank 41: HP:0005590 ('Spotty hypopigmentation') - Score: 0.5350
+2026-03-01 11:38:08 - INFO:   Rank 42: HP:0007462 ('bitot spots') - Score: 0.5349
+2026-03-01 11:38:08 - INFO:   Rank 43: HP:6000710 ('Dalen Fuchs nodules') - Score: 0.5347
+2026-03-01 11:38:08 - INFO:   Rank 44: HP:0001028 ('Strawberry mark') - Score: 0.5346
+2026-03-01 11:38:08 - INFO: --- Final Search Results for 'café-au-lait skin spots' (Top 15) ---
+2026-03-01 11:38:08 - INFO:   Final Rank 0: HP:0000957 (Synonym: 'Cafe-au-lait spots') - Score: 0.9836
+2026-03-01 11:38:08 - INFO:   Final Rank 1: HP:0007429 (Synonym: 'Few cafe-au-lait spots') - Score: 0.9265
+2026-03-01 11:38:08 - INFO:   Final Rank 2: HP:0007565 (Synonym: 'multiple café-au-lait spots') - Score: 0.9074
+2026-03-01 11:38:08 - INFO:   Final Rank 3: HP:0005605 (Synonym: 'Large cafe-au-lait macules with irregular margins') - Score: 0.8002
+2026-03-01 11:38:08 - INFO:   Final Rank 4: HP:0001003 (Synonym: 'Liver spots') - Score: 0.5960
+2026-03-01 11:38:08 - INFO:   Final Rank 5: HP:0001034 (Synonym: 'Hyperpigmented spots') - Score: 0.5720
+2026-03-01 11:38:08 - INFO:   Final Rank 6: HP:0030679 (Synonym: 'Ash-leaf spot') - Score: 0.5707
+2026-03-01 11:38:08 - INFO:   Final Rank 7: HP:0011369 (Synonym: 'blue mongolian spots') - Score: 0.5692
+2026-03-01 11:38:08 - INFO:   Final Rank 8: HP:0007462 (Synonym: 'bitot's spots') - Score: 0.5633
+2026-03-01 11:38:08 - INFO:   Final Rank 9: HP:0030497 (Synonym: 'Macular cotton wool spot') - Score: 0.5548
+2026-03-01 11:38:08 - INFO:   Final Rank 10: HP:0010609 (Synonym: 'cutaneous tags') - Score: 0.5526
+2026-03-01 11:38:08 - INFO:   Final Rank 11: HP:0005585 (Synonym: 'Spotty hyperpigmentation') - Score: 0.5521
+2026-03-01 11:38:08 - INFO:   Final Rank 12: HP:6000793 (Synonym: 'Black spot') - Score: 0.5470
+2026-03-01 11:38:08 - INFO:   Final Rank 13: HP:0002232 (Synonym: 'Alopecia areata') - Score: 0.5462
+2026-03-01 11:38:08 - INFO:   Final Rank 14: HP:0025474 (Synonym: 'Violaceous plaque') - Score: 0.5442
+2026-03-01 11:38:08 - INFO: For phrase 'café-au-lait skin spots', matched context sentence: 'Physical examination revealed a young woman with short stature: height: 1.37 m, weight: 37 kg, temperature: 36.7°C, pulse rate: 86 beats per minute, blood pressure: 115/68 mm Hg, café-au-lait skin spots were found on the middle line of the back (figure 1) and lower abdomen'
+2026-03-01 11:38:08 - INFO: --- Phrase Search Results for 'well developed breasts (Tanner V)' ---
+2026-03-01 11:38:08 - INFO:   Rank 0: HP:0003187 ('Underdeveloped breasts') - Score: 0.6892
+2026-03-01 11:38:08 - INFO:   Rank 1: HP:0010314 ('Premature breast development') - Score: 0.6884
+2026-03-01 11:38:08 - INFO:   Rank 2: HP:0010311 ('Absent/underdeveloped breasts') - Score: 0.6786
+2026-03-01 11:38:08 - INFO:   Rank 3: HP:0010311 ('Absent/small breasts') - Score: 0.6732
+2026-03-01 11:38:08 - INFO:   Rank 4: HP:0003187 ('hypoplasia of breast') - Score: 0.6696
+2026-03-01 11:38:08 - INFO:   Rank 5: HP:0012813 ('One underdeveloped breast') - Score: 0.6638
+2026-03-01 11:38:08 - INFO:   Rank 6: HP:0003187 ('congenital hypoplasia of breast') - Score: 0.6563
+2026-03-01 11:38:08 - INFO:   Rank 7: HP:0010313 ('Hypertrophy of the breasts') - Score: 0.6431
+2026-03-01 11:38:08 - INFO:   Rank 8: HP:0003187 ('hypoplasia breast') - Score: 0.6419
+2026-03-01 11:38:08 - INFO:   Rank 9: HP:0010313 ('hypertrophy of breast') - Score: 0.6319
+2026-03-01 11:38:08 - INFO:   Rank 10: HP:0100783 ('Congenital absence of breast') - Score: 0.6309
+2026-03-01 11:38:08 - INFO:   Rank 11: HP:0010311 ('Aplasia/Hypoplasia of the breasts') - Score: 0.6286
+2026-03-01 11:38:08 - INFO:   Rank 12: HP:0003187 ('breast hypoplasia') - Score: 0.6256
+2026-03-01 11:38:08 - INFO:   Rank 13: HP:0003187 ('Breast hypoplasia') - Score: 0.6256
+2026-03-01 11:38:08 - INFO:   Rank 14: HP:0010313 ('Large breast') - Score: 0.6226
+2026-03-01 11:38:08 - INFO:   Rank 15: HP:0010313 ('Breasts enlarged') - Score: 0.6217
+2026-03-01 11:38:08 - INFO:   Rank 16: HP:0008197 ('Absence of pubertal development') - Score: 0.6161
+2026-03-01 11:38:08 - INFO:   Rank 17: HP:0100783 ('Absent breast') - Score: 0.6150
+2026-03-01 11:38:08 - INFO:   Rank 18: HP:0100783 ('Breast aplasia') - Score: 0.6150
+2026-03-01 11:38:08 - INFO:   Rank 19: HP:0010313 ('breast hypertrophy') - Score: 0.6134
+2026-03-01 11:38:08 - INFO:   Rank 20: HP:0010313 ('Breast hypertrophy') - Score: 0.6134
+2026-03-01 11:38:08 - INFO:   Rank 21: HP:0010313 ('hypertrophy breast') - Score: 0.6122
+2026-03-01 11:38:08 - INFO:   Rank 22: HP:0007495 ('Precociously senile appearance') - Score: 0.6097
+2026-03-01 11:38:08 - INFO:   Rank 23: HP:0012814 ('Two underdeveloped breasts') - Score: 0.6087
+2026-03-01 11:38:08 - INFO:   Rank 24: HP:0000771 ('Enlarged male breast') - Score: 0.6010
+2026-03-01 11:38:08 - INFO:   Rank 25: HP:0000771 ('gynecomastia development') - Score: 0.5996
+2026-03-01 11:38:08 - INFO:   Rank 26: HP:0010313 ('breast enlargements') - Score: 0.5917
+2026-03-01 11:38:08 - INFO:   Rank 27: HP:0001533 ('Thin build') - Score: 0.5909
+2026-03-01 11:38:08 - INFO:   Rank 28: HP:0012412 ('premature adrenarche') - Score: 0.5891
+2026-03-01 11:38:08 - INFO:   Rank 29: HP:0012412 ('Premature adrenarche') - Score: 0.5891
+2026-03-01 11:38:08 - INFO:   Rank 30: HP:0100783 ('Mammary gland aplasia') - Score: 0.5851
+2026-03-01 11:38:08 - INFO:   Rank 31: HP:0010313 ('breast enlargement') - Score: 0.5845
+2026-03-01 11:38:08 - INFO:   Rank 32: HP:0010313 ('Breast enlargement') - Score: 0.5845
+2026-03-01 11:38:08 - INFO:   Rank 33: HP:0008647 ('Pubertal developmental failure in females') - Score: 0.5778
+2026-03-01 11:38:08 - INFO:   Rank 34: HP:0005328 ('Prematurely aged face') - Score: 0.5762
+2026-03-01 11:38:08 - INFO:   Rank 35: HP:0025453 ('Delayed adrenarche') - Score: 0.5745
+2026-03-01 11:38:08 - INFO:   Rank 36: HP:0000823 ('Delayed pubertal growth') - Score: 0.5721
+2026-03-01 11:38:08 - INFO:   Rank 37: HP:0000823 ('Delayed pubertal development') - Score: 0.5715
+2026-03-01 11:38:08 - INFO:   Rank 38: HP:0005328 ('Prematurely aged facial appearance') - Score: 0.5713
+2026-03-01 11:38:08 - INFO:   Rank 39: HP:0010313 ('mammary hypertrophy') - Score: 0.5709
+2026-03-01 11:38:08 - INFO:   Rank 40: HP:0031087 ('Absent pubertal growth spurt') - Score: 0.5706
+2026-03-01 11:38:08 - INFO:   Rank 41: HP:0010313 ('breast enlargement females') - Score: 0.5699
+2026-03-01 11:38:08 - INFO:   Rank 42: HP:0003916 ('Normal-density transverse humeral bands') - Score: 0.5685
+2026-03-01 11:38:08 - INFO:   Rank 43: HP:0010313 ('Gigantomastia') - Score: 0.5680
+2026-03-01 11:38:08 - INFO:   Rank 44: HP:0007485 ('Lack of fatty tissue below the skin') - Score: 0.5664
+2026-03-01 11:38:08 - INFO: --- Final Search Results for 'well developed breasts (Tanner V)' (Top 15) ---
+2026-03-01 11:38:08 - INFO:   Final Rank 0: HP:0003187 (Synonym: 'Underdeveloped breasts') - Score: 0.6892
+2026-03-01 11:38:08 - INFO:   Final Rank 1: HP:0010314 (Synonym: 'Premature breast development') - Score: 0.6884
+2026-03-01 11:38:08 - INFO:   Final Rank 2: HP:0010311 (Synonym: 'Absent/underdeveloped breasts') - Score: 0.6786
+2026-03-01 11:38:08 - INFO:   Final Rank 3: HP:0012813 (Synonym: 'One underdeveloped breast') - Score: 0.6638
+2026-03-01 11:38:08 - INFO:   Final Rank 4: HP:0010313 (Synonym: 'Hypertrophy of the breasts') - Score: 0.6431
+2026-03-01 11:38:08 - INFO:   Final Rank 5: HP:0100783 (Synonym: 'Congenital absence of breast') - Score: 0.6309
+2026-03-01 11:38:08 - INFO:   Final Rank 6: HP:0008197 (Synonym: 'Absence of pubertal development') - Score: 0.6161
+2026-03-01 11:38:08 - INFO:   Final Rank 7: HP:0007495 (Synonym: 'Precociously senile appearance') - Score: 0.6097
+2026-03-01 11:38:08 - INFO:   Final Rank 8: HP:0012814 (Synonym: 'Two underdeveloped breasts') - Score: 0.6087
+2026-03-01 11:38:08 - INFO:   Final Rank 9: HP:0000771 (Synonym: 'Enlarged male breast') - Score: 0.6010
+2026-03-01 11:38:08 - INFO:   Final Rank 10: HP:0001533 (Synonym: 'Thin build') - Score: 0.5909
+2026-03-01 11:38:08 - INFO:   Final Rank 11: HP:0012412 (Synonym: 'premature adrenarche') - Score: 0.5891
+2026-03-01 11:38:08 - INFO:   Final Rank 12: HP:0008647 (Synonym: 'Pubertal developmental failure in females') - Score: 0.5778
+2026-03-01 11:38:08 - INFO:   Final Rank 13: HP:0005328 (Synonym: 'Prematurely aged face') - Score: 0.5762
+2026-03-01 11:38:08 - INFO:   Final Rank 14: HP:0025453 (Synonym: 'Delayed adrenarche') - Score: 0.5745
+2026-03-01 11:38:08 - INFO: For phrase 'well developed breasts (Tanner V)', matched context sentence: 'Both breasts were well developed (Tarner V), with adequate pubic hair distribution (Tarner IV), normal external female genitalia and normal clitoris'
+2026-03-01 11:38:08 - INFO: --- Phrase Search Results for 'adequate pubic hair distribution (Tanner IV)' ---
+2026-03-01 11:38:08 - INFO:   Rank 0: HP:0002555 ('Absent pubic hair') - Score: 0.7193
+2026-03-01 11:38:08 - INFO:   Rank 1: HP:0002555 ('Absent pubic hair') - Score: 0.7193
+2026-03-01 11:38:08 - INFO:   Rank 2: HP:0002225 ('sparse to absent pubic hair') - Score: 0.7171
+2026-03-01 11:38:08 - INFO:   Rank 3: HP:0002215 ('Sparse axillary and pubic hair') - Score: 0.6970
+2026-03-01 11:38:08 - INFO:   Rank 4: HP:0002225 ('Sparse pubic hair') - Score: 0.6938
+2026-03-01 11:38:08 - INFO:   Rank 5: HP:0002225 ('Sparse pubic hair') - Score: 0.6938
+2026-03-01 11:38:08 - INFO:   Rank 6: HP:0012411 ('Premature pubic hair growth') - Score: 0.6863
+2026-03-01 11:38:08 - INFO:   Rank 7: HP:0004771 ('Premature greying of body hair') - Score: 0.6520
+2026-03-01 11:38:08 - INFO:   Rank 8: HP:0100133 ('Abnormality of the pubic hair') - Score: 0.6506
+2026-03-01 11:38:08 - INFO:   Rank 9: HP:0100133 ('Abnormality of the pubic hair') - Score: 0.6506
+2026-03-01 11:38:08 - INFO:   Rank 10: HP:0002216 ('premature greyness of hair') - Score: 0.6391
+2026-03-01 11:38:08 - INFO:   Rank 11: HP:0008197 ('Absence of pubertal development') - Score: 0.6370
+2026-03-01 11:38:08 - INFO:   Rank 12: HP:0004771 ('Premature graying of body hair') - Score: 0.6358
+2026-03-01 11:38:08 - INFO:   Rank 13: HP:0004771 ('Premature graying of body hair') - Score: 0.6358
+2026-03-01 11:38:08 - INFO:   Rank 14: HP:0012411 ('Premature pubarche') - Score: 0.6322
+2026-03-01 11:38:08 - INFO:   Rank 15: HP:0002225 ('Decreased sexual hair') - Score: 0.6297
+2026-03-01 11:38:08 - INFO:   Rank 16: HP:0002216 ('premature grayness of hair') - Score: 0.6261
+2026-03-01 11:38:08 - INFO:   Rank 17: HP:0002215 ('Little underarm hair') - Score: 0.6207
+2026-03-01 11:38:08 - INFO:   Rank 18: HP:0002216 ('Premature greying of hair') - Score: 0.6189
+2026-03-01 11:38:08 - INFO:   Rank 19: HP:0002286 ('Fair hair') - Score: 0.6188
+2026-03-01 11:38:08 - INFO:   Rank 20: HP:0002286 ('Fair hair') - Score: 0.6188
+2026-03-01 11:38:08 - INFO:   Rank 21: HP:0002216 ('premature graying hair') - Score: 0.6151
+2026-03-01 11:38:08 - INFO:   Rank 22: HP:0002216 ('Premature greying of the hair') - Score: 0.6135
+2026-03-01 11:38:08 - INFO:   Rank 23: HP:0002216 ('Premature hair greying') - Score: 0.6126
+2026-03-01 11:38:08 - INFO:   Rank 24: HP:0002216 ('graying hair premature') - Score: 0.6117
+2026-03-01 11:38:08 - INFO:   Rank 25: HP:0008187 ('No secondary sexual characteristics at puberty') - Score: 0.6114
+2026-03-01 11:38:08 - INFO:   Rank 26: HP:0010720 ('Abnormal distribution of hair') - Score: 0.6112
+2026-03-01 11:38:08 - INFO:   Rank 27: HP:0000823 ('Pubertal delay') - Score: 0.6103
+2026-03-01 11:38:08 - INFO:   Rank 28: HP:0008788 ('Delayed maturation of pubic bone') - Score: 0.6091
+2026-03-01 11:38:08 - INFO:   Rank 29: HP:0000823 ('Delayed pubertal development') - Score: 0.6081
+2026-03-01 11:38:08 - INFO:   Rank 30: HP:0002216 ('gray hair premature') - Score: 0.6070
+2026-03-01 11:38:08 - INFO:   Rank 31: HP:0000823 ('Delayed pubertal growth') - Score: 0.6049
+2026-03-01 11:38:08 - INFO:   Rank 32: HP:0002215 ('Limited armpit hair') - Score: 0.6044
+2026-03-01 11:38:08 - INFO:   Rank 33: HP:0002216 ('Premature graying of hair') - Score: 0.6041
+2026-03-01 11:38:08 - INFO:   Rank 34: HP:0002216 ('Premature graying of hair') - Score: 0.6041
+2026-03-01 11:38:08 - INFO:   Rank 35: HP:0002218 ('Silver-gray hair') - Score: 0.6041
+2026-03-01 11:38:08 - INFO:   Rank 36: HP:0002218 ('Silver-gray hair') - Score: 0.6041
+2026-03-01 11:38:08 - INFO:   Rank 37: HP:0025453 ('occurence of adrenarche at a later than normal age. adrenarche normally occurs between six and eight years of age with increased adrenal androgen secretion; its exact biologic role is not well understood. it is accompanied by changes in pilosebaceous units, a transient growth spurt and the appearance of axillary and pubic hair in some children, but no sexual development.') - Score: 0.6035
+2026-03-01 11:38:08 - INFO:   Rank 38: HP:0008647 ('Pubertal developmental failure in females') - Score: 0.6022
+2026-03-01 11:38:08 - INFO:   Rank 39: HP:0025453 ('Delayed adrenarche') - Score: 0.6020
+2026-03-01 11:38:08 - INFO:   Rank 40: HP:0008817 ('Aplastic pubic bone') - Score: 0.6016
+2026-03-01 11:38:08 - INFO:   Rank 41: HP:0002050 ('Macroorchidism, postpubertal') - Score: 0.6015
+2026-03-01 11:38:08 - INFO:   Rank 42: HP:0008817 ('Aplastic pubic bones') - Score: 0.6014
+2026-03-01 11:38:08 - INFO:   Rank 43: HP:0040169 ('Loose anagen hair') - Score: 0.6009
+2026-03-01 11:38:08 - INFO:   Rank 44: HP:0002231 ('Little body hair') - Score: 0.5988
+2026-03-01 11:38:08 - INFO: --- Final Search Results for 'adequate pubic hair distribution (Tanner IV)' (Top 15) ---
+2026-03-01 11:38:08 - INFO:   Final Rank 0: HP:0002555 (Synonym: 'Absent pubic hair') - Score: 0.7193
+2026-03-01 11:38:08 - INFO:   Final Rank 1: HP:0002225 (Synonym: 'sparse to absent pubic hair') - Score: 0.7171
+2026-03-01 11:38:08 - INFO:   Final Rank 2: HP:0002215 (Synonym: 'Sparse axillary and pubic hair') - Score: 0.6970
+2026-03-01 11:38:08 - INFO:   Final Rank 3: HP:0012411 (Synonym: 'Premature pubic hair growth') - Score: 0.6863
+2026-03-01 11:38:08 - INFO:   Final Rank 4: HP:0004771 (Synonym: 'Premature greying of body hair') - Score: 0.6520
+2026-03-01 11:38:08 - INFO:   Final Rank 5: HP:0100133 (Synonym: 'Abnormality of the pubic hair') - Score: 0.6506
+2026-03-01 11:38:08 - INFO:   Final Rank 6: HP:0002216 (Synonym: 'premature greyness of hair') - Score: 0.6391
+2026-03-01 11:38:08 - INFO:   Final Rank 7: HP:0008197 (Synonym: 'Absence of pubertal development') - Score: 0.6370
+2026-03-01 11:38:08 - INFO:   Final Rank 8: HP:0002286 (Synonym: 'Fair hair') - Score: 0.6188
+2026-03-01 11:38:08 - INFO:   Final Rank 9: HP:0008187 (Synonym: 'No secondary sexual characteristics at puberty') - Score: 0.6114
+2026-03-01 11:38:08 - INFO:   Final Rank 10: HP:0010720 (Synonym: 'Abnormal distribution of hair') - Score: 0.6112
+2026-03-01 11:38:08 - INFO:   Final Rank 11: HP:0000823 (Synonym: 'Pubertal delay') - Score: 0.6103
+2026-03-01 11:38:08 - INFO:   Final Rank 12: HP:0008788 (Synonym: 'Delayed maturation of pubic bone') - Score: 0.6091
+2026-03-01 11:38:08 - INFO:   Final Rank 13: HP:0002218 (Synonym: 'Silver-gray hair') - Score: 0.6041
+2026-03-01 11:38:08 - INFO:   Final Rank 14: HP:0025453 (Synonym: 'occurence of adrenarche at a later than normal age. adrenarche normally occurs between six and eight years of age with increased adrenal androgen secretion; its exact biologic role is not well understood. it is accompanied by changes in pilosebaceous units, a transient growth spurt and the appearance of axillary and pubic hair in some children, but no sexual development.') - Score: 0.6035
+2026-03-01 11:38:08 - INFO: For phrase 'adequate pubic hair distribution (Tanner IV)', matched context sentence: 'Both breasts were well developed (Tarner V), with adequate pubic hair distribution (Tarner IV), normal external female genitalia and normal clitoris'
+Processing Log for Patient ID: 20
+============================================================
+2026-03-01 12:57:57 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'early breast development'
+2026-03-01 12:58:00 - INFO: Mapping Result: Phrase='early breast development' -> HPO='HP:0010314' (Reason: ok)
+2026-03-01 12:58:00 - INFO: Generated HPO Term for index 301: HP:0010314
+Processing Log for Patient ID: 20
+============================================================
+2026-03-01 12:58:00 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'café-au-lait skin spots'
+2026-03-01 12:58:02 - INFO: Mapping Result: Phrase='café-au-lait skin spots' -> HPO='HP:0000957' (Reason: ok)
+2026-03-01 12:58:02 - INFO: Generated HPO Term for index 302: HP:0000957
+Processing Log for Patient ID: 20
+============================================================
+2026-03-01 12:58:02 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'well developed breasts (Tanner V)'
+2026-03-01 12:58:05 - INFO: Mapping Result: Phrase='well developed breasts (Tanner V)' -> HPO='HP:0010314' (Reason: ok)
+2026-03-01 12:58:05 - INFO: Generated HPO Term for index 303: HP:0010314
+Processing Log for Patient ID: 20
+============================================================
+2026-03-01 12:58:05 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'adequate pubic hair distribution (Tanner IV)'
+2026-03-01 12:58:07 - INFO: Mapping Result: Phrase='adequate pubic hair distribution (Tanner IV)' -> HPO='None' (Reason: no_hpo_found)
+2026-03-01 12:58:07 - INFO: Generated HPO Term for index 304: None

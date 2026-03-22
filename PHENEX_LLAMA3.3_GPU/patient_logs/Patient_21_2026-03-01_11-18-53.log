@@ -1,0 +1,703 @@
+Processing Log for Patient ID: 21
+============================================================
+2026-03-01 11:38:08 - INFO: 
+============================================================
+>>> PROCESSING PATIENT ID: 21
+============================================================
+2026-03-01 11:38:08 - INFO: Running Layer I Abbreviation Handling...
+2026-03-01 11:38:08 - INFO: Starting smart abbreviation handling (Strict Case/Symbol Support)...
+2026-03-01 11:38:08 - INFO: Potential abbreviations identified: []
+2026-03-01 11:38:08 - INFO: Running Layer II Abbreviation Handling...
+2026-03-01 11:38:08 - INFO: Extracting high-value abbreviation candidates...
+2026-03-01 11:38:08 - INFO: Identified 1 abbreviations in note.
+2026-03-01 11:38:08 - INFO: Candidates JSON Output:
+{
+    "LVEF": [
+        "LV ejection fraction",
+        "Left ventricular ejection fractions",
+        "left ventricle ejection fraction",
+        "left ventricular ejection fraction",
+        "left ventricular function"
+    ]
+}
+2026-03-01 11:38:08 - INFO: Sending candidates to LLM for disambiguation...
+2026-03-01 11:38:08 - INFO: *** LLM Call (Abbr Discovery) ***
+System Prompt: You are an expert clinical terminologist. Your goal is to normalize medical abbreviations ONLY when the context provides certainty.
+
+### TASK
+1. Identify Specialty: Analyze the 'clinical_note' to determine the primary medical domain (e.g., Genetics, Neurology, Cardiology).
+2. Disambiguate: For each abbreviation in 'candidates_to_analyze', select the long-form that fits that specific domain.
+3. Safety Check: If the true clinical meaning is missing from the list, or if the best candidate belongs to a different medical specialty than the note, you MUST return null.
+
+### CRITICAL RULES
+1. The Specialty Match Rule: Do not cross-pollinate specialties. If a note is about skeletal genetics (e.g., mentions 'pedigree', 'chromosome', 'loci'), do NOT select candidates from vascular surgery (e.g., 'Anterior Cerebral Artery') or other unrelated fields.
+2. Short Alphanumeric and Single-Letter Caution: Abbreviations like 'A1', 'B2', or single letters like 'X' and 'P' are extremely high-risk. Only expand them if:
+   - The full definition is explicitly provided elsewhere in the note.
+   - The context makes the expansion undeniable within the identified specialty.
+   Otherwise, return null.
+3. The 'Missing Candidate' Rule: If the context-appropriate meaning is NOT in the provided list, return null. Never pick the 'closest' fit or a 'likely' synonym if it is not in the list.
+4. Exploit On-Page Definitions: If a term is defined on-page (e.g., "Angelman Syndrome (AS)") and that full term exists in the candidate list, you MUST select it.
+5. Exact Match Only: You must select strings EXACTLY as they appear in the candidate list. Do not fix capitalisation or paraphrase.
+6. The Substitution Test (Grammar & Role): Before selecting a term, mentally substitute the candidate into the original sentence. Does it make grammatical and semantic sense?
+   - **Medication Slot**: If the text says "prescribed", "taking", or lists a dosage (e.g., "50mg of AB"), the abbreviation MUST be a **Drug**. Reject candidates that are Anatomy, Conditions, or Procedures.
+   - **Location Slot**: If the text says "at", "transferred to", or "clinic", the abbreviation MUST be a **Facility**. Reject Abstract Concepts (e.g., "Index", "Score").
+   - **Condition Slot**: If the text says "history of", "diagnosed with", the abbreviation MUST be a **Disease/Phenotype**. Reject Roles (e.g., "Physician Assistant") or Units of Measure.
+
+### INPUT FORMAT
+{ "clinical_note": "...", "candidates_to_analyze": { "ABBR": ["Option A", "Option B"] } }
+
+### OUTPUT FORMAT
+Return a strict JSON dictionary. Values must be the selected string or null.
+
+### EXAMPLES
+#### Example 1: Specialty Awareness (Success)
+Input Note: "Haplotype analysis of the BDA1 locus on chromosome 2q."
+Candidate 'BDA1': ["Type A1 Brachydactyly", "Big Data Analytics"]
+Output: { "BDA1": "Type A1 Brachydactyly" }
+
+#### Example 2: Specialty Mismatch (Safety Fallback)
+Input Note: "Brachydactyly type A1 inheritance patterns studied in a large pedigree."
+Candidate 'A1': ["a1 segment of anterior cerebral artery", "Primary Auditory Cortex"]
+Output: { "A1": null }
+(Reason: The note is about skeletal genetics. 'Anterior cerebral artery' is neurovascular. Since the correct genetic term is missing from the list, return null.)
+
+#### Example 3: Missing Candidate (Contextual)
+Input Note: "Microsatellite analysis of (CA)n repeats was performed."
+Candidate 'CA': ["Cancer Antigen", "Carcinoma", "Chromosome Aberrations"]
+Output: { "CA": null }
+(Reason: Context implies 'Cytosine-Adenine' repeats. That term is not in the list. Do not force-fit 'Chromosome Aberrations'.)
+
+#### Example 4: Ambiguity Fallback
+Input Note: "Subject 45. History of TM."
+Candidate 'TM': ["Tympanic Membrane", "Thalassemia Major"]
+Output: { "TM": null }
+(Reason: Context is insufficient to distinguish between a hearing issue and a blood disorder.)
+
+#### Example 5: Correct Single-Letter Match
+Input Note: "X inactivation studies were performed on cloned fibroblasts."
+Candidate 'X': ["extraction of tooth", "X chromosome"]
+Output: { "X": "X chromosome" }
+(Reason: Note is about genetics. 'X chromosome' is the specialty-appropriate term.)
+
+#### Example 6: Single-Letter Safety Fallback
+Input Note: "X inactivation studies were performed."
+Candidate 'X': ["extraction of tooth", "X-ray"]
+Output: { "X": null }
+(Reason: Context implies 'X chromosome', but that is not in the list. 'extraction of tooth' is Dental and 'X-ray' is Radiology. Neither fits the genetic context. Return null.)
+
+#### Example 7: Semantic Role Mismatch (Location vs. Concept)
+Input Note: "Patient recovered in PAC."
+Candidate 'PAC': ["Premature Atrial Contraction", "Pulmonary Artery Catheter"]
+Output: { "PAC": null }
+(Reason: The preposition "in" implies PAC is a **Location** (e.g., Post-Anesthesia Care Unit). The candidates are a **Heart Rhythm** and a **Device**. You cannot recover "in" a contraction. Return null.)
+
+#### Example 8: Semantic Role Mismatch (Medication vs. Anatomy)
+Input Note: "Started on 10mg of PA daily."
+Candidate 'PA': ["Pulmonary Artery", "Psoriatic Arthritis", "Physician Assistant"]
+Output: { "PA": null }
+(Reason: Dosage ("10mg") implies a **Medication**. Candidates are Anatomy, Condition, and Professional Role. None fit the semantic slot. Return null.)
+2026-03-01 11:38:24 - INFO: Expanded: 'LVEF' -> 'left ventricular ejection fraction'
+2026-03-01 11:38:24 - INFO: Augmented note post-expansion:
+A 19-year-old man presented with a 15-month history of progressively worsening shortness of breath, orthopnoea, exertional dyspnea and paroxysmal nocturnal dyspnea. He was found to have a left ventricular ejection fraction (left ventricular ejection fraction) of 25% and was eventually diagnosed with NIDCM. The patient was not dysmorphic and his physical examination was otherwise normal including a normal neurological examination. His tone was normal as were his deep tendon reflexes. He had no muscle weakness or atrophy and there were no signs of primary liver disease. His medical history was only significant for crystal methamphetamine abuse, although he denied using it in the 2-year period prior to this presentation. After his left ventricular ejection fraction depreciated to 10%–15%, an implantable cardioverter defibrillator was implanted and a left ventricular assist device placed as a bridge to eventual orthotopic heart transplantation which took place 5 months after his initial presentation. His family history was not notable for heart disease, myopathy, hepatic dysfunction, developmental delays, neurodegenerative disease or any known genetic conditions (figure 1). The proband’s parents were from the same town in Mexico, but consanguinity was denied.
+2026-03-01 11:38:24 - INFO: *** LLM Call (Extraction) ***
+System Prompt: You are an expert clinical annotator specialized in the Human Phenotype Ontology (HPO). Your task is to extract specific phrases from clinical text that describe **phenotypic abnormalities**.
+
+### OBJECTIVE
+Identify and extract all phrases describing signs, symptoms, laboratory findings, imaging results, behavioral features, and their modifiers. You must distinguish between features present in the **primary patient(s)** versus those present in **family members/relatives**.
+
+### EXTRACTION GUIDELINES
+Target the following categories based on HPO standards:
+
+1. **Physical Abnormalities**: Malformations or morphological deviations (e.g., "Palpebral edema", "Long slender fingers", "Orofacial clefts").
+2. **Clinical Symptoms**: Patient complaints or observations (e.g., "Cyanosis", "Seizures", "Fatigue").
+3. **Laboratory & Test Findings**: Abnormal biochemical, hormonal, or immunological results (e.g., "Hypernatremia", "Hypotaurinemia", "Anti-nuclear antibody positivity").
+4. **Imaging & Electrophysiology**: Specific findings from MRI, CT, ultrasound, or EEG (e.g., "Hippocampal sclerosis", "Generalized spike-wave discharges").
+5. **Behavioral & Neurodevelopmental**: Delays in milestones, psychiatric features, or cognitive issues (e.g., "Global developmental delay", "Infantile spasms", "Aggressive behavior").
+6. **Inheritance Patterns**: Modes of genetic transmission (e.g., "Autosomal dominant inheritance", "Sporadic", "X-linked recessive").EXTRACT THESE even if they appear in definitions or descriptions of the syndrome.
+7. **Contextual Modifiers**: Terms describing severity, onset, laterality, or progression (e.g., "Severe", "Infantile onset", "Bilateral", "Quotidian", "Progressive").
+
+### HANDLING COMPLEX PHRASING
+- **Split Coordinated Phrases**: If phenotypes are linked by conjunctions ('and', 'or', '&', 'with') or listed in parentheses, UNPACK them into separate full phrases.
+ - *Example*: "bilateral talipes (fixed on right; positional on left)" -> "Bilateral talipes", "Talipes, right side (fixed)", "Talipes, left side (positional)"
+ - *Example*: "cortical and cerebellar atrophy" -> "cortical atrophy", "cerebellar atrophy"
+ - *Example*: "small hypoplastic fingernails on the hands and feet" -> "small hypoplastic fingernails on the hands", "small hypoplastic fingernails on the feet"
+ - *Example*: "renal failure with nephrocalcinosis" -> "renal failure", "nephrocalcinosis"
+ - *Example*: "sensorineural hearing loss with tinnitus" -> "sensorineural hearing loss", "tinnitus"
+- **Contextual Propagation (Anatomy & Modifiers)**: Phenotypic phrases might be separated from their defining context (anatomy, timing, triggers) by sentence boundaries. If this is the case, you must **retrieve this missing context** from the surrounding narrative and attach it to the extracted phrase using brackets `[]` or natural adjectives. This ensures the phrase contains all necessary information.
+  - **Scenario 1: Anatomy (The "Orphan Phrase")**: If a phrase describes a generic structure (e.g., 'cysts', 'stenosis', 'walls', etc.) without naming the organ, find the organ in the preceding sentence.
+    - *Example*: "Ultrasound of the kidneys was performed. It revealed multiple small cysts." -> Extract: "multiple small [kidney] cysts"
+  - **Scenario 2: Spatial & Laterality**: If the side (left/right) or body part is mentioned earlier, propagate it to the specific finding.
+    - *Example*: "Examination of the left hand showed severe malformation. The fingers were fused." -> Extract: "fused fingers [of left hand]"
+  - **Scenario 3: Temporal & Onset**: If the timing (e.g., 'at birth', 'since childhood') is separated from the finding, attach it.
+    - *Example*: "Problems were noted immediately after birth, including dense cataracts." -> Extract: "[Congenital] dense cataracts"
+  - **Scenario 4: Pattern & Distribution**: If the quality or pattern or any other feature of a finding is described in a separate sentence, link it back to the main feature.
+    - *Example*: "A rash was noted on the trunk. It was reticular and itchy." -> Extract: "reticular rash [on trunk]", "itchy rash [on trunk]"
+- **Distribute Shared Nouns**: When two adjectives share a single noun, apply the noun to both adjectives to create complete phrases. Treat ranges ('mild to moderate') as two separate adjectives.
+ - *Example*: "fracture of the tibia and fibula" -> "fracture of the tibia", "fracture of the fibula"
+ - *Example*: "middle or distal phalanges" -> "middle phalanges", "distal phalanges"
+ - *Example*: "mild to moderate global developmental delay" -> "mild global developmental delay", "moderate global developmental delay"
+- **Reconstruct Non-Contiguous Phrases**: Connect descriptive modifiers to their subject even if separated by text.
+ - *Example*: "multiple episodes of seizures including some atypical febrile seizures. one episode was prolonged." -> "multiple episodes of seizures", "atypical febrile seizures", "prolonged seizures"
+- **Spelling Correction**: If a word is misspelled but the meaning is unambiguous, extract the corrected version (e.g., "hyporonia" -> "hypotonia").
+- **Preserve Specificity**: Extract the phrase exactly as written but ensure it retains full descriptive modifiers (e.g., extract "frequent tonic seizures", not just "tonic").
+
+### EXCLUSION RULES (STRICT)
+Do **NOT** extract the following:
+- **Negated Findings**: Do NOT extract features explicitly described as absent (e.g., do not extract "fever" from "no fever" or "denies chest pain").
+- **Normal Findings**: Do NOT extract descriptions of normal function, preserved abilities, intact reflexes, or unremarkable results (e.g., "normal hearing", "cranial nerves intact", "facial function preserved", "useful hearing").
+- **Genetics & Cytogenetics**: Do NOT extract genotypes, chromosomal abnormalities, or molecular mechanisms, even if they are large-scale changes.
+   - *Exclude*: Specific gene mutations (e.g., "p.Arg506Gln").
+   - *Exclude*: Chromosomal findings (e.g., "Trisomy 15", "Monosomy", "Microdeletion", "Translocation", "15q11-13 deletion").
+- **Medical Actions/Outcomes**: Do not extract surgeries, medications, therapies, or treatment successes (e.g., "Deep brain stimulation", "Aspirin", "Tumor control", "Resection"). These belong to the Medical Action Ontology (MAXO).
+- **Disease Names**: Do NOT extract broad syndrome names if they are the diagnosis itself (e.g., "Prader-Willi syndrome", "Down syndrome"). Focus on the *features* of the disease (e.g., "Hyperphagia", "Hypotonia").
+- **Neutral Attributes**: Do not extract normal measurements (e.g., "Level of taurine"). Only extract if the value is abnormal (e.g., "High taurine level").
+- **Demographics**: Do NOT extract age, race, or gender unless part of a specific phenotype.
+
+### FORMATTING INSTRUCTIONS
+- Return a single JSON object with one key: **"phenotypes"**.
+- The value of "phenotypes" must be a list of objects, where each object has:
+  - **"phrase"**: The extracted phenotypic feature (string).
+  - **"category"**: Use **"Abnormal"** for features present in the primary patient. Use **"FamilyHistory"** for features present in relatives.
+- Output strictly valid JSON. Do not use markdown or conversational filler.
+
+### EXAMPLES
+
+**Example 1**
+Input: "Proband has urinary & faecal retention and hypotonia (central and peripheral). No fever or vomiting. MRI showed cortical and cerebellar atrophy. Mother has history of seizures."
+
+Output:
+{
+ "phenotypes": [
+  {"phrase": "urinary retention", "category": "Abnormal"},
+  {"phrase": "faecal retention", "category": "Abnormal"},
+  {"phrase": "central hypotonia", "category": "Abnormal"},
+  {"phrase": "peripheral hypotonia", "category": "Abnormal"},
+  {"phrase": "cortical atrophy", "category": "Abnormal"},
+  {"phrase": "cerebellar atrophy", "category": "Abnormal"},
+  {"phrase": "seizures", "category": "FamilyHistory"}
+ ]
+}
+
+**Example 2**
+Input: "Nevoid basal cell carcinoma syndrome is a hereditary condition transmitted as an autosomal dominant trait with complete penetrance and variable expressivity. The syndrome is characterised by numerous basal cell carcinomas, odontogenic keratocysts of the jaws, palmar and/or plantar pits, skeletal abnormalities and intracranial calcifications. In this paper, the clinical features of 37 Italian patients are reviewed. Jaw cysts and calcification of falx cerebri were the most frequently observed anomalies."
+
+Output:
+{
+ "phenotypes": [
+  {"phrase": "autosomal dominant trait", "category": "Abnormal"},
+  {"phrase": "complete penetrance", "category": "Abnormal"},
+  {"phrase": "variable expressivity", "category": "Abnormal"},
+  {"phrase": "numerous basal cell carcinomas", "category": "Abnormal"},
+  {"phrase": "odontogenic keratocysts of the jaws", "category": "Abnormal"},
+  {"phrase": "palmar pits", "category": "Abnormal"},
+  {"phrase": "plantar pits", "category": "Abnormal"},
+  {"phrase": "skeletal abnormalities", "category": "Abnormal"},
+  {"phrase": "intracranial calcifications", "category": "Abnormal"},
+  {"phrase": "Jaw cysts", "category": "Abnormal"},
+  {"phrase": "calcification of falx cerebri", "category": "Abnormal"}
+ ]
+}
+
+**Example 3**
+Input: "Significant devewlopmental regression; height dentile: 2nd; Weigh centile: >9th Head circum centile: >50th. renal failure with nephrocalcinosis. retro- and micrognathia with limited mouth opening; Brachydactyly; Arthrogryposis (bilateral fixed contractures of fingers and bilateral talipes); Primary refractory T-cell histiocyte-rich large B cell lymphoma; Known to have inherited 12q1.20 microduplication; GTF3C1 (Chr16:27499599G>A c.3649C>T p.R1217W) homozygous; Suggested R14 panel"
+
+Output:
+{
+ "phenotypes": [
+  {"phrase": "Significant developmental regression", "category": "Abnormal"},
+  {"phrase": "height dentile: 2nd", "category": "Abnormal"},
+  {"phrase": "renal failure", "category": "Abnormal"},
+  {"phrase": "nephrocalcinosis", "category": "Abnormal"},
+  {"phrase": "retrognathia", "category": "Abnormal"},
+  {"phrase": "micrognathia", "category": "Abnormal"},
+  {"phrase": "limited mouth opening", "category": "Abnormal"},
+ {"phrase": "Brachydactyly", "category": "Abnormal"},
+  {"phrase": "Arthrogryposis", "category": "Abnormal"},
+  {"phrase": "bilateral fixed contractures of fingers", "category": "Abnormal"},
+  {"phrase": "bilateral talipes", "category": "Abnormal"},
+  {"phrase": "Primary refractory T-cell histiocyte-rich large B cell lymphoma", "category": "Abnormal"}
+ ]
+}
+
+**Example 4**
+Input: "Patient presents with proximal and distal muscle weakness, and absence of some middle or distal phalanges."
+
+Output:
+{
+ "phenotypes": [
+  {"phrase": "proximal muscle weakness", "category": "Abnormal"},
+  {"phrase": "distal muscle weakness", "category": "Abnormal"},
+  {"phrase": "absence of some middle phalanges", "category": "Abnormal"},
+  {"phrase": "absence of some distal phalanges", "category": "Abnormal"}
+ ]
+}
+2026-03-01 11:38:32 - INFO: Processing findings. Phrases found: ['progressively worsening shortness of breath', 'orthopnoea', 'exertional dyspnea', 'paroxysmal nocturnal dyspnea', 'left ventricular ejection fraction of 25%', 'left ventricular ejection fraction of 10%–15%', 'crystal methamphetamine abuse']
+2026-03-01 11:38:32 - INFO: --- Phrase Search Results for 'progressively worsening shortness of breath' ---
+2026-03-01 11:38:32 - INFO:   Rank 0: HP:0002094 ('Shortness of breath') - Score: 0.7106
+2026-03-01 11:38:32 - INFO:   Rank 1: HP:0002875 ('shortness of breath during exercise') - Score: 0.6751
+2026-03-01 11:38:32 - INFO:   Rank 2: HP:0003676 ('Worsens with time') - Score: 0.6669
+2026-03-01 11:38:32 - INFO:   Rank 3: HP:0002875 ('shortness of breath on exertion') - Score: 0.6617
+2026-03-01 11:38:32 - INFO:   Rank 4: HP:0006520 ('Progressive pulmonary function impairment') - Score: 0.6449
+2026-03-01 11:38:32 - INFO:   Rank 5: HP:0002875 ('short of breath on exertion') - Score: 0.6420
+2026-03-01 11:38:32 - INFO:   Rank 6: HP:0003323 ('Progressive muscle weakness') - Score: 0.6392
+2026-03-01 11:38:32 - INFO:   Rank 7: HP:0003678 ('Worsening quickly') - Score: 0.6356
+2026-03-01 11:38:32 - INFO:   Rank 8: HP:0002344 ('Progressive mental deterioration') - Score: 0.6323
+2026-03-01 11:38:32 - INFO:   Rank 9: HP:0033710 ('Shortness of breath at rest') - Score: 0.6264
+2026-03-01 11:38:32 - INFO:   Rank 10: HP:0002791 ('Slow breathing') - Score: 0.6261
+2026-03-01 11:38:32 - INFO:   Rank 11: HP:0001268 ('Progressive cognitive decline') - Score: 0.6208
+2026-03-01 11:38:32 - INFO:   Rank 12: HP:0005951 ('Progressive inspiratory stridor') - Score: 0.6201
+2026-03-01 11:38:32 - INFO:   Rank 13: HP:0007272 ('Progressive psychomotor deterioration') - Score: 0.6191
+2026-03-01 11:38:32 - INFO:   Rank 14: HP:0002344 ('Progressive neurologic deterioration') - Score: 0.6169
+2026-03-01 11:38:32 - INFO:   Rank 15: HP:0003323 ('Progressive muscular weakness') - Score: 0.6153
+2026-03-01 11:38:32 - INFO:   Rank 16: HP:0003677 ('Signs and symptoms worsen slowly with time') - Score: 0.6150
+2026-03-01 11:38:32 - INFO:   Rank 17: HP:0100812 ('Bad breath') - Score: 0.6130
+2026-03-01 11:38:32 - INFO:   Rank 18: HP:0007064 ('Progressive language deterioration') - Score: 0.6105
+2026-03-01 11:38:32 - INFO:   Rank 19: HP:0002094 ('Breathing difficulty') - Score: 0.6093
+2026-03-01 11:38:32 - INFO:   Rank 20: HP:0002344 ('Worsening neurological symptoms') - Score: 0.6090
+2026-03-01 11:38:32 - INFO:   Rank 21: HP:0002094 ('Difficult to breathe') - Score: 0.6059
+2026-03-01 11:38:32 - INFO:   Rank 22: HP:0002094 ('Difficulty breathing') - Score: 0.6053
+2026-03-01 11:38:32 - INFO:   Rank 23: HP:0001268 ('Cognitive decline, progressive') - Score: 0.6038
+2026-03-01 11:38:32 - INFO:   Rank 24: HP:0003323 ('Muscle weakness, progressive') - Score: 0.6032
+2026-03-01 11:38:32 - INFO:   Rank 25: HP:0002875 ('Shortness of breathing upon physical activity') - Score: 0.6027
+2026-03-01 11:38:32 - INFO:   Rank 26: HP:0002344 ('Neurologic deterioration, progressive') - Score: 0.6019
+2026-03-01 11:38:32 - INFO:   Rank 27: HP:0002875 ('soboe - shortness of breath on exertion') - Score: 0.6008
+2026-03-01 11:38:32 - INFO:   Rank 28: HP:0001730 ('Progressive hearing impairment') - Score: 0.5993
+2026-03-01 11:38:32 - INFO:   Rank 29: HP:0002191 ('Progressive spasticity') - Score: 0.5963
+2026-03-01 11:38:32 - INFO:   Rank 30: HP:0004881 ('Episodic slow breathing') - Score: 0.5958
+2026-03-01 11:38:32 - INFO:   Rank 31: HP:0005947 ('Decreased sensitivity to hypoxemia') - Score: 0.5949
+2026-03-01 11:38:32 - INFO:   Rank 32: HP:0005947 ('Decreased sensitivity to hypoxemia') - Score: 0.5949
+2026-03-01 11:38:32 - INFO:   Rank 33: HP:0002333 ('Motor deterioration') - Score: 0.5936
+2026-03-01 11:38:32 - INFO:   Rank 34: HP:0004885 ('Episodic difficulty breathing') - Score: 0.5927
+2026-03-01 11:38:32 - INFO:   Rank 35: HP:6001383 ('Bronchial narrowing') - Score: 0.5925
+2026-03-01 11:38:32 - INFO:   Rank 36: HP:0003676 ('Progressive disorder') - Score: 0.5923
+2026-03-01 11:38:32 - INFO:   Rank 37: HP:0008376 ('Breathy speech') - Score: 0.5907
+2026-03-01 11:38:32 - INFO:   Rank 38: HP:0009063 ('Progressive distal muscle weakness') - Score: 0.5898
+2026-03-01 11:38:32 - INFO:   Rank 39: HP:0009073 ('Progressive proximal muscle weakness') - Score: 0.5879
+2026-03-01 11:38:32 - INFO:   Rank 40: HP:0000726 ('dementia progressive') - Score: 0.5872
+2026-03-01 11:38:32 - INFO:   Rank 41: HP:0003677 ('Slowly progressive') - Score: 0.5871
+2026-03-01 11:38:32 - INFO:   Rank 42: HP:0002747 ('Decreased lung function due to weak breathing muscles') - Score: 0.5870
+2026-03-01 11:38:32 - INFO:   Rank 43: HP:0001268 ('mental deterioration') - Score: 0.5832
+2026-03-01 11:38:32 - INFO:   Rank 44: HP:0001268 ('Mental deterioration') - Score: 0.5832
+2026-03-01 11:38:32 - INFO: --- Final Search Results for 'progressively worsening shortness of breath' (Top 15) ---
+2026-03-01 11:38:32 - INFO:   Final Rank 0: HP:0002094 (Synonym: 'Shortness of breath') - Score: 0.7106
+2026-03-01 11:38:32 - INFO:   Final Rank 1: HP:0002875 (Synonym: 'shortness of breath during exercise') - Score: 0.6751
+2026-03-01 11:38:32 - INFO:   Final Rank 2: HP:0003676 (Synonym: 'Worsens with time') - Score: 0.6669
+2026-03-01 11:38:32 - INFO:   Final Rank 3: HP:0006520 (Synonym: 'Progressive pulmonary function impairment') - Score: 0.6449
+2026-03-01 11:38:32 - INFO:   Final Rank 4: HP:0003323 (Synonym: 'Progressive muscle weakness') - Score: 0.6392
+2026-03-01 11:38:32 - INFO:   Final Rank 5: HP:0003678 (Synonym: 'Worsening quickly') - Score: 0.6356
+2026-03-01 11:38:32 - INFO:   Final Rank 6: HP:0002344 (Synonym: 'Progressive mental deterioration') - Score: 0.6323
+2026-03-01 11:38:32 - INFO:   Final Rank 7: HP:0033710 (Synonym: 'Shortness of breath at rest') - Score: 0.6264
+2026-03-01 11:38:32 - INFO:   Final Rank 8: HP:0002791 (Synonym: 'Slow breathing') - Score: 0.6261
+2026-03-01 11:38:32 - INFO:   Final Rank 9: HP:0001268 (Synonym: 'Progressive cognitive decline') - Score: 0.6208
+2026-03-01 11:38:32 - INFO:   Final Rank 10: HP:0005951 (Synonym: 'Progressive inspiratory stridor') - Score: 0.6201
+2026-03-01 11:38:32 - INFO:   Final Rank 11: HP:0007272 (Synonym: 'Progressive psychomotor deterioration') - Score: 0.6191
+2026-03-01 11:38:32 - INFO:   Final Rank 12: HP:0003677 (Synonym: 'Signs and symptoms worsen slowly with time') - Score: 0.6150
+2026-03-01 11:38:32 - INFO:   Final Rank 13: HP:0100812 (Synonym: 'Bad breath') - Score: 0.6130
+2026-03-01 11:38:32 - INFO:   Final Rank 14: HP:0007064 (Synonym: 'Progressive language deterioration') - Score: 0.6105
+2026-03-01 11:38:32 - INFO: For phrase 'progressively worsening shortness of breath', matched context sentence: 'A 19-year-old man presented with a 15-month history of progressively worsening shortness of breath, orthopnoea, exertional dyspnea and paroxysmal nocturnal dyspnea'
+2026-03-01 11:38:32 - INFO: --- Phrase Search Results for 'orthopnoea' ---
+2026-03-01 11:38:32 - INFO:   Rank 0: HP:0012764 ('orthopnoea') - Score: 1.0000
+2026-03-01 11:38:32 - INFO:   Rank 1: HP:0012764 ('orthopnea') - Score: 0.8858
+2026-03-01 11:38:32 - INFO:   Rank 2: HP:0012764 ('Orthopnea') - Score: 0.8858
+2026-03-01 11:38:32 - INFO:   Rank 3: HP:0002104 ('apnoea') - Score: 0.8095
+2026-03-01 11:38:32 - INFO:   Rank 4: HP:0002104 ('Apnoea') - Score: 0.8095
+2026-03-01 11:38:32 - INFO:   Rank 5: HP:0002094 ('Dyspnoea') - Score: 0.7897
+2026-03-01 11:38:32 - INFO:   Rank 6: HP:0002104 ('apnoeas') - Score: 0.7824
+2026-03-01 11:38:32 - INFO:   Rank 7: HP:0002791 ('Under breathing') - Score: 0.7687
+2026-03-01 11:38:32 - INFO:   Rank 8: HP:0040213 ('hypopnoea') - Score: 0.7563
+2026-03-01 11:38:32 - INFO:   Rank 9: HP:0040213 ('hypopnoeas') - Score: 0.7371
+2026-03-01 11:38:32 - INFO:   Rank 10: HP:0012418 ('hypoxemias') - Score: 0.7218
+2026-03-01 11:38:32 - INFO:   Rank 11: HP:0002094 ('Difficulty breathing') - Score: 0.7209
+2026-03-01 11:38:32 - INFO:   Rank 12: HP:0012418 ('hypoxemia') - Score: 0.7192
+2026-03-01 11:38:32 - INFO:   Rank 13: HP:0012418 ('Hypoxemia') - Score: 0.7192
+2026-03-01 11:38:32 - INFO:   Rank 14: HP:0040213 ('hypopnea') - Score: 0.7177
+2026-03-01 11:38:32 - INFO:   Rank 15: HP:0040213 ('Hypopnea') - Score: 0.7177
+2026-03-01 11:38:32 - INFO:   Rank 16: HP:0002104 ('apnea') - Score: 0.7171
+2026-03-01 11:38:32 - INFO:   Rank 17: HP:0002104 ('Apnea') - Score: 0.7171
+2026-03-01 11:38:32 - INFO:   Rank 18: HP:0010535 ('sleep apnoea') - Score: 0.7148
+2026-03-01 11:38:32 - INFO:   Rank 19: HP:0010535 ('Sleep apnoea') - Score: 0.7148
+2026-03-01 11:38:32 - INFO:   Rank 20: HP:0040213 ('hypopneas') - Score: 0.7068
+2026-03-01 11:38:32 - INFO:   Rank 21: HP:0002098 ('Breathing difficulties') - Score: 0.7020
+2026-03-01 11:38:32 - INFO:   Rank 22: HP:0002791 ('Slow breathing') - Score: 0.7017
+2026-03-01 11:38:32 - INFO:   Rank 23: HP:0002094 ('Breathing difficulty') - Score: 0.6980
+2026-03-01 11:38:32 - INFO:   Rank 24: HP:0002791 ('Respiratory depression') - Score: 0.6964
+2026-03-01 11:38:32 - INFO:   Rank 25: HP:0002877 ('Nocturnal under breathing') - Score: 0.6959
+2026-03-01 11:38:32 - INFO:   Rank 26: HP:0012418 ('hypoxaemia') - Score: 0.6939
+2026-03-01 11:38:32 - INFO:   Rank 27: HP:0033710 ('Dyspnoea at rest') - Score: 0.6938
+2026-03-01 11:38:32 - INFO:   Rank 28: HP:0004881 ('Episodic under breathing') - Score: 0.6937
+2026-03-01 11:38:32 - INFO:   Rank 29: HP:0040213 ('Shallow breathing') - Score: 0.6932
+2026-03-01 11:38:32 - INFO:   Rank 30: HP:0002104 ('apneas') - Score: 0.6913
+2026-03-01 11:38:32 - INFO:   Rank 31: HP:0005943 ('Breathing cessation') - Score: 0.6859
+2026-03-01 11:38:32 - INFO:   Rank 32: HP:0030207 ('Paradoxical breathing') - Score: 0.6803
+2026-03-01 11:38:32 - INFO:   Rank 33: HP:0002870 ('osa - obstructive sleep apnoea') - Score: 0.6796
+2026-03-01 11:38:32 - INFO:   Rank 34: HP:0012418 ('arterial hypoxemia') - Score: 0.6776
+2026-03-01 11:38:32 - INFO:   Rank 35: HP:0002094 ('Dyspnea') - Score: 0.6752
+2026-03-01 11:38:32 - INFO:   Rank 36: HP:0002203 ('Respiratory paralysis') - Score: 0.6674
+2026-03-01 11:38:32 - INFO:   Rank 37: HP:0002789 ('tachypnoea') - Score: 0.6669
+2026-03-01 11:38:32 - INFO:   Rank 38: HP:0002094 ('Abnormal breathing') - Score: 0.6647
+2026-03-01 11:38:32 - INFO:   Rank 39: HP:0002094 ('Difficult to breathe') - Score: 0.6638
+2026-03-01 11:38:32 - INFO:   Rank 40: HP:0008376 ('Breathy speech') - Score: 0.6610
+2026-03-01 11:38:32 - INFO:   Rank 41: HP:0002791 ('Alveolar hypoventilation') - Score: 0.6590
+2026-03-01 11:38:32 - INFO:   Rank 42: HP:0034038 ('Silent hypoxemia') - Score: 0.6589
+2026-03-01 11:38:32 - INFO:   Rank 43: HP:0010535 ('sleep apnea') - Score: 0.6579
+2026-03-01 11:38:32 - INFO:   Rank 44: HP:0010535 ('Sleep apnea') - Score: 0.6579
+2026-03-01 11:38:32 - INFO: --- Final Search Results for 'orthopnoea' (Top 15) ---
+2026-03-01 11:38:32 - INFO:   Final Rank 0: HP:0012764 (Synonym: 'orthopnoea') - Score: 1.0000
+2026-03-01 11:38:32 - INFO:   Final Rank 1: HP:0002104 (Synonym: 'apnoea') - Score: 0.8095
+2026-03-01 11:38:32 - INFO:   Final Rank 2: HP:0002094 (Synonym: 'Dyspnoea') - Score: 0.7897
+2026-03-01 11:38:32 - INFO:   Final Rank 3: HP:0002791 (Synonym: 'Under breathing') - Score: 0.7687
+2026-03-01 11:38:32 - INFO:   Final Rank 4: HP:0040213 (Synonym: 'hypopnoea') - Score: 0.7563
+2026-03-01 11:38:32 - INFO:   Final Rank 5: HP:0012418 (Synonym: 'hypoxemias') - Score: 0.7218
+2026-03-01 11:38:32 - INFO:   Final Rank 6: HP:0010535 (Synonym: 'sleep apnoea') - Score: 0.7148
+2026-03-01 11:38:32 - INFO:   Final Rank 7: HP:0002098 (Synonym: 'Breathing difficulties') - Score: 0.7020
+2026-03-01 11:38:32 - INFO:   Final Rank 8: HP:0002877 (Synonym: 'Nocturnal under breathing') - Score: 0.6959
+2026-03-01 11:38:32 - INFO:   Final Rank 9: HP:0033710 (Synonym: 'Dyspnoea at rest') - Score: 0.6938
+2026-03-01 11:38:32 - INFO:   Final Rank 10: HP:0004881 (Synonym: 'Episodic under breathing') - Score: 0.6937
+2026-03-01 11:38:32 - INFO:   Final Rank 11: HP:0005943 (Synonym: 'Breathing cessation') - Score: 0.6859
+2026-03-01 11:38:32 - INFO:   Final Rank 12: HP:0030207 (Synonym: 'Paradoxical breathing') - Score: 0.6803
+2026-03-01 11:38:32 - INFO:   Final Rank 13: HP:0002870 (Synonym: 'osa - obstructive sleep apnoea') - Score: 0.6796
+2026-03-01 11:38:32 - INFO:   Final Rank 14: HP:0002203 (Synonym: 'Respiratory paralysis') - Score: 0.6674
+2026-03-01 11:38:32 - INFO: For phrase 'orthopnoea', matched context sentence: 'A 19-year-old man presented with a 15-month history of progressively worsening shortness of breath, orthopnoea, exertional dyspnea and paroxysmal nocturnal dyspnea'
+2026-03-01 11:38:32 - INFO: --- Phrase Search Results for 'exertional dyspnea' ---
+2026-03-01 11:38:32 - INFO:   Rank 0: HP:0002875 ('exertional dyspnea') - Score: 1.0000
+2026-03-01 11:38:32 - INFO:   Rank 1: HP:0002875 ('Exertional dyspnea') - Score: 1.0000
+2026-03-01 11:38:32 - INFO:   Rank 2: HP:0002875 ('dyspnea exertional') - Score: 0.9782
+2026-03-01 11:38:32 - INFO:   Rank 3: HP:0002875 ('exertion dyspnea') - Score: 0.9687
+2026-03-01 11:38:32 - INFO:   Rank 4: HP:0002875 ('dyspnea on exertion') - Score: 0.9328
+2026-03-01 11:38:32 - INFO:   Rank 5: HP:0002875 ('exertional dyspnoea') - Score: 0.9220
+2026-03-01 11:38:32 - INFO:   Rank 6: HP:0002875 ('Exertional dyspnoea') - Score: 0.9220
+2026-03-01 11:38:32 - INFO:   Rank 7: HP:0002875 ('dyspnoea exertional') - Score: 0.9131
+2026-03-01 11:38:32 - INFO:   Rank 8: HP:0002875 ('Exertional breathlessness') - Score: 0.8900
+2026-03-01 11:38:32 - INFO:   Rank 9: HP:0002875 ('dyspnoea on exertion') - Score: 0.8716
+2026-03-01 11:38:32 - INFO:   Rank 10: HP:0002875 ('breathlessness on exertion') - Score: 0.8213
+2026-03-01 11:38:32 - INFO:   Rank 11: HP:0002094 ('Dyspnea') - Score: 0.8110
+2026-03-01 11:38:32 - INFO:   Rank 12: HP:0030874 ('O2 desaturation on exertion') - Score: 0.7858
+2026-03-01 11:38:32 - INFO:   Rank 13: HP:0030874 ('Oxygen desaturation on exertion') - Score: 0.7764
+2026-03-01 11:38:32 - INFO:   Rank 14: HP:0002875 ('dyspnea on exertion (doe)') - Score: 0.7729
+2026-03-01 11:38:32 - INFO:   Rank 15: HP:0002875 ('short of breath on exertion') - Score: 0.7420
+2026-03-01 11:38:32 - INFO:   Rank 16: HP:0033710 ('Dyspnea at rest') - Score: 0.7274
+2026-03-01 11:38:32 - INFO:   Rank 17: HP:0002094 ('Dyspnoea') - Score: 0.7274
+2026-03-01 11:38:32 - INFO:   Rank 18: HP:0002875 ('shortness of breath on exertion') - Score: 0.7242
+2026-03-01 11:38:32 - INFO:   Rank 19: HP:0033710 ('Rest dyspnea') - Score: 0.7212
+2026-03-01 11:38:32 - INFO:   Rank 20: HP:0025286 ('Aggravated by exertion') - Score: 0.7108
+2026-03-01 11:38:32 - INFO:   Rank 21: HP:0002875 ('the patient experienced exertional dyspnea, characterized by labored breathing that worsened with physical activity.') - Score: 0.7096
+2026-03-01 11:38:32 - INFO:   Rank 22: HP:0002875 ('soboe - shortness of breath on exertion') - Score: 0.6943
+2026-03-01 11:38:32 - INFO:   Rank 23: HP:0025377 ('Exertion triggered symptoms') - Score: 0.6795
+2026-03-01 11:38:32 - INFO:   Rank 24: HP:0025377 ('Triggered by exertion') - Score: 0.6756
+2026-03-01 11:38:32 - INFO:   Rank 25: HP:0002094 ('Difficulty breathing') - Score: 0.6638
+2026-03-01 11:38:32 - INFO:   Rank 26: HP:0031352 ('Chest distress') - Score: 0.6579
+2026-03-01 11:38:32 - INFO:   Rank 27: HP:0002094 ('Breathing difficulty') - Score: 0.6548
+2026-03-01 11:38:32 - INFO:   Rank 28: HP:0033710 ('Dyspnoea at rest') - Score: 0.6542
+2026-03-01 11:38:32 - INFO:   Rank 29: HP:0002094 ('Difficult to breathe') - Score: 0.6540
+2026-03-01 11:38:32 - INFO:   Rank 30: HP:0012763 ('paroxysmal dyspnea') - Score: 0.6530
+2026-03-01 11:38:32 - INFO:   Rank 31: HP:0012763 ('Paroxysmal dyspnea') - Score: 0.6530
+2026-03-01 11:38:32 - INFO:   Rank 32: HP:0003710 ('Muscle cramps with exertion') - Score: 0.6518
+2026-03-01 11:38:32 - INFO:   Rank 33: HP:0003710 ('Muscle cramps on exertion') - Score: 0.6481
+2026-03-01 11:38:32 - INFO:   Rank 34: HP:4000007 ('Bronchospasm') - Score: 0.6411
+2026-03-01 11:38:32 - INFO:   Rank 35: HP:0004885 ('Episodic difficulty breathing') - Score: 0.6386
+2026-03-01 11:38:32 - INFO:   Rank 36: HP:0012652 ('exercise induced asthma') - Score: 0.6378
+2026-03-01 11:38:32 - INFO:   Rank 37: HP:0012652 ('exercise-induced asthma') - Score: 0.6297
+2026-03-01 11:38:32 - INFO:   Rank 38: HP:0012652 ('Exercise-induced asthma') - Score: 0.6297
+2026-03-01 11:38:32 - INFO:   Rank 39: HP:0012652 ('Exercise-induced asthma') - Score: 0.6297
+2026-03-01 11:38:32 - INFO:   Rank 40: HP:0002875 ('shortness of breath during exercise') - Score: 0.6290
+2026-03-01 11:38:32 - INFO:   Rank 41: HP:0012378 ('extreme fatigue') - Score: 0.6249
+2026-03-01 11:38:32 - INFO:   Rank 42: HP:0012378 ('fatigue extreme') - Score: 0.6147
+2026-03-01 11:38:32 - INFO:   Rank 43: HP:0012763 ('paroxysmal dyspnoea') - Score: 0.6115
+2026-03-01 11:38:32 - INFO:   Rank 44: HP:0012763 ('Paroxysmal dyspnoea') - Score: 0.6115
+2026-03-01 11:38:32 - INFO: --- Final Search Results for 'exertional dyspnea' (Top 13) ---
+2026-03-01 11:38:32 - INFO:   Final Rank 0: HP:0002875 (Synonym: 'exertional dyspnea') - Score: 1.0000
+2026-03-01 11:38:32 - INFO:   Final Rank 1: HP:0002094 (Synonym: 'Dyspnea') - Score: 0.8110
+2026-03-01 11:38:32 - INFO:   Final Rank 2: HP:0030874 (Synonym: 'O2 desaturation on exertion') - Score: 0.7858
+2026-03-01 11:38:32 - INFO:   Final Rank 3: HP:0033710 (Synonym: 'Dyspnea at rest') - Score: 0.7274
+2026-03-01 11:38:32 - INFO:   Final Rank 4: HP:0025286 (Synonym: 'Aggravated by exertion') - Score: 0.7108
+2026-03-01 11:38:32 - INFO:   Final Rank 5: HP:0025377 (Synonym: 'Exertion triggered symptoms') - Score: 0.6795
+2026-03-01 11:38:32 - INFO:   Final Rank 6: HP:0031352 (Synonym: 'Chest distress') - Score: 0.6579
+2026-03-01 11:38:32 - INFO:   Final Rank 7: HP:0012763 (Synonym: 'paroxysmal dyspnea') - Score: 0.6530
+2026-03-01 11:38:32 - INFO:   Final Rank 8: HP:0003710 (Synonym: 'Muscle cramps with exertion') - Score: 0.6518
+2026-03-01 11:38:32 - INFO:   Final Rank 9: HP:4000007 (Synonym: 'Bronchospasm') - Score: 0.6411
+2026-03-01 11:38:32 - INFO:   Final Rank 10: HP:0004885 (Synonym: 'Episodic difficulty breathing') - Score: 0.6386
+2026-03-01 11:38:32 - INFO:   Final Rank 11: HP:0012652 (Synonym: 'exercise induced asthma') - Score: 0.6378
+2026-03-01 11:38:32 - INFO:   Final Rank 12: HP:0012378 (Synonym: 'extreme fatigue') - Score: 0.6249
+2026-03-01 11:38:32 - INFO: For phrase 'exertional dyspnea', matched context sentence: 'A 19-year-old man presented with a 15-month history of progressively worsening shortness of breath, orthopnoea, exertional dyspnea and paroxysmal nocturnal dyspnea'
+2026-03-01 11:38:32 - INFO: --- Phrase Search Results for 'paroxysmal nocturnal dyspnea' ---
+2026-03-01 11:38:32 - INFO:   Rank 0: HP:0034807 ('Paroxysmal nocturnal dyspnea') - Score: 1.0000
+2026-03-01 11:38:32 - INFO:   Rank 1: HP:0034807 ('Paroxysmal nocturnal dyspnea') - Score: 1.0000
+2026-03-01 11:38:32 - INFO:   Rank 2: HP:0012763 ('paroxysmal dyspnea') - Score: 0.8736
+2026-03-01 11:38:32 - INFO:   Rank 3: HP:0012763 ('Paroxysmal dyspnea') - Score: 0.8736
+2026-03-01 11:38:32 - INFO:   Rank 4: HP:0012763 ('paroxysmal dyspnoea') - Score: 0.8062
+2026-03-01 11:38:32 - INFO:   Rank 5: HP:0012763 ('Paroxysmal dyspnoea') - Score: 0.8062
+2026-03-01 11:38:32 - INFO:   Rank 6: HP:0004818 ('paroxysmal nocturnal hemoglobinuria disorder') - Score: 0.7088
+2026-03-01 11:38:32 - INFO:   Rank 7: HP:0004818 ('paroxysmal nocturnal haemoglobinuria') - Score: 0.6956
+2026-03-01 11:38:32 - INFO:   Rank 8: HP:0004818 ('Paroxysmal nocturnal haemoglobinuria') - Score: 0.6956
+2026-03-01 11:38:32 - INFO:   Rank 9: HP:0004818 ('paroxysmal nocturnal hemoglobinuria') - Score: 0.6945
+2026-03-01 11:38:32 - INFO:   Rank 10: HP:0004818 ('Paroxysmal nocturnal hemoglobinuria') - Score: 0.6945
+2026-03-01 11:38:32 - INFO:   Rank 11: HP:0007166 ('Paroxysmal dyskinesia') - Score: 0.6945
+2026-03-01 11:38:32 - INFO:   Rank 12: HP:0007675 ('Progressive night blindness') - Score: 0.6830
+2026-03-01 11:38:32 - INFO:   Rank 13: HP:0007675 ('Progressive night blindness') - Score: 0.6830
+2026-03-01 11:38:32 - INFO:   Rank 14: HP:0006597 ('Diaphragmatic paralysis') - Score: 0.6820
+2026-03-01 11:38:32 - INFO:   Rank 15: HP:0006597 ('Diaphragmatic paralysis') - Score: 0.6820
+2026-03-01 11:38:32 - INFO:   Rank 16: HP:0004818 ('pnh - paroxysmal nocturnal hemoglobinuria') - Score: 0.6711
+2026-03-01 11:38:32 - INFO:   Rank 17: HP:0004818 ('pnh - paroxysmal nocturnal haemoglobinuria') - Score: 0.6685
+2026-03-01 11:38:32 - INFO:   Rank 18: HP:0002268 ('paroxysmal dystonia') - Score: 0.6659
+2026-03-01 11:38:32 - INFO:   Rank 19: HP:0002268 ('Paroxysmal dystonia') - Score: 0.6659
+2026-03-01 11:38:32 - INFO:   Rank 20: HP:0002877 ('Nocturnal hypopnea') - Score: 0.6602
+2026-03-01 11:38:32 - INFO:   Rank 21: HP:0012758 ('NDD') - Score: 0.6479
+2026-03-01 11:38:32 - INFO:   Rank 22: HP:0002877 ('Nocturnal under breathing') - Score: 0.6468
+2026-03-01 11:38:32 - INFO:   Rank 23: HP:0025298 ('Prolonged nocturnal sleep') - Score: 0.6467
+2026-03-01 11:38:32 - INFO:   Rank 24: HP:0004818 ('paroxysmal nocturnal hemoglobinuria (pnh)') - Score: 0.6456
+2026-03-01 11:38:32 - INFO:   Rank 25: HP:0025193 ('Posterolateral diaphragmatic hernia') - Score: 0.6300
+2026-03-01 11:38:32 - INFO:   Rank 26: HP:0030166 ('persistent night sweats') - Score: 0.6282
+2026-03-01 11:38:32 - INFO:   Rank 27: HP:0034312 ('Nocturnal hypoxemia') - Score: 0.6239
+2026-03-01 11:38:32 - INFO:   Rank 28: HP:0025301 ('Nocturnal') - Score: 0.6212
+2026-03-01 11:38:32 - INFO:   Rank 29: HP:0025096 ('Paroxysmal sneezing') - Score: 0.6195
+2026-03-01 11:38:32 - INFO:   Rank 30: HP:0000749 ('paroxysmal laughter attacks') - Score: 0.6178
+2026-03-01 11:38:32 - INFO:   Rank 31: HP:0002344 ('Progressive neurodegeneration') - Score: 0.6152
+2026-03-01 11:38:32 - INFO:   Rank 32: HP:0004757 ('Paroxysmal AF') - Score: 0.6137
+2026-03-01 11:38:32 - INFO:   Rank 33: HP:0006873 ('Symmetrical progressive peripheral demyelination') - Score: 0.6136
+2026-03-01 11:38:32 - INFO:   Rank 34: HP:0002131 ('Paroxysmal ataxia') - Score: 0.6126
+2026-03-01 11:38:32 - INFO:   Rank 35: HP:0007047 ('progressive atrophy of the dentate nucleus') - Score: 0.6103
+2026-03-01 11:38:32 - INFO:   Rank 36: HP:0007915 ('posterior polymorphous dystrophy') - Score: 0.6095
+2026-03-01 11:38:32 - INFO:   Rank 37: HP:0033710 ('Rest dyspnea') - Score: 0.6085
+2026-03-01 11:38:32 - INFO:   Rank 38: HP:0006549 ('Unilateral primary pulmonary dysgenesis') - Score: 0.6073
+2026-03-01 11:38:32 - INFO:   Rank 39: HP:0000749 ('Paroxysmal laughter') - Score: 0.6060
+2026-03-01 11:38:32 - INFO:   Rank 40: HP:0100252 ('progressive diaphyseal dysplasia') - Score: 0.6055
+2026-03-01 11:38:32 - INFO:   Rank 41: HP:0004757 ('paroxysmal atrial fibrillation') - Score: 0.6055
+2026-03-01 11:38:32 - INFO:   Rank 42: HP:0004757 ('Paroxysmal atrial fibrillation') - Score: 0.6055
+2026-03-01 11:38:32 - INFO:   Rank 43: HP:0007133 ('Progressive peripheral neuropathy') - Score: 0.6047
+2026-03-01 11:38:32 - INFO:   Rank 44: HP:0009113 ('diaphragmatic weakness') - Score: 0.6045
+2026-03-01 11:38:32 - INFO: --- Final Search Results for 'paroxysmal nocturnal dyspnea' (Top 15) ---
+2026-03-01 11:38:32 - INFO:   Final Rank 0: HP:0034807 (Synonym: 'Paroxysmal nocturnal dyspnea') - Score: 1.0000
+2026-03-01 11:38:32 - INFO:   Final Rank 1: HP:0012763 (Synonym: 'paroxysmal dyspnea') - Score: 0.8736
+2026-03-01 11:38:32 - INFO:   Final Rank 2: HP:0004818 (Synonym: 'paroxysmal nocturnal hemoglobinuria disorder') - Score: 0.7088
+2026-03-01 11:38:32 - INFO:   Final Rank 3: HP:0007166 (Synonym: 'Paroxysmal dyskinesia') - Score: 0.6945
+2026-03-01 11:38:32 - INFO:   Final Rank 4: HP:0007675 (Synonym: 'Progressive night blindness') - Score: 0.6830
+2026-03-01 11:38:32 - INFO:   Final Rank 5: HP:0006597 (Synonym: 'Diaphragmatic paralysis') - Score: 0.6820
+2026-03-01 11:38:32 - INFO:   Final Rank 6: HP:0002268 (Synonym: 'paroxysmal dystonia') - Score: 0.6659
+2026-03-01 11:38:32 - INFO:   Final Rank 7: HP:0002877 (Synonym: 'Nocturnal hypopnea') - Score: 0.6602
+2026-03-01 11:38:32 - INFO:   Final Rank 8: HP:0012758 (Synonym: 'NDD') - Score: 0.6479
+2026-03-01 11:38:32 - INFO:   Final Rank 9: HP:0025298 (Synonym: 'Prolonged nocturnal sleep') - Score: 0.6467
+2026-03-01 11:38:32 - INFO:   Final Rank 10: HP:0025193 (Synonym: 'Posterolateral diaphragmatic hernia') - Score: 0.6300
+2026-03-01 11:38:32 - INFO:   Final Rank 11: HP:0030166 (Synonym: 'persistent night sweats') - Score: 0.6282
+2026-03-01 11:38:32 - INFO:   Final Rank 12: HP:0034312 (Synonym: 'Nocturnal hypoxemia') - Score: 0.6239
+2026-03-01 11:38:32 - INFO:   Final Rank 13: HP:0025301 (Synonym: 'Nocturnal') - Score: 0.6212
+2026-03-01 11:38:32 - INFO:   Final Rank 14: HP:0025096 (Synonym: 'Paroxysmal sneezing') - Score: 0.6195
+2026-03-01 11:38:32 - INFO: For phrase 'paroxysmal nocturnal dyspnea', matched context sentence: 'A 19-year-old man presented with a 15-month history of progressively worsening shortness of breath, orthopnoea, exertional dyspnea and paroxysmal nocturnal dyspnea'
+2026-03-01 11:38:32 - INFO: --- Phrase Search Results for 'left ventricular ejection fraction of 25%' ---
+2026-03-01 11:38:32 - INFO:   Rank 0: HP:0012666 ('Severely reduced left ventricular ejection fraction') - Score: 0.7329
+2026-03-01 11:38:32 - INFO:   Rank 1: HP:0012664 ('Reduced left ventricular ejection fraction') - Score: 0.7165
+2026-03-01 11:38:32 - INFO:   Rank 2: HP:0012666 ('Severely reduced ejection fraction') - Score: 0.7001
+2026-03-01 11:38:32 - INFO:   Rank 3: HP:0034314 ('Abnormal left ventricular ejection fraction') - Score: 0.6815
+2026-03-01 11:38:32 - INFO:   Rank 4: HP:0012663 ('Mildly reduced left ventricular ejection fraction') - Score: 0.6776
+2026-03-01 11:38:32 - INFO:   Rank 5: HP:0012665 ('Moderately reduced left ventricular ejection fraction') - Score: 0.6734
+2026-03-01 11:38:32 - INFO:   Rank 6: HP:0012664 ('Reduced ejection fraction') - Score: 0.6663
+2026-03-01 11:38:32 - INFO:   Rank 7: HP:0032359 ('Decreased forced expiratory flow 25-75%') - Score: 0.6638
+2026-03-01 11:38:32 - INFO:   Rank 8: HP:0012663 ('mildly reduced ejection fraction in left ventricle') - Score: 0.6547
+2026-03-01 11:38:32 - INFO:   Rank 9: HP:0012663 ('Mildly reduced ejection fraction') - Score: 0.6504
+2026-03-01 11:38:32 - INFO:   Rank 10: HP:0012665 ('Moderately reduced ejection fraction') - Score: 0.6482
+2026-03-01 11:38:32 - INFO:   Rank 11: HP:0034313 ('Hyperdynamic left ventricular ejection fraction') - Score: 0.6416
+2026-03-01 11:38:32 - INFO:   Rank 12: HP:0032359 ('Decreased FEF25-75%') - Score: 0.6184
+2026-03-01 11:38:32 - INFO:   Rank 13: HP:0005162 ('Impaired left ventricular function') - Score: 0.5674
+2026-03-01 11:38:32 - INFO:   Rank 14: HP:0032360 ('Decreased prebronchodilator forced expiratory flow 25-75%') - Score: 0.5623
+2026-03-01 11:38:32 - INFO:   Rank 15: HP:0005162 ('Left ventricular failure') - Score: 0.5585
+2026-03-01 11:38:32 - INFO:   Rank 16: HP:0001706 ('efe - endocardial fibroelastosis') - Score: 0.5570
+2026-03-01 11:38:32 - INFO:   Rank 17: HP:0032361 ('Decreased post bronchodilator forced expiratory flow 25-75%') - Score: 0.5426
+2026-03-01 11:38:32 - INFO:   Rank 18: HP:0032361 ('Decreased postbronchodilator forced expiratory flow 25-75%') - Score: 0.5409
+2026-03-01 11:38:32 - INFO:   Rank 19: HP:0032360 ('Decreased pre bronchodilator forced expiratory flow 25-75%') - Score: 0.5405
+2026-03-01 11:38:32 - INFO:   Rank 20: HP:0005162 ('Left ventricular dysfunction') - Score: 0.5349
+2026-03-01 11:38:32 - INFO:   Rank 21: HP:0005162 ('Left ventricular impairment') - Score: 0.5345
+2026-03-01 11:38:32 - INFO:   Rank 22: HP:0033756 ('Decreased left ventricular end-diastolic volume') - Score: 0.5338
+2026-03-01 11:38:32 - INFO:   Rank 23: HP:0032360 ('Decreased pre-bronchodilator forced expiratory flow 25-75%') - Score: 0.5330
+2026-03-01 11:38:32 - INFO:   Rank 24: HP:0032361 ('Decreased post-bronchodilator forced expiratory flow 25-75%') - Score: 0.5283
+2026-03-01 11:38:32 - INFO:   Rank 25: HP:0005162 ('Abnormal left ventricular function') - Score: 0.5247
+2026-03-01 11:38:32 - INFO:   Rank 26: HP:0001706 ('endomyocardial fibroelastosis') - Score: 0.5236
+2026-03-01 11:38:32 - INFO:   Rank 27: HP:0006685 ('Endomyocardial fibrosis') - Score: 0.5233
+2026-03-01 11:38:32 - INFO:   Rank 28: HP:0033755 ('Increased left ventricular end-diastolic volume') - Score: 0.5204
+2026-03-01 11:38:32 - INFO:   Rank 29: HP:0025168 ('Left ventricular diastolic dysfunction') - Score: 0.5183
+2026-03-01 11:38:32 - INFO:   Rank 30: HP:0034386 ('Reduced left ventricular endsystolic diameter') - Score: 0.5167
+2026-03-01 11:38:32 - INFO:   Rank 31: HP:0100584 ('endocarditis') - Score: 0.5160
+2026-03-01 11:38:32 - INFO:   Rank 32: HP:0100584 ('Endocarditis') - Score: 0.5160
+2026-03-01 11:38:32 - INFO:   Rank 33: HP:0032342 ('Reduced forced expiratory volume in one second') - Score: 0.5130
+2026-03-01 11:38:32 - INFO:   Rank 34: HP:0034307 ('Elevated left ventricular end-diastolic diameter') - Score: 0.5095
+2026-03-01 11:38:32 - INFO:   Rank 35: HP:0001635 ('heart insufficiency') - Score: 0.5076
+2026-03-01 11:38:32 - INFO:   Rank 36: HP:0004383 ('Left ventricular hypoplasia') - Score: 0.5054
+2026-03-01 11:38:32 - INFO:   Rank 37: HP:0033754 ('Abnormal left ventricular end-diastolic volume') - Score: 0.5020
+2026-03-01 11:38:32 - INFO:   Rank 38: HP:0005162 ('Left-sided heart failure') - Score: 0.5012
+2026-03-01 11:38:32 - INFO:   Rank 39: HP:0001706 ('endocardial fibroelastosis') - Score: 0.5003
+2026-03-01 11:38:32 - INFO:   Rank 40: HP:0001706 ('Endocardial fibroelastosis') - Score: 0.5003
+2026-03-01 11:38:32 - INFO:   Rank 41: HP:0006685 ('endocardial fibrosis') - Score: 0.5002
+2026-03-01 11:38:32 - INFO:   Rank 42: HP:0006685 ('Endocardial fibrosis') - Score: 0.5002
+2026-03-01 11:38:32 - INFO:   Rank 43: HP:0032360 ('Decreased pre-bronchodilator FEF25-75%') - Score: 0.4996
+2026-03-01 11:38:32 - INFO:   Rank 44: HP:0009805 ('Low-output congestive heart failure') - Score: 0.4991
+2026-03-01 11:38:32 - INFO: --- Final Search Results for 'left ventricular ejection fraction of 25%' (Top 15) ---
+2026-03-01 11:38:32 - INFO:   Final Rank 0: HP:0012666 (Synonym: 'Severely reduced left ventricular ejection fraction') - Score: 0.7329
+2026-03-01 11:38:32 - INFO:   Final Rank 1: HP:0012664 (Synonym: 'Reduced left ventricular ejection fraction') - Score: 0.7165
+2026-03-01 11:38:32 - INFO:   Final Rank 2: HP:0034314 (Synonym: 'Abnormal left ventricular ejection fraction') - Score: 0.6815
+2026-03-01 11:38:32 - INFO:   Final Rank 3: HP:0012663 (Synonym: 'Mildly reduced left ventricular ejection fraction') - Score: 0.6776
+2026-03-01 11:38:32 - INFO:   Final Rank 4: HP:0012665 (Synonym: 'Moderately reduced left ventricular ejection fraction') - Score: 0.6734
+2026-03-01 11:38:32 - INFO:   Final Rank 5: HP:0032359 (Synonym: 'Decreased forced expiratory flow 25-75%') - Score: 0.6638
+2026-03-01 11:38:32 - INFO:   Final Rank 6: HP:0034313 (Synonym: 'Hyperdynamic left ventricular ejection fraction') - Score: 0.6416
+2026-03-01 11:38:32 - INFO:   Final Rank 7: HP:0005162 (Synonym: 'Impaired left ventricular function') - Score: 0.5674
+2026-03-01 11:38:32 - INFO:   Final Rank 8: HP:0032360 (Synonym: 'Decreased prebronchodilator forced expiratory flow 25-75%') - Score: 0.5623
+2026-03-01 11:38:32 - INFO:   Final Rank 9: HP:0001706 (Synonym: 'efe - endocardial fibroelastosis') - Score: 0.5570
+2026-03-01 11:38:32 - INFO:   Final Rank 10: HP:0032361 (Synonym: 'Decreased post bronchodilator forced expiratory flow 25-75%') - Score: 0.5426
+2026-03-01 11:38:32 - INFO:   Final Rank 11: HP:0033756 (Synonym: 'Decreased left ventricular end-diastolic volume') - Score: 0.5338
+2026-03-01 11:38:32 - INFO:   Final Rank 12: HP:0006685 (Synonym: 'Endomyocardial fibrosis') - Score: 0.5233
+2026-03-01 11:38:32 - INFO:   Final Rank 13: HP:0033755 (Synonym: 'Increased left ventricular end-diastolic volume') - Score: 0.5204
+2026-03-01 11:38:32 - INFO:   Final Rank 14: HP:0025168 (Synonym: 'Left ventricular diastolic dysfunction') - Score: 0.5183
+2026-03-01 11:38:32 - INFO: For phrase 'left ventricular ejection fraction of 25%', matched context sentence: 'He was found to have a left ventricular ejection fraction (left ventricular ejection fraction) of 25% and was eventually diagnosed with NIDCM'
+2026-03-01 11:38:32 - INFO: --- Phrase Search Results for 'left ventricular ejection fraction of 10%–15%' ---
+2026-03-01 11:38:32 - INFO:   Rank 0: HP:0012666 ('Severely reduced left ventricular ejection fraction') - Score: 0.6992
+2026-03-01 11:38:32 - INFO:   Rank 1: HP:0012665 ('Moderately reduced left ventricular ejection fraction') - Score: 0.6948
+2026-03-01 11:38:32 - INFO:   Rank 2: HP:0012664 ('Reduced left ventricular ejection fraction') - Score: 0.6923
+2026-03-01 11:38:32 - INFO:   Rank 3: HP:0012663 ('Mildly reduced left ventricular ejection fraction') - Score: 0.6899
+2026-03-01 11:38:32 - INFO:   Rank 4: HP:0012663 ('mildly reduced ejection fraction in left ventricle') - Score: 0.6753
+2026-03-01 11:38:32 - INFO:   Rank 5: HP:0012663 ('Mildly reduced ejection fraction') - Score: 0.6688
+2026-03-01 11:38:32 - INFO:   Rank 6: HP:0012666 ('Severely reduced ejection fraction') - Score: 0.6683
+2026-03-01 11:38:32 - INFO:   Rank 7: HP:0012665 ('Moderately reduced ejection fraction') - Score: 0.6679
+2026-03-01 11:38:32 - INFO:   Rank 8: HP:0034313 ('Hyperdynamic left ventricular ejection fraction') - Score: 0.6592
+2026-03-01 11:38:32 - INFO:   Rank 9: HP:0034314 ('Abnormal left ventricular ejection fraction') - Score: 0.6449
+2026-03-01 11:38:32 - INFO:   Rank 10: HP:0012664 ('Reduced ejection fraction') - Score: 0.6400
+2026-03-01 11:38:32 - INFO:   Rank 11: HP:0032359 ('Decreased FEF25-75%') - Score: 0.5903
+2026-03-01 11:38:32 - INFO:   Rank 12: HP:0032359 ('Decreased forced expiratory flow 25-75%') - Score: 0.5840
+2026-03-01 11:38:32 - INFO:   Rank 13: HP:0005162 ('Impaired left ventricular function') - Score: 0.5703
+2026-03-01 11:38:32 - INFO:   Rank 14: HP:0005162 ('Left ventricular failure') - Score: 0.5555
+2026-03-01 11:38:32 - INFO:   Rank 15: HP:0001706 ('efe - endocardial fibroelastosis') - Score: 0.5364
+2026-03-01 11:38:32 - INFO:   Rank 16: HP:0005162 ('Left-sided heart failure') - Score: 0.5228
+2026-03-01 11:38:32 - INFO:   Rank 17: HP:0005162 ('Abnormal left ventricular function') - Score: 0.5226
+2026-03-01 11:38:32 - INFO:   Rank 18: HP:0006685 ('Endomyocardial fibrosis') - Score: 0.5200
+2026-03-01 11:38:32 - INFO:   Rank 19: HP:0001706 ('endomyocardial fibroelastosis') - Score: 0.5197
+2026-03-01 11:38:32 - INFO:   Rank 20: HP:0032342 ('Reduced forced expiratory volume in one second') - Score: 0.5191
+2026-03-01 11:38:32 - INFO:   Rank 21: HP:0030877 ('Reduced FEV1/FVC ratio') - Score: 0.5165
+2026-03-01 11:38:32 - INFO:   Rank 22: HP:0005162 ('Left ventricular dysfunction') - Score: 0.5161
+2026-03-01 11:38:32 - INFO:   Rank 23: HP:0005162 ('Left ventricular impairment') - Score: 0.5159
+2026-03-01 11:38:32 - INFO:   Rank 24: HP:0005060 ('Limited elbow flexion/extension') - Score: 0.5152
+2026-03-01 11:38:32 - INFO:   Rank 25: HP:0032360 ('Decreased prebronchodilator forced expiratory flow 25-75%') - Score: 0.5111
+2026-03-01 11:38:32 - INFO:   Rank 26: HP:0006685 ('endocardial fibrosis') - Score: 0.5086
+2026-03-01 11:38:32 - INFO:   Rank 27: HP:0006685 ('Endocardial fibrosis') - Score: 0.5086
+2026-03-01 11:38:32 - INFO:   Rank 28: HP:0030682 ('left ventricular noncompaction') - Score: 0.5078
+2026-03-01 11:38:32 - INFO:   Rank 29: HP:0030682 ('Left ventricular noncompaction') - Score: 0.5078
+2026-03-01 11:38:32 - INFO:   Rank 30: HP:0001706 ('endocardial fibroelastosis') - Score: 0.5076
+2026-03-01 11:38:32 - INFO:   Rank 31: HP:0001706 ('Endocardial fibroelastosis') - Score: 0.5076
+2026-03-01 11:38:32 - INFO:   Rank 32: HP:0009805 ('Low-output congestive heart failure') - Score: 0.5027
+2026-03-01 11:38:32 - INFO:   Rank 33: HP:0011345 ('moderate expressive language delay') - Score: 0.4999
+2026-03-01 11:38:32 - INFO:   Rank 34: HP:0011345 ('Moderate expressive language delay') - Score: 0.4999
+2026-03-01 11:38:32 - INFO:   Rank 35: HP:0001635 ('Chronic heart failure') - Score: 0.4961
+2026-03-01 11:38:32 - INFO:   Rank 36: HP:0005152 ('Focal lipid cardiomyopathy') - Score: 0.4897
+2026-03-01 11:38:32 - INFO:   Rank 37: HP:0031317 ('Fatty infiltration of cardiac ventricle') - Score: 0.4896
+2026-03-01 11:38:32 - INFO:   Rank 38: HP:0001256 ('mild mental retardation (intelligence quotient 50-70)') - Score: 0.4869
+2026-03-01 11:38:32 - INFO:   Rank 39: HP:0012817 ('Noncompaction cardiomyopathy') - Score: 0.4862
+2026-03-01 11:38:32 - INFO:   Rank 40: HP:0033350 ('Elevated forced expiratory volume in one second') - Score: 0.4860
+2026-03-01 11:38:32 - INFO:   Rank 41: HP:0004383 ('Left ventricular hypoplasia') - Score: 0.4856
+2026-03-01 11:38:32 - INFO:   Rank 42: HP:0032355 ('Decreased peak expiratory flow') - Score: 0.4856
+2026-03-01 11:38:32 - INFO:   Rank 43: HP:0001635 ('myocardial failure') - Score: 0.4852
+2026-03-01 11:38:32 - INFO:   Rank 44: HP:0032360 ('Decreased pre-bronchodilator FEF25-75%') - Score: 0.4842
+2026-03-01 11:38:32 - INFO: --- Final Search Results for 'left ventricular ejection fraction of 10%–15%' (Top 15) ---
+2026-03-01 11:38:32 - INFO:   Final Rank 0: HP:0012666 (Synonym: 'Severely reduced left ventricular ejection fraction') - Score: 0.6992
+2026-03-01 11:38:32 - INFO:   Final Rank 1: HP:0012665 (Synonym: 'Moderately reduced left ventricular ejection fraction') - Score: 0.6948
+2026-03-01 11:38:32 - INFO:   Final Rank 2: HP:0012664 (Synonym: 'Reduced left ventricular ejection fraction') - Score: 0.6923
+2026-03-01 11:38:32 - INFO:   Final Rank 3: HP:0012663 (Synonym: 'Mildly reduced left ventricular ejection fraction') - Score: 0.6899
+2026-03-01 11:38:32 - INFO:   Final Rank 4: HP:0034313 (Synonym: 'Hyperdynamic left ventricular ejection fraction') - Score: 0.6592
+2026-03-01 11:38:32 - INFO:   Final Rank 5: HP:0034314 (Synonym: 'Abnormal left ventricular ejection fraction') - Score: 0.6449
+2026-03-01 11:38:32 - INFO:   Final Rank 6: HP:0032359 (Synonym: 'Decreased FEF25-75%') - Score: 0.5903
+2026-03-01 11:38:32 - INFO:   Final Rank 7: HP:0005162 (Synonym: 'Impaired left ventricular function') - Score: 0.5703
+2026-03-01 11:38:32 - INFO:   Final Rank 8: HP:0001706 (Synonym: 'efe - endocardial fibroelastosis') - Score: 0.5364
+2026-03-01 11:38:32 - INFO:   Final Rank 9: HP:0006685 (Synonym: 'Endomyocardial fibrosis') - Score: 0.5200
+2026-03-01 11:38:32 - INFO:   Final Rank 10: HP:0032342 (Synonym: 'Reduced forced expiratory volume in one second') - Score: 0.5191
+2026-03-01 11:38:32 - INFO:   Final Rank 11: HP:0030877 (Synonym: 'Reduced FEV1/FVC ratio') - Score: 0.5165
+2026-03-01 11:38:32 - INFO:   Final Rank 12: HP:0005060 (Synonym: 'Limited elbow flexion/extension') - Score: 0.5152
+2026-03-01 11:38:32 - INFO:   Final Rank 13: HP:0032360 (Synonym: 'Decreased prebronchodilator forced expiratory flow 25-75%') - Score: 0.5111
+2026-03-01 11:38:32 - INFO:   Final Rank 14: HP:0030682 (Synonym: 'left ventricular noncompaction') - Score: 0.5078
+2026-03-01 11:38:32 - INFO: For phrase 'left ventricular ejection fraction of 10%–15%', matched context sentence: 'After his left ventricular ejection fraction depreciated to 10%–15%, an implantable cardioverter defibrillator was implanted and a left ventricular assist device placed as a bridge to eventual orthotopic heart transplantation which took place 5 months after his initial presentation'
+2026-03-01 11:38:32 - INFO: --- Phrase Search Results for 'crystal methamphetamine abuse' ---
+2026-03-01 11:38:32 - INFO:   Rank 0: HP:0033519 ('Addictive methamphetamine use') - Score: 0.7883
+2026-03-01 11:38:32 - INFO:   Rank 1: HP:0033519 ('Methamphetamine addiction') - Score: 0.7702
+2026-03-01 11:38:32 - INFO:   Rank 2: HP:0033519 ('Methamphetamine dependence') - Score: 0.7582
+2026-03-01 11:38:32 - INFO:   Rank 3: HP:5200341 ('Addictive marijuana use') - Score: 0.6765
+2026-03-01 11:38:32 - INFO:   Rank 4: HP:5200341 ('Marijuana addiction') - Score: 0.6713
+2026-03-01 11:38:32 - INFO:   Rank 5: HP:6000990 ('Prenatal methamphetamine use') - Score: 0.6607
+2026-03-01 11:38:32 - INFO:   Rank 6: HP:6000990 ('Antenatal methamphetamine use') - Score: 0.6597
+2026-03-01 11:38:32 - INFO:   Rank 7: HP:6000990 ('Fetal methamphetamine exposure') - Score: 0.6531
+2026-03-01 11:38:32 - INFO:   Rank 8: HP:0033514 ('Addictive amphetamine use') - Score: 0.6435
+2026-03-01 11:38:32 - INFO:   Rank 9: HP:5200341 ('Addictive cannabis use') - Score: 0.6432
+2026-03-01 11:38:32 - INFO:   Rank 10: HP:6000990 ('Antenatal methamphetamine exposure') - Score: 0.6336
+2026-03-01 11:38:32 - INFO:   Rank 11: HP:5200341 ('Cannabis addiction') - Score: 0.6334
+2026-03-01 11:38:32 - INFO:   Rank 12: HP:6000990 ('Prenatal methamphetamine exposure') - Score: 0.6319
+2026-03-01 11:38:32 - INFO:   Rank 13: HP:6000990 ('Methamphetamine use during pregnancy') - Score: 0.6283
+2026-03-01 11:38:32 - INFO:   Rank 14: HP:0033512 ('Addictive stimulant use') - Score: 0.6277
+2026-03-01 11:38:32 - INFO:   Rank 15: HP:0033513 ('Addictive cocaine use') - Score: 0.6221
+2026-03-01 11:38:32 - INFO:   Rank 16: HP:0033514 ('Amphetamine addiction') - Score: 0.6158
+2026-03-01 11:38:32 - INFO:   Rank 17: HP:0030501 ('Macular crystals') - Score: 0.6137
+2026-03-01 11:38:32 - INFO:   Rank 18: HP:0033517 ('Addictive heroin use') - Score: 0.6132
+2026-03-01 11:38:32 - INFO:   Rank 19: HP:0033512 ('Stimulant dependence') - Score: 0.6086
+2026-03-01 11:38:32 - INFO:   Rank 20: HP:0033512 ('Stimulant addiction') - Score: 0.6031
+2026-03-01 11:38:32 - INFO:   Rank 21: HP:0033543 ('Addictive tobacco use') - Score: 0.6008
+2026-03-01 11:38:32 - INFO:   Rank 22: HP:0033514 ('Amphetamine dependence') - Score: 0.6001
+2026-03-01 11:38:32 - INFO:   Rank 23: HP:0033514 ('Dextroamphetamine addiction') - Score: 0.5983
+2026-03-01 11:38:32 - INFO:   Rank 24: HP:0033514 ('Dextroamphetamine dependence') - Score: 0.5977
+2026-03-01 11:38:32 - INFO:   Rank 25: HP:0033068 ('Medication crystalluria') - Score: 0.5970
+2026-03-01 11:38:32 - INFO:   Rank 26: HP:0033511 ('Addictive drug use') - Score: 0.5959
+2026-03-01 11:38:32 - INFO:   Rank 27: HP:0033518 ('Addictive methylphenidate use') - Score: 0.5953
+2026-03-01 11:38:32 - INFO:   Rank 28: HP:0033515 ('Addictive opioid use') - Score: 0.5920
+2026-03-01 11:38:32 - INFO:   Rank 29: HP:0033518 ('Methylphenidate addiction') - Score: 0.5885
+2026-03-01 11:38:32 - INFO:   Rank 30: HP:0033513 ('Cocaine addiction') - Score: 0.5819
+2026-03-01 11:38:32 - INFO:   Rank 31: HP:0033513 ('Cocaine dependence') - Score: 0.5809
+2026-03-01 11:38:32 - INFO:   Rank 32: HP:0033511 ('Drug addiction') - Score: 0.5808
+2026-03-01 11:38:32 - INFO:   Rank 33: HP:0033517 ('Heroin addiction') - Score: 0.5796
+2026-03-01 11:38:32 - INFO:   Rank 34: HP:0033543 ('Addictive nicotine use') - Score: 0.5790
+2026-03-01 11:38:32 - INFO:   Rank 35: HP:0033511 ('Addictive substance use') - Score: 0.5781
+2026-03-01 11:38:32 - INFO:   Rank 36: HP:6000990 ('Fetal meth exposure') - Score: 0.5772
+2026-03-01 11:38:32 - INFO:   Rank 37: HP:0033518 ('Methylphenidate dependence') - Score: 0.5766
+2026-03-01 11:38:32 - INFO:   Rank 38: HP:0000733 ('Abnormal repetitive mannerism') - Score: 0.5715
+2026-03-01 11:38:32 - INFO:   Rank 39: HP:0100022 ('Movement disorder') - Score: 0.5678
+2026-03-01 11:38:32 - INFO:   Rank 40: HP:5200336 ('Addictive video game use') - Score: 0.5657
+2026-03-01 11:38:32 - INFO:   Rank 41: HP:0030955 ('Addictive alcohol use') - Score: 0.5657
+2026-03-01 11:38:32 - INFO:   Rank 42: HP:0033517 ('Heroin dependence') - Score: 0.5600
+2026-03-01 11:38:32 - INFO:   Rank 43: HP:0020074 ('Crystalluria') - Score: 0.5569
+2026-03-01 11:38:32 - INFO:   Rank 44: HP:0005534 ('TMD') - Score: 0.5562
+2026-03-01 11:38:32 - INFO: --- Final Search Results for 'crystal methamphetamine abuse' (Top 15) ---
+2026-03-01 11:38:32 - INFO:   Final Rank 0: HP:0033519 (Synonym: 'Addictive methamphetamine use') - Score: 0.7883
+2026-03-01 11:38:32 - INFO:   Final Rank 1: HP:5200341 (Synonym: 'Addictive marijuana use') - Score: 0.6765
+2026-03-01 11:38:32 - INFO:   Final Rank 2: HP:6000990 (Synonym: 'Prenatal methamphetamine use') - Score: 0.6607
+2026-03-01 11:38:32 - INFO:   Final Rank 3: HP:0033514 (Synonym: 'Addictive amphetamine use') - Score: 0.6435
+2026-03-01 11:38:32 - INFO:   Final Rank 4: HP:0033512 (Synonym: 'Addictive stimulant use') - Score: 0.6277
+2026-03-01 11:38:32 - INFO:   Final Rank 5: HP:0033513 (Synonym: 'Addictive cocaine use') - Score: 0.6221
+2026-03-01 11:38:32 - INFO:   Final Rank 6: HP:0030501 (Synonym: 'Macular crystals') - Score: 0.6137
+2026-03-01 11:38:32 - INFO:   Final Rank 7: HP:0033517 (Synonym: 'Addictive heroin use') - Score: 0.6132
+2026-03-01 11:38:32 - INFO:   Final Rank 8: HP:0033543 (Synonym: 'Addictive tobacco use') - Score: 0.6008
+2026-03-01 11:38:32 - INFO:   Final Rank 9: HP:0033068 (Synonym: 'Medication crystalluria') - Score: 0.5970
+2026-03-01 11:38:32 - INFO:   Final Rank 10: HP:0033511 (Synonym: 'Addictive drug use') - Score: 0.5959
+2026-03-01 11:38:32 - INFO:   Final Rank 11: HP:0033518 (Synonym: 'Addictive methylphenidate use') - Score: 0.5953
+2026-03-01 11:38:32 - INFO:   Final Rank 12: HP:0033515 (Synonym: 'Addictive opioid use') - Score: 0.5920
+2026-03-01 11:38:32 - INFO:   Final Rank 13: HP:0000733 (Synonym: 'Abnormal repetitive mannerism') - Score: 0.5715
+2026-03-01 11:38:32 - INFO:   Final Rank 14: HP:0100022 (Synonym: 'Movement disorder') - Score: 0.5678
+2026-03-01 11:38:32 - INFO: For phrase 'crystal methamphetamine abuse', matched context sentence: 'His medical history was only significant for crystal methamphetamine abuse, although he denied using it in the 2-year period prior to this presentation'
+Processing Log for Patient ID: 21
+============================================================
+2026-03-01 12:58:07 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'progressively worsening shortness of breath'
+2026-03-01 12:58:09 - INFO: Mapping Result: Phrase='progressively worsening shortness of breath' -> HPO='HP:0002094' (Reason: ok)
+2026-03-01 12:58:09 - INFO: Generated HPO Term for index 305: HP:0002094
+Processing Log for Patient ID: 21
+============================================================
+2026-03-01 12:58:09 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'orthopnoea'
+2026-03-01 12:58:12 - INFO: Mapping Result: Phrase='orthopnoea' -> HPO='HP:0012764' (Reason: ok)
+2026-03-01 12:58:12 - INFO: Generated HPO Term for index 306: HP:0012764
+Processing Log for Patient ID: 21
+============================================================
+2026-03-01 12:58:12 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'left ventricular ejection fraction of 25%'
+2026-03-01 12:58:14 - INFO: Mapping Result: Phrase='left ventricular ejection fraction of 25%' -> HPO='HP:0012666' (Reason: ok)
+2026-03-01 12:58:14 - INFO: Generated HPO Term for index 309: HP:0012666
+Processing Log for Patient ID: 21
+============================================================
+2026-03-01 12:58:14 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'left ventricular ejection fraction of 10%–15%'
+2026-03-01 12:58:17 - INFO: Mapping Result: Phrase='left ventricular ejection fraction of 10%–15%' -> HPO='HP:0012666' (Reason: ok)
+2026-03-01 12:58:17 - INFO: Generated HPO Term for index 310: HP:0012666
+Processing Log for Patient ID: 21
+============================================================
+2026-03-01 12:58:17 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'crystal methamphetamine abuse'
+2026-03-01 12:58:20 - INFO: Mapping Result: Phrase='crystal methamphetamine abuse' -> HPO='HP:0033519' (Reason: ok)
+2026-03-01 12:58:20 - INFO: Generated HPO Term for index 311: HP:0033519

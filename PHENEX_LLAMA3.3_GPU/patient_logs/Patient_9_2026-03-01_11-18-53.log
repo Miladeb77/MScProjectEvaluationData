@@ -1,0 +1,2001 @@
+Processing Log for Patient ID: 9
+============================================================
+2026-03-01 11:31:11 - INFO: 
+============================================================
+>>> PROCESSING PATIENT ID: 9
+============================================================
+2026-03-01 11:31:11 - INFO: Running Layer I Abbreviation Handling...
+2026-03-01 11:31:11 - INFO: Starting smart abbreviation handling (Strict Case/Symbol Support)...
+2026-03-01 11:31:11 - INFO: Potential abbreviations identified: []
+2026-03-01 11:31:11 - INFO: Running Layer II Abbreviation Handling...
+2026-03-01 11:31:11 - INFO: Extracting high-value abbreviation candidates...
+2026-03-01 11:31:11 - INFO: Identified 2 abbreviations in note.
+2026-03-01 11:31:11 - INFO: Candidates JSON Output:
+{
+    "2D": [
+        "2-dimensional",
+        "gel electrophoresis",
+        "two dimensional",
+        "two dimensions"
+    ],
+    "PUVA": [
+        "UVA irradiation",
+        "long-wave ultraviolet light",
+        "oral psoralen with ultraviolet A",
+        "plus UVA radiation",
+        "psoralen plus UVA",
+        "psoralen plus ultraviolet A",
+        "psoralen plus ultraviolet light a",
+        "psoralen ultraviolet A",
+        "psoralen-UVA",
+        "ultraviolet irradiation",
+        "ultraviolet radiation"
+    ]
+}
+2026-03-01 11:31:11 - INFO: Sending candidates to LLM for disambiguation...
+2026-03-01 11:31:11 - INFO: *** LLM Call (Abbr Discovery) ***
+System Prompt: You are an expert clinical terminologist. Your goal is to normalize medical abbreviations ONLY when the context provides certainty.
+
+### TASK
+1. Identify Specialty: Analyze the 'clinical_note' to determine the primary medical domain (e.g., Genetics, Neurology, Cardiology).
+2. Disambiguate: For each abbreviation in 'candidates_to_analyze', select the long-form that fits that specific domain.
+3. Safety Check: If the true clinical meaning is missing from the list, or if the best candidate belongs to a different medical specialty than the note, you MUST return null.
+
+### CRITICAL RULES
+1. The Specialty Match Rule: Do not cross-pollinate specialties. If a note is about skeletal genetics (e.g., mentions 'pedigree', 'chromosome', 'loci'), do NOT select candidates from vascular surgery (e.g., 'Anterior Cerebral Artery') or other unrelated fields.
+2. Short Alphanumeric and Single-Letter Caution: Abbreviations like 'A1', 'B2', or single letters like 'X' and 'P' are extremely high-risk. Only expand them if:
+   - The full definition is explicitly provided elsewhere in the note.
+   - The context makes the expansion undeniable within the identified specialty.
+   Otherwise, return null.
+3. The 'Missing Candidate' Rule: If the context-appropriate meaning is NOT in the provided list, return null. Never pick the 'closest' fit or a 'likely' synonym if it is not in the list.
+4. Exploit On-Page Definitions: If a term is defined on-page (e.g., "Angelman Syndrome (AS)") and that full term exists in the candidate list, you MUST select it.
+5. Exact Match Only: You must select strings EXACTLY as they appear in the candidate list. Do not fix capitalisation or paraphrase.
+6. The Substitution Test (Grammar & Role): Before selecting a term, mentally substitute the candidate into the original sentence. Does it make grammatical and semantic sense?
+   - **Medication Slot**: If the text says "prescribed", "taking", or lists a dosage (e.g., "50mg of AB"), the abbreviation MUST be a **Drug**. Reject candidates that are Anatomy, Conditions, or Procedures.
+   - **Location Slot**: If the text says "at", "transferred to", or "clinic", the abbreviation MUST be a **Facility**. Reject Abstract Concepts (e.g., "Index", "Score").
+   - **Condition Slot**: If the text says "history of", "diagnosed with", the abbreviation MUST be a **Disease/Phenotype**. Reject Roles (e.g., "Physician Assistant") or Units of Measure.
+
+### INPUT FORMAT
+{ "clinical_note": "...", "candidates_to_analyze": { "ABBR": ["Option A", "Option B"] } }
+
+### OUTPUT FORMAT
+Return a strict JSON dictionary. Values must be the selected string or null.
+
+### EXAMPLES
+#### Example 1: Specialty Awareness (Success)
+Input Note: "Haplotype analysis of the BDA1 locus on chromosome 2q."
+Candidate 'BDA1': ["Type A1 Brachydactyly", "Big Data Analytics"]
+Output: { "BDA1": "Type A1 Brachydactyly" }
+
+#### Example 2: Specialty Mismatch (Safety Fallback)
+Input Note: "Brachydactyly type A1 inheritance patterns studied in a large pedigree."
+Candidate 'A1': ["a1 segment of anterior cerebral artery", "Primary Auditory Cortex"]
+Output: { "A1": null }
+(Reason: The note is about skeletal genetics. 'Anterior cerebral artery' is neurovascular. Since the correct genetic term is missing from the list, return null.)
+
+#### Example 3: Missing Candidate (Contextual)
+Input Note: "Microsatellite analysis of (CA)n repeats was performed."
+Candidate 'CA': ["Cancer Antigen", "Carcinoma", "Chromosome Aberrations"]
+Output: { "CA": null }
+(Reason: Context implies 'Cytosine-Adenine' repeats. That term is not in the list. Do not force-fit 'Chromosome Aberrations'.)
+
+#### Example 4: Ambiguity Fallback
+Input Note: "Subject 45. History of TM."
+Candidate 'TM': ["Tympanic Membrane", "Thalassemia Major"]
+Output: { "TM": null }
+(Reason: Context is insufficient to distinguish between a hearing issue and a blood disorder.)
+
+#### Example 5: Correct Single-Letter Match
+Input Note: "X inactivation studies were performed on cloned fibroblasts."
+Candidate 'X': ["extraction of tooth", "X chromosome"]
+Output: { "X": "X chromosome" }
+(Reason: Note is about genetics. 'X chromosome' is the specialty-appropriate term.)
+
+#### Example 6: Single-Letter Safety Fallback
+Input Note: "X inactivation studies were performed."
+Candidate 'X': ["extraction of tooth", "X-ray"]
+Output: { "X": null }
+(Reason: Context implies 'X chromosome', but that is not in the list. 'extraction of tooth' is Dental and 'X-ray' is Radiology. Neither fits the genetic context. Return null.)
+
+#### Example 7: Semantic Role Mismatch (Location vs. Concept)
+Input Note: "Patient recovered in PAC."
+Candidate 'PAC': ["Premature Atrial Contraction", "Pulmonary Artery Catheter"]
+Output: { "PAC": null }
+(Reason: The preposition "in" implies PAC is a **Location** (e.g., Post-Anesthesia Care Unit). The candidates are a **Heart Rhythm** and a **Device**. You cannot recover "in" a contraction. Return null.)
+
+#### Example 8: Semantic Role Mismatch (Medication vs. Anatomy)
+Input Note: "Started on 10mg of PA daily."
+Candidate 'PA': ["Pulmonary Artery", "Psoriatic Arthritis", "Physician Assistant"]
+Output: { "PA": null }
+(Reason: Dosage ("10mg") implies a **Medication**. Candidates are Anatomy, Condition, and Professional Role. None fit the semantic slot. Return null.)
+2026-03-01 11:31:29 - INFO: Expanded: 'PUVA' -> 'psoralen plus UVA'
+2026-03-01 11:31:29 - INFO: Expanded: '2D' -> '2-dimensional'
+2026-03-01 11:31:29 - INFO: Augmented note post-expansion:
+A 7-year-old female child was brought with complaints of tightness of skin since the past 1 year, starting on the lower limbs and gradually progressing to involve the whole body. Joint contractures resulting in severe disability were present since 5 months. She had no history of trauma or vaccination. There was no personal or family history of autoimmune disease, Raynaud's phenomenon, difficulty in swallowing, or retrosternal burning pain. On examination, there was generalized sclerosis of the skin involving the extremities, trunk, and face. Dyspigmented sclerotic plaques, few of them crusted, were seen all over the body. Her limbs were fixed by contractures to an extent that she could not walk [Figures ​[Figures11 and ​and2].2]. Chest expansion was reduced due to chest wall sclerosis. There was bilateral lagophthalmos and ectropion. Scars of previous healed ulcerations were seen on legs. Investigations showed hemoglobin of 7.1 g/dl and erythrocyte sedimentation rate of 53 mm in the first hour. Anti-nuclear antibody was positive (1:80, speckled pattern), anti-dsDNA and anti Scl-70 antibodies were negative. Chest radiograph and high resolution computed tomography-thorax were normal. Barium swallow showed evidence of gastroesophageal reflux. Pulmonary function test was not possible as patient was unable to blow. Radiographs of the limb bones were normal. Histopathology showed a sclerotic dermis with tightly packed collagen fibers, sclerosis involving the deeper layers of subcutaneous tissue and fascia with marked reduction of skin adnexae and a small amount of lymphohistiocytic inflammatory infiltrate. Patient was started on tablet methotrexate 7.5 mg/week. However, after 3 months, as there was no improvement, inj. methylprednisolone 15 mg/kg intravenously as a pulse for 3 consecutive days was added. The condition of the patient continued to deteriorate with increasing sclerosis, most evident in periorbital area [Figure 3], development of recalcitrant cutaneous ulcers, and cicatricial alopecia over scalp. Meanwhile, she started developing cyanotic discoloration of the digits of the right foot [Figure 4]. On evaluation, patient was found to have thrombosis of right dorsalis pedis artery. A normal 2-dimensional echocardiography ruled out a cardiac source. Heparin followed by oral warfarin, aspirin, and clopidogrel failed in preventing gangrene and autoamputation of the 2nd right toe. At this time, psoralen plus UVA with 8-methoxypsoralen was started. However, she could take only 2 sittings before succumbing due to septicemia.
+2026-03-01 11:31:29 - INFO: *** LLM Call (Extraction) ***
+System Prompt: You are an expert clinical annotator specialized in the Human Phenotype Ontology (HPO). Your task is to extract specific phrases from clinical text that describe **phenotypic abnormalities**.
+
+### OBJECTIVE
+Identify and extract all phrases describing signs, symptoms, laboratory findings, imaging results, behavioral features, and their modifiers. You must distinguish between features present in the **primary patient(s)** versus those present in **family members/relatives**.
+
+### EXTRACTION GUIDELINES
+Target the following categories based on HPO standards:
+
+1. **Physical Abnormalities**: Malformations or morphological deviations (e.g., "Palpebral edema", "Long slender fingers", "Orofacial clefts").
+2. **Clinical Symptoms**: Patient complaints or observations (e.g., "Cyanosis", "Seizures", "Fatigue").
+3. **Laboratory & Test Findings**: Abnormal biochemical, hormonal, or immunological results (e.g., "Hypernatremia", "Hypotaurinemia", "Anti-nuclear antibody positivity").
+4. **Imaging & Electrophysiology**: Specific findings from MRI, CT, ultrasound, or EEG (e.g., "Hippocampal sclerosis", "Generalized spike-wave discharges").
+5. **Behavioral & Neurodevelopmental**: Delays in milestones, psychiatric features, or cognitive issues (e.g., "Global developmental delay", "Infantile spasms", "Aggressive behavior").
+6. **Inheritance Patterns**: Modes of genetic transmission (e.g., "Autosomal dominant inheritance", "Sporadic", "X-linked recessive").EXTRACT THESE even if they appear in definitions or descriptions of the syndrome.
+7. **Contextual Modifiers**: Terms describing severity, onset, laterality, or progression (e.g., "Severe", "Infantile onset", "Bilateral", "Quotidian", "Progressive").
+
+### HANDLING COMPLEX PHRASING
+- **Split Coordinated Phrases**: If phenotypes are linked by conjunctions ('and', 'or', '&', 'with') or listed in parentheses, UNPACK them into separate full phrases.
+ - *Example*: "bilateral talipes (fixed on right; positional on left)" -> "Bilateral talipes", "Talipes, right side (fixed)", "Talipes, left side (positional)"
+ - *Example*: "cortical and cerebellar atrophy" -> "cortical atrophy", "cerebellar atrophy"
+ - *Example*: "small hypoplastic fingernails on the hands and feet" -> "small hypoplastic fingernails on the hands", "small hypoplastic fingernails on the feet"
+ - *Example*: "renal failure with nephrocalcinosis" -> "renal failure", "nephrocalcinosis"
+ - *Example*: "sensorineural hearing loss with tinnitus" -> "sensorineural hearing loss", "tinnitus"
+- **Contextual Propagation (Anatomy & Modifiers)**: Phenotypic phrases might be separated from their defining context (anatomy, timing, triggers) by sentence boundaries. If this is the case, you must **retrieve this missing context** from the surrounding narrative and attach it to the extracted phrase using brackets `[]` or natural adjectives. This ensures the phrase contains all necessary information.
+  - **Scenario 1: Anatomy (The "Orphan Phrase")**: If a phrase describes a generic structure (e.g., 'cysts', 'stenosis', 'walls', etc.) without naming the organ, find the organ in the preceding sentence.
+    - *Example*: "Ultrasound of the kidneys was performed. It revealed multiple small cysts." -> Extract: "multiple small [kidney] cysts"
+  - **Scenario 2: Spatial & Laterality**: If the side (left/right) or body part is mentioned earlier, propagate it to the specific finding.
+    - *Example*: "Examination of the left hand showed severe malformation. The fingers were fused." -> Extract: "fused fingers [of left hand]"
+  - **Scenario 3: Temporal & Onset**: If the timing (e.g., 'at birth', 'since childhood') is separated from the finding, attach it.
+    - *Example*: "Problems were noted immediately after birth, including dense cataracts." -> Extract: "[Congenital] dense cataracts"
+  - **Scenario 4: Pattern & Distribution**: If the quality or pattern or any other feature of a finding is described in a separate sentence, link it back to the main feature.
+    - *Example*: "A rash was noted on the trunk. It was reticular and itchy." -> Extract: "reticular rash [on trunk]", "itchy rash [on trunk]"
+- **Distribute Shared Nouns**: When two adjectives share a single noun, apply the noun to both adjectives to create complete phrases. Treat ranges ('mild to moderate') as two separate adjectives.
+ - *Example*: "fracture of the tibia and fibula" -> "fracture of the tibia", "fracture of the fibula"
+ - *Example*: "middle or distal phalanges" -> "middle phalanges", "distal phalanges"
+ - *Example*: "mild to moderate global developmental delay" -> "mild global developmental delay", "moderate global developmental delay"
+- **Reconstruct Non-Contiguous Phrases**: Connect descriptive modifiers to their subject even if separated by text.
+ - *Example*: "multiple episodes of seizures including some atypical febrile seizures. one episode was prolonged." -> "multiple episodes of seizures", "atypical febrile seizures", "prolonged seizures"
+- **Spelling Correction**: If a word is misspelled but the meaning is unambiguous, extract the corrected version (e.g., "hyporonia" -> "hypotonia").
+- **Preserve Specificity**: Extract the phrase exactly as written but ensure it retains full descriptive modifiers (e.g., extract "frequent tonic seizures", not just "tonic").
+
+### EXCLUSION RULES (STRICT)
+Do **NOT** extract the following:
+- **Negated Findings**: Do NOT extract features explicitly described as absent (e.g., do not extract "fever" from "no fever" or "denies chest pain").
+- **Normal Findings**: Do NOT extract descriptions of normal function, preserved abilities, intact reflexes, or unremarkable results (e.g., "normal hearing", "cranial nerves intact", "facial function preserved", "useful hearing").
+- **Genetics & Cytogenetics**: Do NOT extract genotypes, chromosomal abnormalities, or molecular mechanisms, even if they are large-scale changes.
+   - *Exclude*: Specific gene mutations (e.g., "p.Arg506Gln").
+   - *Exclude*: Chromosomal findings (e.g., "Trisomy 15", "Monosomy", "Microdeletion", "Translocation", "15q11-13 deletion").
+- **Medical Actions/Outcomes**: Do not extract surgeries, medications, therapies, or treatment successes (e.g., "Deep brain stimulation", "Aspirin", "Tumor control", "Resection"). These belong to the Medical Action Ontology (MAXO).
+- **Disease Names**: Do NOT extract broad syndrome names if they are the diagnosis itself (e.g., "Prader-Willi syndrome", "Down syndrome"). Focus on the *features* of the disease (e.g., "Hyperphagia", "Hypotonia").
+- **Neutral Attributes**: Do not extract normal measurements (e.g., "Level of taurine"). Only extract if the value is abnormal (e.g., "High taurine level").
+- **Demographics**: Do NOT extract age, race, or gender unless part of a specific phenotype.
+
+### FORMATTING INSTRUCTIONS
+- Return a single JSON object with one key: **"phenotypes"**.
+- The value of "phenotypes" must be a list of objects, where each object has:
+  - **"phrase"**: The extracted phenotypic feature (string).
+  - **"category"**: Use **"Abnormal"** for features present in the primary patient. Use **"FamilyHistory"** for features present in relatives.
+- Output strictly valid JSON. Do not use markdown or conversational filler.
+
+### EXAMPLES
+
+**Example 1**
+Input: "Proband has urinary & faecal retention and hypotonia (central and peripheral). No fever or vomiting. MRI showed cortical and cerebellar atrophy. Mother has history of seizures."
+
+Output:
+{
+ "phenotypes": [
+  {"phrase": "urinary retention", "category": "Abnormal"},
+  {"phrase": "faecal retention", "category": "Abnormal"},
+  {"phrase": "central hypotonia", "category": "Abnormal"},
+  {"phrase": "peripheral hypotonia", "category": "Abnormal"},
+  {"phrase": "cortical atrophy", "category": "Abnormal"},
+  {"phrase": "cerebellar atrophy", "category": "Abnormal"},
+  {"phrase": "seizures", "category": "FamilyHistory"}
+ ]
+}
+
+**Example 2**
+Input: "Nevoid basal cell carcinoma syndrome is a hereditary condition transmitted as an autosomal dominant trait with complete penetrance and variable expressivity. The syndrome is characterised by numerous basal cell carcinomas, odontogenic keratocysts of the jaws, palmar and/or plantar pits, skeletal abnormalities and intracranial calcifications. In this paper, the clinical features of 37 Italian patients are reviewed. Jaw cysts and calcification of falx cerebri were the most frequently observed anomalies."
+
+Output:
+{
+ "phenotypes": [
+  {"phrase": "autosomal dominant trait", "category": "Abnormal"},
+  {"phrase": "complete penetrance", "category": "Abnormal"},
+  {"phrase": "variable expressivity", "category": "Abnormal"},
+  {"phrase": "numerous basal cell carcinomas", "category": "Abnormal"},
+  {"phrase": "odontogenic keratocysts of the jaws", "category": "Abnormal"},
+  {"phrase": "palmar pits", "category": "Abnormal"},
+  {"phrase": "plantar pits", "category": "Abnormal"},
+  {"phrase": "skeletal abnormalities", "category": "Abnormal"},
+  {"phrase": "intracranial calcifications", "category": "Abnormal"},
+  {"phrase": "Jaw cysts", "category": "Abnormal"},
+  {"phrase": "calcification of falx cerebri", "category": "Abnormal"}
+ ]
+}
+
+**Example 3**
+Input: "Significant devewlopmental regression; height dentile: 2nd; Weigh centile: >9th Head circum centile: >50th. renal failure with nephrocalcinosis. retro- and micrognathia with limited mouth opening; Brachydactyly; Arthrogryposis (bilateral fixed contractures of fingers and bilateral talipes); Primary refractory T-cell histiocyte-rich large B cell lymphoma; Known to have inherited 12q1.20 microduplication; GTF3C1 (Chr16:27499599G>A c.3649C>T p.R1217W) homozygous; Suggested R14 panel"
+
+Output:
+{
+ "phenotypes": [
+  {"phrase": "Significant developmental regression", "category": "Abnormal"},
+  {"phrase": "height dentile: 2nd", "category": "Abnormal"},
+  {"phrase": "renal failure", "category": "Abnormal"},
+  {"phrase": "nephrocalcinosis", "category": "Abnormal"},
+  {"phrase": "retrognathia", "category": "Abnormal"},
+  {"phrase": "micrognathia", "category": "Abnormal"},
+  {"phrase": "limited mouth opening", "category": "Abnormal"},
+ {"phrase": "Brachydactyly", "category": "Abnormal"},
+  {"phrase": "Arthrogryposis", "category": "Abnormal"},
+  {"phrase": "bilateral fixed contractures of fingers", "category": "Abnormal"},
+  {"phrase": "bilateral talipes", "category": "Abnormal"},
+  {"phrase": "Primary refractory T-cell histiocyte-rich large B cell lymphoma", "category": "Abnormal"}
+ ]
+}
+
+**Example 4**
+Input: "Patient presents with proximal and distal muscle weakness, and absence of some middle or distal phalanges."
+
+Output:
+{
+ "phenotypes": [
+  {"phrase": "proximal muscle weakness", "category": "Abnormal"},
+  {"phrase": "distal muscle weakness", "category": "Abnormal"},
+  {"phrase": "absence of some middle phalanges", "category": "Abnormal"},
+  {"phrase": "absence of some distal phalanges", "category": "Abnormal"}
+ ]
+}
+2026-03-01 11:31:56 - INFO: Processing findings. Phrases found: ['tightness of skin', 'generalized sclerosis of the skin', 'dyspigmented sclerotic plaques', 'crusted sclerotic plaques', 'joint contractures', 'severe disability', 'reduced chest expansion', 'chest wall sclerosis', 'bilateral lagophthalmos', 'ectropion', 'scars of previous healed ulcerations', 'anemia', 'elevated erythrocyte sedimentation rate', 'positive anti-nuclear antibody', 'gastroesophageal reflux', 'sclerotic dermis', 'tightly packed collagen fibers', 'sclerosis involving the deeper layers of subcutaneous tissue and fascia', 'reduction of skin adnexae', 'lymphohistiocytic inflammatory infiltrate', 'cicatricial alopecia', 'cyanotic discoloration of the digits', 'thrombosis of right dorsalis pedis artery', 'gangrene', 'autoamputation of the 2nd right toe', 'septicemia']
+2026-03-01 11:31:56 - INFO: --- Phrase Search Results for 'tightness of skin' ---
+2026-03-01 11:31:56 - INFO:   Rank 0: HP:0100679 ('Tight skin') - Score: 0.9233
+2026-03-01 11:31:56 - INFO:   Rank 1: HP:0030053 ('Stiff skin') - Score: 0.7634
+2026-03-01 11:31:56 - INFO:   Rank 2: HP:0030053 ('Stiff skin') - Score: 0.7634
+2026-03-01 11:31:56 - INFO:   Rank 3: HP:0008067 ('Abnormally loose or stretchable skin') - Score: 0.7359
+2026-03-01 11:31:56 - INFO:   Rank 4: HP:0031352 ('Tightness of chest') - Score: 0.7311
+2026-03-01 11:31:56 - INFO:   Rank 5: HP:0031352 ('Tightness in chest') - Score: 0.7261
+2026-03-01 11:31:56 - INFO:   Rank 6: HP:0000973 ('Loose skin') - Score: 0.7223
+2026-03-01 11:31:56 - INFO:   Rank 7: HP:0031352 ('Chest tightness') - Score: 0.7074
+2026-03-01 11:31:56 - INFO:   Rank 8: HP:0000974 ('Stretchable skin') - Score: 0.7008
+2026-03-01 11:31:56 - INFO:   Rank 9: HP:0000974 ('Hyperextensible skin') - Score: 0.6840
+2026-03-01 11:31:56 - INFO:   Rank 10: HP:0000974 ('Skin hyperextensibility') - Score: 0.6828
+2026-03-01 11:31:56 - INFO:   Rank 11: HP:0000973 ('Loose and inelastic skin') - Score: 0.6681
+2026-03-01 11:31:56 - INFO:   Rank 12: HP:0008067 ('Abnormally loose or hyperelastic skin') - Score: 0.6671
+2026-03-01 11:31:56 - INFO:   Rank 13: HP:0000973 ('Skin laxity') - Score: 0.6621
+2026-03-01 11:31:56 - INFO:   Rank 14: HP:0007458 ('Focal hyperextensible skin') - Score: 0.6517
+2026-03-01 11:31:56 - INFO:   Rank 15: HP:0003725 ('Firm muscles') - Score: 0.6462
+2026-03-01 11:31:56 - INFO:   Rank 16: HP:0008067 ('Abnormally lax or hyperextensible skin') - Score: 0.6455
+2026-03-01 11:31:56 - INFO:   Rank 17: HP:0000973 ('Cutaneous laxity') - Score: 0.6414
+2026-03-01 11:31:56 - INFO:   Rank 18: HP:0025258 ('Stiff neck') - Score: 0.6391
+2026-03-01 11:31:56 - INFO:   Rank 19: HP:0025258 ('Stiff neck') - Score: 0.6391
+2026-03-01 11:31:56 - INFO:   Rank 20: HP:0011930 ('Hyperextensible skin of chest') - Score: 0.6362
+2026-03-01 11:31:56 - INFO:   Rank 21: HP:0011930 ('Stretchable chest skin') - Score: 0.6326
+2026-03-01 11:31:56 - INFO:   Rank 22: HP:0001030 ('fragile skin') - Score: 0.6312
+2026-03-01 11:31:56 - INFO:   Rank 23: HP:0001030 ('Fragile skin') - Score: 0.6312
+2026-03-01 11:31:56 - INFO:   Rank 24: HP:0001030 ('Fragile skin') - Score: 0.6312
+2026-03-01 11:31:56 - INFO:   Rank 25: HP:0001030 ('friable skin') - Score: 0.6286
+2026-03-01 11:31:56 - INFO:   Rank 26: HP:0011930 ('excessively stretchable chest skin') - Score: 0.6275
+2026-03-01 11:31:56 - INFO:   Rank 27: HP:0001030 ('skin fragility') - Score: 0.6268
+2026-03-01 11:31:56 - INFO:   Rank 28: HP:0001030 ('Skin fragility') - Score: 0.6268
+2026-03-01 11:31:56 - INFO:   Rank 29: HP:0033526 ('Heel cord tightness') - Score: 0.6219
+2026-03-01 11:31:56 - INFO:   Rank 30: HP:0001072 ('Thickened skin') - Score: 0.6205
+2026-03-01 11:31:56 - INFO:   Rank 31: HP:0001072 ('Thickened skin') - Score: 0.6205
+2026-03-01 11:31:56 - INFO:   Rank 32: HP:0000973 ('Lax skin') - Score: 0.6196
+2026-03-01 11:31:56 - INFO:   Rank 33: HP:0007425 ('Hyperextensible skin of face') - Score: 0.6146
+2026-03-01 11:31:56 - INFO:   Rank 34: HP:0025261 ('Stiff finger') - Score: 0.6118
+2026-03-01 11:31:56 - INFO:   Rank 35: HP:0025261 ('Stiff finger') - Score: 0.6118
+2026-03-01 11:31:56 - INFO:   Rank 36: HP:0003552 ('muscular stiffness') - Score: 0.6107
+2026-03-01 11:31:56 - INFO:   Rank 37: HP:0001387 ('joints stiff') - Score: 0.6095
+2026-03-01 11:31:56 - INFO:   Rank 38: HP:0001072 ('Thick skin') - Score: 0.6078
+2026-03-01 11:31:56 - INFO:   Rank 39: HP:0000977 ('Soft skin') - Score: 0.6078
+2026-03-01 11:31:56 - INFO:   Rank 40: HP:0000977 ('Soft skin') - Score: 0.6078
+2026-03-01 11:31:56 - INFO:   Rank 41: HP:0000974 ('Hyperelastic skin') - Score: 0.6047
+2026-03-01 11:31:56 - INFO:   Rank 42: HP:0007425 ('Stretchable face skin') - Score: 0.6043
+2026-03-01 11:31:56 - INFO:   Rank 43: HP:0003552 ('muscles stiffness') - Score: 0.6008
+2026-03-01 11:31:56 - INFO:   Rank 44: HP:0003552 ('muscle stiffness') - Score: 0.5998
+2026-03-01 11:31:56 - INFO: --- Final Search Results for 'tightness of skin' (Top 15) ---
+2026-03-01 11:31:56 - INFO:   Final Rank 0: HP:0100679 (Synonym: 'Tight skin') - Score: 0.9233
+2026-03-01 11:31:56 - INFO:   Final Rank 1: HP:0030053 (Synonym: 'Stiff skin') - Score: 0.7634
+2026-03-01 11:31:56 - INFO:   Final Rank 2: HP:0008067 (Synonym: 'Abnormally loose or stretchable skin') - Score: 0.7359
+2026-03-01 11:31:56 - INFO:   Final Rank 3: HP:0031352 (Synonym: 'Tightness of chest') - Score: 0.7311
+2026-03-01 11:31:56 - INFO:   Final Rank 4: HP:0000973 (Synonym: 'Loose skin') - Score: 0.7223
+2026-03-01 11:31:56 - INFO:   Final Rank 5: HP:0000974 (Synonym: 'Stretchable skin') - Score: 0.7008
+2026-03-01 11:31:56 - INFO:   Final Rank 6: HP:0007458 (Synonym: 'Focal hyperextensible skin') - Score: 0.6517
+2026-03-01 11:31:56 - INFO:   Final Rank 7: HP:0003725 (Synonym: 'Firm muscles') - Score: 0.6462
+2026-03-01 11:31:56 - INFO:   Final Rank 8: HP:0025258 (Synonym: 'Stiff neck') - Score: 0.6391
+2026-03-01 11:31:56 - INFO:   Final Rank 9: HP:0011930 (Synonym: 'Hyperextensible skin of chest') - Score: 0.6362
+2026-03-01 11:31:56 - INFO:   Final Rank 10: HP:0001030 (Synonym: 'fragile skin') - Score: 0.6312
+2026-03-01 11:31:56 - INFO:   Final Rank 11: HP:0033526 (Synonym: 'Heel cord tightness') - Score: 0.6219
+2026-03-01 11:31:56 - INFO:   Final Rank 12: HP:0001072 (Synonym: 'Thickened skin') - Score: 0.6205
+2026-03-01 11:31:56 - INFO:   Final Rank 13: HP:0007425 (Synonym: 'Hyperextensible skin of face') - Score: 0.6146
+2026-03-01 11:31:56 - INFO:   Final Rank 14: HP:0025261 (Synonym: 'Stiff finger') - Score: 0.6118
+2026-03-01 11:31:56 - INFO: For phrase 'tightness of skin', matched context sentence: 'A 7-year-old female child was brought with complaints of tightness of skin since the past 1 year, starting on the lower limbs and gradually progressing to involve the whole body'
+2026-03-01 11:31:56 - INFO: --- Phrase Search Results for 'generalized sclerosis of the skin' ---
+2026-03-01 11:31:56 - INFO:   Rank 0: HP:0006918 ('diffuse sclerosis') - Score: 0.7743
+2026-03-01 11:31:56 - INFO:   Rank 1: HP:0006918 ('Diffuse cerebral sclerosis') - Score: 0.7434
+2026-03-01 11:31:56 - INFO:   Rank 2: HP:0033491 ('Global mesangial sclerosis') - Score: 0.7398
+2026-03-01 11:31:56 - INFO:   Rank 3: HP:0004737 ('Global glomerulosclerosis') - Score: 0.7027
+2026-03-01 11:31:56 - INFO:   Rank 4: HP:0100324 ('sclerodermas') - Score: 0.6992
+2026-03-01 11:31:56 - INFO:   Rank 5: HP:0005464 ('Cranial sclerosis') - Score: 0.6951
+2026-03-01 11:31:56 - INFO:   Rank 6: HP:0001967 ('diffuse mesangial sclerosis') - Score: 0.6949
+2026-03-01 11:31:56 - INFO:   Rank 7: HP:0001967 ('Diffuse mesangial sclerosis') - Score: 0.6949
+2026-03-01 11:31:56 - INFO:   Rank 8: HP:0001072 ('Diffusely thickened skin') - Score: 0.6932
+2026-03-01 11:31:56 - INFO:   Rank 9: HP:0004054 ('Generalized sclerosis of hand bones') - Score: 0.6918
+2026-03-01 11:31:56 - INFO:   Rank 10: HP:0000973 ('Generalized elastolysis') - Score: 0.6898
+2026-03-01 11:31:56 - INFO:   Rank 11: HP:0025809 ('Generalized scaling') - Score: 0.6895
+2026-03-01 11:31:56 - INFO:   Rank 12: HP:0000096 ('glomerular sclerosis') - Score: 0.6860
+2026-03-01 11:31:56 - INFO:   Rank 13: HP:0000096 ('Glomerular sclerosis') - Score: 0.6860
+2026-03-01 11:31:56 - INFO:   Rank 14: HP:0000973 ('Generalised elastolysis') - Score: 0.6859
+2026-03-01 11:31:56 - INFO:   Rank 15: HP:0005789 ('Generalized osteosclerosis') - Score: 0.6841
+2026-03-01 11:31:56 - INFO:   Rank 16: HP:0100324 ('scleroderma (disease)') - Score: 0.6822
+2026-03-01 11:31:56 - INFO:   Rank 17: HP:0100324 ('disease scleroderma') - Score: 0.6809
+2026-03-01 11:31:56 - INFO:   Rank 18: HP:0005789 ('Generalised osteosclerosis') - Score: 0.6808
+2026-03-01 11:31:56 - INFO:   Rank 19: HP:0005652 ('Cortical sclerosis') - Score: 0.6801
+2026-03-01 11:31:56 - INFO:   Rank 20: HP:0100324 ('scleroderma') - Score: 0.6800
+2026-03-01 11:31:56 - INFO:   Rank 21: HP:0100324 ('Scleroderma') - Score: 0.6800
+2026-03-01 11:31:56 - INFO:   Rank 22: HP:0100324 ('Progressive systemic scleroderma') - Score: 0.6779
+2026-03-01 11:31:56 - INFO:   Rank 23: HP:0004054 ('Generalised sclerosis of hand bones') - Score: 0.6726
+2026-03-01 11:31:56 - INFO:   Rank 24: HP:0011354 ('Generalised abnormality of skin') - Score: 0.6701
+2026-03-01 11:31:56 - INFO:   Rank 25: HP:0100324 ('scleroderma disease') - Score: 0.6685
+2026-03-01 11:31:56 - INFO:   Rank 26: HP:0004330 ('Sclerosis of skull') - Score: 0.6678
+2026-03-01 11:31:56 - INFO:   Rank 27: HP:0007488 ('Diffuse skin atrophy') - Score: 0.6654
+2026-03-01 11:31:56 - INFO:   Rank 28: HP:0011354 ('Generalized abnormality of skin') - Score: 0.6631
+2026-03-01 11:31:56 - INFO:   Rank 29: HP:0011354 ('Generalized abnormality of skin') - Score: 0.6631
+2026-03-01 11:31:56 - INFO:   Rank 30: HP:0001967 ('Mesangial sclerosis') - Score: 0.6602
+2026-03-01 11:31:56 - INFO:   Rank 31: HP:0002230 ('Generalised hirsutism') - Score: 0.6571
+2026-03-01 11:31:56 - INFO:   Rank 32: HP:0000096 ('Glomerulosclerosis') - Score: 0.6570
+2026-03-01 11:31:56 - INFO:   Rank 33: HP:0002230 ('Generalized hirsutism') - Score: 0.6506
+2026-03-01 11:31:56 - INFO:   Rank 34: HP:0002197 ('Generalized seizures') - Score: 0.6506
+2026-03-01 11:31:56 - INFO:   Rank 35: HP:0001967 ('Diffuse mesangial sclerosis glomerulopathy') - Score: 0.6450
+2026-03-01 11:31:56 - INFO:   Rank 36: HP:0007504 ('Diffuse slow skin atrophy') - Score: 0.6397
+2026-03-01 11:31:56 - INFO:   Rank 37: HP:0000097 ('Focal and segmental glomerular sclerosis') - Score: 0.6393
+2026-03-01 11:31:56 - INFO:   Rank 38: HP:0012837 ('generalised') - Score: 0.6365
+2026-03-01 11:31:56 - INFO:   Rank 39: HP:0012837 ('Generalised') - Score: 0.6365
+2026-03-01 11:31:56 - INFO:   Rank 40: HP:0002197 ('Generalised seizures') - Score: 0.6351
+2026-03-01 11:31:56 - INFO:   Rank 41: HP:0012837 ('generalized') - Score: 0.6350
+2026-03-01 11:31:56 - INFO:   Rank 42: HP:0012837 ('Generalized') - Score: 0.6350
+2026-03-01 11:31:56 - INFO:   Rank 43: HP:0020267 ('Follicular sclerosis') - Score: 0.6347
+2026-03-01 11:31:56 - INFO:   Rank 44: HP:0006918 ('myelinoclastic diffuse sclerosis') - Score: 0.6328
+2026-03-01 11:31:56 - INFO: --- Final Search Results for 'generalized sclerosis of the skin' (Top 15) ---
+2026-03-01 11:31:56 - INFO:   Final Rank 0: HP:0006918 (Synonym: 'diffuse sclerosis') - Score: 0.7743
+2026-03-01 11:31:56 - INFO:   Final Rank 1: HP:0033491 (Synonym: 'Global mesangial sclerosis') - Score: 0.7398
+2026-03-01 11:31:56 - INFO:   Final Rank 2: HP:0004737 (Synonym: 'Global glomerulosclerosis') - Score: 0.7027
+2026-03-01 11:31:56 - INFO:   Final Rank 3: HP:0100324 (Synonym: 'sclerodermas') - Score: 0.6992
+2026-03-01 11:31:56 - INFO:   Final Rank 4: HP:0005464 (Synonym: 'Cranial sclerosis') - Score: 0.6951
+2026-03-01 11:31:56 - INFO:   Final Rank 5: HP:0001967 (Synonym: 'diffuse mesangial sclerosis') - Score: 0.6949
+2026-03-01 11:31:56 - INFO:   Final Rank 6: HP:0001072 (Synonym: 'Diffusely thickened skin') - Score: 0.6932
+2026-03-01 11:31:56 - INFO:   Final Rank 7: HP:0004054 (Synonym: 'Generalized sclerosis of hand bones') - Score: 0.6918
+2026-03-01 11:31:56 - INFO:   Final Rank 8: HP:0000973 (Synonym: 'Generalized elastolysis') - Score: 0.6898
+2026-03-01 11:31:56 - INFO:   Final Rank 9: HP:0025809 (Synonym: 'Generalized scaling') - Score: 0.6895
+2026-03-01 11:31:56 - INFO:   Final Rank 10: HP:0000096 (Synonym: 'glomerular sclerosis') - Score: 0.6860
+2026-03-01 11:31:56 - INFO:   Final Rank 11: HP:0005789 (Synonym: 'Generalized osteosclerosis') - Score: 0.6841
+2026-03-01 11:31:56 - INFO:   Final Rank 12: HP:0005652 (Synonym: 'Cortical sclerosis') - Score: 0.6801
+2026-03-01 11:31:56 - INFO:   Final Rank 13: HP:0011354 (Synonym: 'Generalised abnormality of skin') - Score: 0.6701
+2026-03-01 11:31:56 - INFO:   Final Rank 14: HP:0004330 (Synonym: 'Sclerosis of skull') - Score: 0.6678
+2026-03-01 11:31:56 - INFO: For phrase 'generalized sclerosis of the skin', matched context sentence: 'On examination, there was generalized sclerosis of the skin involving the extremities, trunk, and face'
+2026-03-01 11:31:56 - INFO: --- Phrase Search Results for 'dyspigmented sclerotic plaques' ---
+2026-03-01 11:31:56 - INFO:   Rank 0: HP:0031359 ('Cutaneous sclerotic plaque') - Score: 0.7830
+2026-03-01 11:31:56 - INFO:   Rank 1: HP:0012344 ('morphea plaques') - Score: 0.7230
+2026-03-01 11:31:56 - INFO:   Rank 2: HP:0001053 ('Hypopigmented skin patches') - Score: 0.6829
+2026-03-01 11:31:56 - INFO:   Rank 3: HP:0000592 ('abnormal blue sclerae') - Score: 0.6674
+2026-03-01 11:31:56 - INFO:   Rank 4: HP:0009719 ('Hypomelanotic macules') - Score: 0.6642
+2026-03-01 11:31:56 - INFO:   Rank 5: HP:0009719 ('Hypomelanotic macule') - Score: 0.6536
+2026-03-01 11:31:56 - INFO:   Rank 6: HP:0000592 ('Grey sclerae') - Score: 0.6534
+2026-03-01 11:31:56 - INFO:   Rank 7: HP:0000592 ('Gray sclerae') - Score: 0.6518
+2026-03-01 11:31:56 - INFO:   Rank 8: HP:0009727 ('Achromatic retinal patches') - Score: 0.6514
+2026-03-01 11:31:56 - INFO:   Rank 9: HP:0007680 ('Depigmented fundus') - Score: 0.6494
+2026-03-01 11:31:56 - INFO:   Rank 10: HP:0000592 ('thin, blue sclerae') - Score: 0.6454
+2026-03-01 11:31:56 - INFO:   Rank 11: HP:0005590 ('Patchy depigmentation') - Score: 0.6437
+2026-03-01 11:31:56 - INFO:   Rank 12: HP:0008476 ('Irregular sclerotic endplates') - Score: 0.6425
+2026-03-01 11:31:56 - INFO:   Rank 13: HP:0001034 ('Hyperpigmented skin patches') - Score: 0.6419
+2026-03-01 11:31:56 - INFO:   Rank 14: HP:0007832 ('Pigmentation of the sclera') - Score: 0.6413
+2026-03-01 11:31:56 - INFO:   Rank 15: HP:0020073 ('Hypopigmented macule') - Score: 0.6393
+2026-03-01 11:31:56 - INFO:   Rank 16: HP:0005590 ('Spotty hypopigmentation') - Score: 0.6391
+2026-03-01 11:31:56 - INFO:   Rank 17: HP:0005590 ('Spotty decreased pigmentation') - Score: 0.6353
+2026-03-01 11:31:56 - INFO:   Rank 18: HP:0025526 ('Erythematosquamous plaque') - Score: 0.6346
+2026-03-01 11:31:56 - INFO:   Rank 19: HP:0000592 ('blue sclerae') - Score: 0.6327
+2026-03-01 11:31:56 - INFO:   Rank 20: HP:0000592 ('Blue sclerae') - Score: 0.6327
+2026-03-01 11:31:56 - INFO:   Rank 21: HP:0007535 ('Hypopigmented streaks') - Score: 0.6315
+2026-03-01 11:31:56 - INFO:   Rank 22: HP:0032028 ('Macular dots') - Score: 0.6303
+2026-03-01 11:31:56 - INFO:   Rank 23: HP:0007858 ('Lacunar retinal depigmentation') - Score: 0.6280
+2026-03-01 11:31:56 - INFO:   Rank 24: HP:0007400 ('Irregular hyperpigmentation') - Score: 0.6274
+2026-03-01 11:31:56 - INFO:   Rank 25: HP:0031533 ('Multifocal sub-RPE deposits') - Score: 0.6274
+2026-03-01 11:31:56 - INFO:   Rank 26: HP:0025529 ('Hyperpigmented nodule') - Score: 0.6247
+2026-03-01 11:31:56 - INFO:   Rank 27: HP:0100256 ('senile plaque') - Score: 0.6224
+2026-03-01 11:31:56 - INFO:   Rank 28: HP:0001034 ('Hypermelanotic macule') - Score: 0.6213
+2026-03-01 11:31:56 - INFO:   Rank 29: HP:0100256 ('senile plaques') - Score: 0.6205
+2026-03-01 11:31:56 - INFO:   Rank 30: HP:0100256 ('Senile plaques') - Score: 0.6205
+2026-03-01 11:31:56 - INFO:   Rank 31: HP:0000592 ('blue scleras') - Score: 0.6195
+2026-03-01 11:31:56 - INFO:   Rank 32: HP:0007488 ('Diffuse skin atrophy') - Score: 0.6195
+2026-03-01 11:31:56 - INFO:   Rank 33: HP:0001034 ('Hyperpigmented spots') - Score: 0.6175
+2026-03-01 11:31:56 - INFO:   Rank 34: HP:0000953 ('Hyperpigmented lesion') - Score: 0.6169
+2026-03-01 11:31:56 - INFO:   Rank 35: HP:0007988 ('Macular hypopigmentation') - Score: 0.6161
+2026-03-01 11:31:56 - INFO:   Rank 36: HP:0011125 ('Abnormality of dermal melanosomes') - Score: 0.6161
+2026-03-01 11:31:56 - INFO:   Rank 37: HP:0005590 ('Patchy hypopigmentation') - Score: 0.6157
+2026-03-01 11:31:56 - INFO:   Rank 38: HP:0001010 ('hypopigmented skin') - Score: 0.6141
+2026-03-01 11:31:56 - INFO:   Rank 39: HP:0001010 ('Hypopigmented skin') - Score: 0.6141
+2026-03-01 11:31:56 - INFO:   Rank 40: HP:0007504 ('Diffuse slow skin atrophy') - Score: 0.6129
+2026-03-01 11:31:56 - INFO:   Rank 41: HP:0031530 ('Multifocal subretinal deposits') - Score: 0.6112
+2026-03-01 11:31:56 - INFO:   Rank 42: HP:0001010 ('skin hypopigmented') - Score: 0.6109
+2026-03-01 11:31:56 - INFO:   Rank 43: HP:0000592 ('blues sclerae') - Score: 0.6097
+2026-03-01 11:31:56 - INFO:   Rank 44: HP:0001010 ('skin hypopigment') - Score: 0.6088
+2026-03-01 11:31:56 - INFO: --- Final Search Results for 'dyspigmented sclerotic plaques' (Top 15) ---
+2026-03-01 11:31:56 - INFO:   Final Rank 0: HP:0031359 (Synonym: 'Cutaneous sclerotic plaque') - Score: 0.7830
+2026-03-01 11:31:56 - INFO:   Final Rank 1: HP:0012344 (Synonym: 'morphea plaques') - Score: 0.7230
+2026-03-01 11:31:56 - INFO:   Final Rank 2: HP:0001053 (Synonym: 'Hypopigmented skin patches') - Score: 0.6829
+2026-03-01 11:31:56 - INFO:   Final Rank 3: HP:0000592 (Synonym: 'abnormal blue sclerae') - Score: 0.6674
+2026-03-01 11:31:56 - INFO:   Final Rank 4: HP:0009719 (Synonym: 'Hypomelanotic macules') - Score: 0.6642
+2026-03-01 11:31:56 - INFO:   Final Rank 5: HP:0009727 (Synonym: 'Achromatic retinal patches') - Score: 0.6514
+2026-03-01 11:31:56 - INFO:   Final Rank 6: HP:0007680 (Synonym: 'Depigmented fundus') - Score: 0.6494
+2026-03-01 11:31:56 - INFO:   Final Rank 7: HP:0005590 (Synonym: 'Patchy depigmentation') - Score: 0.6437
+2026-03-01 11:31:56 - INFO:   Final Rank 8: HP:0008476 (Synonym: 'Irregular sclerotic endplates') - Score: 0.6425
+2026-03-01 11:31:56 - INFO:   Final Rank 9: HP:0001034 (Synonym: 'Hyperpigmented skin patches') - Score: 0.6419
+2026-03-01 11:31:56 - INFO:   Final Rank 10: HP:0007832 (Synonym: 'Pigmentation of the sclera') - Score: 0.6413
+2026-03-01 11:31:56 - INFO:   Final Rank 11: HP:0020073 (Synonym: 'Hypopigmented macule') - Score: 0.6393
+2026-03-01 11:31:56 - INFO:   Final Rank 12: HP:0025526 (Synonym: 'Erythematosquamous plaque') - Score: 0.6346
+2026-03-01 11:31:56 - INFO:   Final Rank 13: HP:0007535 (Synonym: 'Hypopigmented streaks') - Score: 0.6315
+2026-03-01 11:31:56 - INFO:   Final Rank 14: HP:0032028 (Synonym: 'Macular dots') - Score: 0.6303
+2026-03-01 11:31:56 - INFO: For phrase 'dyspigmented sclerotic plaques', matched context sentence: 'Dyspigmented sclerotic plaques, few of them crusted, were seen all over the body'
+2026-03-01 11:31:56 - INFO: --- Phrase Search Results for 'crusted sclerotic plaques' ---
+2026-03-01 11:31:56 - INFO:   Rank 0: HP:0031359 ('Cutaneous sclerotic plaque') - Score: 0.8515
+2026-03-01 11:31:56 - INFO:   Rank 1: HP:0020012 ('Crusted skin lesions') - Score: 0.7155
+2026-03-01 11:31:56 - INFO:   Rank 2: HP:0012344 ('morphea plaques') - Score: 0.6766
+2026-03-01 11:31:56 - INFO:   Rank 3: HP:0003991 ('Sclerotic ulna') - Score: 0.6493
+2026-03-01 11:31:56 - INFO:   Rank 4: HP:0000592 ('Grey sclerae') - Score: 0.6474
+2026-03-01 11:31:56 - INFO:   Rank 5: HP:0100256 ('senile plaque') - Score: 0.6413
+2026-03-01 11:31:56 - INFO:   Rank 6: HP:0002745 ('Oral white plaque') - Score: 0.6401
+2026-03-01 11:31:56 - INFO:   Rank 7: HP:0000592 ('Gray sclerae') - Score: 0.6396
+2026-03-01 11:31:56 - INFO:   Rank 8: HP:0100256 ('plaques') - Score: 0.6393
+2026-03-01 11:31:56 - INFO:   Rank 9: HP:0100256 ('senile plaques') - Score: 0.6344
+2026-03-01 11:31:56 - INFO:   Rank 10: HP:0100256 ('Senile plaques') - Score: 0.6344
+2026-03-01 11:31:56 - INFO:   Rank 11: HP:0100532 ('ocular scleritis') - Score: 0.6340
+2026-03-01 11:31:56 - INFO:   Rank 12: HP:0001474 ('Sclerotic scapulae') - Score: 0.6330
+2026-03-01 11:31:56 - INFO:   Rank 13: HP:0003880 ('Humeral sclerotic foci') - Score: 0.6289
+2026-03-01 11:31:56 - INFO:   Rank 14: HP:0006623 ('Sclerotic costochondral joints') - Score: 0.6286
+2026-03-01 11:31:56 - INFO:   Rank 15: HP:0005441 ('Sclerotic cranial sutures') - Score: 0.6263
+2026-03-01 11:31:56 - INFO:   Rank 16: HP:0100532 ('scleritis') - Score: 0.6208
+2026-03-01 11:31:56 - INFO:   Rank 17: HP:0100532 ('Scleritis') - Score: 0.6208
+2026-03-01 11:31:56 - INFO:   Rank 18: HP:0002694 ('Sclerotic skull base') - Score: 0.6171
+2026-03-01 11:31:56 - INFO:   Rank 19: HP:0000147 ('Sclerocystic ovaries') - Score: 0.6148
+2026-03-01 11:31:56 - INFO:   Rank 20: HP:0004240 ('Sclerotic foci within carpal bones') - Score: 0.6123
+2026-03-01 11:31:56 - INFO:   Rank 21: HP:0100861 ('Sclerotic vertebral body') - Score: 0.6040
+2026-03-01 11:31:56 - INFO:   Rank 22: HP:0200035 ('cutaneous plaque') - Score: 0.6026
+2026-03-01 11:31:56 - INFO:   Rank 23: HP:0200035 ('plaques skin') - Score: 0.6024
+2026-03-01 11:31:56 - INFO:   Rank 24: HP:0100324 ('scleroderma') - Score: 0.6018
+2026-03-01 11:31:56 - INFO:   Rank 25: HP:0100324 ('Scleroderma') - Score: 0.6018
+2026-03-01 11:31:56 - INFO:   Rank 26: HP:0007473 ('Crusting erythematous dermatitis') - Score: 0.6006
+2026-03-01 11:31:56 - INFO:   Rank 27: HP:0200035 ('skin plaque') - Score: 0.6005
+2026-03-01 11:31:56 - INFO:   Rank 28: HP:0200035 ('Skin plaque') - Score: 0.6005
+2026-03-01 11:31:56 - INFO:   Rank 29: HP:0008476 ('Irregular sclerotic endplates') - Score: 0.5994
+2026-03-01 11:31:56 - INFO:   Rank 30: HP:0000647 ('sclerocornea') - Score: 0.5986
+2026-03-01 11:31:56 - INFO:   Rank 31: HP:0000647 ('Sclerocornea') - Score: 0.5986
+2026-03-01 11:31:56 - INFO:   Rank 32: HP:0005464 ('Cranial sclerosis') - Score: 0.5982
+2026-03-01 11:31:56 - INFO:   Rank 33: HP:0100324 ('sclerodermas') - Score: 0.5974
+2026-03-01 11:31:56 - INFO:   Rank 34: HP:0100324 ('disease scleroderma') - Score: 0.5973
+2026-03-01 11:31:56 - INFO:   Rank 35: HP:0004576 ('Sclerotic vertebral endplates') - Score: 0.5959
+2026-03-01 11:31:56 - INFO:   Rank 36: HP:0030854 ('scleral staphyloma') - Score: 0.5942
+2026-03-01 11:31:56 - INFO:   Rank 37: HP:0030854 ('Scleral staphyloma') - Score: 0.5942
+2026-03-01 11:31:56 - INFO:   Rank 38: HP:0025526 ('Erythemato-squamous plaque') - Score: 0.5841
+2026-03-01 11:31:56 - INFO:   Rank 39: HP:0030823 ('Thick sclera') - Score: 0.5813
+2026-03-01 11:31:56 - INFO:   Rank 40: HP:0100324 ('scleroderma disease') - Score: 0.5789
+2026-03-01 11:31:56 - INFO:   Rank 41: HP:0000592 ('blues sclerae') - Score: 0.5783
+2026-03-01 11:31:56 - INFO:   Rank 42: HP:0007832 ('Pigmentation of the sclera') - Score: 0.5777
+2026-03-01 11:31:56 - INFO:   Rank 43: HP:0031948 ('Snowball lesion of corpus callosum') - Score: 0.5743
+2026-03-01 11:31:56 - INFO:   Rank 44: HP:0550003 ('Proximal scleroderma') - Score: 0.5736
+2026-03-01 11:31:56 - INFO: --- Final Search Results for 'crusted sclerotic plaques' (Top 15) ---
+2026-03-01 11:31:56 - INFO:   Final Rank 0: HP:0031359 (Synonym: 'Cutaneous sclerotic plaque') - Score: 0.8515
+2026-03-01 11:31:56 - INFO:   Final Rank 1: HP:0020012 (Synonym: 'Crusted skin lesions') - Score: 0.7155
+2026-03-01 11:31:56 - INFO:   Final Rank 2: HP:0012344 (Synonym: 'morphea plaques') - Score: 0.6766
+2026-03-01 11:31:56 - INFO:   Final Rank 3: HP:0003991 (Synonym: 'Sclerotic ulna') - Score: 0.6493
+2026-03-01 11:31:56 - INFO:   Final Rank 4: HP:0000592 (Synonym: 'Grey sclerae') - Score: 0.6474
+2026-03-01 11:31:56 - INFO:   Final Rank 5: HP:0100256 (Synonym: 'senile plaque') - Score: 0.6413
+2026-03-01 11:31:56 - INFO:   Final Rank 6: HP:0002745 (Synonym: 'Oral white plaque') - Score: 0.6401
+2026-03-01 11:31:56 - INFO:   Final Rank 7: HP:0100532 (Synonym: 'ocular scleritis') - Score: 0.6340
+2026-03-01 11:31:56 - INFO:   Final Rank 8: HP:0001474 (Synonym: 'Sclerotic scapulae') - Score: 0.6330
+2026-03-01 11:31:56 - INFO:   Final Rank 9: HP:0003880 (Synonym: 'Humeral sclerotic foci') - Score: 0.6289
+2026-03-01 11:31:56 - INFO:   Final Rank 10: HP:0006623 (Synonym: 'Sclerotic costochondral joints') - Score: 0.6286
+2026-03-01 11:31:56 - INFO:   Final Rank 11: HP:0005441 (Synonym: 'Sclerotic cranial sutures') - Score: 0.6263
+2026-03-01 11:31:56 - INFO:   Final Rank 12: HP:0002694 (Synonym: 'Sclerotic skull base') - Score: 0.6171
+2026-03-01 11:31:56 - INFO:   Final Rank 13: HP:0000147 (Synonym: 'Sclerocystic ovaries') - Score: 0.6148
+2026-03-01 11:31:56 - INFO:   Final Rank 14: HP:0004240 (Synonym: 'Sclerotic foci within carpal bones') - Score: 0.6123
+2026-03-01 11:31:56 - INFO: For phrase 'crusted sclerotic plaques', matched context sentence: 'Dyspigmented sclerotic plaques, few of them crusted, were seen all over the body'
+2026-03-01 11:31:56 - INFO: --- Phrase Search Results for 'joint contractures' ---
+2026-03-01 11:31:56 - INFO:   Rank 0: HP:0034392 ('Joint contracture') - Score: 0.9712
+2026-03-01 11:31:56 - INFO:   Rank 1: HP:0002803 ('Congenital joint contractures') - Score: 0.9514
+2026-03-01 11:31:56 - INFO:   Rank 2: HP:0003121 ('Limb joint contracture') - Score: 0.9318
+2026-03-01 11:31:56 - INFO:   Rank 3: HP:0003121 ('Limb contractures') - Score: 0.9124
+2026-03-01 11:31:56 - INFO:   Rank 4: HP:0034681 ('Finger joint contracture') - Score: 0.9119
+2026-03-01 11:31:56 - INFO:   Rank 5: HP:0002803 ('congenital contractures') - Score: 0.9083
+2026-03-01 11:31:56 - INFO:   Rank 6: HP:0009473 ('joint contracture of hand') - Score: 0.8877
+2026-03-01 11:31:56 - INFO:   Rank 7: HP:0001371 ('Flexion contractures') - Score: 0.8868
+2026-03-01 11:31:56 - INFO:   Rank 8: HP:0008366 ('Foot joint contracture') - Score: 0.8814
+2026-03-01 11:31:56 - INFO:   Rank 9: HP:0002828 ('Multiple joint contractures') - Score: 0.8752
+2026-03-01 11:31:56 - INFO:   Rank 10: HP:0034392 ('Contracture') - Score: 0.8752
+2026-03-01 11:31:56 - INFO:   Rank 11: HP:0001371 ('Flexion contractures of joints') - Score: 0.8721
+2026-03-01 11:31:56 - INFO:   Rank 12: HP:0009473 ('contracture of hand joint') - Score: 0.8716
+2026-03-01 11:31:56 - INFO:   Rank 13: HP:0003273 ('Hip contractures') - Score: 0.8682
+2026-03-01 11:31:56 - INFO:   Rank 14: HP:0002803 ('Congenital contracture') - Score: 0.8674
+2026-03-01 11:31:56 - INFO:   Rank 15: HP:0001371 ('flexion contracture of joint') - Score: 0.8665
+2026-03-01 11:31:56 - INFO:   Rank 16: HP:0001371 ('flexion contracture') - Score: 0.8649
+2026-03-01 11:31:56 - INFO:   Rank 17: HP:0001371 ('Flexion contracture') - Score: 0.8649
+2026-03-01 11:31:56 - INFO:   Rank 18: HP:0005997 ('Neck joint contracture') - Score: 0.8647
+2026-03-01 11:31:56 - INFO:   Rank 19: HP:0005997 ('Neck joint contracture') - Score: 0.8647
+2026-03-01 11:31:56 - INFO:   Rank 20: HP:0005879 ('Congenital finger contractures') - Score: 0.8644
+2026-03-01 11:31:56 - INFO:   Rank 21: HP:0001371 ('contractures flexion') - Score: 0.8633
+2026-03-01 11:31:56 - INFO:   Rank 22: HP:0005830 ('Toe contractures') - Score: 0.8629
+2026-03-01 11:31:56 - INFO:   Rank 23: HP:0034675 ('Toe joint contracture') - Score: 0.8625
+2026-03-01 11:31:56 - INFO:   Rank 24: HP:0001239 ('Wrist contracture') - Score: 0.8616
+2026-03-01 11:31:56 - INFO:   Rank 25: HP:0009473 ('Joint contracture of the hand') - Score: 0.8541
+2026-03-01 11:31:56 - INFO:   Rank 26: HP:0005876 ('Joint contractures, progressive') - Score: 0.8522
+2026-03-01 11:31:56 - INFO:   Rank 27: HP:0034671 ('Knee contractures') - Score: 0.8519
+2026-03-01 11:31:56 - INFO:   Rank 28: HP:0009473 ('contracture of joint of hand') - Score: 0.8469
+2026-03-01 11:31:56 - INFO:   Rank 29: HP:0001371 ('contracture flexion') - Score: 0.8456
+2026-03-01 11:31:56 - INFO:   Rank 30: HP:0002828 ('contracture of multiple joints') - Score: 0.8426
+2026-03-01 11:31:56 - INFO:   Rank 31: HP:0034671 ('Knee contracture') - Score: 0.8420
+2026-03-01 11:31:56 - INFO:   Rank 32: HP:0005745 ('Congenital foot contractures') - Score: 0.8404
+2026-03-01 11:31:56 - INFO:   Rank 33: HP:0003273 ('Hip contracture') - Score: 0.8401
+2026-03-01 11:31:56 - INFO:   Rank 34: HP:0008366 ('contracture of foot joint') - Score: 0.8325
+2026-03-01 11:31:56 - INFO:   Rank 35: HP:0033333 ('Jaw contracture') - Score: 0.8319
+2026-03-01 11:31:56 - INFO:   Rank 36: HP:0005781 ('Contractures of the large joints') - Score: 0.8316
+2026-03-01 11:31:56 - INFO:   Rank 37: HP:0034677 ('Ankle contracture') - Score: 0.8306
+2026-03-01 11:31:56 - INFO:   Rank 38: HP:0009473 ('Contractures involving the hands') - Score: 0.8304
+2026-03-01 11:31:56 - INFO:   Rank 39: HP:0002804 ('Multiple congenital contractures') - Score: 0.8295
+2026-03-01 11:31:56 - INFO:   Rank 40: HP:0100360 ('Upper-limb joint contracture') - Score: 0.8216
+2026-03-01 11:31:56 - INFO:   Rank 41: HP:0009600 ('Thumb joint contracture') - Score: 0.8146
+2026-03-01 11:31:56 - INFO:   Rank 42: HP:0009473 ('Contractures of the hands') - Score: 0.8146
+2026-03-01 11:31:56 - INFO:   Rank 43: HP:0030044 ('Flexion contracture of digit') - Score: 0.8127
+2026-03-01 11:31:56 - INFO:   Rank 44: HP:0008366 ('Contractures of the foot joints') - Score: 0.8123
+2026-03-01 11:31:56 - INFO: --- Final Search Results for 'joint contractures' (Top 15) ---
+2026-03-01 11:31:56 - INFO:   Final Rank 0: HP:0034392 (Synonym: 'Joint contracture') - Score: 0.9712
+2026-03-01 11:31:56 - INFO:   Final Rank 1: HP:0002803 (Synonym: 'Congenital joint contractures') - Score: 0.9514
+2026-03-01 11:31:56 - INFO:   Final Rank 2: HP:0003121 (Synonym: 'Limb joint contracture') - Score: 0.9318
+2026-03-01 11:31:56 - INFO:   Final Rank 3: HP:0034681 (Synonym: 'Finger joint contracture') - Score: 0.9119
+2026-03-01 11:31:56 - INFO:   Final Rank 4: HP:0009473 (Synonym: 'joint contracture of hand') - Score: 0.8877
+2026-03-01 11:31:56 - INFO:   Final Rank 5: HP:0001371 (Synonym: 'Flexion contractures') - Score: 0.8868
+2026-03-01 11:31:56 - INFO:   Final Rank 6: HP:0008366 (Synonym: 'Foot joint contracture') - Score: 0.8814
+2026-03-01 11:31:56 - INFO:   Final Rank 7: HP:0002828 (Synonym: 'Multiple joint contractures') - Score: 0.8752
+2026-03-01 11:31:56 - INFO:   Final Rank 8: HP:0003273 (Synonym: 'Hip contractures') - Score: 0.8682
+2026-03-01 11:31:56 - INFO:   Final Rank 9: HP:0005997 (Synonym: 'Neck joint contracture') - Score: 0.8647
+2026-03-01 11:31:56 - INFO:   Final Rank 10: HP:0005879 (Synonym: 'Congenital finger contractures') - Score: 0.8644
+2026-03-01 11:31:56 - INFO:   Final Rank 11: HP:0005830 (Synonym: 'Toe contractures') - Score: 0.8629
+2026-03-01 11:31:56 - INFO:   Final Rank 12: HP:0034675 (Synonym: 'Toe joint contracture') - Score: 0.8625
+2026-03-01 11:31:56 - INFO:   Final Rank 13: HP:0001239 (Synonym: 'Wrist contracture') - Score: 0.8616
+2026-03-01 11:31:56 - INFO:   Final Rank 14: HP:0005876 (Synonym: 'Joint contractures, progressive') - Score: 0.8522
+2026-03-01 11:31:56 - INFO: For phrase 'joint contractures', matched context sentence: 'Joint contractures resulting in severe disability were present since 5 months'
+2026-03-01 11:31:56 - INFO: --- Phrase Search Results for 'severe disability' ---
+2026-03-01 11:31:56 - INFO:   Rank 0: HP:0010864 ('severe intellectual disability') - Score: 0.8479
+2026-03-01 11:31:56 - INFO:   Rank 1: HP:0010864 ('Severe intellectual disability') - Score: 0.8479
+2026-03-01 11:31:56 - INFO:   Rank 2: HP:0010864 ('Intellectual disability, severe') - Score: 0.7933
+2026-03-01 11:31:56 - INFO:   Rank 3: HP:0001141 ('Severe visual impairment') - Score: 0.7909
+2026-03-01 11:31:56 - INFO:   Rank 4: HP:0001141 ('Severe visual loss') - Score: 0.7888
+2026-03-01 11:31:56 - INFO:   Rank 5: HP:0012828 ('severe') - Score: 0.7837
+2026-03-01 11:31:56 - INFO:   Rank 6: HP:0012828 ('Severe') - Score: 0.7837
+2026-03-01 11:31:56 - INFO:   Rank 7: HP:0012828 ('Severe') - Score: 0.7837
+2026-03-01 11:31:56 - INFO:   Rank 8: HP:0010864 ('severe mental retardation') - Score: 0.7796
+2026-03-01 11:31:56 - INFO:   Rank 9: HP:0010864 ('Severe mental retardation') - Score: 0.7796
+2026-03-01 11:31:56 - INFO:   Rank 10: HP:0012714 ('Severe deafness') - Score: 0.7794
+2026-03-01 11:31:56 - INFO:   Rank 11: HP:0011344 ('Severe psychomotor retardation') - Score: 0.7758
+2026-03-01 11:31:56 - INFO:   Rank 12: HP:0010864 ('severe intellectual development disorder') - Score: 0.7745
+2026-03-01 11:31:56 - INFO:   Rank 13: HP:0001141 ('Severe vision loss') - Score: 0.7737
+2026-03-01 11:31:56 - INFO:   Rank 14: HP:0012828 ('severely') - Score: 0.7704
+2026-03-01 11:31:56 - INFO:   Rank 15: HP:0032169 ('Severe infection') - Score: 0.7686
+2026-03-01 11:31:56 - INFO:   Rank 16: HP:0001141 ('Severely impaired vision') - Score: 0.7496
+2026-03-01 11:31:56 - INFO:   Rank 17: HP:0011344 ('Severe global developmental delay') - Score: 0.7473
+2026-03-01 11:31:56 - INFO:   Rank 18: HP:0010864 ('Mental retardation, severe') - Score: 0.7447
+2026-03-01 11:31:56 - INFO:   Rank 19: HP:0012824 ('Severity') - Score: 0.7419
+2026-03-01 11:31:56 - INFO:   Rank 20: HP:0002187 ('Profound intellectual disability') - Score: 0.7261
+2026-03-01 11:31:56 - INFO:   Rank 21: HP:0012714 ('Severe hearing impairment') - Score: 0.7099
+2026-03-01 11:31:56 - INFO:   Rank 22: HP:0012714 ('Severe hearing impairment') - Score: 0.7099
+2026-03-01 11:31:56 - INFO:   Rank 23: HP:0011003 ('Severe myopia') - Score: 0.7091
+2026-03-01 11:31:56 - INFO:   Rank 24: HP:0001141 ('Marked vision impairment') - Score: 0.7086
+2026-03-01 11:31:56 - INFO:   Rank 25: HP:0012714 ('severe hearing loss') - Score: 0.6999
+2026-03-01 11:31:56 - INFO:   Rank 26: HP:0012714 ('Severe hearing loss') - Score: 0.6999
+2026-03-01 11:31:56 - INFO:   Rank 27: HP:0031691 ('Severe viral infection') - Score: 0.6951
+2026-03-01 11:31:56 - INFO:   Rank 28: HP:0033066 ('Severe albuminuria') - Score: 0.6898
+2026-03-01 11:31:56 - INFO:   Rank 29: HP:0002187 ('Profound mental retardation') - Score: 0.6860
+2026-03-01 11:31:56 - INFO:   Rank 30: HP:0011344 ('Global developmental delay, severe') - Score: 0.6855
+2026-03-01 11:31:56 - INFO:   Rank 31: HP:0001525 ('Severe faltering weight') - Score: 0.6763
+2026-03-01 11:31:56 - INFO:   Rank 32: HP:0001141 ('Severely reduced visual acuity') - Score: 0.6758
+2026-03-01 11:31:56 - INFO:   Rank 33: HP:0200083 ('Severe limb shortening') - Score: 0.6741
+2026-03-01 11:31:56 - INFO:   Rank 34: HP:0200083 ('Severe limb shortening') - Score: 0.6741
+2026-03-01 11:31:56 - INFO:   Rank 35: HP:0000166 ('Severe periodontitis') - Score: 0.6728
+2026-03-01 11:31:56 - INFO:   Rank 36: HP:0001141 ('Severe reduction in visual acuity') - Score: 0.6709
+2026-03-01 11:31:56 - INFO:   Rank 37: HP:0006882 ('Severe hydrocephalus') - Score: 0.6696
+2026-03-01 11:31:56 - INFO:   Rank 38: HP:0012829 ('profound') - Score: 0.6687
+2026-03-01 11:31:56 - INFO:   Rank 39: HP:0012829 ('Profound') - Score: 0.6687
+2026-03-01 11:31:56 - INFO:   Rank 40: HP:0012829 ('Profound') - Score: 0.6687
+2026-03-01 11:31:56 - INFO:   Rank 41: HP:0002187 ('Intellectual disability, profound') - Score: 0.6669
+2026-03-01 11:31:56 - INFO:   Rank 42: HP:0010864 ('Early and severe mental retardation') - Score: 0.6653
+2026-03-01 11:31:56 - INFO:   Rank 43: HP:0000166 ('Severe periodontal disease') - Score: 0.6648
+2026-03-01 11:31:56 - INFO:   Rank 44: HP:0003828 ('Highly variable severity') - Score: 0.6645
+2026-03-01 11:31:56 - INFO: --- Final Search Results for 'severe disability' (Top 15) ---
+2026-03-01 11:31:56 - INFO:   Final Rank 0: HP:0010864 (Synonym: 'severe intellectual disability') - Score: 0.8479
+2026-03-01 11:31:56 - INFO:   Final Rank 1: HP:0001141 (Synonym: 'Severe visual impairment') - Score: 0.7909
+2026-03-01 11:31:56 - INFO:   Final Rank 2: HP:0012828 (Synonym: 'severe') - Score: 0.7837
+2026-03-01 11:31:56 - INFO:   Final Rank 3: HP:0012714 (Synonym: 'Severe deafness') - Score: 0.7794
+2026-03-01 11:31:56 - INFO:   Final Rank 4: HP:0011344 (Synonym: 'Severe psychomotor retardation') - Score: 0.7758
+2026-03-01 11:31:56 - INFO:   Final Rank 5: HP:0032169 (Synonym: 'Severe infection') - Score: 0.7686
+2026-03-01 11:31:56 - INFO:   Final Rank 6: HP:0012824 (Synonym: 'Severity') - Score: 0.7419
+2026-03-01 11:31:56 - INFO:   Final Rank 7: HP:0002187 (Synonym: 'Profound intellectual disability') - Score: 0.7261
+2026-03-01 11:31:56 - INFO:   Final Rank 8: HP:0011003 (Synonym: 'Severe myopia') - Score: 0.7091
+2026-03-01 11:31:56 - INFO:   Final Rank 9: HP:0031691 (Synonym: 'Severe viral infection') - Score: 0.6951
+2026-03-01 11:31:56 - INFO:   Final Rank 10: HP:0033066 (Synonym: 'Severe albuminuria') - Score: 0.6898
+2026-03-01 11:31:56 - INFO:   Final Rank 11: HP:0001525 (Synonym: 'Severe faltering weight') - Score: 0.6763
+2026-03-01 11:31:56 - INFO:   Final Rank 12: HP:0200083 (Synonym: 'Severe limb shortening') - Score: 0.6741
+2026-03-01 11:31:56 - INFO:   Final Rank 13: HP:0000166 (Synonym: 'Severe periodontitis') - Score: 0.6728
+2026-03-01 11:31:56 - INFO:   Final Rank 14: HP:0006882 (Synonym: 'Severe hydrocephalus') - Score: 0.6696
+2026-03-01 11:31:56 - INFO: For phrase 'severe disability', matched context sentence: 'Joint contractures resulting in severe disability were present since 5 months'
+2026-03-01 11:31:56 - INFO: --- Phrase Search Results for 'reduced chest expansion' ---
+2026-03-01 11:31:56 - INFO:   Rank 0: HP:0005257 ('Small thorax') - Score: 0.7458
+2026-03-01 11:31:56 - INFO:   Rank 1: HP:0006596 ('Restricted chest movement') - Score: 0.7304
+2026-03-01 11:31:56 - INFO:   Rank 2: HP:0006596 ('Restricted chest movement') - Score: 0.7304
+2026-03-01 11:31:56 - INFO:   Rank 3: HP:0005257 ('Small chest') - Score: 0.7281
+2026-03-01 11:31:56 - INFO:   Rank 4: HP:0030864 ('Chest retractions') - Score: 0.7266
+2026-03-01 11:31:56 - INFO:   Rank 5: HP:0000774 ('narrow thorax') - Score: 0.7229
+2026-03-01 11:31:56 - INFO:   Rank 6: HP:0000774 ('Narrow thorax') - Score: 0.7229
+2026-03-01 11:31:56 - INFO:   Rank 7: HP:0000774 ('Narrow chest') - Score: 0.7116
+2026-03-01 11:31:56 - INFO:   Rank 8: HP:0000774 ('Narrow chest') - Score: 0.7116
+2026-03-01 11:31:56 - INFO:   Rank 9: HP:0000774 ('Low chest circumference') - Score: 0.7014
+2026-03-01 11:31:56 - INFO:   Rank 10: HP:0010306 ('short thorax') - Score: 0.6929
+2026-03-01 11:31:56 - INFO:   Rank 11: HP:0010306 ('Short thorax') - Score: 0.6929
+2026-03-01 11:31:56 - INFO:   Rank 12: HP:0002107 ('Collapsed lung') - Score: 0.6823
+2026-03-01 11:31:56 - INFO:   Rank 13: HP:0100750 ('atelectasis') - Score: 0.6562
+2026-03-01 11:31:56 - INFO:   Rank 14: HP:0100750 ('Atelectasis') - Score: 0.6562
+2026-03-01 11:31:56 - INFO:   Rank 15: HP:0100625 ('Enlarged thorax') - Score: 0.6562
+2026-03-01 11:31:56 - INFO:   Rank 16: HP:0033169 ('Reduced TLC') - Score: 0.6546
+2026-03-01 11:31:56 - INFO:   Rank 17: HP:0030864 ('intercostal retraction') - Score: 0.6516
+2026-03-01 11:31:56 - INFO:   Rank 18: HP:0032968 ('Expiratory air trapping') - Score: 0.6487
+2026-03-01 11:31:56 - INFO:   Rank 19: HP:0002107 ('pneumothorax') - Score: 0.6456
+2026-03-01 11:31:56 - INFO:   Rank 20: HP:0002107 ('Pneumothorax') - Score: 0.6456
+2026-03-01 11:31:56 - INFO:   Rank 21: HP:0002791 ('Under breathing') - Score: 0.6421
+2026-03-01 11:31:56 - INFO:   Rank 22: HP:6000327 ('Flat chest') - Score: 0.6406
+2026-03-01 11:31:56 - INFO:   Rank 23: HP:0030864 ('intercostal retractions') - Score: 0.6403
+2026-03-01 11:31:56 - INFO:   Rank 24: HP:0030864 ('Intercostal retractions') - Score: 0.6403
+2026-03-01 11:31:56 - INFO:   Rank 25: HP:0031352 ('Chest distress') - Score: 0.6372
+2026-03-01 11:31:56 - INFO:   Rank 26: HP:0002089 ('Small lung') - Score: 0.6337
+2026-03-01 11:31:56 - INFO:   Rank 27: HP:0005257 ('thoracic hypoplasia') - Score: 0.6300
+2026-03-01 11:31:56 - INFO:   Rank 28: HP:0005257 ('Thoracic hypoplasia') - Score: 0.6300
+2026-03-01 11:31:56 - INFO:   Rank 29: HP:0001377 ('Reduced elbow extension') - Score: 0.6273
+2026-03-01 11:31:56 - INFO:   Rank 30: HP:0100625 ('Wide thorax') - Score: 0.6262
+2026-03-01 11:31:56 - INFO:   Rank 31: HP:0033169 ('Reduced total lung capacity') - Score: 0.6261
+2026-03-01 11:31:56 - INFO:   Rank 32: HP:0100818 ('long thorax') - Score: 0.6252
+2026-03-01 11:31:56 - INFO:   Rank 33: HP:0100818 ('Long thorax') - Score: 0.6252
+2026-03-01 11:31:56 - INFO:   Rank 34: HP:0000914 ('Broad chest') - Score: 0.6182
+2026-03-01 11:31:56 - INFO:   Rank 35: HP:0002091 ('Stiff lung or chest wall causing decreased lung volume') - Score: 0.6179
+2026-03-01 11:31:56 - INFO:   Rank 36: HP:0001377 ('Limited forearm extension') - Score: 0.6154
+2026-03-01 11:31:56 - INFO:   Rank 37: HP:0005254 ('Small chest on one side') - Score: 0.6141
+2026-03-01 11:31:56 - INFO:   Rank 38: HP:0100750 ('atelectases') - Score: 0.6140
+2026-03-01 11:31:56 - INFO:   Rank 39: HP:0001555 ('Asymmetric chest') - Score: 0.6134
+2026-03-01 11:31:56 - INFO:   Rank 40: HP:0003809 ('Reduced intrathoracic adipose tissue') - Score: 0.6127
+2026-03-01 11:31:56 - INFO:   Rank 41: HP:0000774 ('Reduced anterior-posterior chest diameter') - Score: 0.6114
+2026-03-01 11:31:56 - INFO:   Rank 42: HP:0032342 ('Reduced FEV1') - Score: 0.6093
+2026-03-01 11:31:56 - INFO:   Rank 43: HP:0002108 ('Spontaneous collapsed lung') - Score: 0.6084
+2026-03-01 11:31:56 - INFO:   Rank 44: HP:0100598 ('Excess fluid in lungs') - Score: 0.6077
+2026-03-01 11:31:56 - INFO: --- Final Search Results for 'reduced chest expansion' (Top 15) ---
+2026-03-01 11:31:56 - INFO:   Final Rank 0: HP:0005257 (Synonym: 'Small thorax') - Score: 0.7458
+2026-03-01 11:31:56 - INFO:   Final Rank 1: HP:0006596 (Synonym: 'Restricted chest movement') - Score: 0.7304
+2026-03-01 11:31:56 - INFO:   Final Rank 2: HP:0030864 (Synonym: 'Chest retractions') - Score: 0.7266
+2026-03-01 11:31:56 - INFO:   Final Rank 3: HP:0000774 (Synonym: 'narrow thorax') - Score: 0.7229
+2026-03-01 11:31:56 - INFO:   Final Rank 4: HP:0010306 (Synonym: 'short thorax') - Score: 0.6929
+2026-03-01 11:31:56 - INFO:   Final Rank 5: HP:0002107 (Synonym: 'Collapsed lung') - Score: 0.6823
+2026-03-01 11:31:56 - INFO:   Final Rank 6: HP:0100750 (Synonym: 'atelectasis') - Score: 0.6562
+2026-03-01 11:31:56 - INFO:   Final Rank 7: HP:0100625 (Synonym: 'Enlarged thorax') - Score: 0.6562
+2026-03-01 11:31:56 - INFO:   Final Rank 8: HP:0033169 (Synonym: 'Reduced TLC') - Score: 0.6546
+2026-03-01 11:31:56 - INFO:   Final Rank 9: HP:0032968 (Synonym: 'Expiratory air trapping') - Score: 0.6487
+2026-03-01 11:31:56 - INFO:   Final Rank 10: HP:0002791 (Synonym: 'Under breathing') - Score: 0.6421
+2026-03-01 11:31:56 - INFO:   Final Rank 11: HP:6000327 (Synonym: 'Flat chest') - Score: 0.6406
+2026-03-01 11:31:56 - INFO:   Final Rank 12: HP:0031352 (Synonym: 'Chest distress') - Score: 0.6372
+2026-03-01 11:31:56 - INFO:   Final Rank 13: HP:0002089 (Synonym: 'Small lung') - Score: 0.6337
+2026-03-01 11:31:56 - INFO:   Final Rank 14: HP:0001377 (Synonym: 'Reduced elbow extension') - Score: 0.6273
+2026-03-01 11:31:56 - INFO: For phrase 'reduced chest expansion', matched context sentence: 'Chest expansion was reduced due to chest wall sclerosis'
+2026-03-01 11:31:56 - INFO: --- Phrase Search Results for 'chest wall sclerosis' ---
+2026-03-01 11:31:56 - INFO:   Rank 0: HP:0005464 ('Cranial sclerosis') - Score: 0.6961
+2026-03-01 11:31:56 - INFO:   Rank 1: HP:0033542 ('Bronchial wall thickening') - Score: 0.6943
+2026-03-01 11:31:56 - INFO:   Rank 2: HP:0005652 ('Cortical sclerosis') - Score: 0.6756
+2026-03-01 11:31:56 - INFO:   Rank 3: HP:0000096 ('glomerular sclerosis') - Score: 0.6584
+2026-03-01 11:31:56 - INFO:   Rank 4: HP:0000096 ('Glomerular sclerosis') - Score: 0.6584
+2026-03-01 11:31:56 - INFO:   Rank 5: HP:0000765 ('Structural abnormality of the chest wall') - Score: 0.6582
+2026-03-01 11:31:56 - INFO:   Rank 6: HP:0031944 ('Pleural thickening') - Score: 0.6491
+2026-03-01 11:31:56 - INFO:   Rank 7: HP:0008635 ('Urinary bladder wall thickening') - Score: 0.6438
+2026-03-01 11:31:56 - INFO:   Rank 8: HP:0004330 ('Sclerosis of skull') - Score: 0.6437
+2026-03-01 11:31:56 - INFO:   Rank 9: HP:0550005 ('Lung disease with systemic sclerosis') - Score: 0.6428
+2026-03-01 11:31:56 - INFO:   Rank 10: HP:0001552 ('barrel chest') - Score: 0.6397
+2026-03-01 11:31:56 - INFO:   Rank 11: HP:0001552 ('Barrel chest') - Score: 0.6397
+2026-03-01 11:31:56 - INFO:   Rank 12: HP:0003881 ('Humeral sclerosis') - Score: 0.6346
+2026-03-01 11:31:56 - INFO:   Rank 13: HP:0008635 ('Urinary bladder wall hypertrophy') - Score: 0.6259
+2026-03-01 11:31:56 - INFO:   Rank 14: HP:0002634 ('Arteriosclerosis') - Score: 0.6252
+2026-03-01 11:31:56 - INFO:   Rank 15: HP:0100923 ('Clavicular sclerosis') - Score: 0.6245
+2026-03-01 11:31:56 - INFO:   Rank 16: HP:0001967 ('Mesangial sclerosis') - Score: 0.6187
+2026-03-01 11:31:56 - INFO:   Rank 17: HP:0020123 ('Tympanosclerosis') - Score: 0.6182
+2026-03-01 11:31:56 - INFO:   Rank 18: HP:0033376 ('Alveolar septal thickening') - Score: 0.6178
+2026-03-01 11:31:56 - INFO:   Rank 19: HP:0006918 ('diffuse sclerosis') - Score: 0.6168
+2026-03-01 11:31:56 - INFO:   Rank 20: HP:6000171 ('Abdominal wall mass') - Score: 0.6136
+2026-03-01 11:31:56 - INFO:   Rank 21: HP:0001552 ('barreled chest') - Score: 0.6113
+2026-03-01 11:31:56 - INFO:   Rank 22: HP:0031051 ('Tarsal sclerosis') - Score: 0.6107
+2026-03-01 11:31:56 - INFO:   Rank 23: HP:0002091 ('Stiff lung or chest wall causing decreased lung volume') - Score: 0.6099
+2026-03-01 11:31:56 - INFO:   Rank 24: HP:0011930 ('Hyperelastic chest skin') - Score: 0.6089
+2026-03-01 11:31:56 - INFO:   Rank 25: HP:0034505 ('Gallbladder wall thickening') - Score: 0.6074
+2026-03-01 11:31:56 - INFO:   Rank 26: HP:0550005 ('Scleroderma of lung') - Score: 0.6062
+2026-03-01 11:31:56 - INFO:   Rank 27: HP:0000914 ('Broad chest') - Score: 0.6059
+2026-03-01 11:31:56 - INFO:   Rank 28: HP:0004964 ('pulmonary artery wall hypertrophy') - Score: 0.6059
+2026-03-01 11:31:56 - INFO:   Rank 29: HP:0008635 ('Hypertrophy of the urinary bladder wall') - Score: 0.6053
+2026-03-01 11:31:56 - INFO:   Rank 30: HP:0100324 ('sclerodermas') - Score: 0.6042
+2026-03-01 11:31:56 - INFO:   Rank 31: HP:0001552 ('barrel chested') - Score: 0.6037
+2026-03-01 11:31:56 - INFO:   Rank 32: HP:0100324 ('scleroderma') - Score: 0.6028
+2026-03-01 11:31:56 - INFO:   Rank 33: HP:0100324 ('Scleroderma') - Score: 0.6028
+2026-03-01 11:31:56 - INFO:   Rank 34: HP:0100625 ('Wide thorax') - Score: 0.6022
+2026-03-01 11:31:56 - INFO:   Rank 35: HP:0001712 ('Left ventricular wall hypertrophy') - Score: 0.6016
+2026-03-01 11:31:56 - INFO:   Rank 36: HP:0020267 ('Follicular sclerosis') - Score: 0.6006
+2026-03-01 11:31:56 - INFO:   Rank 37: HP:0100861 ('Vertebral body sclerosis') - Score: 0.5987
+2026-03-01 11:31:56 - INFO:   Rank 38: HP:0033542 ('Peribronchial thickening') - Score: 0.5968
+2026-03-01 11:31:56 - INFO:   Rank 39: HP:0000242 ('Parietal bossing') - Score: 0.5958
+2026-03-01 11:31:56 - INFO:   Rank 40: HP:0008664 ('Urethral sphincter sclerosis') - Score: 0.5950
+2026-03-01 11:31:56 - INFO:   Rank 41: HP:0002206 ('fibrosis lungs') - Score: 0.5949
+2026-03-01 11:31:56 - INFO:   Rank 42: HP:0004576 ('Endplate sclerosis') - Score: 0.5938
+2026-03-01 11:31:56 - INFO:   Rank 43: HP:0033491 ('Global mesangial sclerosis') - Score: 0.5934
+2026-03-01 11:31:56 - INFO:   Rank 44: HP:0030823 ('Scleral thickening') - Score: 0.5928
+2026-03-01 11:31:56 - INFO: --- Final Search Results for 'chest wall sclerosis' (Top 15) ---
+2026-03-01 11:31:56 - INFO:   Final Rank 0: HP:0005464 (Synonym: 'Cranial sclerosis') - Score: 0.6961
+2026-03-01 11:31:56 - INFO:   Final Rank 1: HP:0033542 (Synonym: 'Bronchial wall thickening') - Score: 0.6943
+2026-03-01 11:31:56 - INFO:   Final Rank 2: HP:0005652 (Synonym: 'Cortical sclerosis') - Score: 0.6756
+2026-03-01 11:31:56 - INFO:   Final Rank 3: HP:0000096 (Synonym: 'glomerular sclerosis') - Score: 0.6584
+2026-03-01 11:31:56 - INFO:   Final Rank 4: HP:0000765 (Synonym: 'Structural abnormality of the chest wall') - Score: 0.6582
+2026-03-01 11:31:56 - INFO:   Final Rank 5: HP:0031944 (Synonym: 'Pleural thickening') - Score: 0.6491
+2026-03-01 11:31:56 - INFO:   Final Rank 6: HP:0008635 (Synonym: 'Urinary bladder wall thickening') - Score: 0.6438
+2026-03-01 11:31:56 - INFO:   Final Rank 7: HP:0004330 (Synonym: 'Sclerosis of skull') - Score: 0.6437
+2026-03-01 11:31:56 - INFO:   Final Rank 8: HP:0550005 (Synonym: 'Lung disease with systemic sclerosis') - Score: 0.6428
+2026-03-01 11:31:56 - INFO:   Final Rank 9: HP:0001552 (Synonym: 'barrel chest') - Score: 0.6397
+2026-03-01 11:31:56 - INFO:   Final Rank 10: HP:0003881 (Synonym: 'Humeral sclerosis') - Score: 0.6346
+2026-03-01 11:31:56 - INFO:   Final Rank 11: HP:0002634 (Synonym: 'Arteriosclerosis') - Score: 0.6252
+2026-03-01 11:31:56 - INFO:   Final Rank 12: HP:0100923 (Synonym: 'Clavicular sclerosis') - Score: 0.6245
+2026-03-01 11:31:56 - INFO:   Final Rank 13: HP:0001967 (Synonym: 'Mesangial sclerosis') - Score: 0.6187
+2026-03-01 11:31:56 - INFO:   Final Rank 14: HP:0020123 (Synonym: 'Tympanosclerosis') - Score: 0.6182
+2026-03-01 11:31:56 - INFO: For phrase 'chest wall sclerosis', matched context sentence: 'Chest expansion was reduced due to chest wall sclerosis'
+2026-03-01 11:31:56 - INFO: --- Phrase Search Results for 'bilateral lagophthalmos' ---
+2026-03-01 11:31:56 - INFO:   Rank 0: HP:0030001 ('Lagophthalmos') - Score: 0.8989
+2026-03-01 11:31:56 - INFO:   Rank 1: HP:0030003 ('paralytic lagophthalmos') - Score: 0.7944
+2026-03-01 11:31:56 - INFO:   Rank 2: HP:0030003 ('Paralytic lagophthalmos') - Score: 0.7944
+2026-03-01 11:31:56 - INFO:   Rank 3: HP:0030002 ('nocturnal lagophthalmos') - Score: 0.7930
+2026-03-01 11:31:56 - INFO:   Rank 4: HP:0030002 ('Nocturnal lagophthalmos') - Score: 0.7930
+2026-03-01 11:31:56 - INFO:   Rank 5: HP:0030004 ('cicatricial lagophthalmos') - Score: 0.7595
+2026-03-01 11:31:56 - INFO:   Rank 6: HP:0030004 ('Cicatricial lagophthalmos') - Score: 0.7595
+2026-03-01 11:31:56 - INFO:   Rank 7: HP:0025605 ('Eyelid lag') - Score: 0.7061
+2026-03-01 11:31:56 - INFO:   Rank 8: HP:0001126 ('cryptophthalmos') - Score: 0.6902
+2026-03-01 11:31:56 - INFO:   Rank 9: HP:0001126 ('Cryptophthalmos') - Score: 0.6902
+2026-03-01 11:31:56 - INFO:   Rank 10: HP:0001488 ('Bilateral ptosis') - Score: 0.6871
+2026-03-01 11:31:56 - INFO:   Rank 11: HP:0007911 ('Congenital bilateral ptosis') - Score: 0.6785
+2026-03-01 11:31:56 - INFO:   Rank 12: HP:0000520 ('Exophthalmos') - Score: 0.6764
+2026-03-01 11:31:56 - INFO:   Rank 13: HP:0000490 ('Enophthalmos') - Score: 0.6657
+2026-03-01 11:31:56 - INFO:   Rank 14: HP:0007911 ('Ptosis, congenital bilateral') - Score: 0.6603
+2026-03-01 11:31:56 - INFO:   Rank 15: HP:0001126 ('cryptophthalmia') - Score: 0.6580
+2026-03-01 11:31:56 - INFO:   Rank 16: HP:0007911 ('Ptosis, bilateral congenital') - Score: 0.6507
+2026-03-01 11:31:56 - INFO:   Rank 17: HP:0025605 ('Lid lag') - Score: 0.6486
+2026-03-01 11:31:56 - INFO:   Rank 18: HP:0011478 ('Total anophthalmos') - Score: 0.6454
+2026-03-01 11:31:56 - INFO:   Rank 19: HP:0010730 ('double eyebrow') - Score: 0.6439
+2026-03-01 11:31:56 - INFO:   Rank 20: HP:0010730 ('Double eyebrow') - Score: 0.6439
+2026-03-01 11:31:56 - INFO:   Rank 21: HP:0010730 ('Double eyebrow') - Score: 0.6439
+2026-03-01 11:31:56 - INFO:   Rank 22: HP:0011478 ('Complete anophthalmos') - Score: 0.6411
+2026-03-01 11:31:56 - INFO:   Rank 23: HP:0000601 ('Decreased orbital separation') - Score: 0.6360
+2026-03-01 11:31:56 - INFO:   Rank 24: HP:0000316 ('Excessive orbital separation') - Score: 0.6323
+2026-03-01 11:31:56 - INFO:   Rank 25: HP:0000528 ('anophthalmia') - Score: 0.6314
+2026-03-01 11:31:56 - INFO:   Rank 26: HP:0000528 ('Anophthalmia') - Score: 0.6314
+2026-03-01 11:31:56 - INFO:   Rank 27: HP:0020001 ('Clinical anophthalmos') - Score: 0.6304
+2026-03-01 11:31:56 - INFO:   Rank 28: HP:0430008 ('Double eyelid') - Score: 0.6258
+2026-03-01 11:31:56 - INFO:   Rank 29: HP:0000528 ('Absence of eyeballs') - Score: 0.6243
+2026-03-01 11:31:56 - INFO:   Rank 30: HP:0011478 ('Total anophthalmia') - Score: 0.6239
+2026-03-01 11:31:56 - INFO:   Rank 31: HP:0000528 ('Absence of globes of eyes') - Score: 0.6233
+2026-03-01 11:31:56 - INFO:   Rank 32: HP:0011478 ('Complete anophthalmia') - Score: 0.6193
+2026-03-01 11:31:56 - INFO:   Rank 33: HP:0009755 ('Fused eyelid') - Score: 0.6178
+2026-03-01 11:31:56 - INFO:   Rank 34: HP:0025605 ('Lid lag on downgaze') - Score: 0.6175
+2026-03-01 11:31:56 - INFO:   Rank 35: HP:0007824 ('Global paralysis of gaze') - Score: 0.6148
+2026-03-01 11:31:56 - INFO:   Rank 36: HP:0025584 ('Hypotropia') - Score: 0.6140
+2026-03-01 11:31:56 - INFO:   Rank 37: HP:0032988 ('Head lag') - Score: 0.6123
+2026-03-01 11:31:56 - INFO:   Rank 38: HP:0000601 ('hypotelorism') - Score: 0.6097
+2026-03-01 11:31:56 - INFO:   Rank 39: HP:0000601 ('Hypotelorism') - Score: 0.6097
+2026-03-01 11:31:56 - INFO:   Rank 40: HP:0007633 ('Abnormally small eyeball on both sides') - Score: 0.6065
+2026-03-01 11:31:56 - INFO:   Rank 41: HP:0430025 ('Bilateral facial paralysis') - Score: 0.6056
+2026-03-01 11:31:56 - INFO:   Rank 42: HP:0045018 ('Partial double eyebrow') - Score: 0.6055
+2026-03-01 11:31:56 - INFO:   Rank 43: HP:0000528 ('Missing globe of eye') - Score: 0.6055
+2026-03-01 11:31:56 - INFO:   Rank 44: HP:0001090 ('Megalophthalmos') - Score: 0.6049
+2026-03-01 11:31:56 - INFO: --- Final Search Results for 'bilateral lagophthalmos' (Top 15) ---
+2026-03-01 11:31:56 - INFO:   Final Rank 0: HP:0030001 (Synonym: 'Lagophthalmos') - Score: 0.8989
+2026-03-01 11:31:56 - INFO:   Final Rank 1: HP:0030003 (Synonym: 'paralytic lagophthalmos') - Score: 0.7944
+2026-03-01 11:31:56 - INFO:   Final Rank 2: HP:0030002 (Synonym: 'nocturnal lagophthalmos') - Score: 0.7930
+2026-03-01 11:31:56 - INFO:   Final Rank 3: HP:0030004 (Synonym: 'cicatricial lagophthalmos') - Score: 0.7595
+2026-03-01 11:31:56 - INFO:   Final Rank 4: HP:0025605 (Synonym: 'Eyelid lag') - Score: 0.7061
+2026-03-01 11:31:56 - INFO:   Final Rank 5: HP:0001126 (Synonym: 'cryptophthalmos') - Score: 0.6902
+2026-03-01 11:31:56 - INFO:   Final Rank 6: HP:0001488 (Synonym: 'Bilateral ptosis') - Score: 0.6871
+2026-03-01 11:31:56 - INFO:   Final Rank 7: HP:0007911 (Synonym: 'Congenital bilateral ptosis') - Score: 0.6785
+2026-03-01 11:31:56 - INFO:   Final Rank 8: HP:0000520 (Synonym: 'Exophthalmos') - Score: 0.6764
+2026-03-01 11:31:56 - INFO:   Final Rank 9: HP:0000490 (Synonym: 'Enophthalmos') - Score: 0.6657
+2026-03-01 11:31:56 - INFO:   Final Rank 10: HP:0011478 (Synonym: 'Total anophthalmos') - Score: 0.6454
+2026-03-01 11:31:56 - INFO:   Final Rank 11: HP:0010730 (Synonym: 'double eyebrow') - Score: 0.6439
+2026-03-01 11:31:56 - INFO:   Final Rank 12: HP:0000601 (Synonym: 'Decreased orbital separation') - Score: 0.6360
+2026-03-01 11:31:56 - INFO:   Final Rank 13: HP:0000316 (Synonym: 'Excessive orbital separation') - Score: 0.6323
+2026-03-01 11:31:56 - INFO:   Final Rank 14: HP:0000528 (Synonym: 'anophthalmia') - Score: 0.6314
+2026-03-01 11:31:56 - INFO: For phrase 'bilateral lagophthalmos', matched context sentence: 'There was bilateral lagophthalmos and ectropion'
+2026-03-01 11:31:56 - INFO: --- Phrase Search Results for 'ectropion' ---
+2026-03-01 11:31:56 - INFO:   Rank 0: HP:0000656 ('ectropion') - Score: 1.0000
+2026-03-01 11:31:56 - INFO:   Rank 1: HP:0000656 ('Ectropion') - Score: 1.0000
+2026-03-01 11:31:56 - INFO:   Rank 2: HP:0000656 ('ectropions') - Score: 0.9809
+2026-03-01 11:31:56 - INFO:   Rank 3: HP:0030158 ('Cervical ectropion') - Score: 0.8911
+2026-03-01 11:31:56 - INFO:   Rank 4: HP:0030158 ('cervical ectropion condition') - Score: 0.8653
+2026-03-01 11:31:56 - INFO:   Rank 5: HP:0500069 ('Paralytic ectropion') - Score: 0.8376
+2026-03-01 11:31:56 - INFO:   Rank 6: HP:0025358 ('Ectropion uveae') - Score: 0.8282
+2026-03-01 11:31:56 - INFO:   Rank 7: HP:0025358 ('Uveal ectropion') - Score: 0.8244
+2026-03-01 11:31:56 - INFO:   Rank 8: HP:0025608 ('Cicatricial ectropion') - Score: 0.8152
+2026-03-01 11:31:56 - INFO:   Rank 9: HP:0007651 ('Ectropion of lower eyelids') - Score: 0.7930
+2026-03-01 11:31:56 - INFO:   Rank 10: HP:0031724 ('Microtropia') - Score: 0.7661
+2026-03-01 11:31:56 - INFO:   Rank 11: HP:0000520 ('Exophthalmos') - Score: 0.7651
+2026-03-01 11:31:56 - INFO:   Rank 12: HP:0025586 ('Hypertropia') - Score: 0.7590
+2026-03-01 11:31:56 - INFO:   Rank 13: HP:0000520 ('Proptosis') - Score: 0.7507
+2026-03-01 11:31:56 - INFO:   Rank 14: HP:0000577 ('exotropia') - Score: 0.7458
+2026-03-01 11:31:56 - INFO:   Rank 15: HP:0000577 ('Exotropia') - Score: 0.7458
+2026-03-01 11:31:56 - INFO:   Rank 16: HP:0000520 ('Ocular proptosis') - Score: 0.7323
+2026-03-01 11:31:56 - INFO:   Rank 17: HP:0025313 ('manifest exophoria') - Score: 0.7323
+2026-03-01 11:31:56 - INFO:   Rank 18: HP:0000577 ('xt - exotropia') - Score: 0.7319
+2026-03-01 11:31:56 - INFO:   Rank 19: HP:0025584 ('Hypotropia') - Score: 0.7298
+2026-03-01 11:31:56 - INFO:   Rank 20: HP:0031782 ('Microtropia without identity') - Score: 0.7223
+2026-03-01 11:31:56 - INFO:   Rank 21: HP:0000656 ('Everted eyelid') - Score: 0.7193
+2026-03-01 11:31:56 - INFO:   Rank 22: HP:0000508 ('Blepharoptosis') - Score: 0.7183
+2026-03-01 11:31:56 - INFO:   Rank 23: HP:0000621 ('entropion') - Score: 0.7165
+2026-03-01 11:31:56 - INFO:   Rank 24: HP:0000621 ('Entropion') - Score: 0.7165
+2026-03-01 11:31:56 - INFO:   Rank 25: HP:0000508 ('ptosis') - Score: 0.7132
+2026-03-01 11:31:56 - INFO:   Rank 26: HP:0000508 ('Ptosis') - Score: 0.7132
+2026-03-01 11:31:56 - INFO:   Rank 27: HP:0000508 ('Eyelid ptosis') - Score: 0.7061
+2026-03-01 11:31:56 - INFO:   Rank 28: HP:0025313 ('Exophoria') - Score: 0.7051
+2026-03-01 11:31:56 - INFO:   Rank 29: HP:0007970 ('congenital ptosis') - Score: 0.6895
+2026-03-01 11:31:56 - INFO:   Rank 30: HP:0007970 ('Congenital ptosis') - Score: 0.6895
+2026-03-01 11:31:56 - INFO:   Rank 31: HP:0020049 ('Exodeviation') - Score: 0.6889
+2026-03-01 11:31:56 - INFO:   Rank 32: HP:0000656 ('Eyelid turned out') - Score: 0.6862
+2026-03-01 11:31:56 - INFO:   Rank 33: HP:0031781 ('Microtropia with identity') - Score: 0.6773
+2026-03-01 11:31:56 - INFO:   Rank 34: HP:0000621 ('Inverted eyelid') - Score: 0.6755
+2026-03-01 11:31:56 - INFO:   Rank 35: HP:0007970 ('ptosis congenital') - Score: 0.6707
+2026-03-01 11:31:56 - INFO:   Rank 36: HP:0007970 ('eyelid ptosis congenital') - Score: 0.6703
+2026-03-01 11:31:56 - INFO:   Rank 37: HP:0430008 ('Extra eyelid') - Score: 0.6683
+2026-03-01 11:31:56 - INFO:   Rank 38: HP:0000656 ('Eyelid folded out') - Score: 0.6676
+2026-03-01 11:31:56 - INFO:   Rank 39: HP:0007651 ('Lower eyelid turned out') - Score: 0.6674
+2026-03-01 11:31:56 - INFO:   Rank 40: HP:0032010 ('Basic (constant) exotropia') - Score: 0.6646
+2026-03-01 11:31:56 - INFO:   Rank 41: HP:0000601 ('hypotelorism') - Score: 0.6636
+2026-03-01 11:31:56 - INFO:   Rank 42: HP:0000601 ('Hypotelorism') - Score: 0.6636
+2026-03-01 11:31:56 - INFO:   Rank 43: HP:0000601 ('hypotelorism of orbit') - Score: 0.6631
+2026-03-01 11:31:56 - INFO:   Rank 44: HP:0007651 ('Everted lower eyelids') - Score: 0.6622
+2026-03-01 11:31:56 - INFO: --- Final Search Results for 'ectropion' (Top 15) ---
+2026-03-01 11:31:56 - INFO:   Final Rank 0: HP:0000656 (Synonym: 'ectropion') - Score: 1.0000
+2026-03-01 11:31:56 - INFO:   Final Rank 1: HP:0030158 (Synonym: 'Cervical ectropion') - Score: 0.8911
+2026-03-01 11:31:56 - INFO:   Final Rank 2: HP:0500069 (Synonym: 'Paralytic ectropion') - Score: 0.8376
+2026-03-01 11:31:56 - INFO:   Final Rank 3: HP:0025358 (Synonym: 'Ectropion uveae') - Score: 0.8282
+2026-03-01 11:31:56 - INFO:   Final Rank 4: HP:0025608 (Synonym: 'Cicatricial ectropion') - Score: 0.8152
+2026-03-01 11:31:56 - INFO:   Final Rank 5: HP:0007651 (Synonym: 'Ectropion of lower eyelids') - Score: 0.7930
+2026-03-01 11:31:56 - INFO:   Final Rank 6: HP:0031724 (Synonym: 'Microtropia') - Score: 0.7661
+2026-03-01 11:31:56 - INFO:   Final Rank 7: HP:0000520 (Synonym: 'Exophthalmos') - Score: 0.7651
+2026-03-01 11:31:56 - INFO:   Final Rank 8: HP:0025586 (Synonym: 'Hypertropia') - Score: 0.7590
+2026-03-01 11:31:56 - INFO:   Final Rank 9: HP:0000577 (Synonym: 'exotropia') - Score: 0.7458
+2026-03-01 11:31:56 - INFO:   Final Rank 10: HP:0025313 (Synonym: 'manifest exophoria') - Score: 0.7323
+2026-03-01 11:31:56 - INFO:   Final Rank 11: HP:0025584 (Synonym: 'Hypotropia') - Score: 0.7298
+2026-03-01 11:31:56 - INFO:   Final Rank 12: HP:0031782 (Synonym: 'Microtropia without identity') - Score: 0.7223
+2026-03-01 11:31:56 - INFO:   Final Rank 13: HP:0000508 (Synonym: 'Blepharoptosis') - Score: 0.7183
+2026-03-01 11:31:56 - INFO:   Final Rank 14: HP:0000621 (Synonym: 'entropion') - Score: 0.7165
+2026-03-01 11:31:56 - INFO: For phrase 'ectropion', matched context sentence: 'There was bilateral lagophthalmos and ectropion'
+2026-03-01 11:31:56 - INFO: --- Phrase Search Results for 'scars of previous healed ulcerations' ---
+2026-03-01 11:31:56 - INFO:   Rank 0: HP:0100699 ('healing scars') - Score: 0.6965
+2026-03-01 11:31:56 - INFO:   Rank 1: HP:0001075 ('atrophic scar') - Score: 0.6650
+2026-03-01 11:31:56 - INFO:   Rank 2: HP:0001075 ('atrophic scars') - Score: 0.6614
+2026-03-01 11:31:56 - INFO:   Rank 3: HP:0001075 ('Atrophic scars') - Score: 0.6614
+2026-03-01 11:31:56 - INFO:   Rank 4: HP:0100699 ('healing scar') - Score: 0.6610
+2026-03-01 11:31:56 - INFO:   Rank 5: HP:0000559 ('corneal scars') - Score: 0.6357
+2026-03-01 11:31:56 - INFO:   Rank 6: HP:0000495 ('Recurrent corneal ulcerations') - Score: 0.6161
+2026-03-01 11:31:56 - INFO:   Rank 7: HP:0031158 ('Widened atrophic scar') - Score: 0.6155
+2026-03-01 11:31:56 - INFO:   Rank 8: HP:0000495 ('Recurrent corneal ulceration') - Score: 0.6132
+2026-03-01 11:31:56 - INFO:   Rank 9: HP:0001075 ('Thin, atrophic scars') - Score: 0.6114
+2026-03-01 11:31:56 - INFO:   Rank 10: HP:0000559 ('corneal scarred') - Score: 0.6095
+2026-03-01 11:31:56 - INFO:   Rank 11: HP:0010562 ('keloids scars') - Score: 0.5970
+2026-03-01 11:31:56 - INFO:   Rank 12: HP:0010562 ('keloid scars') - Score: 0.5889
+2026-03-01 11:31:56 - INFO:   Rank 13: HP:0200042 ('skin ulcers') - Score: 0.5836
+2026-03-01 11:31:56 - INFO:   Rank 14: HP:0200042 ('cutaneous ulcers') - Score: 0.5835
+2026-03-01 11:31:56 - INFO:   Rank 15: HP:0000559 ('corneal scar') - Score: 0.5790
+2026-03-01 11:31:56 - INFO:   Rank 16: HP:0001073 ('atrophic cigarette-paper scars') - Score: 0.5747
+2026-03-01 11:31:56 - INFO:   Rank 17: HP:0000495 ('Recurrent corneal erosions') - Score: 0.5679
+2026-03-01 11:31:56 - INFO:   Rank 18: HP:0100699 ('scarring skin') - Score: 0.5676
+2026-03-01 11:31:56 - INFO:   Rank 19: HP:0010562 ('keloid scar') - Score: 0.5665
+2026-03-01 11:31:56 - INFO:   Rank 20: HP:0100699 ('scarring') - Score: 0.5660
+2026-03-01 11:31:56 - INFO:   Rank 21: HP:0100699 ('Scarring') - Score: 0.5660
+2026-03-01 11:31:56 - INFO:   Rank 22: HP:0100699 ('Scarring') - Score: 0.5660
+2026-03-01 11:31:56 - INFO:   Rank 23: HP:0100699 ('skin scarring') - Score: 0.5632
+2026-03-01 11:31:56 - INFO:   Rank 24: HP:0200042 ('cutaneous ulcer') - Score: 0.5623
+2026-03-01 11:31:56 - INFO:   Rank 25: HP:0200042 ('skin ulcerations') - Score: 0.5603
+2026-03-01 11:31:56 - INFO:   Rank 26: HP:0100699 ('cicatrization') - Score: 0.5577
+2026-03-01 11:31:56 - INFO:   Rank 27: HP:0002592 ('gastric ulcers') - Score: 0.5560
+2026-03-01 11:31:56 - INFO:   Rank 28: HP:0200042 ('skin ulcer') - Score: 0.5554
+2026-03-01 11:31:56 - INFO:   Rank 29: HP:0200042 ('Skin ulcer') - Score: 0.5554
+2026-03-01 11:31:56 - INFO:   Rank 30: HP:0200042 ('skin sores') - Score: 0.5544
+2026-03-01 11:31:56 - INFO:   Rank 31: HP:0100699 ('Scar tissue') - Score: 0.5524
+2026-03-01 11:31:56 - INFO:   Rank 32: HP:0002592 ('gastric ulceration') - Score: 0.5523
+2026-03-01 11:31:56 - INFO:   Rank 33: HP:0002592 ('gastric ulcerations') - Score: 0.5508
+2026-03-01 11:31:56 - INFO:   Rank 34: HP:0100699 ('cicatrisation') - Score: 0.5508
+2026-03-01 11:31:56 - INFO:   Rank 35: HP:0004398 ('peptic ulcers') - Score: 0.5500
+2026-03-01 11:31:56 - INFO:   Rank 36: HP:0000987 ('Atypical scarring of skin') - Score: 0.5500
+2026-03-01 11:31:56 - INFO:   Rank 37: HP:0000987 ('Atypical scarring of skin') - Score: 0.5500
+2026-03-01 11:31:56 - INFO:   Rank 38: HP:0002592 ('stomach ulcers') - Score: 0.5492
+2026-03-01 11:31:56 - INFO:   Rank 39: HP:0010562 ('scar keloid') - Score: 0.5485
+2026-03-01 11:31:56 - INFO:   Rank 40: HP:0200042 ('skin ulceration') - Score: 0.5484
+2026-03-01 11:31:56 - INFO:   Rank 41: HP:0010562 ('keloid scarring') - Score: 0.5477
+2026-03-01 11:31:56 - INFO:   Rank 42: HP:0001058 ('chronic poor wound healing') - Score: 0.5464
+2026-03-01 11:31:56 - INFO:   Rank 43: HP:0004398 ('peptic ulceration') - Score: 0.5457
+2026-03-01 11:31:56 - INFO:   Rank 44: HP:0000559 ('corneal scarring') - Score: 0.5441
+2026-03-01 11:31:56 - INFO: --- Final Search Results for 'scars of previous healed ulcerations' (Top 12) ---
+2026-03-01 11:31:56 - INFO:   Final Rank 0: HP:0100699 (Synonym: 'healing scars') - Score: 0.6965
+2026-03-01 11:31:56 - INFO:   Final Rank 1: HP:0001075 (Synonym: 'atrophic scar') - Score: 0.6650
+2026-03-01 11:31:56 - INFO:   Final Rank 2: HP:0000559 (Synonym: 'corneal scars') - Score: 0.6357
+2026-03-01 11:31:56 - INFO:   Final Rank 3: HP:0000495 (Synonym: 'Recurrent corneal ulcerations') - Score: 0.6161
+2026-03-01 11:31:56 - INFO:   Final Rank 4: HP:0031158 (Synonym: 'Widened atrophic scar') - Score: 0.6155
+2026-03-01 11:31:56 - INFO:   Final Rank 5: HP:0010562 (Synonym: 'keloids scars') - Score: 0.5970
+2026-03-01 11:31:56 - INFO:   Final Rank 6: HP:0200042 (Synonym: 'skin ulcers') - Score: 0.5836
+2026-03-01 11:31:56 - INFO:   Final Rank 7: HP:0001073 (Synonym: 'atrophic cigarette-paper scars') - Score: 0.5747
+2026-03-01 11:31:56 - INFO:   Final Rank 8: HP:0002592 (Synonym: 'gastric ulcers') - Score: 0.5560
+2026-03-01 11:31:56 - INFO:   Final Rank 9: HP:0004398 (Synonym: 'peptic ulcers') - Score: 0.5500
+2026-03-01 11:31:56 - INFO:   Final Rank 10: HP:0000987 (Synonym: 'Atypical scarring of skin') - Score: 0.5500
+2026-03-01 11:31:56 - INFO:   Final Rank 11: HP:0001058 (Synonym: 'chronic poor wound healing') - Score: 0.5464
+2026-03-01 11:31:56 - INFO: For phrase 'scars of previous healed ulcerations', matched context sentence: 'Scars of previous healed ulcerations were seen on legs'
+2026-03-01 11:31:56 - INFO: --- Phrase Search Results for 'anemia' ---
+2026-03-01 11:31:56 - INFO:   Rank 0: HP:0001903 ('anemia') - Score: 1.0000
+2026-03-01 11:31:56 - INFO:   Rank 1: HP:0001903 ('Anemia') - Score: 1.0000
+2026-03-01 11:31:56 - INFO:   Rank 2: HP:0001903 ('anaemia') - Score: 0.9773
+2026-03-01 11:31:56 - INFO:   Rank 3: HP:0001903 ('Anaemia') - Score: 0.9773
+2026-03-01 11:31:56 - INFO:   Rank 4: HP:0001903 ('anemias') - Score: 0.9388
+2026-03-01 11:31:56 - INFO:   Rank 5: HP:0001903 ('anaemias') - Score: 0.9198
+2026-03-01 11:31:56 - INFO:   Rank 6: HP:0001878 ('hemolytic anemia') - Score: 0.8071
+2026-03-01 11:31:56 - INFO:   Rank 7: HP:0001878 ('Hemolytic anemia') - Score: 0.8071
+2026-03-01 11:31:56 - INFO:   Rank 8: HP:0001878 ('Hemolytic anaemia') - Score: 0.7955
+2026-03-01 11:31:56 - INFO:   Rank 9: HP:0001891 ('iron deficiency anemia') - Score: 0.7943
+2026-03-01 11:31:56 - INFO:   Rank 10: HP:0001891 ('Iron deficiency anemia') - Score: 0.7943
+2026-03-01 11:31:56 - INFO:   Rank 11: HP:0001891 ('iron deficiency anaemia') - Score: 0.7863
+2026-03-01 11:31:56 - INFO:   Rank 12: HP:0001891 ('Iron deficiency anaemia') - Score: 0.7863
+2026-03-01 11:31:56 - INFO:   Rank 13: HP:0010972 ('Anemia of inadequate production') - Score: 0.7803
+2026-03-01 11:31:56 - INFO:   Rank 14: HP:0001878 ('hemolytic anemias') - Score: 0.7686
+2026-03-01 11:31:56 - INFO:   Rank 15: HP:0010972 ('Anaemia of inadequate production') - Score: 0.7648
+2026-03-01 11:31:56 - INFO:   Rank 16: HP:0001891 ('iron-deficiency anemia') - Score: 0.7554
+2026-03-01 11:31:56 - INFO:   Rank 17: HP:0001891 ('Iron-deficiency anemia') - Score: 0.7554
+2026-03-01 11:31:56 - INFO:   Rank 18: HP:0001891 ('Iron-deficiency anaemia') - Score: 0.7436
+2026-03-01 11:31:56 - INFO:   Rank 19: HP:0001935 ('Microcytic anaemia') - Score: 0.7421
+2026-03-01 11:31:56 - INFO:   Rank 20: HP:0001924 ('Sideroblastic anaemia') - Score: 0.7406
+2026-03-01 11:31:56 - INFO:   Rank 21: HP:0001935 ('Microcytic anemia') - Score: 0.7405
+2026-03-01 11:31:56 - INFO:   Rank 22: HP:0001891 ('iron deficiency anemia syndrome') - Score: 0.7382
+2026-03-01 11:31:56 - INFO:   Rank 23: HP:0001908 ('Hypoplastic anaemia') - Score: 0.7374
+2026-03-01 11:31:56 - INFO:   Rank 24: HP:0001924 ('Sideroblastic anemia') - Score: 0.7357
+2026-03-01 11:31:56 - INFO:   Rank 25: HP:0025716 ('Fetal anemia') - Score: 0.7325
+2026-03-01 11:31:56 - INFO:   Rank 26: HP:0001891 ('iron deficiency anaemia syndrome') - Score: 0.7306
+2026-03-01 11:31:56 - INFO:   Rank 27: HP:0001908 ('Hypoplastic anemia') - Score: 0.7238
+2026-03-01 11:31:56 - INFO:   Rank 28: HP:0004808 ('AML') - Score: 0.7237
+2026-03-01 11:31:56 - INFO:   Rank 29: HP:0001941 ('acidosis') - Score: 0.7226
+2026-03-01 11:31:56 - INFO:   Rank 30: HP:0001941 ('Acidosis') - Score: 0.7226
+2026-03-01 11:31:56 - INFO:   Rank 31: HP:0010972 ('Defective erythropoiesis') - Score: 0.7192
+2026-03-01 11:31:56 - INFO:   Rank 32: HP:0010972 ('Ineffective erythropoiesis') - Score: 0.7174
+2026-03-01 11:31:56 - INFO:   Rank 33: HP:0001915 ('aplastic anaemia') - Score: 0.7124
+2026-03-01 11:31:56 - INFO:   Rank 34: HP:0001915 ('Aplastic anaemia') - Score: 0.7124
+2026-03-01 11:31:56 - INFO:   Rank 35: HP:0001878 ('Haemolytic anemia') - Score: 0.7105
+2026-03-01 11:31:56 - INFO:   Rank 36: HP:0001891 ('ida - iron deficiency anaemia') - Score: 0.7091
+2026-03-01 11:31:56 - INFO:   Rank 37: HP:0002039 ('anorexia') - Score: 0.7084
+2026-03-01 11:31:56 - INFO:   Rank 38: HP:0002039 ('Anorexia') - Score: 0.7084
+2026-03-01 11:31:56 - INFO:   Rank 39: HP:0002039 ('Anorexia') - Score: 0.7084
+2026-03-01 11:31:56 - INFO:   Rank 40: HP:0001891 ('ida - iron deficiency anemia') - Score: 0.7073
+2026-03-01 11:31:56 - INFO:   Rank 41: HP:0005511 ('Heinz body anemia') - Score: 0.7069
+2026-03-01 11:31:56 - INFO:   Rank 42: HP:0012133 ('Erythroid hypoplasia') - Score: 0.7038
+2026-03-01 11:31:56 - INFO:   Rank 43: HP:0001878 ('haemolytic anaemia') - Score: 0.7035
+2026-03-01 11:31:56 - INFO:   Rank 44: HP:0001878 ('Haemolytic anaemia') - Score: 0.7035
+2026-03-01 11:31:56 - INFO: --- Final Search Results for 'anemia' (Top 14) ---
+2026-03-01 11:31:56 - INFO:   Final Rank 0: HP:0001903 (Synonym: 'anemia') - Score: 1.0000
+2026-03-01 11:31:56 - INFO:   Final Rank 1: HP:0001878 (Synonym: 'hemolytic anemia') - Score: 0.8071
+2026-03-01 11:31:56 - INFO:   Final Rank 2: HP:0001891 (Synonym: 'iron deficiency anemia') - Score: 0.7943
+2026-03-01 11:31:56 - INFO:   Final Rank 3: HP:0010972 (Synonym: 'Anemia of inadequate production') - Score: 0.7803
+2026-03-01 11:31:56 - INFO:   Final Rank 4: HP:0001935 (Synonym: 'Microcytic anaemia') - Score: 0.7421
+2026-03-01 11:31:56 - INFO:   Final Rank 5: HP:0001924 (Synonym: 'Sideroblastic anaemia') - Score: 0.7406
+2026-03-01 11:31:56 - INFO:   Final Rank 6: HP:0001908 (Synonym: 'Hypoplastic anaemia') - Score: 0.7374
+2026-03-01 11:31:56 - INFO:   Final Rank 7: HP:0025716 (Synonym: 'Fetal anemia') - Score: 0.7325
+2026-03-01 11:31:56 - INFO:   Final Rank 8: HP:0004808 (Synonym: 'AML') - Score: 0.7237
+2026-03-01 11:31:56 - INFO:   Final Rank 9: HP:0001941 (Synonym: 'acidosis') - Score: 0.7226
+2026-03-01 11:31:56 - INFO:   Final Rank 10: HP:0001915 (Synonym: 'aplastic anaemia') - Score: 0.7124
+2026-03-01 11:31:56 - INFO:   Final Rank 11: HP:0002039 (Synonym: 'anorexia') - Score: 0.7084
+2026-03-01 11:31:56 - INFO:   Final Rank 12: HP:0005511 (Synonym: 'Heinz body anemia') - Score: 0.7069
+2026-03-01 11:31:56 - INFO:   Final Rank 13: HP:0012133 (Synonym: 'Erythroid hypoplasia') - Score: 0.7038
+2026-03-01 11:31:56 - INFO: For phrase 'anemia', matched context sentence: 'A 7-year-old female child was brought with complaints of tightness of skin since the past 1 year, starting on the lower limbs and gradually progressing to involve the whole body. Joint contractures resulting in severe disability were present since 5 months. She had no history of trauma or vaccination. There was no personal or family history of autoimmune disease, Raynaud's phenomenon, difficulty in swallowing, or retrosternal burning pain. On examination, there was generalized sclerosis of the skin involving the extremities, trunk, and face. Dyspigmented sclerotic plaques, few of them crusted, were seen all over the body. Her limbs were fixed by contractures to an extent that she could not walk [Figures ​[Figures11 and ​and2].2]. Chest expansion was reduced due to chest wall sclerosis. There was bilateral lagophthalmos and ectropion. Scars of previous healed ulcerations were seen on legs. Investigations showed hemoglobin of 7.1 g/dl and erythrocyte sedimentation rate of 53 mm in the first hour. Anti-nuclear antibody was positive (1:80, speckled pattern), anti-dsDNA and anti Scl-70 antibodies were negative. Chest radiograph and high resolution computed tomography-thorax were normal. Barium swallow showed evidence of gastroesophageal reflux. Pulmonary function test was not possible as patient was unable to blow. Radiographs of the limb bones were normal. Histopathology showed a sclerotic dermis with tightly packed collagen fibers, sclerosis involving the deeper layers of subcutaneous tissue and fascia with marked reduction of skin adnexae and a small amount of lymphohistiocytic inflammatory infiltrate. Patient was started on tablet methotrexate 7.5 mg/week. However, after 3 months, as there was no improvement, inj. methylprednisolone 15 mg/kg intravenously as a pulse for 3 consecutive days was added. The condition of the patient continued to deteriorate with increasing sclerosis, most evident in periorbital area [Figure 3], development of recalcitrant cutaneous ulcers, and cicatricial alopecia over scalp. Meanwhile, she started developing cyanotic discoloration of the digits of the right foot [Figure 4]. On evaluation, patient was found to have thrombosis of right dorsalis pedis artery. A normal 2-dimensional echocardiography ruled out a cardiac source. Heparin followed by oral warfarin, aspirin, and clopidogrel failed in preventing gangrene and autoamputation of the 2nd right toe. At this time, psoralen plus UVA with 8-methoxypsoralen was started. However, she could take only 2 sittings before succumbing due to septicemia.'
+2026-03-01 11:31:56 - INFO: --- Phrase Search Results for 'elevated erythrocyte sedimentation rate' ---
+2026-03-01 11:31:56 - INFO:   Rank 0: HP:0003565 ('Elevated erythrocyte sedimentation rate') - Score: 1.0000
+2026-03-01 11:31:56 - INFO:   Rank 1: HP:0003565 ('Increased erythrocyte sedimentation rate') - Score: 0.9909
+2026-03-01 11:31:56 - INFO:   Rank 2: HP:0003565 ('Raised erythrocyte sedimentation rate') - Score: 0.9906
+2026-03-01 11:31:56 - INFO:   Rank 3: HP:0003565 ('erythrocyte sedimentation rate raised') - Score: 0.9768
+2026-03-01 11:31:56 - INFO:   Rank 4: HP:0003565 ('elevated sedimentation rate') - Score: 0.9739
+2026-03-01 11:31:56 - INFO:   Rank 5: HP:0003565 ('Elevated sedimentation rate') - Score: 0.9739
+2026-03-01 11:31:56 - INFO:   Rank 6: HP:0003565 ('High erythrocyte sedimentation rate') - Score: 0.9670
+2026-03-01 11:31:56 - INFO:   Rank 7: HP:0003565 ('erythrocyte sedimentation rate (esr) raised') - Score: 0.9362
+2026-03-01 11:31:56 - INFO:   Rank 8: HP:0025021 ('Abnormal erythrocyte sedimentation rate') - Score: 0.8886
+2026-03-01 11:31:56 - INFO:   Rank 9: HP:0003565 ('Elevated ESR') - Score: 0.8801
+2026-03-01 11:31:56 - INFO:   Rank 10: HP:0003565 ('raised esr') - Score: 0.8685
+2026-03-01 11:31:56 - INFO:   Rank 11: HP:0003565 ('increased esr') - Score: 0.8652
+2026-03-01 11:31:56 - INFO:   Rank 12: HP:0003565 ('esr raised') - Score: 0.8471
+2026-03-01 11:31:56 - INFO:   Rank 13: HP:0003565 ('High ESR') - Score: 0.8219
+2026-03-01 11:31:56 - INFO:   Rank 14: HP:0025022 ('Decreased erythrocyte sedimentation rate') - Score: 0.8175
+2026-03-01 11:31:56 - INFO:   Rank 15: HP:0025021 ('Abnormal ESR') - Score: 0.7293
+2026-03-01 11:31:56 - INFO:   Rank 16: HP:0025021 ('Abnormal Westergren sedimentation rate') - Score: 0.7250
+2026-03-01 11:31:56 - INFO:   Rank 17: HP:0025022 ('Decreased ESR') - Score: 0.6668
+2026-03-01 11:31:56 - INFO:   Rank 18: HP:0025022 ('Low ESR') - Score: 0.6637
+2026-03-01 11:31:56 - INFO:   Rank 19: HP:0008346 ('Increased red cell sickling tendency') - Score: 0.6630
+2026-03-01 11:31:56 - INFO:   Rank 20: HP:0008346 ('Increased sickling of erythrocytes') - Score: 0.6622
+2026-03-01 11:31:56 - INFO:   Rank 21: HP:0005502 ('Increased erythrocyte osmotic fragility') - Score: 0.6520
+2026-03-01 11:31:56 - INFO:   Rank 22: HP:0008346 ('Increased sickling of red cells') - Score: 0.6516
+2026-03-01 11:31:56 - INFO:   Rank 23: HP:0012251 ('st elevated') - Score: 0.6513
+2026-03-01 11:31:56 - INFO:   Rank 24: HP:0001649 ('Elevated heart rate') - Score: 0.6466
+2026-03-01 11:31:56 - INFO:   Rank 25: HP:0012251 ('elevation st') - Score: 0.6451
+2026-03-01 11:31:56 - INFO:   Rank 26: HP:6001295 ('Elevated stool reducing substances') - Score: 0.6426
+2026-03-01 11:31:56 - INFO:   Rank 27: HP:0003259 ('Elevated serum creatinine') - Score: 0.6403
+2026-03-01 11:31:56 - INFO:   Rank 28: HP:6001329 ('Increased external rotation of shoulder') - Score: 0.6382
+2026-03-01 11:31:56 - INFO:   Rank 29: HP:6001329 ('Shoulder increased external rotation') - Score: 0.6369
+2026-03-01 11:31:56 - INFO:   Rank 30: HP:0012251 ('elevations st') - Score: 0.6329
+2026-03-01 11:31:56 - INFO:   Rank 31: HP:0012251 ('elevated st segment elevation') - Score: 0.6310
+2026-03-01 11:31:56 - INFO:   Rank 32: HP:0033119 ('Elevated right ventricular systolic pressure') - Score: 0.6287
+2026-03-01 11:31:56 - INFO:   Rank 33: HP:0003259 ('Increased serum creatinine') - Score: 0.6274
+2026-03-01 11:31:56 - INFO:   Rank 34: HP:0003144 ('serum serotonin increased') - Score: 0.6164
+2026-03-01 11:31:56 - INFO:   Rank 35: HP:0004864 ('Elevated bone marrow ring sideroblast count') - Score: 0.6157
+2026-03-01 11:31:56 - INFO:   Rank 36: HP:0001347 ('Increased reflexes') - Score: 0.6152
+2026-03-01 11:31:56 - INFO:   Rank 37: HP:0003212 ('Elevated serum IgE') - Score: 0.6143
+2026-03-01 11:31:56 - INFO:   Rank 38: HP:0020059 ('Increased RBC count') - Score: 0.6137
+2026-03-01 11:31:56 - INFO:   Rank 39: HP:0003452 ('serum iron raised') - Score: 0.6130
+2026-03-01 11:31:56 - INFO:   Rank 40: HP:0012251 ('st segment elevated') - Score: 0.6121
+2026-03-01 11:31:56 - INFO:   Rank 41: HP:0031956 ('Elevated serum AST') - Score: 0.6117
+2026-03-01 11:31:56 - INFO:   Rank 42: HP:0001901 ('Increased red blood cells') - Score: 0.6106
+2026-03-01 11:31:56 - INFO:   Rank 43: HP:0001649 ('Increased heart rate') - Score: 0.6104
+2026-03-01 11:31:56 - INFO:   Rank 44: HP:0033124 ('Increased serum sorbitol concentration') - Score: 0.6097
+2026-03-01 11:31:56 - INFO: --- Final Search Results for 'elevated erythrocyte sedimentation rate' (Top 15) ---
+2026-03-01 11:31:56 - INFO:   Final Rank 0: HP:0003565 (Synonym: 'Elevated erythrocyte sedimentation rate') - Score: 1.0000
+2026-03-01 11:31:56 - INFO:   Final Rank 1: HP:0025021 (Synonym: 'Abnormal erythrocyte sedimentation rate') - Score: 0.8886
+2026-03-01 11:31:56 - INFO:   Final Rank 2: HP:0025022 (Synonym: 'Decreased erythrocyte sedimentation rate') - Score: 0.8175
+2026-03-01 11:31:56 - INFO:   Final Rank 3: HP:0008346 (Synonym: 'Increased red cell sickling tendency') - Score: 0.6630
+2026-03-01 11:31:56 - INFO:   Final Rank 4: HP:0005502 (Synonym: 'Increased erythrocyte osmotic fragility') - Score: 0.6520
+2026-03-01 11:31:56 - INFO:   Final Rank 5: HP:0012251 (Synonym: 'st elevated') - Score: 0.6513
+2026-03-01 11:31:56 - INFO:   Final Rank 6: HP:0001649 (Synonym: 'Elevated heart rate') - Score: 0.6466
+2026-03-01 11:31:56 - INFO:   Final Rank 7: HP:6001295 (Synonym: 'Elevated stool reducing substances') - Score: 0.6426
+2026-03-01 11:31:56 - INFO:   Final Rank 8: HP:0003259 (Synonym: 'Elevated serum creatinine') - Score: 0.6403
+2026-03-01 11:31:56 - INFO:   Final Rank 9: HP:6001329 (Synonym: 'Increased external rotation of shoulder') - Score: 0.6382
+2026-03-01 11:31:56 - INFO:   Final Rank 10: HP:0033119 (Synonym: 'Elevated right ventricular systolic pressure') - Score: 0.6287
+2026-03-01 11:31:56 - INFO:   Final Rank 11: HP:0003144 (Synonym: 'serum serotonin increased') - Score: 0.6164
+2026-03-01 11:31:56 - INFO:   Final Rank 12: HP:0004864 (Synonym: 'Elevated bone marrow ring sideroblast count') - Score: 0.6157
+2026-03-01 11:31:56 - INFO:   Final Rank 13: HP:0001347 (Synonym: 'Increased reflexes') - Score: 0.6152
+2026-03-01 11:31:56 - INFO:   Final Rank 14: HP:0003212 (Synonym: 'Elevated serum IgE') - Score: 0.6143
+2026-03-01 11:31:56 - INFO: For phrase 'elevated erythrocyte sedimentation rate', matched context sentence: 'Investigations showed hemoglobin of 7.1 g/dl and erythrocyte sedimentation rate of 53 mm in the first hour'
+2026-03-01 11:31:56 - INFO: --- Phrase Search Results for 'positive anti-nuclear antibody' ---
+2026-03-01 11:31:56 - INFO:   Rank 0: HP:0003493 ('positive anti-nuclear antibody') - Score: 1.0000
+2026-03-01 11:31:56 - INFO:   Rank 1: HP:0003493 ('positive anti nuclear antibody') - Score: 0.9903
+2026-03-01 11:31:56 - INFO:   Rank 2: HP:0003493 ('anti-nuclear antibody positive') - Score: 0.9725
+2026-03-01 11:31:56 - INFO:   Rank 3: HP:0003493 ('anti nuclear antibody positive') - Score: 0.9684
+2026-03-01 11:31:56 - INFO:   Rank 4: HP:0003493 ('anti antibody nuclear positive') - Score: 0.9645
+2026-03-01 11:31:56 - INFO:   Rank 5: HP:0003493 ('antinuclear antibody positive') - Score: 0.8994
+2026-03-01 11:31:56 - INFO:   Rank 6: HP:0003493 ('Antinuclear antibody positive') - Score: 0.8994
+2026-03-01 11:31:56 - INFO:   Rank 7: HP:0003493 ('Antinuclear antibody positivity') - Score: 0.8844
+2026-03-01 11:31:56 - INFO:   Rank 8: HP:0003493 ('anti-nuclear factor positive') - Score: 0.8838
+2026-03-01 11:31:56 - INFO:   Rank 9: HP:0003493 ('positive ana') - Score: 0.8536
+2026-03-01 11:31:56 - INFO:   Rank 10: HP:0003493 ('ana positive') - Score: 0.8294
+2026-03-01 11:31:56 - INFO:   Rank 11: HP:0003493 ('antinuclear factor, positive') - Score: 0.8275
+2026-03-01 11:31:56 - INFO:   Rank 12: HP:0003493 ('Elevated antinuclear antibody') - Score: 0.8016
+2026-03-01 11:31:56 - INFO:   Rank 13: HP:0003453 ('Antineutrophil antibody positivity') - Score: 0.7822
+2026-03-01 11:31:56 - INFO:   Rank 14: HP:0032230 ('Cytoplasmic antineutrophil antibody positivity') - Score: 0.7812
+2026-03-01 11:31:56 - INFO:   Rank 15: HP:0032230 ('Anti-neutrophil cytoplasmic antibody positivity') - Score: 0.7771
+2026-03-01 11:31:56 - INFO:   Rank 16: HP:0034083 ('Anti-nucleolus-organizing region antibody positivity') - Score: 0.7761
+2026-03-01 11:31:56 - INFO:   Rank 17: HP:0030057 ('Autoimmune antibody positivity') - Score: 0.7692
+2026-03-01 11:31:56 - INFO:   Rank 18: HP:0030873 ('Anti-centromere antibody positivity') - Score: 0.7612
+2026-03-01 11:31:56 - INFO:   Rank 19: HP:6000877 ('Anti-neuronal nuclear antibody-type 3 positivity') - Score: 0.7553
+2026-03-01 11:31:56 - INFO:   Rank 20: HP:0032229 ('Perinuclear antineutrophil antibody positivity') - Score: 0.7544
+2026-03-01 11:31:56 - INFO:   Rank 21: HP:0003453 ('Neutrophil antibody positive') - Score: 0.7540
+2026-03-01 11:31:56 - INFO:   Rank 22: HP:0034142 ('Anti-nuclear matrix protein-2 antibody positivity') - Score: 0.7534
+2026-03-01 11:31:56 - INFO:   Rank 23: HP:0020151 ('Anti-dsDNA antibody positivity') - Score: 0.7518
+2026-03-01 11:31:56 - INFO:   Rank 24: HP:0034078 ('Anti-centromere protein A antibody positivity') - Score: 0.7358
+2026-03-01 11:31:56 - INFO:   Rank 25: HP:0033558 ('Anti-histone antibody positivity') - Score: 0.7342
+2026-03-01 11:31:56 - INFO:   Rank 26: HP:0034088 ('Anti-Ku antibody positivity') - Score: 0.7251
+2026-03-01 11:31:56 - INFO:   Rank 27: HP:5000037 ('Anti-Yo antibody positivity') - Score: 0.7228
+2026-03-01 11:31:56 - INFO:   Rank 28: HP:0430050 ('Anti-thyroid antibody positivity') - Score: 0.7196
+2026-03-01 11:31:56 - INFO:   Rank 29: HP:0033556 ('Anti-nucleoporin 62 antibody positivity') - Score: 0.7180
+2026-03-01 11:31:56 - INFO:   Rank 30: HP:0003493 ('ana present') - Score: 0.7071
+2026-03-01 11:31:56 - INFO:   Rank 31: HP:0034079 ('Anti-centromere protein B antibody positivity') - Score: 0.7051
+2026-03-01 11:31:56 - INFO:   Rank 32: HP:0003493 ('Antinuclear antibodies') - Score: 0.7039
+2026-03-01 11:31:56 - INFO:   Rank 33: HP:0033028 ('Anti-U1 ribonucleoprotein antibody positivity') - Score: 0.7035
+2026-03-01 11:31:56 - INFO:   Rank 34: HP:0025353 ('Anti-multiple nuclear dots antibody positivity') - Score: 0.7028
+2026-03-01 11:31:56 - INFO:   Rank 35: HP:0034154 ('Anti-Ki antibody positivity') - Score: 0.7022
+2026-03-01 11:31:56 - INFO:   Rank 36: HP:6000643 ('LMNA antibody positivity') - Score: 0.7008
+2026-03-01 11:31:56 - INFO:   Rank 37: HP:0003493 ('Serum antinuclear antibody') - Score: 0.7000
+2026-03-01 11:31:56 - INFO:   Rank 38: HP:0034142 ('Anti-NXP-2 antibody positivity') - Score: 0.6991
+2026-03-01 11:31:56 - INFO:   Rank 39: HP:0033034 ('Anti-citrullinated protein antibody positivity') - Score: 0.6981
+2026-03-01 11:31:56 - INFO:   Rank 40: HP:5000016 ('Anti-Hu antibody positivity') - Score: 0.6980
+2026-03-01 11:31:56 - INFO:   Rank 41: HP:0033713 ('Anti-SRP antibody positivity') - Score: 0.6949
+2026-03-01 11:31:56 - INFO:   Rank 42: HP:0033040 ('Anti-Sm antibody positivity') - Score: 0.6948
+2026-03-01 11:31:56 - INFO:   Rank 43: HP:6001058 ('Anti-neuronal intermediate filament antibody positivity') - Score: 0.6926
+2026-03-01 11:31:56 - INFO:   Rank 44: HP:6000643 ('Anti-lamin A antibody positivity') - Score: 0.6916
+2026-03-01 11:31:56 - INFO: --- Final Search Results for 'positive anti-nuclear antibody' (Top 15) ---
+2026-03-01 11:31:56 - INFO:   Final Rank 0: HP:0003493 (Synonym: 'positive anti-nuclear antibody') - Score: 1.0000
+2026-03-01 11:31:56 - INFO:   Final Rank 1: HP:0003453 (Synonym: 'Antineutrophil antibody positivity') - Score: 0.7822
+2026-03-01 11:31:56 - INFO:   Final Rank 2: HP:0032230 (Synonym: 'Cytoplasmic antineutrophil antibody positivity') - Score: 0.7812
+2026-03-01 11:31:56 - INFO:   Final Rank 3: HP:0034083 (Synonym: 'Anti-nucleolus-organizing region antibody positivity') - Score: 0.7761
+2026-03-01 11:31:56 - INFO:   Final Rank 4: HP:0030057 (Synonym: 'Autoimmune antibody positivity') - Score: 0.7692
+2026-03-01 11:31:56 - INFO:   Final Rank 5: HP:0030873 (Synonym: 'Anti-centromere antibody positivity') - Score: 0.7612
+2026-03-01 11:31:56 - INFO:   Final Rank 6: HP:6000877 (Synonym: 'Anti-neuronal nuclear antibody-type 3 positivity') - Score: 0.7553
+2026-03-01 11:31:56 - INFO:   Final Rank 7: HP:0032229 (Synonym: 'Perinuclear antineutrophil antibody positivity') - Score: 0.7544
+2026-03-01 11:31:56 - INFO:   Final Rank 8: HP:0034142 (Synonym: 'Anti-nuclear matrix protein-2 antibody positivity') - Score: 0.7534
+2026-03-01 11:31:56 - INFO:   Final Rank 9: HP:0020151 (Synonym: 'Anti-dsDNA antibody positivity') - Score: 0.7518
+2026-03-01 11:31:56 - INFO:   Final Rank 10: HP:0034078 (Synonym: 'Anti-centromere protein A antibody positivity') - Score: 0.7358
+2026-03-01 11:31:56 - INFO:   Final Rank 11: HP:0033558 (Synonym: 'Anti-histone antibody positivity') - Score: 0.7342
+2026-03-01 11:31:56 - INFO:   Final Rank 12: HP:0034088 (Synonym: 'Anti-Ku antibody positivity') - Score: 0.7251
+2026-03-01 11:31:56 - INFO:   Final Rank 13: HP:5000037 (Synonym: 'Anti-Yo antibody positivity') - Score: 0.7228
+2026-03-01 11:31:56 - INFO:   Final Rank 14: HP:0430050 (Synonym: 'Anti-thyroid antibody positivity') - Score: 0.7196
+2026-03-01 11:31:56 - INFO: For phrase 'positive anti-nuclear antibody', matched context sentence: 'Anti-nuclear antibody was positive (1:80, speckled pattern), anti-dsDNA and anti Scl-70 antibodies were negative'
+2026-03-01 11:31:56 - INFO: --- Phrase Search Results for 'gastroesophageal reflux' ---
+2026-03-01 11:31:56 - INFO:   Rank 0: HP:0002020 ('Gastroesophageal reflux') - Score: 1.0000
+2026-03-01 11:31:56 - INFO:   Rank 1: HP:0002020 ('Gastro-esophageal reflux') - Score: 0.9313
+2026-03-01 11:31:56 - INFO:   Rank 2: HP:0002020 ('Gastro-oesophageal reflux') - Score: 0.9152
+2026-03-01 11:31:56 - INFO:   Rank 3: HP:0002020 ('Gastroesophageal reflux disease') - Score: 0.9055
+2026-03-01 11:31:56 - INFO:   Rank 4: HP:0002020 ('GERD') - Score: 0.8660
+2026-03-01 11:31:56 - INFO:   Rank 5: HP:0002020 ('Acid reflux') - Score: 0.8486
+2026-03-01 11:31:56 - INFO:   Rank 6: HP:0002020 ('gastrooesophageal reflux') - Score: 0.8378
+2026-03-01 11:31:56 - INFO:   Rank 7: HP:0002020 ('Acid reflux disease') - Score: 0.7801
+2026-03-01 11:31:56 - INFO:   Rank 8: HP:0002020 ('GORD') - Score: 0.7699
+2026-03-01 11:31:56 - INFO:   Rank 9: HP:0002020 ('the patient was diagnosed with gastroesophageal reflux, characterized by the frequent and recurring episodes of stomach acid flowing back up into the esophagus.') - Score: 0.7299
+2026-03-01 11:31:56 - INFO:   Rank 10: HP:0002020 ('burning reflux') - Score: 0.7173
+2026-03-01 11:31:56 - INFO:   Rank 11: HP:0002020 ('heartburn') - Score: 0.7170
+2026-03-01 11:31:56 - INFO:   Rank 12: HP:0002020 ('Heartburn') - Score: 0.7170
+2026-03-01 11:31:56 - INFO:   Rank 13: HP:0100633 ('esophagitis') - Score: 0.7090
+2026-03-01 11:31:56 - INFO:   Rank 14: HP:0100633 ('Esophagitis') - Score: 0.7090
+2026-03-01 11:31:56 - INFO:   Rank 15: HP:0000076 ('Ureteral reflux') - Score: 0.6874
+2026-03-01 11:31:56 - INFO:   Rank 16: HP:0002036 ('gastroesophageal hiatal hernia') - Score: 0.6867
+2026-03-01 11:31:56 - INFO:   Rank 17: HP:0000076 ('ureteric reflux') - Score: 0.6670
+2026-03-01 11:31:56 - INFO:   Rank 18: HP:0000076 ('Ureteric reflux') - Score: 0.6670
+2026-03-01 11:31:56 - INFO:   Rank 19: HP:0002020 ('the patient presented with symptoms of gastroesophageal reflux, characterized by frequent heartburn and regurgitation of food.') - Score: 0.6656
+2026-03-01 11:31:56 - INFO:   Rank 20: HP:6000383 ('Gastric rupture') - Score: 0.6630
+2026-03-01 11:31:56 - INFO:   Rank 21: HP:0005263 ('gastritis') - Score: 0.6601
+2026-03-01 11:31:56 - INFO:   Rank 22: HP:0005263 ('Gastritis') - Score: 0.6601
+2026-03-01 11:31:56 - INFO:   Rank 23: HP:0100633 ('oesophagitis') - Score: 0.6548
+2026-03-01 11:31:56 - INFO:   Rank 24: HP:0100633 ('Oesophagitis') - Score: 0.6548
+2026-03-01 11:31:56 - INFO:   Rank 25: HP:0033742 ('Intrarenal reflux') - Score: 0.6532
+2026-03-01 11:31:56 - INFO:   Rank 26: HP:0002018 ('stomach nausea') - Score: 0.6525
+2026-03-01 11:31:56 - INFO:   Rank 27: HP:0002013 ('vomiting') - Score: 0.6494
+2026-03-01 11:31:56 - INFO:   Rank 28: HP:0002013 ('Vomiting') - Score: 0.6494
+2026-03-01 11:31:56 - INFO:   Rank 29: HP:0002013 ('Vomiting') - Score: 0.6494
+2026-03-01 11:31:56 - INFO:   Rank 30: HP:0410147 ('Eosinophilic gastritis') - Score: 0.6483
+2026-03-01 11:31:56 - INFO:   Rank 31: HP:0100802 ('Gastric ectopia') - Score: 0.6466
+2026-03-01 11:31:56 - INFO:   Rank 32: HP:0031123 ('Recurrent gastroenteritis') - Score: 0.6379
+2026-03-01 11:31:56 - INFO:   Rank 33: HP:6001017 ('Rapid gastric emptying') - Score: 0.6364
+2026-03-01 11:31:56 - INFO:   Rank 34: HP:0030849 ('hepatojugular reflux') - Score: 0.6354
+2026-03-01 11:31:56 - INFO:   Rank 35: HP:0030849 ('Hepatojugular reflux') - Score: 0.6354
+2026-03-01 11:31:56 - INFO:   Rank 36: HP:0032064 ('Eosinophilic gastroenteritis') - Score: 0.6349
+2026-03-01 11:31:56 - INFO:   Rank 37: HP:0410151 ('Eosinophilic esophagitis') - Score: 0.6328
+2026-03-01 11:31:56 - INFO:   Rank 38: HP:0100580 ('barrett esophagitis') - Score: 0.6315
+2026-03-01 11:31:56 - INFO:   Rank 39: HP:0011469 ('nasal regurgitation') - Score: 0.6303
+2026-03-01 11:31:56 - INFO:   Rank 40: HP:0011469 ('Nasal regurgitation') - Score: 0.6303
+2026-03-01 11:31:56 - INFO:   Rank 41: HP:0005263 ('Stomach inflammation') - Score: 0.6277
+2026-03-01 11:31:56 - INFO:   Rank 42: HP:0100633 ('esophagus inflammation') - Score: 0.6256
+2026-03-01 11:31:56 - INFO:   Rank 43: HP:0005203 ('spontaneous rupture of esophagus') - Score: 0.6230
+2026-03-01 11:31:56 - INFO:   Rank 44: HP:0002578 ('gastric paralysis') - Score: 0.6200
+2026-03-01 11:31:56 - INFO: --- Final Search Results for 'gastroesophageal reflux' (Top 15) ---
+2026-03-01 11:31:56 - INFO:   Final Rank 0: HP:0002020 (Synonym: 'Gastroesophageal reflux') - Score: 1.0000
+2026-03-01 11:31:56 - INFO:   Final Rank 1: HP:0100633 (Synonym: 'esophagitis') - Score: 0.7090
+2026-03-01 11:31:56 - INFO:   Final Rank 2: HP:0000076 (Synonym: 'Ureteral reflux') - Score: 0.6874
+2026-03-01 11:31:56 - INFO:   Final Rank 3: HP:0002036 (Synonym: 'gastroesophageal hiatal hernia') - Score: 0.6867
+2026-03-01 11:31:56 - INFO:   Final Rank 4: HP:6000383 (Synonym: 'Gastric rupture') - Score: 0.6630
+2026-03-01 11:31:56 - INFO:   Final Rank 5: HP:0005263 (Synonym: 'gastritis') - Score: 0.6601
+2026-03-01 11:31:56 - INFO:   Final Rank 6: HP:0033742 (Synonym: 'Intrarenal reflux') - Score: 0.6532
+2026-03-01 11:31:56 - INFO:   Final Rank 7: HP:0002018 (Synonym: 'stomach nausea') - Score: 0.6525
+2026-03-01 11:31:56 - INFO:   Final Rank 8: HP:0002013 (Synonym: 'vomiting') - Score: 0.6494
+2026-03-01 11:31:56 - INFO:   Final Rank 9: HP:0410147 (Synonym: 'Eosinophilic gastritis') - Score: 0.6483
+2026-03-01 11:31:56 - INFO:   Final Rank 10: HP:0100802 (Synonym: 'Gastric ectopia') - Score: 0.6466
+2026-03-01 11:31:56 - INFO:   Final Rank 11: HP:0031123 (Synonym: 'Recurrent gastroenteritis') - Score: 0.6379
+2026-03-01 11:31:56 - INFO:   Final Rank 12: HP:6001017 (Synonym: 'Rapid gastric emptying') - Score: 0.6364
+2026-03-01 11:31:56 - INFO:   Final Rank 13: HP:0030849 (Synonym: 'hepatojugular reflux') - Score: 0.6354
+2026-03-01 11:31:56 - INFO:   Final Rank 14: HP:0032064 (Synonym: 'Eosinophilic gastroenteritis') - Score: 0.6349
+2026-03-01 11:31:56 - INFO: For phrase 'gastroesophageal reflux', matched context sentence: 'Barium swallow showed evidence of gastroesophageal reflux'
+2026-03-01 11:31:56 - INFO: --- Phrase Search Results for 'sclerotic dermis' ---
+2026-03-01 11:31:56 - INFO:   Rank 0: HP:0100324 ('scleroderma') - Score: 0.7963
+2026-03-01 11:31:56 - INFO:   Rank 1: HP:0100324 ('Scleroderma') - Score: 0.7963
+2026-03-01 11:31:56 - INFO:   Rank 2: HP:0100324 ('sclerodermas') - Score: 0.7913
+2026-03-01 11:31:56 - INFO:   Rank 3: HP:0100324 ('scleroderma disease') - Score: 0.7768
+2026-03-01 11:31:56 - INFO:   Rank 4: HP:0100324 ('disease scleroderma') - Score: 0.7691
+2026-03-01 11:31:56 - INFO:   Rank 5: HP:0031359 ('Cutaneous sclerotic plaque') - Score: 0.7551
+2026-03-01 11:31:56 - INFO:   Rank 6: HP:0000592 ('Grey sclerae') - Score: 0.7430
+2026-03-01 11:31:56 - INFO:   Rank 7: HP:0100324 ('scleroderma (disease)') - Score: 0.7354
+2026-03-01 11:31:56 - INFO:   Rank 8: HP:0000592 ('Gray sclerae') - Score: 0.7254
+2026-03-01 11:31:56 - INFO:   Rank 9: HP:0030823 ('Thick sclera') - Score: 0.7075
+2026-03-01 11:31:56 - INFO:   Rank 10: HP:0034924 ('Abnormal dermis morphology') - Score: 0.7018
+2026-03-01 11:31:56 - INFO:   Rank 11: HP:0032106 ('Yellow sclera') - Score: 0.6939
+2026-03-01 11:31:56 - INFO:   Rank 12: HP:0025166 ('Thickened elastic fibres in the dermis') - Score: 0.6823
+2026-03-01 11:31:56 - INFO:   Rank 13: HP:6000869 ('Sclerotic ilium') - Score: 0.6812
+2026-03-01 11:31:56 - INFO:   Rank 14: HP:0025166 ('Thickened elastic fibers in the dermis') - Score: 0.6809
+2026-03-01 11:31:56 - INFO:   Rank 15: HP:0000592 ('thin, blue sclerae') - Score: 0.6763
+2026-03-01 11:31:56 - INFO:   Rank 16: HP:0550003 ('Proximal scleroderma') - Score: 0.6736
+2026-03-01 11:31:56 - INFO:   Rank 17: HP:0007832 ('Pigmentation of the sclera') - Score: 0.6734
+2026-03-01 11:31:56 - INFO:   Rank 18: HP:0030823 ('Scleral thickening') - Score: 0.6732
+2026-03-01 11:31:56 - INFO:   Rank 19: HP:0100532 ('scleritis') - Score: 0.6728
+2026-03-01 11:31:56 - INFO:   Rank 20: HP:0100532 ('Scleritis') - Score: 0.6728
+2026-03-01 11:31:56 - INFO:   Rank 21: HP:0000591 ('Abnormal sclera morphology') - Score: 0.6675
+2026-03-01 11:31:56 - INFO:   Rank 22: HP:0000592 ('blue sclerae') - Score: 0.6653
+2026-03-01 11:31:56 - INFO:   Rank 23: HP:0000592 ('Blue sclerae') - Score: 0.6653
+2026-03-01 11:31:56 - INFO:   Rank 24: HP:0000592 ('blue sclera') - Score: 0.6609
+2026-03-01 11:31:56 - INFO:   Rank 25: HP:0000592 ('Blue sclera') - Score: 0.6609
+2026-03-01 11:31:56 - INFO:   Rank 26: HP:0001072 ('Diffusely thickened skin') - Score: 0.6600
+2026-03-01 11:31:56 - INFO:   Rank 27: HP:6000841 ('Abnormal scleral thickness') - Score: 0.6559
+2026-03-01 11:31:56 - INFO:   Rank 28: HP:0000591 ('Abnormality of the sclera') - Score: 0.6556
+2026-03-01 11:31:56 - INFO:   Rank 29: HP:0002634 ('Arteriosclerosis') - Score: 0.6550
+2026-03-01 11:31:56 - INFO:   Rank 30: HP:0001967 ('Mesangial sclerosis') - Score: 0.6541
+2026-03-01 11:31:56 - INFO:   Rank 31: HP:0100532 ('ocular scleritis') - Score: 0.6517
+2026-03-01 11:31:56 - INFO:   Rank 32: HP:0006918 ('diffuse sclerosis') - Score: 0.6503
+2026-03-01 11:31:56 - INFO:   Rank 33: HP:0004334 ('Skin degeneration') - Score: 0.6493
+2026-03-01 11:31:56 - INFO:   Rank 34: HP:0000592 ('blue scleras') - Score: 0.6492
+2026-03-01 11:31:56 - INFO:   Rank 35: HP:0100861 ('Sclerotic vertebral body') - Score: 0.6488
+2026-03-01 11:31:56 - INFO:   Rank 36: HP:0004334 ('Dermal atrophy') - Score: 0.6465
+2026-03-01 11:31:56 - INFO:   Rank 37: HP:0000973 ('Inelastic skin') - Score: 0.6458
+2026-03-01 11:31:56 - INFO:   Rank 38: HP:0000096 ('glomerular sclerosis') - Score: 0.6447
+2026-03-01 11:31:56 - INFO:   Rank 39: HP:0000096 ('Glomerular sclerosis') - Score: 0.6447
+2026-03-01 11:31:56 - INFO:   Rank 40: HP:0005464 ('Cranial sclerosis') - Score: 0.6424
+2026-03-01 11:31:56 - INFO:   Rank 41: HP:0001967 ('diffuse mesangial sclerosis') - Score: 0.6393
+2026-03-01 11:31:56 - INFO:   Rank 42: HP:0001967 ('Diffuse mesangial sclerosis') - Score: 0.6393
+2026-03-01 11:31:56 - INFO:   Rank 43: HP:0003034 ('Diaphyseal sclerosis') - Score: 0.6384
+2026-03-01 11:31:56 - INFO:   Rank 44: HP:0000592 ('blueing sclera') - Score: 0.6383
+2026-03-01 11:31:56 - INFO: --- Final Search Results for 'sclerotic dermis' (Top 15) ---
+2026-03-01 11:31:56 - INFO:   Final Rank 0: HP:0100324 (Synonym: 'scleroderma') - Score: 0.7963
+2026-03-01 11:31:56 - INFO:   Final Rank 1: HP:0031359 (Synonym: 'Cutaneous sclerotic plaque') - Score: 0.7551
+2026-03-01 11:31:56 - INFO:   Final Rank 2: HP:0000592 (Synonym: 'Grey sclerae') - Score: 0.7430
+2026-03-01 11:31:56 - INFO:   Final Rank 3: HP:0030823 (Synonym: 'Thick sclera') - Score: 0.7075
+2026-03-01 11:31:56 - INFO:   Final Rank 4: HP:0034924 (Synonym: 'Abnormal dermis morphology') - Score: 0.7018
+2026-03-01 11:31:56 - INFO:   Final Rank 5: HP:0032106 (Synonym: 'Yellow sclera') - Score: 0.6939
+2026-03-01 11:31:56 - INFO:   Final Rank 6: HP:0025166 (Synonym: 'Thickened elastic fibres in the dermis') - Score: 0.6823
+2026-03-01 11:31:56 - INFO:   Final Rank 7: HP:6000869 (Synonym: 'Sclerotic ilium') - Score: 0.6812
+2026-03-01 11:31:56 - INFO:   Final Rank 8: HP:0550003 (Synonym: 'Proximal scleroderma') - Score: 0.6736
+2026-03-01 11:31:56 - INFO:   Final Rank 9: HP:0007832 (Synonym: 'Pigmentation of the sclera') - Score: 0.6734
+2026-03-01 11:31:56 - INFO:   Final Rank 10: HP:0100532 (Synonym: 'scleritis') - Score: 0.6728
+2026-03-01 11:31:56 - INFO:   Final Rank 11: HP:0000591 (Synonym: 'Abnormal sclera morphology') - Score: 0.6675
+2026-03-01 11:31:56 - INFO:   Final Rank 12: HP:0001072 (Synonym: 'Diffusely thickened skin') - Score: 0.6600
+2026-03-01 11:31:56 - INFO:   Final Rank 13: HP:6000841 (Synonym: 'Abnormal scleral thickness') - Score: 0.6559
+2026-03-01 11:31:56 - INFO:   Final Rank 14: HP:0002634 (Synonym: 'Arteriosclerosis') - Score: 0.6550
+2026-03-01 11:31:56 - INFO: For phrase 'sclerotic dermis', matched context sentence: 'Histopathology showed a sclerotic dermis with tightly packed collagen fibers, sclerosis involving the deeper layers of subcutaneous tissue and fascia with marked reduction of skin adnexae and a small amount of lymphohistiocytic inflammatory infiltrate'
+2026-03-01 11:31:56 - INFO: --- Phrase Search Results for 'tightly packed collagen fibers' ---
+2026-03-01 11:31:56 - INFO:   Rank 0: HP:0032200 ('Perivascular fibrosis') - Score: 0.6283
+2026-03-01 11:31:56 - INFO:   Rank 1: HP:0025165 ('Clumping of elastic fibers in the dermis') - Score: 0.6182
+2026-03-01 11:31:56 - INFO:   Rank 2: HP:0100305 ('ring fibers') - Score: 0.6152
+2026-03-01 11:31:56 - INFO:   Rank 3: HP:0100305 ('Ring fibers') - Score: 0.6152
+2026-03-01 11:31:56 - INFO:   Rank 4: HP:6000022 ('Collagenoma') - Score: 0.6102
+2026-03-01 11:31:56 - INFO:   Rank 5: HP:0020245 ('Crowded follicles') - Score: 0.6071
+2026-03-01 11:31:56 - INFO:   Rank 6: HP:0100305 ('ring fiber') - Score: 0.6043
+2026-03-01 11:31:56 - INFO:   Rank 7: HP:0008271 ('Abnormal hyaline collagen') - Score: 0.6037
+2026-03-01 11:31:56 - INFO:   Rank 8: HP:0100305 ('ring fibres') - Score: 0.6006
+2026-03-01 11:31:56 - INFO:   Rank 9: HP:0100305 ('Ring fibres') - Score: 0.6006
+2026-03-01 11:31:56 - INFO:   Rank 10: HP:0100036 ('Looser zones') - Score: 0.5986
+2026-03-01 11:31:56 - INFO:   Rank 11: HP:0025165 ('Clumping of elastic fibres in the dermis') - Score: 0.5986
+2026-03-01 11:31:56 - INFO:   Rank 12: HP:0000973 ('Loose skin') - Score: 0.5969
+2026-03-01 11:31:56 - INFO:   Rank 13: HP:0031328 ('Perivascular cardiac fibrosis') - Score: 0.5967
+2026-03-01 11:31:56 - INFO:   Rank 14: HP:0004563 ('Compact spinal bone') - Score: 0.5961
+2026-03-01 11:31:56 - INFO:   Rank 15: HP:0002752 ('Sparse bone trabeculae') - Score: 0.5957
+2026-03-01 11:31:56 - INFO:   Rank 16: HP:0010285 ('Oral fibrous bands') - Score: 0.5914
+2026-03-01 11:31:56 - INFO:   Rank 17: HP:0004563 ('compact spinal bone structure') - Score: 0.5878
+2026-03-01 11:31:56 - INFO:   Rank 18: HP:0006180 ('Crowded carpal bones') - Score: 0.5868
+2026-03-01 11:31:56 - INFO:   Rank 19: HP:0020245 ('Crowded lymph-node follicles') - Score: 0.5855
+2026-03-01 11:31:56 - INFO:   Rank 20: HP:0001582 ('Loose redundant skin') - Score: 0.5806
+2026-03-01 11:31:56 - INFO:   Rank 21: HP:0002185 ('Paired helical filaments') - Score: 0.5798
+2026-03-01 11:31:56 - INFO:   Rank 22: HP:0030832 ('vitreous strands') - Score: 0.5797
+2026-03-01 11:31:56 - INFO:   Rank 23: HP:0030832 ('Vitreous strands') - Score: 0.5797
+2026-03-01 11:31:56 - INFO:   Rank 24: HP:0033313 ('Urinary space collagenization') - Score: 0.5784
+2026-03-01 11:31:56 - INFO:   Rank 25: HP:6000920 ('Tight craniovertebral junction') - Score: 0.5758
+2026-03-01 11:31:56 - INFO:   Rank 26: HP:0010775 ('vascular rings') - Score: 0.5751
+2026-03-01 11:31:56 - INFO:   Rank 27: HP:0010695 ('Sutural cataract') - Score: 0.5749
+2026-03-01 11:31:56 - INFO:   Rank 28: HP:5200006 ('Loose association') - Score: 0.5747
+2026-03-01 11:31:56 - INFO:   Rank 29: HP:0100832 ('Vitreous veils') - Score: 0.5699
+2026-03-01 11:31:56 - INFO:   Rank 30: HP:0033685 ('Fiber type grouping') - Score: 0.5674
+2026-03-01 11:31:56 - INFO:   Rank 31: HP:0030712 ('Uterine synechiae') - Score: 0.5659
+2026-03-01 11:31:56 - INFO:   Rank 32: HP:0032417 ('Periglomerular fibrosis') - Score: 0.5658
+2026-03-01 11:31:56 - INFO:   Rank 33: HP:0006180 ('Crowded wrist bones') - Score: 0.5655
+2026-03-01 11:31:56 - INFO:   Rank 34: HP:0004563 ('dense spinal bone structure') - Score: 0.5652
+2026-03-01 11:31:56 - INFO:   Rank 35: HP:0040169 ('Loose anagen hair') - Score: 0.5638
+2026-03-01 11:31:56 - INFO:   Rank 36: HP:0030832 ('transparent vitreous strands') - Score: 0.5635
+2026-03-01 11:31:56 - INFO:   Rank 37: HP:0034925 ('Perivascular dermis hyaline deposition') - Score: 0.5632
+2026-03-01 11:31:56 - INFO:   Rank 38: HP:0008577 ('Poorly folded helices') - Score: 0.5627
+2026-03-01 11:31:56 - INFO:   Rank 39: HP:0100959 ('Dense metaphyseal bands') - Score: 0.5614
+2026-03-01 11:31:56 - INFO:   Rank 40: HP:0030832 ('vitreous strand') - Score: 0.5607
+2026-03-01 11:31:56 - INFO:   Rank 41: HP:0031200 ('Hyaline casts') - Score: 0.5605
+2026-03-01 11:31:56 - INFO:   Rank 42: HP:0004563 ('Dense spinal bone') - Score: 0.5603
+2026-03-01 11:31:56 - INFO:   Rank 43: HP:0031329 ('Interstitial cardiac fibrosis') - Score: 0.5594
+2026-03-01 11:31:56 - INFO:   Rank 44: HP:0009025 ('Increased connective tissue') - Score: 0.5588
+2026-03-01 11:31:56 - INFO: --- Final Search Results for 'tightly packed collagen fibers' (Top 15) ---
+2026-03-01 11:31:56 - INFO:   Final Rank 0: HP:0032200 (Synonym: 'Perivascular fibrosis') - Score: 0.6283
+2026-03-01 11:31:56 - INFO:   Final Rank 1: HP:0025165 (Synonym: 'Clumping of elastic fibers in the dermis') - Score: 0.6182
+2026-03-01 11:31:56 - INFO:   Final Rank 2: HP:0100305 (Synonym: 'ring fibers') - Score: 0.6152
+2026-03-01 11:31:56 - INFO:   Final Rank 3: HP:6000022 (Synonym: 'Collagenoma') - Score: 0.6102
+2026-03-01 11:31:56 - INFO:   Final Rank 4: HP:0020245 (Synonym: 'Crowded follicles') - Score: 0.6071
+2026-03-01 11:31:56 - INFO:   Final Rank 5: HP:0008271 (Synonym: 'Abnormal hyaline collagen') - Score: 0.6037
+2026-03-01 11:31:56 - INFO:   Final Rank 6: HP:0100036 (Synonym: 'Looser zones') - Score: 0.5986
+2026-03-01 11:31:56 - INFO:   Final Rank 7: HP:0000973 (Synonym: 'Loose skin') - Score: 0.5969
+2026-03-01 11:31:56 - INFO:   Final Rank 8: HP:0031328 (Synonym: 'Perivascular cardiac fibrosis') - Score: 0.5967
+2026-03-01 11:31:56 - INFO:   Final Rank 9: HP:0004563 (Synonym: 'Compact spinal bone') - Score: 0.5961
+2026-03-01 11:31:56 - INFO:   Final Rank 10: HP:0002752 (Synonym: 'Sparse bone trabeculae') - Score: 0.5957
+2026-03-01 11:31:56 - INFO:   Final Rank 11: HP:0010285 (Synonym: 'Oral fibrous bands') - Score: 0.5914
+2026-03-01 11:31:56 - INFO:   Final Rank 12: HP:0006180 (Synonym: 'Crowded carpal bones') - Score: 0.5868
+2026-03-01 11:31:56 - INFO:   Final Rank 13: HP:0001582 (Synonym: 'Loose redundant skin') - Score: 0.5806
+2026-03-01 11:31:56 - INFO:   Final Rank 14: HP:0002185 (Synonym: 'Paired helical filaments') - Score: 0.5798
+2026-03-01 11:31:56 - INFO: For phrase 'tightly packed collagen fibers', matched context sentence: 'Histopathology showed a sclerotic dermis with tightly packed collagen fibers, sclerosis involving the deeper layers of subcutaneous tissue and fascia with marked reduction of skin adnexae and a small amount of lymphohistiocytic inflammatory infiltrate'
+2026-03-01 11:31:56 - INFO: --- Phrase Search Results for 'sclerosis involving the deeper layers of subcutaneous tissue and fascia' ---
+2026-03-01 11:31:56 - INFO:   Rank 0: HP:0006918 ('diffuse sclerosis') - Score: 0.6716
+2026-03-01 11:31:56 - INFO:   Rank 1: HP:0020267 ('Lymph-node follicular sclerosis') - Score: 0.6619
+2026-03-01 11:31:56 - INFO:   Rank 2: HP:0020267 ('Follicular sclerosis') - Score: 0.6517
+2026-03-01 11:31:56 - INFO:   Rank 3: HP:0005652 ('Cortical sclerosis') - Score: 0.6415
+2026-03-01 11:31:56 - INFO:   Rank 4: HP:0001072 ('Diffusely thickened skin') - Score: 0.6383
+2026-03-01 11:31:56 - INFO:   Rank 5: HP:0006918 ('Diffuse cerebral sclerosis') - Score: 0.6366
+2026-03-01 11:31:56 - INFO:   Rank 6: HP:0100324 ('sclerodermas') - Score: 0.6263
+2026-03-01 11:31:56 - INFO:   Rank 7: HP:0025178 ('Subpleural interstitial thickening') - Score: 0.6137
+2026-03-01 11:31:56 - INFO:   Rank 8: HP:0005464 ('Cranial sclerosis') - Score: 0.6087
+2026-03-01 11:31:56 - INFO:   Rank 9: HP:0100324 ('disease scleroderma') - Score: 0.6073
+2026-03-01 11:31:56 - INFO:   Rank 10: HP:0032417 ('Periglomerular fibrotic thickening') - Score: 0.6067
+2026-03-01 11:31:56 - INFO:   Rank 11: HP:0000097 ('Focal and segmental glomerular sclerosis') - Score: 0.6050
+2026-03-01 11:31:56 - INFO:   Rank 12: HP:0100324 ('scleroderma') - Score: 0.6044
+2026-03-01 11:31:56 - INFO:   Rank 13: HP:0100324 ('Scleroderma') - Score: 0.6044
+2026-03-01 11:31:56 - INFO:   Rank 14: HP:0100324 ('scleroderma disease') - Score: 0.6038
+2026-03-01 11:31:56 - INFO:   Rank 15: HP:0004330 ('Sclerosis of skull') - Score: 0.6037
+2026-03-01 11:31:56 - INFO:   Rank 16: HP:0033706 ('Progressive massive fibrosis') - Score: 0.6031
+2026-03-01 11:31:56 - INFO:   Rank 17: HP:0001967 ('Mesangial sclerosis') - Score: 0.6014
+2026-03-01 11:31:56 - INFO:   Rank 18: HP:0030054 ('Perifollicular fibrosis') - Score: 0.6013
+2026-03-01 11:31:56 - INFO:   Rank 19: HP:0001967 ('diffuse mesangial sclerosis') - Score: 0.6012
+2026-03-01 11:31:56 - INFO:   Rank 20: HP:0001967 ('Diffuse mesangial sclerosis') - Score: 0.6012
+2026-03-01 11:31:56 - INFO:   Rank 21: HP:0000096 ('Glomerulosclerosis') - Score: 0.5944
+2026-03-01 11:31:56 - INFO:   Rank 22: HP:0007618 ('subcutaneous calcification') - Score: 0.5934
+2026-03-01 11:31:56 - INFO:   Rank 23: HP:0007618 ('Subcutaneous calcification') - Score: 0.5934
+2026-03-01 11:31:56 - INFO:   Rank 24: HP:0000096 ('glomerular sclerosis') - Score: 0.5931
+2026-03-01 11:31:56 - INFO:   Rank 25: HP:0000096 ('Glomerular sclerosis') - Score: 0.5931
+2026-03-01 11:31:56 - INFO:   Rank 26: HP:0034282 ('Subcutaneous ossification') - Score: 0.5924
+2026-03-01 11:31:56 - INFO:   Rank 27: HP:0100324 ('scleroderma (disease)') - Score: 0.5885
+2026-03-01 11:31:56 - INFO:   Rank 28: HP:0000097 ('Focal and segmental glomerulosclerosis') - Score: 0.5858
+2026-03-01 11:31:56 - INFO:   Rank 29: HP:0006918 ('myelinoclastic diffuse sclerosis') - Score: 0.5840
+2026-03-01 11:31:56 - INFO:   Rank 30: HP:0025166 ('Thickened elastic fibers in the dermis') - Score: 0.5830
+2026-03-01 11:31:56 - INFO:   Rank 31: HP:0033491 ('Global mesangial sclerosis') - Score: 0.5808
+2026-03-01 11:31:56 - INFO:   Rank 32: HP:0025166 ('Thickened elastic fibres in the dermis') - Score: 0.5781
+2026-03-01 11:31:56 - INFO:   Rank 33: HP:0025092 ('Thickening of upper layer of skin') - Score: 0.5781
+2026-03-01 11:31:56 - INFO:   Rank 34: HP:0030823 ('Scleral thickening') - Score: 0.5780
+2026-03-01 11:31:56 - INFO:   Rank 35: HP:0032417 ('Periglomerular fibrosis') - Score: 0.5775
+2026-03-01 11:31:56 - INFO:   Rank 36: HP:0010541 ('Thickening of the scalp') - Score: 0.5769
+2026-03-01 11:31:56 - INFO:   Rank 37: HP:0001482 ('Subcutaneous nodules') - Score: 0.5768
+2026-03-01 11:31:56 - INFO:   Rank 38: HP:0100324 ('Progressive systemic scleroderma') - Score: 0.5753
+2026-03-01 11:31:56 - INFO:   Rank 39: HP:0001967 ('Diffuse mesangial sclerosis glomerulopathy') - Score: 0.5741
+2026-03-01 11:31:56 - INFO:   Rank 40: HP:0007618 ('subcutaneous calcinosis') - Score: 0.5734
+2026-03-01 11:31:56 - INFO:   Rank 41: HP:0011368 ('Epidermal thickening') - Score: 0.5699
+2026-03-01 11:31:56 - INFO:   Rank 42: HP:0550005 ('Lung disease with systemic sclerosis') - Score: 0.5694
+2026-03-01 11:31:56 - INFO:   Rank 43: HP:0031190 ('numerous lymphocytes surrounding blood vessels in the superfical part of the dermis.') - Score: 0.5685
+2026-03-01 11:31:56 - INFO:   Rank 44: HP:6001021 ('Subcutaneous emphysema') - Score: 0.5673
+2026-03-01 11:31:56 - INFO: --- Final Search Results for 'sclerosis involving the deeper layers of subcutaneous tissue and fascia' (Top 15) ---
+2026-03-01 11:31:56 - INFO:   Final Rank 0: HP:0006918 (Synonym: 'diffuse sclerosis') - Score: 0.6716
+2026-03-01 11:31:56 - INFO:   Final Rank 1: HP:0020267 (Synonym: 'Lymph-node follicular sclerosis') - Score: 0.6619
+2026-03-01 11:31:56 - INFO:   Final Rank 2: HP:0005652 (Synonym: 'Cortical sclerosis') - Score: 0.6415
+2026-03-01 11:31:56 - INFO:   Final Rank 3: HP:0001072 (Synonym: 'Diffusely thickened skin') - Score: 0.6383
+2026-03-01 11:31:56 - INFO:   Final Rank 4: HP:0100324 (Synonym: 'sclerodermas') - Score: 0.6263
+2026-03-01 11:31:56 - INFO:   Final Rank 5: HP:0025178 (Synonym: 'Subpleural interstitial thickening') - Score: 0.6137
+2026-03-01 11:31:56 - INFO:   Final Rank 6: HP:0005464 (Synonym: 'Cranial sclerosis') - Score: 0.6087
+2026-03-01 11:31:56 - INFO:   Final Rank 7: HP:0032417 (Synonym: 'Periglomerular fibrotic thickening') - Score: 0.6067
+2026-03-01 11:31:56 - INFO:   Final Rank 8: HP:0000097 (Synonym: 'Focal and segmental glomerular sclerosis') - Score: 0.6050
+2026-03-01 11:31:56 - INFO:   Final Rank 9: HP:0004330 (Synonym: 'Sclerosis of skull') - Score: 0.6037
+2026-03-01 11:31:56 - INFO:   Final Rank 10: HP:0033706 (Synonym: 'Progressive massive fibrosis') - Score: 0.6031
+2026-03-01 11:31:56 - INFO:   Final Rank 11: HP:0001967 (Synonym: 'Mesangial sclerosis') - Score: 0.6014
+2026-03-01 11:31:56 - INFO:   Final Rank 12: HP:0030054 (Synonym: 'Perifollicular fibrosis') - Score: 0.6013
+2026-03-01 11:31:56 - INFO:   Final Rank 13: HP:0000096 (Synonym: 'Glomerulosclerosis') - Score: 0.5944
+2026-03-01 11:31:56 - INFO:   Final Rank 14: HP:0007618 (Synonym: 'subcutaneous calcification') - Score: 0.5934
+2026-03-01 11:31:56 - INFO: For phrase 'sclerosis involving the deeper layers of subcutaneous tissue and fascia', matched context sentence: 'Histopathology showed a sclerotic dermis with tightly packed collagen fibers, sclerosis involving the deeper layers of subcutaneous tissue and fascia with marked reduction of skin adnexae and a small amount of lymphohistiocytic inflammatory infiltrate'
+2026-03-01 11:31:56 - INFO: --- Phrase Search Results for 'reduction of skin adnexae' ---
+2026-03-01 11:31:56 - INFO:   Rank 0: HP:0012842 ('Skin adnexal tumour') - Score: 0.6948
+2026-03-01 11:31:56 - INFO:   Rank 1: HP:0012842 ('Skin adnexal tumor') - Score: 0.6893
+2026-03-01 11:31:56 - INFO:   Rank 2: HP:0012842 ('Skin adnexal neoplasm') - Score: 0.6795
+2026-03-01 11:31:56 - INFO:   Rank 3: HP:0011138 ('Abnormal skin adnexa morphology') - Score: 0.6700
+2026-03-01 11:31:56 - INFO:   Rank 4: HP:0025276 ('Abnormality of skin adnexa physiology') - Score: 0.6600
+2026-03-01 11:31:56 - INFO:   Rank 5: HP:0011138 ('Abnormality of skin adnexa morphology') - Score: 0.6585
+2026-03-01 11:31:56 - INFO:   Rank 6: HP:0010750 ('dermatochalasis') - Score: 0.6123
+2026-03-01 11:31:56 - INFO:   Rank 7: HP:0010750 ('Dermatochalasis') - Score: 0.6123
+2026-03-01 11:31:56 - INFO:   Rank 8: HP:0000973 ('Dermatochalasia') - Score: 0.6103
+2026-03-01 11:31:56 - INFO:   Rank 9: HP:0008065 ('Aplasia/Hypoplasia of the skin') - Score: 0.6065
+2026-03-01 11:31:56 - INFO:   Rank 10: HP:0003758 ('Reduced fat tissue below the skin') - Score: 0.6038
+2026-03-01 11:31:56 - INFO:   Rank 11: HP:0011136 ('aplasia of sweat gland') - Score: 0.5922
+2026-03-01 11:31:56 - INFO:   Rank 12: HP:0010750 ('Eyelid dermatochalasia') - Score: 0.5904
+2026-03-01 11:31:56 - INFO:   Rank 13: HP:0030669 ('Abnormal ocular adnexa morphology') - Score: 0.5857
+2026-03-01 11:31:56 - INFO:   Rank 14: HP:0032039 ('Abnormality of the ocular adnexa') - Score: 0.5844
+2026-03-01 11:31:56 - INFO:   Rank 15: HP:0001057 ('Cutis aplasia') - Score: 0.5819
+2026-03-01 11:31:56 - INFO:   Rank 16: HP:0007397 ('Axillary apocrine gland hypoplasia') - Score: 0.5766
+2026-03-01 11:31:56 - INFO:   Rank 17: HP:0004334 ('skin atrophy') - Score: 0.5738
+2026-03-01 11:31:56 - INFO:   Rank 18: HP:0004334 ('Skin atrophy') - Score: 0.5738
+2026-03-01 11:31:56 - INFO:   Rank 19: HP:0007592 ('Aplasia/Hypoplasia of the eccrine sweat glands') - Score: 0.5719
+2026-03-01 11:31:56 - INFO:   Rank 20: HP:0011136 ('Aplasia of the sweat glands') - Score: 0.5714
+2026-03-01 11:31:56 - INFO:   Rank 21: HP:0007592 ('Hypoplastic-absent eccrine sweat glands') - Score: 0.5709
+2026-03-01 11:31:56 - INFO:   Rank 22: HP:0001057 ('Congenital absence of skin') - Score: 0.5705
+2026-03-01 11:31:56 - INFO:   Rank 23: HP:0032040 ('Abnormal ocular adnexa physiology') - Score: 0.5676
+2026-03-01 11:31:56 - INFO:   Rank 24: HP:0004334 ('atrophy of skin') - Score: 0.5664
+2026-03-01 11:31:56 - INFO:   Rank 25: HP:0040042 ('Aplasia of the eccrine sweat glands') - Score: 0.5649
+2026-03-01 11:31:56 - INFO:   Rank 26: HP:0100783 ('Breast aplasia') - Score: 0.5640
+2026-03-01 11:31:56 - INFO:   Rank 27: HP:0007500 ('Decreased number of sweat glands') - Score: 0.5632
+2026-03-01 11:31:56 - INFO:   Rank 28: HP:0003635 ('Loss of fat tissue below the skin in limbs') - Score: 0.5622
+2026-03-01 11:31:56 - INFO:   Rank 29: HP:0025092 ('Epidermal acanthosis') - Score: 0.5613
+2026-03-01 11:31:56 - INFO:   Rank 30: HP:0002965 ('Cutaneous anergy') - Score: 0.5597
+2026-03-01 11:31:56 - INFO:   Rank 31: HP:0007485 ('Lack of fatty tissue below the skin') - Score: 0.5594
+2026-03-01 11:31:56 - INFO:   Rank 32: HP:0007544 ('Piebald skin depigmentation') - Score: 0.5593
+2026-03-01 11:31:56 - INFO:   Rank 33: HP:0011135 ('Aplasia/Hypoplasia of the sweat glands') - Score: 0.5567
+2026-03-01 11:31:56 - INFO:   Rank 34: HP:0007485 ('Absent fat below the skin') - Score: 0.5559
+2026-03-01 11:31:56 - INFO:   Rank 35: HP:0000110 ('Renal adysplasia') - Score: 0.5556
+2026-03-01 11:31:56 - INFO:   Rank 36: HP:0004334 ('Dermal atrophy') - Score: 0.5555
+2026-03-01 11:31:56 - INFO:   Rank 37: HP:0001596 ('Alopecia') - Score: 0.5540
+2026-03-01 11:31:56 - INFO:   Rank 38: HP:0008065 ('Absent/underdeveloped skin') - Score: 0.5520
+2026-03-01 11:31:56 - INFO:   Rank 39: HP:0007383 ('Congenital localized absence of skin') - Score: 0.5513
+2026-03-01 11:31:56 - INFO:   Rank 40: HP:0007387 ('Hypoplastic sweat glands') - Score: 0.5507
+2026-03-01 11:31:56 - INFO:   Rank 41: HP:0000508 ('Blepharoptosis') - Score: 0.5489
+2026-03-01 11:31:56 - INFO:   Rank 42: HP:0100783 ('Mammary gland aplasia') - Score: 0.5489
+2026-03-01 11:31:56 - INFO:   Rank 43: HP:0002215 ('Sparse axillary hair') - Score: 0.5475
+2026-03-01 11:31:56 - INFO:   Rank 44: HP:0100792 ('acantholysis') - Score: 0.5469
+2026-03-01 11:31:56 - INFO: --- Final Search Results for 'reduction of skin adnexae' (Top 15) ---
+2026-03-01 11:31:56 - INFO:   Final Rank 0: HP:0012842 (Synonym: 'Skin adnexal tumour') - Score: 0.6948
+2026-03-01 11:31:56 - INFO:   Final Rank 1: HP:0011138 (Synonym: 'Abnormal skin adnexa morphology') - Score: 0.6700
+2026-03-01 11:31:56 - INFO:   Final Rank 2: HP:0025276 (Synonym: 'Abnormality of skin adnexa physiology') - Score: 0.6600
+2026-03-01 11:31:56 - INFO:   Final Rank 3: HP:0010750 (Synonym: 'dermatochalasis') - Score: 0.6123
+2026-03-01 11:31:56 - INFO:   Final Rank 4: HP:0000973 (Synonym: 'Dermatochalasia') - Score: 0.6103
+2026-03-01 11:31:56 - INFO:   Final Rank 5: HP:0008065 (Synonym: 'Aplasia/Hypoplasia of the skin') - Score: 0.6065
+2026-03-01 11:31:56 - INFO:   Final Rank 6: HP:0003758 (Synonym: 'Reduced fat tissue below the skin') - Score: 0.6038
+2026-03-01 11:31:56 - INFO:   Final Rank 7: HP:0011136 (Synonym: 'aplasia of sweat gland') - Score: 0.5922
+2026-03-01 11:31:56 - INFO:   Final Rank 8: HP:0030669 (Synonym: 'Abnormal ocular adnexa morphology') - Score: 0.5857
+2026-03-01 11:31:56 - INFO:   Final Rank 9: HP:0032039 (Synonym: 'Abnormality of the ocular adnexa') - Score: 0.5844
+2026-03-01 11:31:56 - INFO:   Final Rank 10: HP:0001057 (Synonym: 'Cutis aplasia') - Score: 0.5819
+2026-03-01 11:31:56 - INFO:   Final Rank 11: HP:0007397 (Synonym: 'Axillary apocrine gland hypoplasia') - Score: 0.5766
+2026-03-01 11:31:56 - INFO:   Final Rank 12: HP:0004334 (Synonym: 'skin atrophy') - Score: 0.5738
+2026-03-01 11:31:56 - INFO:   Final Rank 13: HP:0007592 (Synonym: 'Aplasia/Hypoplasia of the eccrine sweat glands') - Score: 0.5719
+2026-03-01 11:31:56 - INFO:   Final Rank 14: HP:0032040 (Synonym: 'Abnormal ocular adnexa physiology') - Score: 0.5676
+2026-03-01 11:31:56 - INFO: For phrase 'reduction of skin adnexae', matched context sentence: 'Histopathology showed a sclerotic dermis with tightly packed collagen fibers, sclerosis involving the deeper layers of subcutaneous tissue and fascia with marked reduction of skin adnexae and a small amount of lymphohistiocytic inflammatory infiltrate'
+2026-03-01 11:31:56 - INFO: --- Phrase Search Results for 'lymphohistiocytic inflammatory infiltrate' ---
+2026-03-01 11:31:56 - INFO:   Rank 0: HP:0100727 ('histiocytoses') - Score: 0.7288
+2026-03-01 11:31:56 - INFO:   Rank 1: HP:0100727 ('histiocytosis') - Score: 0.6839
+2026-03-01 11:31:56 - INFO:   Rank 2: HP:0100727 ('Histiocytosis') - Score: 0.6839
+2026-03-01 11:31:56 - INFO:   Rank 3: HP:0032022 ('Eosinophilic dermal infiltration') - Score: 0.6814
+2026-03-01 11:31:56 - INFO:   Rank 4: HP:0034522 ('Eosinophilic lymph node infiltration') - Score: 0.6799
+2026-03-01 11:31:56 - INFO:   Rank 5: HP:0012315 ('histiocytoma') - Score: 0.6570
+2026-03-01 11:31:56 - INFO:   Rank 6: HP:0012315 ('Histiocytoma') - Score: 0.6570
+2026-03-01 11:31:56 - INFO:   Rank 7: HP:0033197 ('Hepatic lobular inflammation') - Score: 0.6569
+2026-03-01 11:31:56 - INFO:   Rank 8: HP:0012649 ('Increased inflammatory response') - Score: 0.6531
+2026-03-01 11:31:56 - INFO:   Rank 9: HP:0034550 ('Small intestinal lymphoplasmacytic infiltrate') - Score: 0.6466
+2026-03-01 11:31:56 - INFO:   Rank 10: HP:0033582 ('Pulmonary interstitial lymphocyte infiltration') - Score: 0.6464
+2026-03-01 11:31:56 - INFO:   Rank 11: HP:0003651 ('Foamy histiocytes') - Score: 0.6419
+2026-03-01 11:31:56 - INFO:   Rank 12: HP:0031321 ('Myocardial immune cell infiltration') - Score: 0.6402
+2026-03-01 11:31:56 - INFO:   Rank 13: HP:0031236 ('Predominantly dermal neutrophilic infiltrate') - Score: 0.6391
+2026-03-01 11:31:56 - INFO:   Rank 14: HP:0031234 ('Neutrophilic infiltration of the skin') - Score: 0.6388
+2026-03-01 11:31:56 - INFO:   Rank 15: HP:0004311 ('Abnormality of histiocytes') - Score: 0.6358
+2026-03-01 11:31:56 - INFO:   Rank 16: HP:0032071 ('Pulmonary eosinophilic infiltrate') - Score: 0.6357
+2026-03-01 11:31:56 - INFO:   Rank 17: HP:0040138 ('mucinous histiocytosis') - Score: 0.6356
+2026-03-01 11:31:56 - INFO:   Rank 18: HP:0040138 ('Mucinous histiocytosis') - Score: 0.6356
+2026-03-01 11:31:56 - INFO:   Rank 19: HP:0032071 ('Eosinophilic pulmonary infiltration') - Score: 0.6341
+2026-03-01 11:31:56 - INFO:   Rank 20: HP:0032071 ('Pulmonary eosinophilic infiltration') - Score: 0.6333
+2026-03-01 11:31:56 - INFO:   Rank 21: HP:0003651 ('Lipid-laden histiocytes') - Score: 0.6323
+2026-03-01 11:31:56 - INFO:   Rank 22: HP:0031191 ('Deep perivascular inflammatory infiltrate') - Score: 0.6309
+2026-03-01 11:31:56 - INFO:   Rank 23: HP:0020286 ('Increased lymph node lymphocyte cytoplasm') - Score: 0.6298
+2026-03-01 11:31:56 - INFO:   Rank 24: HP:0020241 ('Clustered lymph node epithelioid histiocytes') - Score: 0.6293
+2026-03-01 11:31:56 - INFO:   Rank 25: HP:0032021 ('Eosinophilic liver infiltration') - Score: 0.6264
+2026-03-01 11:31:56 - INFO:   Rank 26: HP:0100827 ('High lymphocyte count') - Score: 0.6259
+2026-03-01 11:31:56 - INFO:   Rank 27: HP:0012315 ('resolving histiocytoma') - Score: 0.6253
+2026-03-01 11:31:56 - INFO:   Rank 28: HP:0031322 ('Myocardial lymphocytic infiltration') - Score: 0.6253
+2026-03-01 11:31:56 - INFO:   Rank 29: HP:0031190 ('Superficial perivascular inflammatory infiltrate') - Score: 0.6245
+2026-03-01 11:31:56 - INFO:   Rank 30: HP:0031813 ('Eosinophilic infiltration in the colon') - Score: 0.6221
+2026-03-01 11:31:56 - INFO:   Rank 31: HP:0034707 ('Lymph-node hemophagocytosis') - Score: 0.6200
+2026-03-01 11:31:56 - INFO:   Rank 32: HP:0020239 ('Increased lymph-node epithelioid histiocyte count') - Score: 0.6190
+2026-03-01 11:31:56 - INFO:   Rank 33: HP:0012648 ('Decreased inflammatory response') - Score: 0.6174
+2026-03-01 11:31:56 - INFO:   Rank 34: HP:0012648 ('Decreased inflammatory response') - Score: 0.6174
+2026-03-01 11:31:56 - INFO:   Rank 35: HP:0034029 ('Hepatic lipid-laden macrophage infiltration') - Score: 0.6164
+2026-03-01 11:31:56 - INFO:   Rank 36: HP:0031323 ('Myocardial eosinophilic infiltration') - Score: 0.6120
+2026-03-01 11:31:56 - INFO:   Rank 37: HP:6001423 ('FCR inflammation') - Score: 0.6115
+2026-03-01 11:31:56 - INFO:   Rank 38: HP:0033196 ('Portal inflammation') - Score: 0.6088
+2026-03-01 11:31:56 - INFO:   Rank 39: HP:0012647 ('Abnormal inflammatory response') - Score: 0.6086
+2026-03-01 11:31:56 - INFO:   Rank 40: HP:0012647 ('Abnormal inflammatory response') - Score: 0.6086
+2026-03-01 11:31:56 - INFO:   Rank 41: HP:0012315 ('dermal histiocytoma') - Score: 0.6084
+2026-03-01 11:31:56 - INFO:   Rank 42: HP:0012490 ('Inflammation of fat tissue') - Score: 0.6082
+2026-03-01 11:31:56 - INFO:   Rank 43: HP:0034839 ('Lymphoid hyperplasia') - Score: 0.6073
+2026-03-01 11:31:56 - INFO:   Rank 44: HP:0031330 ('Perivascular myocardial immune cell infiltration') - Score: 0.6052
+2026-03-01 11:31:56 - INFO: --- Final Search Results for 'lymphohistiocytic inflammatory infiltrate' (Top 15) ---
+2026-03-01 11:31:56 - INFO:   Final Rank 0: HP:0100727 (Synonym: 'histiocytoses') - Score: 0.7288
+2026-03-01 11:31:56 - INFO:   Final Rank 1: HP:0032022 (Synonym: 'Eosinophilic dermal infiltration') - Score: 0.6814
+2026-03-01 11:31:56 - INFO:   Final Rank 2: HP:0034522 (Synonym: 'Eosinophilic lymph node infiltration') - Score: 0.6799
+2026-03-01 11:31:56 - INFO:   Final Rank 3: HP:0012315 (Synonym: 'histiocytoma') - Score: 0.6570
+2026-03-01 11:31:56 - INFO:   Final Rank 4: HP:0033197 (Synonym: 'Hepatic lobular inflammation') - Score: 0.6569
+2026-03-01 11:31:56 - INFO:   Final Rank 5: HP:0012649 (Synonym: 'Increased inflammatory response') - Score: 0.6531
+2026-03-01 11:31:56 - INFO:   Final Rank 6: HP:0034550 (Synonym: 'Small intestinal lymphoplasmacytic infiltrate') - Score: 0.6466
+2026-03-01 11:31:56 - INFO:   Final Rank 7: HP:0033582 (Synonym: 'Pulmonary interstitial lymphocyte infiltration') - Score: 0.6464
+2026-03-01 11:31:56 - INFO:   Final Rank 8: HP:0003651 (Synonym: 'Foamy histiocytes') - Score: 0.6419
+2026-03-01 11:31:56 - INFO:   Final Rank 9: HP:0031321 (Synonym: 'Myocardial immune cell infiltration') - Score: 0.6402
+2026-03-01 11:31:56 - INFO:   Final Rank 10: HP:0031236 (Synonym: 'Predominantly dermal neutrophilic infiltrate') - Score: 0.6391
+2026-03-01 11:31:56 - INFO:   Final Rank 11: HP:0031234 (Synonym: 'Neutrophilic infiltration of the skin') - Score: 0.6388
+2026-03-01 11:31:56 - INFO:   Final Rank 12: HP:0004311 (Synonym: 'Abnormality of histiocytes') - Score: 0.6358
+2026-03-01 11:31:56 - INFO:   Final Rank 13: HP:0032071 (Synonym: 'Pulmonary eosinophilic infiltrate') - Score: 0.6357
+2026-03-01 11:31:56 - INFO:   Final Rank 14: HP:0040138 (Synonym: 'mucinous histiocytosis') - Score: 0.6356
+2026-03-01 11:31:56 - INFO: For phrase 'lymphohistiocytic inflammatory infiltrate', matched context sentence: 'Histopathology showed a sclerotic dermis with tightly packed collagen fibers, sclerosis involving the deeper layers of subcutaneous tissue and fascia with marked reduction of skin adnexae and a small amount of lymphohistiocytic inflammatory infiltrate'
+2026-03-01 11:31:56 - INFO: --- Phrase Search Results for 'cicatricial alopecia' ---
+2026-03-01 11:31:56 - INFO:   Rank 0: HP:0004552 ('Cicatricial alopecia') - Score: 1.0000
+2026-03-01 11:31:56 - INFO:   Rank 1: HP:0001596 ('Alopecia') - Score: 0.7717
+2026-03-01 11:31:56 - INFO:   Rank 2: HP:0004552 ('Scarring alopecia of scalp') - Score: 0.7521
+2026-03-01 11:31:56 - INFO:   Rank 3: HP:0002232 ('Alopecia areata') - Score: 0.7434
+2026-03-01 11:31:56 - INFO:   Rank 4: HP:0002289 ('Alopecia, complete') - Score: 0.7411
+2026-03-01 11:31:56 - INFO:   Rank 5: HP:0002232 ('Patchy alopecia') - Score: 0.7328
+2026-03-01 11:31:56 - INFO:   Rank 6: HP:0004529 ('Atrophic, patchy alopecia') - Score: 0.7289
+2026-03-01 11:31:56 - INFO:   Rank 7: HP:0002287 ('Progressive alopecia') - Score: 0.7061
+2026-03-01 11:31:56 - INFO:   Rank 8: HP:0002293 ('Alopecia of scalp') - Score: 0.7024
+2026-03-01 11:31:56 - INFO:   Rank 9: HP:0005597 ('Congenital alopecia totalis') - Score: 0.6909
+2026-03-01 11:31:56 - INFO:   Rank 10: HP:0100699 ('cicatrization') - Score: 0.6900
+2026-03-01 11:31:56 - INFO:   Rank 11: HP:0007418 ('total alopecia areata') - Score: 0.6882
+2026-03-01 11:31:56 - INFO:   Rank 12: HP:0500039 ('Cicatricial conjunctivitis') - Score: 0.6813
+2026-03-01 11:31:56 - INFO:   Rank 13: HP:0001075 ('atrophic scars') - Score: 0.6784
+2026-03-01 11:31:56 - INFO:   Rank 14: HP:0001075 ('Atrophic scars') - Score: 0.6784
+2026-03-01 11:31:56 - INFO:   Rank 15: HP:0500039 ('Cicatrizating conjunctivitis') - Score: 0.6770
+2026-03-01 11:31:56 - INFO:   Rank 16: HP:0100699 ('cicatrisation') - Score: 0.6745
+2026-03-01 11:31:56 - INFO:   Rank 17: HP:0002289 ('Universal alopecia') - Score: 0.6697
+2026-03-01 11:31:56 - INFO:   Rank 18: HP:0007418 ('Total alopecia') - Score: 0.6674
+2026-03-01 11:31:56 - INFO:   Rank 19: HP:0001075 ('atrophic scar') - Score: 0.6547
+2026-03-01 11:31:56 - INFO:   Rank 20: HP:0004334 ('Dermal atrophy') - Score: 0.6496
+2026-03-01 11:31:56 - INFO:   Rank 21: HP:0007418 ('alopecia totalis') - Score: 0.6495
+2026-03-01 11:31:56 - INFO:   Rank 22: HP:0007418 ('Alopecia totalis') - Score: 0.6495
+2026-03-01 11:31:56 - INFO:   Rank 23: HP:0004334 ('atrophic skin') - Score: 0.6473
+2026-03-01 11:31:56 - INFO:   Rank 24: HP:0004334 ('Atrophic skin') - Score: 0.6473
+2026-03-01 11:31:56 - INFO:   Rank 25: HP:0002289 ('universal alopecia areata') - Score: 0.6463
+2026-03-01 11:31:56 - INFO:   Rank 26: HP:0500039 ('Conjunctival cicatricial conjunctivitis') - Score: 0.6390
+2026-03-01 11:31:56 - INFO:   Rank 27: HP:0002289 ('alopecia universalis') - Score: 0.6373
+2026-03-01 11:31:56 - INFO:   Rank 28: HP:0002289 ('Alopecia universalis') - Score: 0.6373
+2026-03-01 11:31:56 - INFO:   Rank 29: HP:0007418 ('alopecia capitis totalis') - Score: 0.6349
+2026-03-01 11:31:56 - INFO:   Rank 30: HP:0001075 ('Thin, atrophic scars') - Score: 0.6346
+2026-03-01 11:31:56 - INFO:   Rank 31: HP:0011359 ('dry hair') - Score: 0.6310
+2026-03-01 11:31:56 - INFO:   Rank 32: HP:0011359 ('Dry hair') - Score: 0.6310
+2026-03-01 11:31:56 - INFO:   Rank 33: HP:0011359 ('Dry hair') - Score: 0.6310
+2026-03-01 11:31:56 - INFO:   Rank 34: HP:0500039 ('Conjunctival cicatrization') - Score: 0.6282
+2026-03-01 11:31:56 - INFO:   Rank 35: HP:0004334 ('skin atrophy') - Score: 0.6270
+2026-03-01 11:31:56 - INFO:   Rank 36: HP:0004334 ('Skin atrophy') - Score: 0.6270
+2026-03-01 11:31:56 - INFO:   Rank 37: HP:0031737 ('Cicatricial entropion') - Score: 0.6259
+2026-03-01 11:31:56 - INFO:   Rank 38: HP:0025608 ('Cicatricial ectropion') - Score: 0.6220
+2026-03-01 11:31:56 - INFO:   Rank 39: HP:0007534 ('Congenital posterior occipital alopecia') - Score: 0.6214
+2026-03-01 11:31:56 - INFO:   Rank 40: HP:0007371 ('Atrophic corpus callosum') - Score: 0.6195
+2026-03-01 11:31:56 - INFO:   Rank 41: HP:0000559 ('corneal cicatrix') - Score: 0.6192
+2026-03-01 11:31:56 - INFO:   Rank 42: HP:0000987 ('Atypical scarring of skin') - Score: 0.6183
+2026-03-01 11:31:56 - INFO:   Rank 43: HP:0000987 ('Atypical scarring of skin') - Score: 0.6183
+2026-03-01 11:31:56 - INFO:   Rank 44: HP:0002582 ('chronic atrophic gastritis') - Score: 0.6160
+2026-03-01 11:31:56 - INFO: --- Final Search Results for 'cicatricial alopecia' (Top 15) ---
+2026-03-01 11:31:56 - INFO:   Final Rank 0: HP:0004552 (Synonym: 'Cicatricial alopecia') - Score: 1.0000
+2026-03-01 11:31:56 - INFO:   Final Rank 1: HP:0001596 (Synonym: 'Alopecia') - Score: 0.7717
+2026-03-01 11:31:56 - INFO:   Final Rank 2: HP:0002232 (Synonym: 'Alopecia areata') - Score: 0.7434
+2026-03-01 11:31:56 - INFO:   Final Rank 3: HP:0002289 (Synonym: 'Alopecia, complete') - Score: 0.7411
+2026-03-01 11:31:56 - INFO:   Final Rank 4: HP:0004529 (Synonym: 'Atrophic, patchy alopecia') - Score: 0.7289
+2026-03-01 11:31:56 - INFO:   Final Rank 5: HP:0002287 (Synonym: 'Progressive alopecia') - Score: 0.7061
+2026-03-01 11:31:56 - INFO:   Final Rank 6: HP:0002293 (Synonym: 'Alopecia of scalp') - Score: 0.7024
+2026-03-01 11:31:56 - INFO:   Final Rank 7: HP:0005597 (Synonym: 'Congenital alopecia totalis') - Score: 0.6909
+2026-03-01 11:31:56 - INFO:   Final Rank 8: HP:0100699 (Synonym: 'cicatrization') - Score: 0.6900
+2026-03-01 11:31:56 - INFO:   Final Rank 9: HP:0007418 (Synonym: 'total alopecia areata') - Score: 0.6882
+2026-03-01 11:31:56 - INFO:   Final Rank 10: HP:0500039 (Synonym: 'Cicatricial conjunctivitis') - Score: 0.6813
+2026-03-01 11:31:56 - INFO:   Final Rank 11: HP:0001075 (Synonym: 'atrophic scars') - Score: 0.6784
+2026-03-01 11:31:56 - INFO:   Final Rank 12: HP:0004334 (Synonym: 'Dermal atrophy') - Score: 0.6496
+2026-03-01 11:31:56 - INFO:   Final Rank 13: HP:0011359 (Synonym: 'dry hair') - Score: 0.6310
+2026-03-01 11:31:56 - INFO:   Final Rank 14: HP:0031737 (Synonym: 'Cicatricial entropion') - Score: 0.6259
+2026-03-01 11:31:56 - INFO: For phrase 'cicatricial alopecia', matched context sentence: 'The condition of the patient continued to deteriorate with increasing sclerosis, most evident in periorbital area [Figure 3], development of recalcitrant cutaneous ulcers, and cicatricial alopecia over scalp'
+2026-03-01 11:31:56 - INFO: --- Phrase Search Results for 'cyanotic discoloration of the digits' ---
+2026-03-01 11:31:56 - INFO:   Rank 0: HP:0000961 ('Blue discoloration of the skin') - Score: 0.6818
+2026-03-01 11:31:56 - INFO:   Rank 1: HP:0100644 ('Dark discoloration of nail') - Score: 0.6772
+2026-03-01 11:31:56 - INFO:   Rank 2: HP:0001820 ('White discoloration of nails') - Score: 0.6692
+2026-03-01 11:31:56 - INFO:   Rank 3: HP:0006286 ('Yellow-brown discoloration of the teeth') - Score: 0.6497
+2026-03-01 11:31:56 - INFO:   Rank 4: HP:0006286 ('Yellow-brown discoloration of the teeth') - Score: 0.6497
+2026-03-01 11:31:56 - INFO:   Rank 5: HP:0001063 ('Persistent blue color of hands or feet') - Score: 0.6441
+2026-03-01 11:31:56 - INFO:   Rank 6: HP:0001063 ('Persistent blue colour of hands or feet') - Score: 0.6335
+2026-03-01 11:31:56 - INFO:   Rank 7: HP:0006286 ('Yellow-brown discoloured teeth') - Score: 0.6255
+2026-03-01 11:31:56 - INFO:   Rank 8: HP:0000961 ('cyanosis') - Score: 0.6254
+2026-03-01 11:31:56 - INFO:   Rank 9: HP:0000961 ('Cyanosis') - Score: 0.6254
+2026-03-01 11:31:56 - INFO:   Rank 10: HP:0006286 ('Yellow-brown discolored teeth') - Score: 0.6245
+2026-03-01 11:31:56 - INFO:   Rank 11: HP:0034034 ('Differential cyanosis') - Score: 0.6195
+2026-03-01 11:31:56 - INFO:   Rank 12: HP:0034031 ('Facial cyanosis') - Score: 0.6187
+2026-03-01 11:31:56 - INFO:   Rank 13: HP:0025118 ('Lip discoloration') - Score: 0.6186
+2026-03-01 11:31:56 - INFO:   Rank 14: HP:0034030 ('Lip cyanosis') - Score: 0.6182
+2026-03-01 11:31:56 - INFO:   Rank 15: HP:0006290 ('Discolored front teeth') - Score: 0.6078
+2026-03-01 11:31:56 - INFO:   Rank 16: HP:0034030 ('Cyanotic lips') - Score: 0.6064
+2026-03-01 11:31:56 - INFO:   Rank 17: HP:0034031 ('Cyanotic face') - Score: 0.6020
+2026-03-01 11:31:56 - INFO:   Rank 18: HP:0006290 ('Discoloured front teeth') - Score: 0.5977
+2026-03-01 11:31:56 - INFO:   Rank 19: HP:0000961 ('cyanosed') - Score: 0.5962
+2026-03-01 11:31:56 - INFO:   Rank 20: HP:0006290 ('Discolored lateral incisors') - Score: 0.5933
+2026-03-01 11:31:56 - INFO:   Rank 21: HP:0001045 ('Blotchy loss of skin color') - Score: 0.5917
+2026-03-01 11:31:56 - INFO:   Rank 22: HP:0100643 ('Nail dyschromia') - Score: 0.5863
+2026-03-01 11:31:56 - INFO:   Rank 23: HP:0025119 ('Violet lip discoloration') - Score: 0.5860
+2026-03-01 11:31:56 - INFO:   Rank 24: HP:0001070 ('Mottled skin colouring') - Score: 0.5818
+2026-03-01 11:31:56 - INFO:   Rank 25: HP:0001070 ('Mottled skin coloring') - Score: 0.5809
+2026-03-01 11:31:56 - INFO:   Rank 26: HP:0001045 ('Blotchy loss of skin colour') - Score: 0.5808
+2026-03-01 11:31:56 - INFO:   Rank 27: HP:0200098 ('Lack of skin coloration') - Score: 0.5802
+2026-03-01 11:31:56 - INFO:   Rank 28: HP:0011985 ('Discolored, acholic stools') - Score: 0.5788
+2026-03-01 11:31:56 - INFO:   Rank 29: HP:0008392 ('Thickened, discolored skin under nail') - Score: 0.5727
+2026-03-01 11:31:56 - INFO:   Rank 30: HP:0032556 ('Circumoral cyanosis') - Score: 0.5655
+2026-03-01 11:31:56 - INFO:   Rank 31: HP:0040007 ('Lack of skin coloring on chest') - Score: 0.5647
+2026-03-01 11:31:56 - INFO:   Rank 32: HP:0034030 ('Labial cyanosis') - Score: 0.5636
+2026-03-01 11:31:56 - INFO:   Rank 33: HP:0100643 ('Abnormality of nail color') - Score: 0.5621
+2026-03-01 11:31:56 - INFO:   Rank 34: HP:0100643 ('Abnormality of nail color') - Score: 0.5621
+2026-03-01 11:31:56 - INFO:   Rank 35: HP:0100643 ('abnormality of nail colour') - Score: 0.5605
+2026-03-01 11:31:56 - INFO:   Rank 36: HP:0000551 ('Loss in colour vision') - Score: 0.5595
+2026-03-01 11:31:56 - INFO:   Rank 37: HP:0011073 ('Abnormality of tooth colour') - Score: 0.5587
+2026-03-01 11:31:56 - INFO:   Rank 38: HP:0000592 ('Bluish sclerae') - Score: 0.5578
+2026-03-01 11:31:56 - INFO:   Rank 39: HP:0001000 ('Abnormal skin colour') - Score: 0.5574
+2026-03-01 11:31:56 - INFO:   Rank 40: HP:0000551 ('Loss in color vision') - Score: 0.5567
+2026-03-01 11:31:56 - INFO:   Rank 41: HP:0011073 ('Abnormality of tooth color') - Score: 0.5561
+2026-03-01 11:31:56 - INFO:   Rank 42: HP:0000592 ('abnormal blue sclerae') - Score: 0.5557
+2026-03-01 11:31:56 - INFO:   Rank 43: HP:0012086 ('abnormal urine color') - Score: 0.5555
+2026-03-01 11:31:56 - INFO:   Rank 44: HP:0012086 ('Abnormal urine color') - Score: 0.5555
+2026-03-01 11:31:56 - INFO: --- Final Search Results for 'cyanotic discoloration of the digits' (Top 15) ---
+2026-03-01 11:31:56 - INFO:   Final Rank 0: HP:0000961 (Synonym: 'Blue discoloration of the skin') - Score: 0.6818
+2026-03-01 11:31:56 - INFO:   Final Rank 1: HP:0100644 (Synonym: 'Dark discoloration of nail') - Score: 0.6772
+2026-03-01 11:31:56 - INFO:   Final Rank 2: HP:0001820 (Synonym: 'White discoloration of nails') - Score: 0.6692
+2026-03-01 11:31:56 - INFO:   Final Rank 3: HP:0006286 (Synonym: 'Yellow-brown discoloration of the teeth') - Score: 0.6497
+2026-03-01 11:31:56 - INFO:   Final Rank 4: HP:0001063 (Synonym: 'Persistent blue color of hands or feet') - Score: 0.6441
+2026-03-01 11:31:56 - INFO:   Final Rank 5: HP:0034034 (Synonym: 'Differential cyanosis') - Score: 0.6195
+2026-03-01 11:31:56 - INFO:   Final Rank 6: HP:0034031 (Synonym: 'Facial cyanosis') - Score: 0.6187
+2026-03-01 11:31:56 - INFO:   Final Rank 7: HP:0025118 (Synonym: 'Lip discoloration') - Score: 0.6186
+2026-03-01 11:31:56 - INFO:   Final Rank 8: HP:0034030 (Synonym: 'Lip cyanosis') - Score: 0.6182
+2026-03-01 11:31:56 - INFO:   Final Rank 9: HP:0006290 (Synonym: 'Discolored front teeth') - Score: 0.6078
+2026-03-01 11:31:56 - INFO:   Final Rank 10: HP:0001045 (Synonym: 'Blotchy loss of skin color') - Score: 0.5917
+2026-03-01 11:31:56 - INFO:   Final Rank 11: HP:0100643 (Synonym: 'Nail dyschromia') - Score: 0.5863
+2026-03-01 11:31:56 - INFO:   Final Rank 12: HP:0025119 (Synonym: 'Violet lip discoloration') - Score: 0.5860
+2026-03-01 11:31:56 - INFO:   Final Rank 13: HP:0001070 (Synonym: 'Mottled skin colouring') - Score: 0.5818
+2026-03-01 11:31:56 - INFO:   Final Rank 14: HP:0200098 (Synonym: 'Lack of skin coloration') - Score: 0.5802
+2026-03-01 11:31:56 - INFO: For phrase 'cyanotic discoloration of the digits', matched context sentence: 'Meanwhile, she started developing cyanotic discoloration of the digits of the right foot [Figure 4]'
+2026-03-01 11:31:56 - INFO: --- Phrase Search Results for 'thrombosis of right dorsalis pedis artery' ---
+2026-03-01 11:31:56 - INFO:   Rank 0: HP:0004850 ('recurrent deep vein thrombosis') - Score: 0.4930
+2026-03-01 11:31:56 - INFO:   Rank 1: HP:0004850 ('Recurrent deep vein thrombosis') - Score: 0.4930
+2026-03-01 11:31:56 - INFO:   Rank 2: HP:0002625 ('deep-vein thrombosis') - Score: 0.4867
+2026-03-01 11:31:56 - INFO:   Rank 3: HP:0002625 ('dvt') - Score: 0.4836
+2026-03-01 11:31:56 - INFO:   Rank 4: HP:0002625 ('deep vein thromboses') - Score: 0.4832
+2026-03-01 11:31:56 - INFO:   Rank 5: HP:0030242 ('deep vein thrombosis of portal vein') - Score: 0.4787
+2026-03-01 11:31:56 - INFO:   Rank 6: HP:0002625 ('deep vein thrombosis') - Score: 0.4783
+2026-03-01 11:31:56 - INFO:   Rank 7: HP:0002625 ('Deep vein thrombosis') - Score: 0.4783
+2026-03-01 11:31:56 - INFO:   Rank 8: HP:0032592 ('Right diaphragmatic hernia') - Score: 0.4776
+2026-03-01 11:31:56 - INFO:   Rank 9: HP:0002625 ('deep venous thrombosis') - Score: 0.4673
+2026-03-01 11:31:56 - INFO:   Rank 10: HP:0002625 ('Deep venous thrombosis') - Score: 0.4673
+2026-03-01 11:31:56 - INFO:   Rank 11: HP:0002625 ('deep venous thromboses') - Score: 0.4659
+2026-03-01 11:31:56 - INFO:   Rank 12: HP:0100870 ('plantar telangiectasia condition') - Score: 0.4658
+2026-03-01 11:31:56 - INFO:   Rank 13: HP:0002625 ('dvt - deep vein thrombosis') - Score: 0.4640
+2026-03-01 11:31:56 - INFO:   Rank 14: HP:0033138 ('Right atrial thrombus') - Score: 0.4579
+2026-03-01 11:31:56 - INFO:   Rank 15: HP:0002625 ('deep vein thrombosis (dvt)') - Score: 0.4553
+2026-03-01 11:31:56 - INFO:   Rank 16: HP:6000570 ('Reduced tissue thymidine phosphorylase activity') - Score: 0.4534
+2026-03-01 11:31:56 - INFO:   Rank 17: HP:0100870 ('Plantar telangiectasia') - Score: 0.4525
+2026-03-01 11:31:56 - INFO:   Rank 18: HP:0034239 ('Renal vein thrombosis') - Score: 0.4521
+2026-03-01 11:31:56 - INFO:   Rank 19: HP:0030247 ('thrombosis of splanchnic vein') - Score: 0.4505
+2026-03-01 11:31:56 - INFO:   Rank 20: HP:0012636 ('retinal vein thrombosis') - Score: 0.4504
+2026-03-01 11:31:56 - INFO:   Rank 21: HP:6001282 ('Right ventricular thrombus') - Score: 0.4472
+2026-03-01 11:31:56 - INFO:   Rank 22: HP:0008341 ('acidosis distal renal tubular') - Score: 0.4469
+2026-03-01 11:31:56 - INFO:   Rank 23: HP:0008341 ('distal renal tubular acidosis') - Score: 0.4450
+2026-03-01 11:31:56 - INFO:   Rank 24: HP:0008341 ('Distal renal tubular acidosis') - Score: 0.4450
+2026-03-01 11:31:56 - INFO:   Rank 25: HP:0004850 ('the patient has a history of recurrent deep vein thrombosis .') - Score: 0.4448
+2026-03-01 11:31:56 - INFO:   Rank 26: HP:0008341 ('renal tubular acidosis distal') - Score: 0.4440
+2026-03-01 11:31:56 - INFO:   Rank 27: HP:0031632 ('Anomalous origin of the right subclavian artery from the descending aorta') - Score: 0.4436
+2026-03-01 11:31:56 - INFO:   Rank 28: HP:0040141 ('dyskinesia tardive') - Score: 0.4417
+2026-03-01 11:31:56 - INFO:   Rank 29: HP:0040141 ('tardive dyskinesia') - Score: 0.4412
+2026-03-01 11:31:56 - INFO:   Rank 30: HP:0040141 ('Tardive dyskinesia') - Score: 0.4412
+2026-03-01 11:31:56 - INFO:   Rank 31: HP:0030248 ('thrombosis mesenteric vessel') - Score: 0.4392
+2026-03-01 11:31:56 - INFO:   Rank 32: HP:6000570 ('Reduced leukocyte thymidine phosphorylase activity') - Score: 0.4383
+2026-03-01 11:31:56 - INFO:   Rank 33: HP:0031399 ('Abnormal double-negative regulatory T cell distribution') - Score: 0.4379
+2026-03-01 11:31:56 - INFO:   Rank 34: HP:0008341 ('renal tubular acidosis, distal, 1') - Score: 0.4373
+2026-03-01 11:31:56 - INFO:   Rank 35: HP:0030248 ('thrombosis of mesenteric vein') - Score: 0.4372
+2026-03-01 11:31:56 - INFO:   Rank 36: HP:0000831 ('diabetes resistant insulin') - Score: 0.4344
+2026-03-01 11:31:56 - INFO:   Rank 37: HP:0007583 ('telangiectasia macularis eruptiva perstans') - Score: 0.4340
+2026-03-01 11:31:56 - INFO:   Rank 38: HP:0007583 ('Telangiectasia macularis eruptiva perstans') - Score: 0.4340
+2026-03-01 11:31:56 - INFO:   Rank 39: HP:0008341 ('classic distal renal tubular acidosis') - Score: 0.4338
+2026-03-01 11:31:56 - INFO:   Rank 40: HP:0002641 ('Peripheral thrombosis') - Score: 0.4336
+2026-03-01 11:31:56 - INFO:   Rank 41: HP:0007583 ('tmep - telangiectasia macularis eruptiva perstans') - Score: 0.4335
+2026-03-01 11:31:56 - INFO:   Rank 42: HP:0030247 ('Splanchnic vein thrombosis') - Score: 0.4335
+2026-03-01 11:31:56 - INFO:   Rank 43: HP:0004936 ('vein thrombosis') - Score: 0.4317
+2026-03-01 11:31:56 - INFO:   Rank 44: HP:0005534 ('TMD') - Score: 0.4270
+2026-03-01 11:31:56 - INFO: --- Final Search Results for 'thrombosis of right dorsalis pedis artery' (Top 15) ---
+2026-03-01 11:31:56 - INFO:   Final Rank 0: HP:0004850 (Synonym: 'recurrent deep vein thrombosis') - Score: 0.4930
+2026-03-01 11:31:56 - INFO:   Final Rank 1: HP:0002625 (Synonym: 'deep-vein thrombosis') - Score: 0.4867
+2026-03-01 11:31:56 - INFO:   Final Rank 2: HP:0030242 (Synonym: 'deep vein thrombosis of portal vein') - Score: 0.4787
+2026-03-01 11:31:56 - INFO:   Final Rank 3: HP:0032592 (Synonym: 'Right diaphragmatic hernia') - Score: 0.4776
+2026-03-01 11:31:56 - INFO:   Final Rank 4: HP:0100870 (Synonym: 'plantar telangiectasia condition') - Score: 0.4658
+2026-03-01 11:31:56 - INFO:   Final Rank 5: HP:0033138 (Synonym: 'Right atrial thrombus') - Score: 0.4579
+2026-03-01 11:31:56 - INFO:   Final Rank 6: HP:6000570 (Synonym: 'Reduced tissue thymidine phosphorylase activity') - Score: 0.4534
+2026-03-01 11:31:56 - INFO:   Final Rank 7: HP:0034239 (Synonym: 'Renal vein thrombosis') - Score: 0.4521
+2026-03-01 11:31:56 - INFO:   Final Rank 8: HP:0030247 (Synonym: 'thrombosis of splanchnic vein') - Score: 0.4505
+2026-03-01 11:31:56 - INFO:   Final Rank 9: HP:0012636 (Synonym: 'retinal vein thrombosis') - Score: 0.4504
+2026-03-01 11:31:56 - INFO:   Final Rank 10: HP:6001282 (Synonym: 'Right ventricular thrombus') - Score: 0.4472
+2026-03-01 11:31:56 - INFO:   Final Rank 11: HP:0008341 (Synonym: 'acidosis distal renal tubular') - Score: 0.4469
+2026-03-01 11:31:56 - INFO:   Final Rank 12: HP:0031632 (Synonym: 'Anomalous origin of the right subclavian artery from the descending aorta') - Score: 0.4436
+2026-03-01 11:31:56 - INFO:   Final Rank 13: HP:0040141 (Synonym: 'dyskinesia tardive') - Score: 0.4417
+2026-03-01 11:31:56 - INFO:   Final Rank 14: HP:0030248 (Synonym: 'thrombosis mesenteric vessel') - Score: 0.4392
+2026-03-01 11:31:56 - INFO: For phrase 'thrombosis of right dorsalis pedis artery', matched context sentence: 'On evaluation, patient was found to have thrombosis of right dorsalis pedis artery'
+2026-03-01 11:31:56 - INFO: --- Phrase Search Results for 'gangrene' ---
+2026-03-01 11:31:56 - INFO:   Rank 0: HP:0100758 ('gangrene') - Score: 1.0000
+2026-03-01 11:31:56 - INFO:   Rank 1: HP:0100758 ('Gangrene') - Score: 1.0000
+2026-03-01 11:31:56 - INFO:   Rank 2: HP:0100758 ('gangrenes') - Score: 0.9876
+2026-03-01 11:31:56 - INFO:   Rank 3: HP:0100758 ('gangrenous') - Score: 0.9638
+2026-03-01 11:31:56 - INFO:   Rank 4: HP:0100758 ('gangrenous disorder') - Score: 0.9502
+2026-03-01 11:31:56 - INFO:   Rank 5: HP:0100758 ('compromised limb circulation leading to gangrene') - Score: 0.7935
+2026-03-01 11:31:56 - INFO:   Rank 6: HP:0100758 ('progressive tissue decay leading to gangrene') - Score: 0.7903
+2026-03-01 11:31:56 - INFO:   Rank 7: HP:0025452 ('Pyoderma gangrenosum') - Score: 0.7893
+2026-03-01 11:31:56 - INFO:   Rank 8: HP:6000253 ('Necrotizing vasculitis') - Score: 0.7052
+2026-03-01 11:31:56 - INFO:   Rank 9: HP:0010885 ('Aseptic necrosis') - Score: 0.6873
+2026-03-01 11:31:56 - INFO:   Rank 10: HP:0008978 ('Necrotizing myopathy') - Score: 0.6827
+2026-03-01 11:31:56 - INFO:   Rank 11: HP:0025079 ('necrotizing pancreatic abscess') - Score: 0.6813
+2026-03-01 11:31:56 - INFO:   Rank 12: HP:0033126 ('Skin necrosis') - Score: 0.6757
+2026-03-01 11:31:56 - INFO:   Rank 13: HP:0006976 ('Necrotizing encephalopathy') - Score: 0.6686
+2026-03-01 11:31:56 - INFO:   Rank 14: HP:0020052 ('Necrotizing lymph node granuloma') - Score: 0.6646
+2026-03-01 11:31:56 - INFO:   Rank 15: HP:0033805 ('Non-necrotizing granuloma') - Score: 0.6536
+2026-03-01 11:31:56 - INFO:   Rank 16: HP:0002605 ('liver necrosis') - Score: 0.6514
+2026-03-01 11:31:56 - INFO:   Rank 17: HP:0009830 ('neuropathy') - Score: 0.6509
+2026-03-01 11:31:56 - INFO:   Rank 18: HP:0009830 ('Neuropathy') - Score: 0.6509
+2026-03-01 11:31:56 - INFO:   Rank 19: HP:0033126 ('Cutaneous necrosis') - Score: 0.6506
+2026-03-01 11:31:56 - INFO:   Rank 20: HP:0002605 ('hepatic necrosis') - Score: 0.6484
+2026-03-01 11:31:56 - INFO:   Rank 21: HP:0002605 ('Hepatic necrosis') - Score: 0.6484
+2026-03-01 11:31:56 - INFO:   Rank 22: HP:0033243 ('Pulmonary necrosis') - Score: 0.6428
+2026-03-01 11:31:56 - INFO:   Rank 23: HP:0010885 ('Osteonecrosis') - Score: 0.6373
+2026-03-01 11:31:56 - INFO:   Rank 24: HP:0100758 ('Death of body tissue due to lack of blood flow or infection') - Score: 0.6369
+2026-03-01 11:31:56 - INFO:   Rank 25: HP:0034801 ('Epidermal necrosis') - Score: 0.6368
+2026-03-01 11:31:56 - INFO:   Rank 26: HP:0031002 ('Neuritis') - Score: 0.6344
+2026-03-01 11:31:56 - INFO:   Rank 27: HP:0025452 ('skin lesion progressing to pyoderma gangrenosum') - Score: 0.6328
+2026-03-01 11:31:56 - INFO:   Rank 28: HP:4000149 ('Lymph node necrosis') - Score: 0.6326
+2026-03-01 11:31:56 - INFO:   Rank 29: HP:0001700 ('Myocardial necrosis') - Score: 0.6301
+2026-03-01 11:31:56 - INFO:   Rank 30: HP:0032618 ('Renal necrosis') - Score: 0.6284
+2026-03-01 11:31:56 - INFO:   Rank 31: HP:4000149 ('Necrosis in lymph node') - Score: 0.6273
+2026-03-01 11:31:56 - INFO:   Rank 32: HP:0010885 ('Aseptic bone necrosis') - Score: 0.6272
+2026-03-01 11:31:56 - INFO:   Rank 33: HP:0003713 ('Muscle fibre necrosis') - Score: 0.6266
+2026-03-01 11:31:56 - INFO:   Rank 34: HP:0003713 ('Muscle fiber necrosis') - Score: 0.6266
+2026-03-01 11:31:56 - INFO:   Rank 35: HP:0001404 ('hepatocellular necrosis') - Score: 0.6245
+2026-03-01 11:31:56 - INFO:   Rank 36: HP:0001404 ('Hepatocellular necrosis') - Score: 0.6245
+2026-03-01 11:31:56 - INFO:   Rank 37: HP:0009830 ('neuropathies') - Score: 0.6242
+2026-03-01 11:31:56 - INFO:   Rank 38: HP:0025615 ('Abscess') - Score: 0.6219
+2026-03-01 11:31:56 - INFO:   Rank 39: HP:0002180 ('Neurodegeneration') - Score: 0.6210
+2026-03-01 11:31:56 - INFO:   Rank 40: HP:0002605 ('necrosis hepatic') - Score: 0.6197
+2026-03-01 11:31:56 - INFO:   Rank 41: HP:0006965 ('Acute necrotizing encephalopathy') - Score: 0.6184
+2026-03-01 11:31:56 - INFO:   Rank 42: HP:0025616 ('Sterile abscess') - Score: 0.6183
+2026-03-01 11:31:56 - INFO:   Rank 43: HP:0100806 ('septicaemia') - Score: 0.6179
+2026-03-01 11:31:56 - INFO:   Rank 44: HP:0100806 ('septicemia') - Score: 0.6125
+2026-03-01 11:31:56 - INFO: --- Final Search Results for 'gangrene' (Top 15) ---
+2026-03-01 11:31:56 - INFO:   Final Rank 0: HP:0100758 (Synonym: 'gangrene') - Score: 1.0000
+2026-03-01 11:31:56 - INFO:   Final Rank 1: HP:0025452 (Synonym: 'Pyoderma gangrenosum') - Score: 0.7893
+2026-03-01 11:31:56 - INFO:   Final Rank 2: HP:6000253 (Synonym: 'Necrotizing vasculitis') - Score: 0.7052
+2026-03-01 11:31:56 - INFO:   Final Rank 3: HP:0010885 (Synonym: 'Aseptic necrosis') - Score: 0.6873
+2026-03-01 11:31:56 - INFO:   Final Rank 4: HP:0008978 (Synonym: 'Necrotizing myopathy') - Score: 0.6827
+2026-03-01 11:31:56 - INFO:   Final Rank 5: HP:0025079 (Synonym: 'necrotizing pancreatic abscess') - Score: 0.6813
+2026-03-01 11:31:56 - INFO:   Final Rank 6: HP:0033126 (Synonym: 'Skin necrosis') - Score: 0.6757
+2026-03-01 11:31:56 - INFO:   Final Rank 7: HP:0006976 (Synonym: 'Necrotizing encephalopathy') - Score: 0.6686
+2026-03-01 11:31:56 - INFO:   Final Rank 8: HP:0020052 (Synonym: 'Necrotizing lymph node granuloma') - Score: 0.6646
+2026-03-01 11:31:56 - INFO:   Final Rank 9: HP:0033805 (Synonym: 'Non-necrotizing granuloma') - Score: 0.6536
+2026-03-01 11:31:56 - INFO:   Final Rank 10: HP:0002605 (Synonym: 'liver necrosis') - Score: 0.6514
+2026-03-01 11:31:56 - INFO:   Final Rank 11: HP:0009830 (Synonym: 'neuropathy') - Score: 0.6509
+2026-03-01 11:31:56 - INFO:   Final Rank 12: HP:0033243 (Synonym: 'Pulmonary necrosis') - Score: 0.6428
+2026-03-01 11:31:56 - INFO:   Final Rank 13: HP:0034801 (Synonym: 'Epidermal necrosis') - Score: 0.6368
+2026-03-01 11:31:56 - INFO:   Final Rank 14: HP:0031002 (Synonym: 'Neuritis') - Score: 0.6344
+2026-03-01 11:31:56 - INFO: For phrase 'gangrene', matched context sentence: 'Heparin followed by oral warfarin, aspirin, and clopidogrel failed in preventing gangrene and autoamputation of the 2nd right toe'
+2026-03-01 11:31:56 - INFO: --- Phrase Search Results for 'autoamputation of the 2nd right toe' ---
+2026-03-01 11:31:56 - INFO:   Rank 0: HP:0001868 ('Autoamputation of foot') - Score: 0.5703
+2026-03-01 11:31:56 - INFO:   Rank 1: HP:0007460 ('Autoamputation of digits') - Score: 0.5296
+2026-03-01 11:31:56 - INFO:   Rank 2: HP:0010428 ('Partial duplication of 2nd toe bone') - Score: 0.5123
+2026-03-01 11:31:56 - INFO:   Rank 3: HP:0010325 ('Absent/small 2nd toe') - Score: 0.5056
+2026-03-01 11:31:56 - INFO:   Rank 4: HP:0010325 ('Aplasia/Hypoplasia of the 2nd toe') - Score: 0.4977
+2026-03-01 11:31:56 - INFO:   Rank 5: HP:0010430 ('Absent 2nd toe bones') - Score: 0.4965
+2026-03-01 11:31:56 - INFO:   Rank 6: HP:0010347 ('Absent/small bones of 2nd toe') - Score: 0.4918
+2026-03-01 11:31:56 - INFO:   Rank 7: HP:0001218 ('Autoamputation') - Score: 0.4858
+2026-03-01 11:31:56 - INFO:   Rank 8: HP:0010395 ('Absent/small innermost 2nd toe bone') - Score: 0.4800
+2026-03-01 11:31:56 - INFO:   Rank 9: HP:0010355 ('Duplication of the bones of the 2nd toe') - Score: 0.4782
+2026-03-01 11:31:56 - INFO:   Rank 10: HP:0100052 ('Small end part of the 2nd toe bone') - Score: 0.4781
+2026-03-01 11:31:56 - INFO:   Rank 11: HP:0100044 ('Absent end part of the 2nd toe bone') - Score: 0.4747
+2026-03-01 11:31:56 - INFO:   Rank 12: HP:0010428 ('Partial duplication of phalanx of the 2nd toe') - Score: 0.4745
+2026-03-01 11:31:56 - INFO:   Rank 13: HP:0010355 ('Duplication of the phalanges of the 2nd toe') - Score: 0.4741
+2026-03-01 11:31:56 - INFO:   Rank 14: HP:0010413 ('Absent/small outermost 2nd toe bone') - Score: 0.4737
+2026-03-01 11:31:56 - INFO:   Rank 15: HP:0010436 ('Absent innermost 2nd toe bone') - Score: 0.4713
+2026-03-01 11:31:56 - INFO:   Rank 16: HP:0010423 ('Partial duplication of the innermost 2nd toe bone') - Score: 0.4707
+2026-03-01 11:31:56 - INFO:   Rank 17: HP:0010319 ('Abnormal 2nd toe morphology') - Score: 0.4704
+2026-03-01 11:31:56 - INFO:   Rank 18: HP:0010347 ('Aplasia/Hypoplasia of the phalanges of the 2nd toe') - Score: 0.4696
+2026-03-01 11:31:56 - INFO:   Rank 19: HP:0010328 ('Polydactyly affecting the 2nd toe') - Score: 0.4668
+2026-03-01 11:31:56 - INFO:   Rank 20: HP:0010319 ('Abnormal second toe morphology') - Score: 0.4658
+2026-03-01 11:31:56 - INFO:   Rank 21: HP:0010427 ('Partial duplication of the middle bone of the 2nd toe') - Score: 0.4652
+2026-03-01 11:31:56 - INFO:   Rank 22: HP:0010431 ('Short 2nd toe bone') - Score: 0.4645
+2026-03-01 11:31:56 - INFO:   Rank 23: HP:0003450 ('Regenerative activity on nerve biopsy') - Score: 0.4643
+2026-03-01 11:31:56 - INFO:   Rank 24: HP:0010355 ('Partial/complete duplication of the phalanges of the 2nd toe') - Score: 0.4632
+2026-03-01 11:31:56 - INFO:   Rank 25: HP:0010319 ('Abnormality of the 2nd toe') - Score: 0.4629
+2026-03-01 11:31:56 - INFO:   Rank 26: HP:0100051 ('Pseudoepiphyses of the 2nd toe') - Score: 0.4599
+2026-03-01 11:31:56 - INFO:   Rank 27: HP:0010425 ('Partial duplication of the outermost bone of the 2nd toe') - Score: 0.4595
+2026-03-01 11:31:56 - INFO:   Rank 28: HP:0011305 ('Partial absence of toe') - Score: 0.4592
+2026-03-01 11:31:56 - INFO:   Rank 29: HP:0011305 ('Partial absence of toe') - Score: 0.4592
+2026-03-01 11:31:56 - INFO:   Rank 30: HP:0100044 ('Absent epiphyses of the 2nd toe') - Score: 0.4587
+2026-03-01 11:31:56 - INFO:   Rank 31: HP:0010430 ('Aplasia of the phalanges of the 2nd toe') - Score: 0.4583
+2026-03-01 11:31:56 - INFO:   Rank 32: HP:0100130 ('Small end part of the innermost bone of the 2nd toe') - Score: 0.4544
+2026-03-01 11:31:56 - INFO:   Rank 33: HP:0010421 ('Duplication of the outermost bone of the 2nd toe') - Score: 0.4535
+2026-03-01 11:31:56 - INFO:   Rank 34: HP:0010325 ('Absent/underdeveloped 2nd toe') - Score: 0.4532
+2026-03-01 11:31:56 - INFO:   Rank 35: HP:0010412 ('Duplication of middle bone of 2nd toe') - Score: 0.4529
+2026-03-01 11:31:56 - INFO:   Rank 36: HP:0001885 ('Short 2nd toe') - Score: 0.4525
+2026-03-01 11:31:56 - INFO:   Rank 37: HP:0100119 ('Small end part of the middle bone of the 2nd toe') - Score: 0.4524
+2026-03-01 11:31:56 - INFO:   Rank 38: HP:0010324 ('Abnormality of the 2nd toe bone') - Score: 0.4510
+2026-03-01 11:31:56 - INFO:   Rank 39: HP:0100047 ('Enlarged end part of the 2nd toe bone') - Score: 0.4509
+2026-03-01 11:31:56 - INFO:   Rank 40: HP:0100048 ('Fragmentation of the end part of the 2nd toe bone') - Score: 0.4507
+2026-03-01 11:31:56 - INFO:   Rank 41: HP:0010427 ('Partial duplication of the middle phalanx of the 2nd toe') - Score: 0.4499
+2026-03-01 11:31:56 - INFO:   Rank 42: HP:0010404 ('Absent/small middle bone of 2nd toe') - Score: 0.4494
+2026-03-01 11:31:56 - INFO:   Rank 43: HP:0010395 ('Absent/underdeveloped innermost 2nd toe bone') - Score: 0.4486
+2026-03-01 11:31:56 - INFO:   Rank 44: HP:0001885 ('disproportionately short second toe') - Score: 0.4480
+2026-03-01 11:31:56 - INFO: --- Final Search Results for 'autoamputation of the 2nd right toe' (Top 15) ---
+2026-03-01 11:31:56 - INFO:   Final Rank 0: HP:0001868 (Synonym: 'Autoamputation of foot') - Score: 0.5703
+2026-03-01 11:31:56 - INFO:   Final Rank 1: HP:0007460 (Synonym: 'Autoamputation of digits') - Score: 0.5296
+2026-03-01 11:31:56 - INFO:   Final Rank 2: HP:0010428 (Synonym: 'Partial duplication of 2nd toe bone') - Score: 0.5123
+2026-03-01 11:31:56 - INFO:   Final Rank 3: HP:0010325 (Synonym: 'Absent/small 2nd toe') - Score: 0.5056
+2026-03-01 11:31:56 - INFO:   Final Rank 4: HP:0010430 (Synonym: 'Absent 2nd toe bones') - Score: 0.4965
+2026-03-01 11:31:56 - INFO:   Final Rank 5: HP:0010347 (Synonym: 'Absent/small bones of 2nd toe') - Score: 0.4918
+2026-03-01 11:31:56 - INFO:   Final Rank 6: HP:0001218 (Synonym: 'Autoamputation') - Score: 0.4858
+2026-03-01 11:31:56 - INFO:   Final Rank 7: HP:0010395 (Synonym: 'Absent/small innermost 2nd toe bone') - Score: 0.4800
+2026-03-01 11:31:56 - INFO:   Final Rank 8: HP:0010355 (Synonym: 'Duplication of the bones of the 2nd toe') - Score: 0.4782
+2026-03-01 11:31:56 - INFO:   Final Rank 9: HP:0100052 (Synonym: 'Small end part of the 2nd toe bone') - Score: 0.4781
+2026-03-01 11:31:56 - INFO:   Final Rank 10: HP:0100044 (Synonym: 'Absent end part of the 2nd toe bone') - Score: 0.4747
+2026-03-01 11:31:56 - INFO:   Final Rank 11: HP:0010413 (Synonym: 'Absent/small outermost 2nd toe bone') - Score: 0.4737
+2026-03-01 11:31:56 - INFO:   Final Rank 12: HP:0010436 (Synonym: 'Absent innermost 2nd toe bone') - Score: 0.4713
+2026-03-01 11:31:56 - INFO:   Final Rank 13: HP:0010423 (Synonym: 'Partial duplication of the innermost 2nd toe bone') - Score: 0.4707
+2026-03-01 11:31:56 - INFO:   Final Rank 14: HP:0010319 (Synonym: 'Abnormal 2nd toe morphology') - Score: 0.4704
+2026-03-01 11:31:56 - INFO: For phrase 'autoamputation of the 2nd right toe', matched context sentence: 'Heparin followed by oral warfarin, aspirin, and clopidogrel failed in preventing gangrene and autoamputation of the 2nd right toe'
+2026-03-01 11:31:56 - INFO: --- Phrase Search Results for 'septicemia' ---
+2026-03-01 11:31:56 - INFO:   Rank 0: HP:0100806 ('septicemia') - Score: 1.0000
+2026-03-01 11:31:56 - INFO:   Rank 1: HP:0100806 ('septicemia') - Score: 1.0000
+2026-03-01 11:31:56 - INFO:   Rank 2: HP:0100806 ('septicaemia') - Score: 0.9794
+2026-03-01 11:31:56 - INFO:   Rank 3: HP:0100806 ('Sepsis') - Score: 0.8752
+2026-03-01 11:31:56 - INFO:   Rank 4: HP:0033553 ('Septic embolism') - Score: 0.8456
+2026-03-01 11:31:56 - INFO:   Rank 5: HP:0031864 ('Bacteremia') - Score: 0.7992
+2026-03-01 11:31:56 - INFO:   Rank 6: HP:0033553 ('Septic emboli') - Score: 0.7883
+2026-03-01 11:31:56 - INFO:   Rank 7: HP:0040187 ('neonatal septicemia') - Score: 0.7565
+2026-03-01 11:31:56 - INFO:   Rank 8: HP:0040187 ('newborn septicemia') - Score: 0.7497
+2026-03-01 11:31:56 - INFO:   Rank 9: HP:0100806 ('Infection in blood stream') - Score: 0.7457
+2026-03-01 11:31:56 - INFO:   Rank 10: HP:0032169 ('Severe infection') - Score: 0.7255
+2026-03-01 11:31:56 - INFO:   Rank 11: HP:0040187 ('newborns septicemia') - Score: 0.7200
+2026-03-01 11:31:56 - INFO:   Rank 12: HP:0033639 ('Septic pulmonary embolism') - Score: 0.7192
+2026-03-01 11:31:56 - INFO:   Rank 13: HP:0034749 ('Fungal bloodstream infection') - Score: 0.7168
+2026-03-01 11:31:56 - INFO:   Rank 14: HP:0003095 ('Septic arthritis') - Score: 0.7077
+2026-03-01 11:31:56 - INFO:   Rank 15: HP:0033639 ('Septic pulmonary emboli') - Score: 0.7005
+2026-03-01 11:31:56 - INFO:   Rank 16: HP:0020071 ('Viremia') - Score: 0.6894
+2026-03-01 11:31:56 - INFO:   Rank 17: HP:0000246 ('Sinus infection') - Score: 0.6864
+2026-03-01 11:31:56 - INFO:   Rank 18: HP:0001297 ('strokes') - Score: 0.6856
+2026-03-01 11:31:56 - INFO:   Rank 19: HP:0025067 ('Recurrent sepsis') - Score: 0.6853
+2026-03-01 11:31:56 - INFO:   Rank 20: HP:0031863 ('Bloodstream infectious agent') - Score: 0.6774
+2026-03-01 11:31:56 - INFO:   Rank 21: HP:0002718 ('Increased susceptibility to bacterial infections') - Score: 0.6648
+2026-03-01 11:31:56 - INFO:   Rank 22: HP:0031691 ('Severe viral infection') - Score: 0.6633
+2026-03-01 11:31:56 - INFO:   Rank 23: HP:0025615 ('Abscess') - Score: 0.6630
+2026-03-01 11:31:56 - INFO:   Rank 24: HP:0040187 ('neonatorum sepsis') - Score: 0.6622
+2026-03-01 11:31:56 - INFO:   Rank 25: HP:0034749 ('Fungi in blood') - Score: 0.6613
+2026-03-01 11:31:56 - INFO:   Rank 26: HP:0000246 ('Sinus inflammation') - Score: 0.6603
+2026-03-01 11:31:56 - INFO:   Rank 27: HP:0000166 ('Severe pyorrhea') - Score: 0.6562
+2026-03-01 11:31:56 - INFO:   Rank 28: HP:0001297 ('stroke') - Score: 0.6523
+2026-03-01 11:31:56 - INFO:   Rank 29: HP:0001297 ('Stroke') - Score: 0.6523
+2026-03-01 11:31:56 - INFO:   Rank 30: HP:0001297 ('Stroke') - Score: 0.6523
+2026-03-01 11:31:56 - INFO:   Rank 31: HP:0002719 ('Frequent, severe infections') - Score: 0.6520
+2026-03-01 11:31:56 - INFO:   Rank 32: HP:0000246 ('Sinusitis') - Score: 0.6509
+2026-03-01 11:31:56 - INFO:   Rank 33: HP:0040187 ('sepsis neonatorum') - Score: 0.6506
+2026-03-01 11:31:56 - INFO:   Rank 34: HP:0040187 ('newborn sepsis') - Score: 0.6486
+2026-03-01 11:31:56 - INFO:   Rank 35: HP:0000704 ('Pyorrhea') - Score: 0.6472
+2026-03-01 11:31:56 - INFO:   Rank 36: HP:0004798 ('Gastrointestinal infections') - Score: 0.6455
+2026-03-01 11:31:56 - INFO:   Rank 37: HP:0002754 ('Bone infection') - Score: 0.6454
+2026-03-01 11:31:56 - INFO:   Rank 38: HP:0040187 ('neonatal sepsis') - Score: 0.6437
+2026-03-01 11:31:56 - INFO:   Rank 39: HP:0040187 ('Neonatal sepsis') - Score: 0.6437
+2026-03-01 11:31:56 - INFO:   Rank 40: HP:0002719 ('Susceptibility to infection') - Score: 0.6418
+2026-03-01 11:31:56 - INFO:   Rank 41: HP:0002633 ('systemic vasculitis') - Score: 0.6417
+2026-03-01 11:31:56 - INFO:   Rank 42: HP:0040187 ('sepsis neonatal') - Score: 0.6417
+2026-03-01 11:31:56 - INFO:   Rank 43: HP:0001907 ('thrombosis embolism') - Score: 0.6417
+2026-03-01 11:31:56 - INFO:   Rank 44: HP:0002140 ('ischemic strokes') - Score: 0.6409
+2026-03-01 11:31:56 - INFO: --- Final Search Results for 'septicemia' (Top 15) ---
+2026-03-01 11:31:56 - INFO:   Final Rank 0: HP:0100806 (Synonym: 'septicemia') - Score: 1.0000
+2026-03-01 11:31:56 - INFO:   Final Rank 1: HP:0033553 (Synonym: 'Septic embolism') - Score: 0.8456
+2026-03-01 11:31:56 - INFO:   Final Rank 2: HP:0031864 (Synonym: 'Bacteremia') - Score: 0.7992
+2026-03-01 11:31:56 - INFO:   Final Rank 3: HP:0040187 (Synonym: 'neonatal septicemia') - Score: 0.7565
+2026-03-01 11:31:56 - INFO:   Final Rank 4: HP:0032169 (Synonym: 'Severe infection') - Score: 0.7255
+2026-03-01 11:31:56 - INFO:   Final Rank 5: HP:0033639 (Synonym: 'Septic pulmonary embolism') - Score: 0.7192
+2026-03-01 11:31:56 - INFO:   Final Rank 6: HP:0034749 (Synonym: 'Fungal bloodstream infection') - Score: 0.7168
+2026-03-01 11:31:56 - INFO:   Final Rank 7: HP:0003095 (Synonym: 'Septic arthritis') - Score: 0.7077
+2026-03-01 11:31:56 - INFO:   Final Rank 8: HP:0020071 (Synonym: 'Viremia') - Score: 0.6894
+2026-03-01 11:31:56 - INFO:   Final Rank 9: HP:0000246 (Synonym: 'Sinus infection') - Score: 0.6864
+2026-03-01 11:31:56 - INFO:   Final Rank 10: HP:0001297 (Synonym: 'strokes') - Score: 0.6856
+2026-03-01 11:31:56 - INFO:   Final Rank 11: HP:0025067 (Synonym: 'Recurrent sepsis') - Score: 0.6853
+2026-03-01 11:31:56 - INFO:   Final Rank 12: HP:0031863 (Synonym: 'Bloodstream infectious agent') - Score: 0.6774
+2026-03-01 11:31:56 - INFO:   Final Rank 13: HP:0002718 (Synonym: 'Increased susceptibility to bacterial infections') - Score: 0.6648
+2026-03-01 11:31:56 - INFO:   Final Rank 14: HP:0031691 (Synonym: 'Severe viral infection') - Score: 0.6633
+2026-03-01 11:31:56 - INFO: For phrase 'septicemia', matched context sentence: 'However, she could take only 2 sittings before succumbing due to septicemia'
+Processing Log for Patient ID: 9
+============================================================
+2026-03-01 12:52:03 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'tightness of skin'
+2026-03-01 12:52:06 - INFO: Mapping Result: Phrase='tightness of skin' -> HPO='HP:0100679' (Reason: ok)
+2026-03-01 12:52:06 - INFO: Generated HPO Term for index 133: HP:0100679
+Processing Log for Patient ID: 9
+============================================================
+2026-03-01 12:52:06 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'generalized sclerosis of the skin'
+2026-03-01 12:52:09 - INFO: Mapping Result: Phrase='generalized sclerosis of the skin' -> HPO='HP:0100324' (Reason: ok)
+2026-03-01 12:52:09 - INFO: Generated HPO Term for index 134: HP:0100324
+Processing Log for Patient ID: 9
+============================================================
+2026-03-01 12:52:09 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'dyspigmented sclerotic plaques'
+2026-03-01 12:52:11 - INFO: Mapping Result: Phrase='dyspigmented sclerotic plaques' -> HPO='HP:0031359' (Reason: ok)
+2026-03-01 12:52:11 - INFO: Generated HPO Term for index 135: HP:0031359
+Processing Log for Patient ID: 9
+============================================================
+2026-03-01 12:52:11 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'crusted sclerotic plaques'
+2026-03-01 12:52:14 - INFO: Mapping Result: Phrase='crusted sclerotic plaques' -> HPO='HP:0031359' (Reason: ok)
+2026-03-01 12:52:14 - INFO: Generated HPO Term for index 136: HP:0031359
+Processing Log for Patient ID: 9
+============================================================
+2026-03-01 12:52:14 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'joint contractures'
+2026-03-01 12:52:17 - INFO: Mapping Result: Phrase='joint contractures' -> HPO='HP:0034392' (Reason: ok)
+2026-03-01 12:52:17 - INFO: Generated HPO Term for index 137: HP:0034392
+Processing Log for Patient ID: 9
+============================================================
+2026-03-01 12:52:17 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'severe disability'
+2026-03-01 12:52:20 - INFO: Mapping Result: Phrase='severe disability' -> HPO='None' (Reason: no_hpo_found)
+2026-03-01 12:52:20 - INFO: Generated HPO Term for index 138: None
+Processing Log for Patient ID: 9
+============================================================
+2026-03-01 12:52:20 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'reduced chest expansion'
+2026-03-01 12:52:22 - INFO: Mapping Result: Phrase='reduced chest expansion' -> HPO='HP:0006596' (Reason: ok)
+2026-03-01 12:52:22 - INFO: Generated HPO Term for index 139: HP:0006596
+Processing Log for Patient ID: 9
+============================================================
+2026-03-01 12:52:22 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'chest wall sclerosis'
+2026-03-01 12:52:25 - INFO: Mapping Result: Phrase='chest wall sclerosis' -> HPO='HP:0000765' (Reason: ok)
+2026-03-01 12:52:25 - INFO: Generated HPO Term for index 140: HP:0000765
+Processing Log for Patient ID: 9
+============================================================
+2026-03-01 12:52:25 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'bilateral lagophthalmos'
+2026-03-01 12:52:28 - INFO: Mapping Result: Phrase='bilateral lagophthalmos' -> HPO='HP:0030001' (Reason: ok)
+2026-03-01 12:52:28 - INFO: Generated HPO Term for index 141: HP:0030001
+Processing Log for Patient ID: 9
+============================================================
+2026-03-01 12:52:28 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'scars of previous healed ulcerations'
+2026-03-01 12:52:31 - INFO: Mapping Result: Phrase='scars of previous healed ulcerations' -> HPO='HP:0100699' (Reason: ok)
+2026-03-01 12:52:31 - INFO: Generated HPO Term for index 143: HP:0100699
+Processing Log for Patient ID: 9
+============================================================
+2026-03-01 12:52:31 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'positive anti-nuclear antibody'
+2026-03-01 12:52:33 - INFO: Mapping Result: Phrase='positive anti-nuclear antibody' -> HPO='HP:0003493' (Reason: ok)
+2026-03-01 12:52:33 - INFO: Generated HPO Term for index 146: HP:0003493
+Processing Log for Patient ID: 9
+============================================================
+2026-03-01 12:52:33 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'sclerotic dermis'
+2026-03-01 12:52:36 - INFO: Mapping Result: Phrase='sclerotic dermis' -> HPO='HP:0100324' (Reason: ok)
+2026-03-01 12:52:36 - INFO: Generated HPO Term for index 148: HP:0100324
+Processing Log for Patient ID: 9
+============================================================
+2026-03-01 12:52:36 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'tightly packed collagen fibers'
+2026-03-01 12:52:39 - INFO: Mapping Result: Phrase='tightly packed collagen fibers' -> HPO='None' (Reason: no_hpo_found)
+2026-03-01 12:52:39 - INFO: Generated HPO Term for index 149: None
+Processing Log for Patient ID: 9
+============================================================
+2026-03-01 12:52:39 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'sclerosis involving the deeper layers of subcutaneous tissue and fascia'
+2026-03-01 12:52:42 - INFO: Mapping Result: Phrase='sclerosis involving the deeper layers of subcutaneous tissue and fascia' -> HPO='HP:0100324' (Reason: ok)
+2026-03-01 12:52:42 - INFO: Generated HPO Term for index 150: HP:0100324
+Processing Log for Patient ID: 9
+============================================================
+2026-03-01 12:52:42 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'reduction of skin adnexae'
+2026-03-01 12:52:45 - INFO: Mapping Result: Phrase='reduction of skin adnexae' -> HPO='HP:0011138' (Reason: ok)
+2026-03-01 12:52:45 - INFO: Generated HPO Term for index 151: HP:0011138
+Processing Log for Patient ID: 9
+============================================================
+2026-03-01 12:52:45 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'lymphohistiocytic inflammatory infiltrate'
+2026-03-01 12:52:47 - INFO: Mapping Result: Phrase='lymphohistiocytic inflammatory infiltrate' -> HPO='None' (Reason: no_hpo_found)
+2026-03-01 12:52:47 - INFO: Generated HPO Term for index 152: None
+Processing Log for Patient ID: 9
+============================================================
+2026-03-01 12:52:47 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'cyanotic discoloration of the digits'
+2026-03-01 12:52:50 - INFO: Mapping Result: Phrase='cyanotic discoloration of the digits' -> HPO='HP:0000961' (Reason: ok)
+2026-03-01 12:52:50 - INFO: Generated HPO Term for index 154: HP:0000961
+Processing Log for Patient ID: 9
+============================================================
+2026-03-01 12:52:50 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'thrombosis of right dorsalis pedis artery'
+2026-03-01 12:52:53 - INFO: Mapping Result: Phrase='thrombosis of right dorsalis pedis artery' -> HPO='None' (Reason: no_hpo_found)
+2026-03-01 12:52:53 - INFO: Generated HPO Term for index 155: None
+Processing Log for Patient ID: 9
+============================================================
+2026-03-01 12:52:53 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'autoamputation of the 2nd right toe'
+2026-03-01 12:52:55 - INFO: Mapping Result: Phrase='autoamputation of the 2nd right toe' -> HPO='HP:0007460' (Reason: ok)
+2026-03-01 12:52:55 - INFO: Generated HPO Term for index 157: HP:0007460
+Processing Log for Patient ID: 9
+============================================================
+2026-03-01 12:52:55 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'septicemia'
+2026-03-01 12:52:58 - INFO: Mapping Result: Phrase='septicemia' -> HPO='HP:0100806' (Reason: ok)
+2026-03-01 12:52:58 - INFO: Generated HPO Term for index 158: HP:0100806

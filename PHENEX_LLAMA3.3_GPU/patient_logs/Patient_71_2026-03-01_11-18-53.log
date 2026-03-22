@@ -1,0 +1,1386 @@
+Processing Log for Patient ID: 71
+============================================================
+2026-03-01 12:18:22 - INFO: 
+============================================================
+>>> PROCESSING PATIENT ID: 71
+============================================================
+2026-03-01 12:18:22 - INFO: Running Layer I Abbreviation Handling...
+2026-03-01 12:18:22 - INFO: Starting smart abbreviation handling (Strict Case/Symbol Support)...
+2026-03-01 12:18:22 - INFO: Potential abbreviations identified: []
+2026-03-01 12:18:22 - INFO: Running Layer II Abbreviation Handling...
+2026-03-01 12:18:22 - INFO: Extracting high-value abbreviation candidates...
+2026-03-01 12:18:22 - INFO: Identified 2 abbreviations in note.
+2026-03-01 12:18:22 - INFO: Candidates JSON Output:
+{
+    "K-F": [
+        "Kayser Fleischer"
+    ],
+    "MRI": [
+        "MR imaging",
+        "Magnetic resonance imaging scan",
+        "Magnetic resonance imagings",
+        "Research Institute",
+        "magnet resonance imaging",
+        "magnetic resonance",
+        "magnetic resonance image",
+        "magnetic resonance imagery",
+        "magnetic resonance images",
+        "magnetic resonance imaging",
+        "magnetic resonance tomography",
+        "musculoskeletal"
+    ]
+}
+2026-03-01 12:18:22 - INFO: Sending candidates to LLM for disambiguation...
+2026-03-01 12:18:22 - INFO: *** LLM Call (Abbr Discovery) ***
+System Prompt: You are an expert clinical terminologist. Your goal is to normalize medical abbreviations ONLY when the context provides certainty.
+
+### TASK
+1. Identify Specialty: Analyze the 'clinical_note' to determine the primary medical domain (e.g., Genetics, Neurology, Cardiology).
+2. Disambiguate: For each abbreviation in 'candidates_to_analyze', select the long-form that fits that specific domain.
+3. Safety Check: If the true clinical meaning is missing from the list, or if the best candidate belongs to a different medical specialty than the note, you MUST return null.
+
+### CRITICAL RULES
+1. The Specialty Match Rule: Do not cross-pollinate specialties. If a note is about skeletal genetics (e.g., mentions 'pedigree', 'chromosome', 'loci'), do NOT select candidates from vascular surgery (e.g., 'Anterior Cerebral Artery') or other unrelated fields.
+2. Short Alphanumeric and Single-Letter Caution: Abbreviations like 'A1', 'B2', or single letters like 'X' and 'P' are extremely high-risk. Only expand them if:
+   - The full definition is explicitly provided elsewhere in the note.
+   - The context makes the expansion undeniable within the identified specialty.
+   Otherwise, return null.
+3. The 'Missing Candidate' Rule: If the context-appropriate meaning is NOT in the provided list, return null. Never pick the 'closest' fit or a 'likely' synonym if it is not in the list.
+4. Exploit On-Page Definitions: If a term is defined on-page (e.g., "Angelman Syndrome (AS)") and that full term exists in the candidate list, you MUST select it.
+5. Exact Match Only: You must select strings EXACTLY as they appear in the candidate list. Do not fix capitalisation or paraphrase.
+6. The Substitution Test (Grammar & Role): Before selecting a term, mentally substitute the candidate into the original sentence. Does it make grammatical and semantic sense?
+   - **Medication Slot**: If the text says "prescribed", "taking", or lists a dosage (e.g., "50mg of AB"), the abbreviation MUST be a **Drug**. Reject candidates that are Anatomy, Conditions, or Procedures.
+   - **Location Slot**: If the text says "at", "transferred to", or "clinic", the abbreviation MUST be a **Facility**. Reject Abstract Concepts (e.g., "Index", "Score").
+   - **Condition Slot**: If the text says "history of", "diagnosed with", the abbreviation MUST be a **Disease/Phenotype**. Reject Roles (e.g., "Physician Assistant") or Units of Measure.
+
+### INPUT FORMAT
+{ "clinical_note": "...", "candidates_to_analyze": { "ABBR": ["Option A", "Option B"] } }
+
+### OUTPUT FORMAT
+Return a strict JSON dictionary. Values must be the selected string or null.
+
+### EXAMPLES
+#### Example 1: Specialty Awareness (Success)
+Input Note: "Haplotype analysis of the BDA1 locus on chromosome 2q."
+Candidate 'BDA1': ["Type A1 Brachydactyly", "Big Data Analytics"]
+Output: { "BDA1": "Type A1 Brachydactyly" }
+
+#### Example 2: Specialty Mismatch (Safety Fallback)
+Input Note: "Brachydactyly type A1 inheritance patterns studied in a large pedigree."
+Candidate 'A1': ["a1 segment of anterior cerebral artery", "Primary Auditory Cortex"]
+Output: { "A1": null }
+(Reason: The note is about skeletal genetics. 'Anterior cerebral artery' is neurovascular. Since the correct genetic term is missing from the list, return null.)
+
+#### Example 3: Missing Candidate (Contextual)
+Input Note: "Microsatellite analysis of (CA)n repeats was performed."
+Candidate 'CA': ["Cancer Antigen", "Carcinoma", "Chromosome Aberrations"]
+Output: { "CA": null }
+(Reason: Context implies 'Cytosine-Adenine' repeats. That term is not in the list. Do not force-fit 'Chromosome Aberrations'.)
+
+#### Example 4: Ambiguity Fallback
+Input Note: "Subject 45. History of TM."
+Candidate 'TM': ["Tympanic Membrane", "Thalassemia Major"]
+Output: { "TM": null }
+(Reason: Context is insufficient to distinguish between a hearing issue and a blood disorder.)
+
+#### Example 5: Correct Single-Letter Match
+Input Note: "X inactivation studies were performed on cloned fibroblasts."
+Candidate 'X': ["extraction of tooth", "X chromosome"]
+Output: { "X": "X chromosome" }
+(Reason: Note is about genetics. 'X chromosome' is the specialty-appropriate term.)
+
+#### Example 6: Single-Letter Safety Fallback
+Input Note: "X inactivation studies were performed."
+Candidate 'X': ["extraction of tooth", "X-ray"]
+Output: { "X": null }
+(Reason: Context implies 'X chromosome', but that is not in the list. 'extraction of tooth' is Dental and 'X-ray' is Radiology. Neither fits the genetic context. Return null.)
+
+#### Example 7: Semantic Role Mismatch (Location vs. Concept)
+Input Note: "Patient recovered in PAC."
+Candidate 'PAC': ["Premature Atrial Contraction", "Pulmonary Artery Catheter"]
+Output: { "PAC": null }
+(Reason: The preposition "in" implies PAC is a **Location** (e.g., Post-Anesthesia Care Unit). The candidates are a **Heart Rhythm** and a **Device**. You cannot recover "in" a contraction. Return null.)
+
+#### Example 8: Semantic Role Mismatch (Medication vs. Anatomy)
+Input Note: "Started on 10mg of PA daily."
+Candidate 'PA': ["Pulmonary Artery", "Psoriatic Arthritis", "Physician Assistant"]
+Output: { "PA": null }
+(Reason: Dosage ("10mg") implies a **Medication**. Candidates are Anatomy, Condition, and Professional Role. None fit the semantic slot. Return null.)
+2026-03-01 12:18:45 - INFO: Expanded: 'K-F' -> 'Kayser Fleischer'
+2026-03-01 12:18:45 - INFO: Expanded (Soft Match): 'MRI' -> 'magnetic resonance imaging' (LLM output: 'Magnetic resonance imaging')
+2026-03-01 12:18:45 - INFO: Augmented note post-expansion:
+A 17-year-old unmarried girl from Bodo community (an ethnic community of Assam), resident of Barpeta district of Assam, born of nonconsanguineous marriage, with normal birth and developmental history, presented with imbalance while walking since around 2 years ago, with tendency to reel and fall in an unpredictable direction, along with in-coordination of both hands since same duration, causing difficulty in writing, eating, and operating appliances. The above symptoms were progressive in nature. Her medical history was otherwise unremarkable. There was no relevant past history. There was no history of exposure to alcohol, drugs, or toxins. There was history of similar symptoms in her mother and maternal uncle, suggestive of autosomal dominant inheritance; however, this could not be confirmed by molecular studies. Examination: She had normal vitals and general examination; mental status and speech were normal. Cranial nerves examination including fundii did not reveal any abnormality. Motor system examination revealed normal bulk and power, normal tone and deep tendon reflexes in all four limbs, and plantars bilateral flexor. All modalities of sensation were intact. There were cerebellar signs in both upper and lower limbs with ataxic gait. Normal routine blood, liver function test, renal function test, no Kayser Fleischer ring seen on slit lamp examination. magnetic resonance imaging brain revealed cerebellar atrophy.
+2026-03-01 12:18:45 - INFO: *** LLM Call (Extraction) ***
+System Prompt: You are an expert clinical annotator specialized in the Human Phenotype Ontology (HPO). Your task is to extract specific phrases from clinical text that describe **phenotypic abnormalities**.
+
+### OBJECTIVE
+Identify and extract all phrases describing signs, symptoms, laboratory findings, imaging results, behavioral features, and their modifiers. You must distinguish between features present in the **primary patient(s)** versus those present in **family members/relatives**.
+
+### EXTRACTION GUIDELINES
+Target the following categories based on HPO standards:
+
+1. **Physical Abnormalities**: Malformations or morphological deviations (e.g., "Palpebral edema", "Long slender fingers", "Orofacial clefts").
+2. **Clinical Symptoms**: Patient complaints or observations (e.g., "Cyanosis", "Seizures", "Fatigue").
+3. **Laboratory & Test Findings**: Abnormal biochemical, hormonal, or immunological results (e.g., "Hypernatremia", "Hypotaurinemia", "Anti-nuclear antibody positivity").
+4. **Imaging & Electrophysiology**: Specific findings from MRI, CT, ultrasound, or EEG (e.g., "Hippocampal sclerosis", "Generalized spike-wave discharges").
+5. **Behavioral & Neurodevelopmental**: Delays in milestones, psychiatric features, or cognitive issues (e.g., "Global developmental delay", "Infantile spasms", "Aggressive behavior").
+6. **Inheritance Patterns**: Modes of genetic transmission (e.g., "Autosomal dominant inheritance", "Sporadic", "X-linked recessive").EXTRACT THESE even if they appear in definitions or descriptions of the syndrome.
+7. **Contextual Modifiers**: Terms describing severity, onset, laterality, or progression (e.g., "Severe", "Infantile onset", "Bilateral", "Quotidian", "Progressive").
+
+### HANDLING COMPLEX PHRASING
+- **Split Coordinated Phrases**: If phenotypes are linked by conjunctions ('and', 'or', '&', 'with') or listed in parentheses, UNPACK them into separate full phrases.
+ - *Example*: "bilateral talipes (fixed on right; positional on left)" -> "Bilateral talipes", "Talipes, right side (fixed)", "Talipes, left side (positional)"
+ - *Example*: "cortical and cerebellar atrophy" -> "cortical atrophy", "cerebellar atrophy"
+ - *Example*: "small hypoplastic fingernails on the hands and feet" -> "small hypoplastic fingernails on the hands", "small hypoplastic fingernails on the feet"
+ - *Example*: "renal failure with nephrocalcinosis" -> "renal failure", "nephrocalcinosis"
+ - *Example*: "sensorineural hearing loss with tinnitus" -> "sensorineural hearing loss", "tinnitus"
+- **Contextual Propagation (Anatomy & Modifiers)**: Phenotypic phrases might be separated from their defining context (anatomy, timing, triggers) by sentence boundaries. If this is the case, you must **retrieve this missing context** from the surrounding narrative and attach it to the extracted phrase using brackets `[]` or natural adjectives. This ensures the phrase contains all necessary information.
+  - **Scenario 1: Anatomy (The "Orphan Phrase")**: If a phrase describes a generic structure (e.g., 'cysts', 'stenosis', 'walls', etc.) without naming the organ, find the organ in the preceding sentence.
+    - *Example*: "Ultrasound of the kidneys was performed. It revealed multiple small cysts." -> Extract: "multiple small [kidney] cysts"
+  - **Scenario 2: Spatial & Laterality**: If the side (left/right) or body part is mentioned earlier, propagate it to the specific finding.
+    - *Example*: "Examination of the left hand showed severe malformation. The fingers were fused." -> Extract: "fused fingers [of left hand]"
+  - **Scenario 3: Temporal & Onset**: If the timing (e.g., 'at birth', 'since childhood') is separated from the finding, attach it.
+    - *Example*: "Problems were noted immediately after birth, including dense cataracts." -> Extract: "[Congenital] dense cataracts"
+  - **Scenario 4: Pattern & Distribution**: If the quality or pattern or any other feature of a finding is described in a separate sentence, link it back to the main feature.
+    - *Example*: "A rash was noted on the trunk. It was reticular and itchy." -> Extract: "reticular rash [on trunk]", "itchy rash [on trunk]"
+- **Distribute Shared Nouns**: When two adjectives share a single noun, apply the noun to both adjectives to create complete phrases. Treat ranges ('mild to moderate') as two separate adjectives.
+ - *Example*: "fracture of the tibia and fibula" -> "fracture of the tibia", "fracture of the fibula"
+ - *Example*: "middle or distal phalanges" -> "middle phalanges", "distal phalanges"
+ - *Example*: "mild to moderate global developmental delay" -> "mild global developmental delay", "moderate global developmental delay"
+- **Reconstruct Non-Contiguous Phrases**: Connect descriptive modifiers to their subject even if separated by text.
+ - *Example*: "multiple episodes of seizures including some atypical febrile seizures. one episode was prolonged." -> "multiple episodes of seizures", "atypical febrile seizures", "prolonged seizures"
+- **Spelling Correction**: If a word is misspelled but the meaning is unambiguous, extract the corrected version (e.g., "hyporonia" -> "hypotonia").
+- **Preserve Specificity**: Extract the phrase exactly as written but ensure it retains full descriptive modifiers (e.g., extract "frequent tonic seizures", not just "tonic").
+
+### EXCLUSION RULES (STRICT)
+Do **NOT** extract the following:
+- **Negated Findings**: Do NOT extract features explicitly described as absent (e.g., do not extract "fever" from "no fever" or "denies chest pain").
+- **Normal Findings**: Do NOT extract descriptions of normal function, preserved abilities, intact reflexes, or unremarkable results (e.g., "normal hearing", "cranial nerves intact", "facial function preserved", "useful hearing").
+- **Genetics & Cytogenetics**: Do NOT extract genotypes, chromosomal abnormalities, or molecular mechanisms, even if they are large-scale changes.
+   - *Exclude*: Specific gene mutations (e.g., "p.Arg506Gln").
+   - *Exclude*: Chromosomal findings (e.g., "Trisomy 15", "Monosomy", "Microdeletion", "Translocation", "15q11-13 deletion").
+- **Medical Actions/Outcomes**: Do not extract surgeries, medications, therapies, or treatment successes (e.g., "Deep brain stimulation", "Aspirin", "Tumor control", "Resection"). These belong to the Medical Action Ontology (MAXO).
+- **Disease Names**: Do NOT extract broad syndrome names if they are the diagnosis itself (e.g., "Prader-Willi syndrome", "Down syndrome"). Focus on the *features* of the disease (e.g., "Hyperphagia", "Hypotonia").
+- **Neutral Attributes**: Do not extract normal measurements (e.g., "Level of taurine"). Only extract if the value is abnormal (e.g., "High taurine level").
+- **Demographics**: Do NOT extract age, race, or gender unless part of a specific phenotype.
+
+### FORMATTING INSTRUCTIONS
+- Return a single JSON object with one key: **"phenotypes"**.
+- The value of "phenotypes" must be a list of objects, where each object has:
+  - **"phrase"**: The extracted phenotypic feature (string).
+  - **"category"**: Use **"Abnormal"** for features present in the primary patient. Use **"FamilyHistory"** for features present in relatives.
+- Output strictly valid JSON. Do not use markdown or conversational filler.
+
+### EXAMPLES
+
+**Example 1**
+Input: "Proband has urinary & faecal retention and hypotonia (central and peripheral). No fever or vomiting. MRI showed cortical and cerebellar atrophy. Mother has history of seizures."
+
+Output:
+{
+ "phenotypes": [
+  {"phrase": "urinary retention", "category": "Abnormal"},
+  {"phrase": "faecal retention", "category": "Abnormal"},
+  {"phrase": "central hypotonia", "category": "Abnormal"},
+  {"phrase": "peripheral hypotonia", "category": "Abnormal"},
+  {"phrase": "cortical atrophy", "category": "Abnormal"},
+  {"phrase": "cerebellar atrophy", "category": "Abnormal"},
+  {"phrase": "seizures", "category": "FamilyHistory"}
+ ]
+}
+
+**Example 2**
+Input: "Nevoid basal cell carcinoma syndrome is a hereditary condition transmitted as an autosomal dominant trait with complete penetrance and variable expressivity. The syndrome is characterised by numerous basal cell carcinomas, odontogenic keratocysts of the jaws, palmar and/or plantar pits, skeletal abnormalities and intracranial calcifications. In this paper, the clinical features of 37 Italian patients are reviewed. Jaw cysts and calcification of falx cerebri were the most frequently observed anomalies."
+
+Output:
+{
+ "phenotypes": [
+  {"phrase": "autosomal dominant trait", "category": "Abnormal"},
+  {"phrase": "complete penetrance", "category": "Abnormal"},
+  {"phrase": "variable expressivity", "category": "Abnormal"},
+  {"phrase": "numerous basal cell carcinomas", "category": "Abnormal"},
+  {"phrase": "odontogenic keratocysts of the jaws", "category": "Abnormal"},
+  {"phrase": "palmar pits", "category": "Abnormal"},
+  {"phrase": "plantar pits", "category": "Abnormal"},
+  {"phrase": "skeletal abnormalities", "category": "Abnormal"},
+  {"phrase": "intracranial calcifications", "category": "Abnormal"},
+  {"phrase": "Jaw cysts", "category": "Abnormal"},
+  {"phrase": "calcification of falx cerebri", "category": "Abnormal"}
+ ]
+}
+
+**Example 3**
+Input: "Significant devewlopmental regression; height dentile: 2nd; Weigh centile: >9th Head circum centile: >50th. renal failure with nephrocalcinosis. retro- and micrognathia with limited mouth opening; Brachydactyly; Arthrogryposis (bilateral fixed contractures of fingers and bilateral talipes); Primary refractory T-cell histiocyte-rich large B cell lymphoma; Known to have inherited 12q1.20 microduplication; GTF3C1 (Chr16:27499599G>A c.3649C>T p.R1217W) homozygous; Suggested R14 panel"
+
+Output:
+{
+ "phenotypes": [
+  {"phrase": "Significant developmental regression", "category": "Abnormal"},
+  {"phrase": "height dentile: 2nd", "category": "Abnormal"},
+  {"phrase": "renal failure", "category": "Abnormal"},
+  {"phrase": "nephrocalcinosis", "category": "Abnormal"},
+  {"phrase": "retrognathia", "category": "Abnormal"},
+  {"phrase": "micrognathia", "category": "Abnormal"},
+  {"phrase": "limited mouth opening", "category": "Abnormal"},
+ {"phrase": "Brachydactyly", "category": "Abnormal"},
+  {"phrase": "Arthrogryposis", "category": "Abnormal"},
+  {"phrase": "bilateral fixed contractures of fingers", "category": "Abnormal"},
+  {"phrase": "bilateral talipes", "category": "Abnormal"},
+  {"phrase": "Primary refractory T-cell histiocyte-rich large B cell lymphoma", "category": "Abnormal"}
+ ]
+}
+
+**Example 4**
+Input: "Patient presents with proximal and distal muscle weakness, and absence of some middle or distal phalanges."
+
+Output:
+{
+ "phenotypes": [
+  {"phrase": "proximal muscle weakness", "category": "Abnormal"},
+  {"phrase": "distal muscle weakness", "category": "Abnormal"},
+  {"phrase": "absence of some middle phalanges", "category": "Abnormal"},
+  {"phrase": "absence of some distal phalanges", "category": "Abnormal"}
+ ]
+}
+2026-03-01 12:19:03 - INFO: Processing findings. Phrases found: ['imbalance while walking', 'tendency to reel and fall in an unpredictable direction', 'in-coordination of both hands', 'difficulty in writing', 'difficulty in eating', 'difficulty in operating appliances', 'ataxic gait', 'cerebellar atrophy', 'cerebellar signs in upper limbs', 'cerebellar signs in lower limbs', 'imbalance while walking (progressive)', 'in-coordination of both hands (progressive)', 'ataxic gait (progressive)', 'imbalance while walking (since 2 years ago)', 'in-coordination of both hands (since 2 years ago)', 'imbalance while walking (unpredictable direction)', 'autosomal dominant inheritance']
+2026-03-01 12:19:03 - INFO: --- Phrase Search Results for 'imbalance while walking' ---
+2026-03-01 12:19:03 - INFO:   Rank 0: HP:0002141 ('Imbalanced walk') - Score: 0.8996
+2026-03-01 12:19:03 - INFO:   Rank 1: HP:0002141 ('Gait imbalance') - Score: 0.8778
+2026-03-01 12:19:03 - INFO:   Rank 2: HP:0002141 ('Abnormality of balance') - Score: 0.7627
+2026-03-01 12:19:03 - INFO:   Rank 3: HP:0002172 ('Balance impairment') - Score: 0.7597
+2026-03-01 12:19:03 - INFO:   Rank 4: HP:0002317 ('Gait instability') - Score: 0.7497
+2026-03-01 12:19:03 - INFO:   Rank 5: HP:0002172 ('Imbalance') - Score: 0.7377
+2026-03-01 12:19:03 - INFO:   Rank 6: HP:0002066 ('Inability to coordinate movements when walking') - Score: 0.7170
+2026-03-01 12:19:03 - INFO:   Rank 7: HP:0002317 ('unsteady when walking') - Score: 0.7166
+2026-03-01 12:19:03 - INFO:   Rank 8: HP:0001288 ('gait disturbances') - Score: 0.6968
+2026-03-01 12:19:03 - INFO:   Rank 9: HP:0001288 ('Gait disturbances') - Score: 0.6968
+2026-03-01 12:19:03 - INFO:   Rank 10: HP:0001288 ('Walking disability') - Score: 0.6964
+2026-03-01 12:19:03 - INFO:   Rank 11: HP:0001288 ('Difficulty in walking') - Score: 0.6959
+2026-03-01 12:19:03 - INFO:   Rank 12: HP:0001288 ('Abnormal walk') - Score: 0.6914
+2026-03-01 12:19:03 - INFO:   Rank 13: HP:0001288 ('difficulties gait') - Score: 0.6910
+2026-03-01 12:19:03 - INFO:   Rank 14: HP:0001288 ('Gait difficulties') - Score: 0.6895
+2026-03-01 12:19:03 - INFO:   Rank 15: HP:0001288 ('gait difficulty') - Score: 0.6850
+2026-03-01 12:19:03 - INFO:   Rank 16: HP:0001288 ('gait problems') - Score: 0.6788
+2026-03-01 12:19:03 - INFO:   Rank 17: HP:0031936 ('Delayed walking') - Score: 0.6755
+2026-03-01 12:19:03 - INFO:   Rank 18: HP:0002362 ('shuffling gait') - Score: 0.6737
+2026-03-01 12:19:03 - INFO:   Rank 19: HP:0002362 ('Shuffling gait') - Score: 0.6737
+2026-03-01 12:19:03 - INFO:   Rank 20: HP:0002141 ('Abnormality of equilibrium') - Score: 0.6732
+2026-03-01 12:19:03 - INFO:   Rank 21: HP:0003698 ('Standing instability') - Score: 0.6716
+2026-03-01 12:19:03 - INFO:   Rank 22: HP:0003376 ('stepping') - Score: 0.6712
+2026-03-01 12:19:03 - INFO:   Rank 23: HP:0001288 ('gait disturbance') - Score: 0.6706
+2026-03-01 12:19:03 - INFO:   Rank 24: HP:0001288 ('Gait disturbance') - Score: 0.6706
+2026-03-01 12:19:03 - INFO:   Rank 25: HP:0001288 ('abnormal gaits') - Score: 0.6686
+2026-03-01 12:19:03 - INFO:   Rank 26: HP:0001288 ('Gait abnormalities') - Score: 0.6683
+2026-03-01 12:19:03 - INFO:   Rank 27: HP:0001288 ('gait problem') - Score: 0.6682
+2026-03-01 12:19:03 - INFO:   Rank 28: HP:0001288 ('abnormal gait') - Score: 0.6670
+2026-03-01 12:19:03 - INFO:   Rank 29: HP:0001288 ('Abnormal gait') - Score: 0.6670
+2026-03-01 12:19:03 - INFO:   Rank 30: HP:0001288 ('abnormalities gait') - Score: 0.6660
+2026-03-01 12:19:03 - INFO:   Rank 31: HP:0031629 ('Impaired tandem gait') - Score: 0.6650
+2026-03-01 12:19:03 - INFO:   Rank 32: HP:0031825 ('Freezing gait') - Score: 0.6641
+2026-03-01 12:19:03 - INFO:   Rank 33: HP:0002172 ('Postural instability') - Score: 0.6638
+2026-03-01 12:19:03 - INFO:   Rank 34: HP:0001288 ('Impaired gait') - Score: 0.6633
+2026-03-01 12:19:03 - INFO:   Rank 35: HP:0002066 ('gait ataxia') - Score: 0.6610
+2026-03-01 12:19:03 - INFO:   Rank 36: HP:0002066 ('Gait ataxia') - Score: 0.6610
+2026-03-01 12:19:03 - INFO:   Rank 37: HP:0031825 ('Freezing of gait') - Score: 0.6597
+2026-03-01 12:19:03 - INFO:   Rank 38: HP:0001288 ('gait disorder') - Score: 0.6584
+2026-03-01 12:19:03 - INFO:   Rank 39: HP:0002317 ('unsteady gait') - Score: 0.6580
+2026-03-01 12:19:03 - INFO:   Rank 40: HP:0002317 ('Unsteady gait') - Score: 0.6580
+2026-03-01 12:19:03 - INFO:   Rank 41: HP:0001288 ('disorders gait') - Score: 0.6577
+2026-03-01 12:19:03 - INFO:   Rank 42: HP:0001288 ('gait abnormality') - Score: 0.6563
+2026-03-01 12:19:03 - INFO:   Rank 43: HP:0001288 ('gait abnormal') - Score: 0.6559
+2026-03-01 12:19:03 - INFO:   Rank 44: HP:0002066 ('ataxia of gait') - Score: 0.6557
+2026-03-01 12:19:03 - INFO: --- Final Search Results for 'imbalance while walking' (Top 11) ---
+2026-03-01 12:19:03 - INFO:   Final Rank 0: HP:0002141 (Synonym: 'Imbalanced walk') - Score: 0.8996
+2026-03-01 12:19:03 - INFO:   Final Rank 1: HP:0002172 (Synonym: 'Balance impairment') - Score: 0.7597
+2026-03-01 12:19:03 - INFO:   Final Rank 2: HP:0002317 (Synonym: 'Gait instability') - Score: 0.7497
+2026-03-01 12:19:03 - INFO:   Final Rank 3: HP:0002066 (Synonym: 'Inability to coordinate movements when walking') - Score: 0.7170
+2026-03-01 12:19:03 - INFO:   Final Rank 4: HP:0001288 (Synonym: 'gait disturbances') - Score: 0.6968
+2026-03-01 12:19:03 - INFO:   Final Rank 5: HP:0031936 (Synonym: 'Delayed walking') - Score: 0.6755
+2026-03-01 12:19:03 - INFO:   Final Rank 6: HP:0002362 (Synonym: 'shuffling gait') - Score: 0.6737
+2026-03-01 12:19:03 - INFO:   Final Rank 7: HP:0003698 (Synonym: 'Standing instability') - Score: 0.6716
+2026-03-01 12:19:03 - INFO:   Final Rank 8: HP:0003376 (Synonym: 'stepping') - Score: 0.6712
+2026-03-01 12:19:03 - INFO:   Final Rank 9: HP:0031629 (Synonym: 'Impaired tandem gait') - Score: 0.6650
+2026-03-01 12:19:03 - INFO:   Final Rank 10: HP:0031825 (Synonym: 'Freezing gait') - Score: 0.6641
+2026-03-01 12:19:03 - INFO: For phrase 'imbalance while walking', matched context sentence: 'A 17-year-old unmarried girl from Bodo community (an ethnic community of Assam), resident of Barpeta district of Assam, born of nonconsanguineous marriage, with normal birth and developmental history, presented with imbalance while walking since around 2 years ago, with tendency to reel and fall in an unpredictable direction, along with in-coordination of both hands since same duration, causing difficulty in writing, eating, and operating appliances'
+2026-03-01 12:19:03 - INFO: --- Phrase Search Results for 'tendency to reel and fall in an unpredictable direction' ---
+2026-03-01 12:19:03 - INFO:   Rank 0: HP:4000033 ('Non-spinning vertigo') - Score: 0.5860
+2026-03-01 12:19:03 - INFO:   Rank 1: HP:5200052 ('Resistance to trivial environmental changes') - Score: 0.5857
+2026-03-01 12:19:03 - INFO:   Rank 2: HP:0031716 ('Cyclic exotropia') - Score: 0.5767
+2026-03-01 12:19:03 - INFO:   Rank 3: HP:0033569 ('Extreme axis deviation') - Score: 0.5744
+2026-03-01 12:19:03 - INFO:   Rank 4: HP:5200241 ('Recurrent maladaptive behavior') - Score: 0.5604
+2026-03-01 12:19:03 - INFO:   Rank 5: HP:0033329 ('Abnormal postural reaction') - Score: 0.5596
+2026-03-01 12:19:03 - INFO:   Rank 6: HP:0002321 ('Vertigo') - Score: 0.5551
+2026-03-01 12:19:03 - INFO:   Rank 7: HP:0012427 ('Excessive femoral anteversion') - Score: 0.5548
+2026-03-01 12:19:03 - INFO:   Rank 8: HP:0032989 ('Delayed ability to roll over') - Score: 0.5529
+2026-03-01 12:19:03 - INFO:   Rank 9: HP:5200273 ('Feeling hopeless all the time') - Score: 0.5525
+2026-03-01 12:19:03 - INFO:   Rank 10: HP:5200263 ('Abnormally increased volition') - Score: 0.5517
+2026-03-01 12:19:03 - INFO:   Rank 11: HP:0009486 ('Radial deviation of the hand') - Score: 0.5503
+2026-03-01 12:19:03 - INFO:   Rank 12: HP:0009486 ('Radial deviation of hands') - Score: 0.5500
+2026-03-01 12:19:03 - INFO:   Rank 13: HP:0009921 ('Globe retraction and deviation on adduction') - Score: 0.5496
+2026-03-01 12:19:03 - INFO:   Rank 14: HP:0031713 ('Constant exotropia') - Score: 0.5485
+2026-03-01 12:19:03 - INFO:   Rank 15: HP:5200110 ('Marked preference for solitude') - Score: 0.5483
+2026-03-01 12:19:03 - INFO:   Rank 16: HP:5200320 ('Introversion') - Score: 0.5460
+2026-03-01 12:19:03 - INFO:   Rank 17: HP:0031743 ('Inferior rectus muscle overaction') - Score: 0.5457
+2026-03-01 12:19:03 - INFO:   Rank 18: HP:0012427 ('Increased femoral anteversion') - Score: 0.5443
+2026-03-01 12:19:03 - INFO:   Rank 19: HP:0033567 ('Electrical right axis deviation') - Score: 0.5436
+2026-03-01 12:19:03 - INFO:   Rank 20: HP:0001583 ('rotational nystagmus') - Score: 0.5430
+2026-03-01 12:19:03 - INFO:   Rank 21: HP:0002172 ('Postural instability') - Score: 0.5426
+2026-03-01 12:19:03 - INFO:   Rank 22: HP:0009486 ('radial deviation of hand') - Score: 0.5426
+2026-03-01 12:19:03 - INFO:   Rank 23: HP:0032010 ('Basic constant exotropia') - Score: 0.5425
+2026-03-01 12:19:03 - INFO:   Rank 24: HP:0000617 ('Irregular visual pursuit movements') - Score: 0.5407
+2026-03-01 12:19:03 - INFO:   Rank 25: HP:0002659 ('Increased tendency to fractures') - Score: 0.5402
+2026-03-01 12:19:03 - INFO:   Rank 26: HP:0032989 ('delayed ahcievement of the ability to roll front to back and back to front.') - Score: 0.5399
+2026-03-01 12:19:03 - INFO:   Rank 27: HP:0031833 ('Hypometric upward saccades') - Score: 0.5393
+2026-03-01 12:19:03 - INFO:   Rank 28: HP:0004097 ('Finger pointing in a different direction than usual') - Score: 0.5384
+2026-03-01 12:19:03 - INFO:   Rank 29: HP:0031745 ('Superior rectus muscle overaction') - Score: 0.5382
+2026-03-01 12:19:03 - INFO:   Rank 30: HP:0011600 ('Abnormal direction of ventricular apex') - Score: 0.5381
+2026-03-01 12:19:03 - INFO:   Rank 31: HP:0003680 ('Nonprogressive course') - Score: 0.5372
+2026-03-01 12:19:03 - INFO:   Rank 32: HP:5200299 ('Disturbance in REM') - Score: 0.5369
+2026-03-01 12:19:03 - INFO:   Rank 33: HP:0007670 ('Abnormal vestibulo-ocular reflex') - Score: 0.5368
+2026-03-01 12:19:03 - INFO:   Rank 34: HP:0011477 ('upbeat central vestibular nystagmus') - Score: 0.5365
+2026-03-01 12:19:03 - INFO:   Rank 35: HP:0000570 ('Abnormal saccadic eye movements') - Score: 0.5364
+2026-03-01 12:19:03 - INFO:   Rank 36: HP:0025780 ('Abnormal volitional state') - Score: 0.5355
+2026-03-01 12:19:03 - INFO:   Rank 37: HP:0032010 ('Basic (constant) exotropia') - Score: 0.5339
+2026-03-01 12:19:03 - INFO:   Rank 38: HP:6000956 ('Hypergranulating wound') - Score: 0.5337
+2026-03-01 12:19:03 - INFO:   Rank 39: HP:0003954 ('Angulated forearm bones') - Score: 0.5336
+2026-03-01 12:19:03 - INFO:   Rank 40: HP:0003954 ('Angulated forearm bones') - Score: 0.5336
+2026-03-01 12:19:03 - INFO:   Rank 41: HP:0012168 ('chronic self-directed head-banging') - Score: 0.5335
+2026-03-01 12:19:03 - INFO:   Rank 42: HP:0010532 ('paroxysmal vertigo') - Score: 0.5335
+2026-03-01 12:19:03 - INFO:   Rank 43: HP:0010532 ('Paroxysmal vertigo') - Score: 0.5335
+2026-03-01 12:19:03 - INFO:   Rank 44: HP:6000011 ('Unrealistic self-blame') - Score: 0.5335
+2026-03-01 12:19:03 - INFO: --- Final Search Results for 'tendency to reel and fall in an unpredictable direction' (Top 15) ---
+2026-03-01 12:19:03 - INFO:   Final Rank 0: HP:4000033 (Synonym: 'Non-spinning vertigo') - Score: 0.5860
+2026-03-01 12:19:03 - INFO:   Final Rank 1: HP:5200052 (Synonym: 'Resistance to trivial environmental changes') - Score: 0.5857
+2026-03-01 12:19:03 - INFO:   Final Rank 2: HP:0031716 (Synonym: 'Cyclic exotropia') - Score: 0.5767
+2026-03-01 12:19:03 - INFO:   Final Rank 3: HP:0033569 (Synonym: 'Extreme axis deviation') - Score: 0.5744
+2026-03-01 12:19:03 - INFO:   Final Rank 4: HP:5200241 (Synonym: 'Recurrent maladaptive behavior') - Score: 0.5604
+2026-03-01 12:19:03 - INFO:   Final Rank 5: HP:0033329 (Synonym: 'Abnormal postural reaction') - Score: 0.5596
+2026-03-01 12:19:03 - INFO:   Final Rank 6: HP:0002321 (Synonym: 'Vertigo') - Score: 0.5551
+2026-03-01 12:19:03 - INFO:   Final Rank 7: HP:0012427 (Synonym: 'Excessive femoral anteversion') - Score: 0.5548
+2026-03-01 12:19:03 - INFO:   Final Rank 8: HP:0032989 (Synonym: 'Delayed ability to roll over') - Score: 0.5529
+2026-03-01 12:19:03 - INFO:   Final Rank 9: HP:5200273 (Synonym: 'Feeling hopeless all the time') - Score: 0.5525
+2026-03-01 12:19:03 - INFO:   Final Rank 10: HP:5200263 (Synonym: 'Abnormally increased volition') - Score: 0.5517
+2026-03-01 12:19:03 - INFO:   Final Rank 11: HP:0009486 (Synonym: 'Radial deviation of the hand') - Score: 0.5503
+2026-03-01 12:19:03 - INFO:   Final Rank 12: HP:0009921 (Synonym: 'Globe retraction and deviation on adduction') - Score: 0.5496
+2026-03-01 12:19:03 - INFO:   Final Rank 13: HP:0031713 (Synonym: 'Constant exotropia') - Score: 0.5485
+2026-03-01 12:19:03 - INFO:   Final Rank 14: HP:5200110 (Synonym: 'Marked preference for solitude') - Score: 0.5483
+2026-03-01 12:19:03 - INFO: For phrase 'tendency to reel and fall in an unpredictable direction', matched context sentence: 'A 17-year-old unmarried girl from Bodo community (an ethnic community of Assam), resident of Barpeta district of Assam, born of nonconsanguineous marriage, with normal birth and developmental history, presented with imbalance while walking since around 2 years ago, with tendency to reel and fall in an unpredictable direction, along with in-coordination of both hands since same duration, causing difficulty in writing, eating, and operating appliances'
+2026-03-01 12:19:03 - INFO: --- Phrase Search Results for 'in-coordination of both hands' ---
+2026-03-01 12:19:03 - INFO:   Rank 0: HP:0001335 ('Bimanual synkinesia') - Score: 0.6609
+2026-03-01 12:19:03 - INFO:   Rank 1: HP:0007057 ('Poor hand-eye coordination') - Score: 0.6572
+2026-03-01 12:19:03 - INFO:   Rank 2: HP:0001310 ('Lack of coordination of movement') - Score: 0.6548
+2026-03-01 12:19:03 - INFO:   Rank 3: HP:0002311 ('Difficulties in coordination') - Score: 0.6399
+2026-03-01 12:19:03 - INFO:   Rank 4: HP:0002311 ('Poor coordination') - Score: 0.6358
+2026-03-01 12:19:03 - INFO:   Rank 5: HP:0001335 ('Mirror hand movements') - Score: 0.6340
+2026-03-01 12:19:03 - INFO:   Rank 6: HP:0011443 ('Abnormality of coordination') - Score: 0.6334
+2026-03-01 12:19:03 - INFO:   Rank 7: HP:0011443 ('Abnormality of coordination') - Score: 0.6334
+2026-03-01 12:19:03 - INFO:   Rank 8: HP:0002311 ('Limb incoordination') - Score: 0.6246
+2026-03-01 12:19:03 - INFO:   Rank 9: HP:0001335 ('Hand mirror movements') - Score: 0.6200
+2026-03-01 12:19:03 - INFO:   Rank 10: HP:0002311 ('Poor motor coordination') - Score: 0.6146
+2026-03-01 12:19:03 - INFO:   Rank 11: HP:0001335 ('Mirror movements') - Score: 0.6034
+2026-03-01 12:19:03 - INFO:   Rank 12: HP:0002311 ('incoordination') - Score: 0.6022
+2026-03-01 12:19:03 - INFO:   Rank 13: HP:0002311 ('Incoordination') - Score: 0.6022
+2026-03-01 12:19:03 - INFO:   Rank 14: HP:0002311 ('Incoordination') - Score: 0.6022
+2026-03-01 12:19:03 - INFO:   Rank 15: HP:0002311 ('Incoordination of limb movements') - Score: 0.5928
+2026-03-01 12:19:03 - INFO:   Rank 16: HP:0002066 ('Inability to coordinate movements when walking') - Score: 0.5833
+2026-03-01 12:19:03 - INFO:   Rank 17: HP:0007015 ('Poor gross motor coordination') - Score: 0.5821
+2026-03-01 12:19:03 - INFO:   Rank 18: HP:0007010 ('Poor fine motor coordination') - Score: 0.5812
+2026-03-01 12:19:03 - INFO:   Rank 19: HP:0011443 ('Coordination issue') - Score: 0.5762
+2026-03-01 12:19:03 - INFO:   Rank 20: HP:6001121 ('Single finger involvement') - Score: 0.5727
+2026-03-01 12:19:03 - INFO:   Rank 21: HP:5200009 ('Midline hand movements') - Score: 0.5698
+2026-03-01 12:19:03 - INFO:   Rank 22: HP:4000076 ('Hand-taking gestures') - Score: 0.5639
+2026-03-01 12:19:03 - INFO:   Rank 23: HP:0032588 ('Hand apraxia') - Score: 0.5638
+2026-03-01 12:19:03 - INFO:   Rank 24: HP:6001121 ('Single-finger involvement') - Score: 0.5634
+2026-03-01 12:19:03 - INFO:   Rank 25: HP:0010690 ('Mirror image duplication of fingers') - Score: 0.5611
+2026-03-01 12:19:03 - INFO:   Rank 26: HP:0012832 ('both sides') - Score: 0.5571
+2026-03-01 12:19:03 - INFO:   Rank 27: HP:0033851 ('Oculomotor synkinesis') - Score: 0.5524
+2026-03-01 12:19:03 - INFO:   Rank 28: HP:0031629 ('Clumsy tandem walking') - Score: 0.5519
+2026-03-01 12:19:03 - INFO:   Rank 29: HP:0012832 ('bilateral') - Score: 0.5498
+2026-03-01 12:19:03 - INFO:   Rank 30: HP:0012832 ('Bilateral') - Score: 0.5498
+2026-03-01 12:19:03 - INFO:   Rank 31: HP:0009700 ('Symphalangism of the hand') - Score: 0.5498
+2026-03-01 12:19:03 - INFO:   Rank 32: HP:0033412 ('Akinesia of the upper extremities') - Score: 0.5466
+2026-03-01 12:19:03 - INFO:   Rank 33: HP:0020045 ('Convergent squint') - Score: 0.5466
+2026-03-01 12:19:03 - INFO:   Rank 34: HP:0012831 ('laterality') - Score: 0.5451
+2026-03-01 12:19:03 - INFO:   Rank 35: HP:0012831 ('Laterality') - Score: 0.5451
+2026-03-01 12:19:03 - INFO:   Rank 36: HP:0010690 ('mirror image dupliction of fingers') - Score: 0.5435
+2026-03-01 12:19:03 - INFO:   Rank 37: HP:4000152 ('Alternating sides of the body') - Score: 0.5430
+2026-03-01 12:19:03 - INFO:   Rank 38: HP:0033412 ('Upper extremity akinesia') - Score: 0.5428
+2026-03-01 12:19:03 - INFO:   Rank 39: HP:0031726 ('Incyclotropia') - Score: 0.5426
+2026-03-01 12:19:03 - INFO:   Rank 40: HP:0010557 ('Overlapping fingers') - Score: 0.5409
+2026-03-01 12:19:03 - INFO:   Rank 41: HP:0200085 ('Involuntary shaking of limb') - Score: 0.5400
+2026-03-01 12:19:03 - INFO:   Rank 42: HP:0032588 ('Lack of purposeful hand use') - Score: 0.5391
+2026-03-01 12:19:03 - INFO:   Rank 43: HP:0002186 ('apraxia') - Score: 0.5367
+2026-03-01 12:19:03 - INFO:   Rank 44: HP:0002186 ('Apraxia') - Score: 0.5367
+2026-03-01 12:19:03 - INFO: --- Final Search Results for 'in-coordination of both hands' (Top 15) ---
+2026-03-01 12:19:03 - INFO:   Final Rank 0: HP:0001335 (Synonym: 'Bimanual synkinesia') - Score: 0.6609
+2026-03-01 12:19:03 - INFO:   Final Rank 1: HP:0007057 (Synonym: 'Poor hand-eye coordination') - Score: 0.6572
+2026-03-01 12:19:03 - INFO:   Final Rank 2: HP:0001310 (Synonym: 'Lack of coordination of movement') - Score: 0.6548
+2026-03-01 12:19:03 - INFO:   Final Rank 3: HP:0002311 (Synonym: 'Difficulties in coordination') - Score: 0.6399
+2026-03-01 12:19:03 - INFO:   Final Rank 4: HP:0011443 (Synonym: 'Abnormality of coordination') - Score: 0.6334
+2026-03-01 12:19:03 - INFO:   Final Rank 5: HP:0002066 (Synonym: 'Inability to coordinate movements when walking') - Score: 0.5833
+2026-03-01 12:19:03 - INFO:   Final Rank 6: HP:0007015 (Synonym: 'Poor gross motor coordination') - Score: 0.5821
+2026-03-01 12:19:03 - INFO:   Final Rank 7: HP:0007010 (Synonym: 'Poor fine motor coordination') - Score: 0.5812
+2026-03-01 12:19:03 - INFO:   Final Rank 8: HP:6001121 (Synonym: 'Single finger involvement') - Score: 0.5727
+2026-03-01 12:19:03 - INFO:   Final Rank 9: HP:5200009 (Synonym: 'Midline hand movements') - Score: 0.5698
+2026-03-01 12:19:03 - INFO:   Final Rank 10: HP:4000076 (Synonym: 'Hand-taking gestures') - Score: 0.5639
+2026-03-01 12:19:03 - INFO:   Final Rank 11: HP:0032588 (Synonym: 'Hand apraxia') - Score: 0.5638
+2026-03-01 12:19:03 - INFO:   Final Rank 12: HP:0010690 (Synonym: 'Mirror image duplication of fingers') - Score: 0.5611
+2026-03-01 12:19:03 - INFO:   Final Rank 13: HP:0012832 (Synonym: 'both sides') - Score: 0.5571
+2026-03-01 12:19:03 - INFO:   Final Rank 14: HP:0033851 (Synonym: 'Oculomotor synkinesis') - Score: 0.5524
+2026-03-01 12:19:03 - INFO: For phrase 'in-coordination of both hands', matched context sentence: 'A 17-year-old unmarried girl from Bodo community (an ethnic community of Assam), resident of Barpeta district of Assam, born of nonconsanguineous marriage, with normal birth and developmental history, presented with imbalance while walking since around 2 years ago, with tendency to reel and fall in an unpredictable direction, along with in-coordination of both hands since same duration, causing difficulty in writing, eating, and operating appliances'
+2026-03-01 12:19:03 - INFO: --- Phrase Search Results for 'difficulty in writing' ---
+2026-03-01 12:19:03 - INFO:   Rank 0: HP:0002381 ('Difficulty finding words') - Score: 0.7365
+2026-03-01 12:19:03 - INFO:   Rank 1: HP:0002465 ('Difficulty speaking') - Score: 0.7292
+2026-03-01 12:19:03 - INFO:   Rank 2: HP:0030784 ('Word-finding difficulty') - Score: 0.7134
+2026-03-01 12:19:03 - INFO:   Rank 3: HP:0006977 ('Deficit in grammar') - Score: 0.6846
+2026-03-01 12:19:03 - INFO:   Rank 4: HP:0001288 ('Difficulty in walking') - Score: 0.6726
+2026-03-01 12:19:03 - INFO:   Rank 5: HP:0010526 ('dysgraphia') - Score: 0.6689
+2026-03-01 12:19:03 - INFO:   Rank 6: HP:0010526 ('Dysgraphia') - Score: 0.6689
+2026-03-01 12:19:03 - INFO:   Rank 7: HP:0001288 ('gait difficulty') - Score: 0.6688
+2026-03-01 12:19:03 - INFO:   Rank 8: HP:0001288 ('difficulties gait') - Score: 0.6688
+2026-03-01 12:19:03 - INFO:   Rank 9: HP:0002465 ('Problems speaking') - Score: 0.6615
+2026-03-01 12:19:03 - INFO:   Rank 10: HP:0000365 ('difficulty hearing') - Score: 0.6596
+2026-03-01 12:19:03 - INFO:   Rank 11: HP:0002356 ('writers' paralysis') - Score: 0.6584
+2026-03-01 12:19:03 - INFO:   Rank 12: HP:0002442 ('Difficulty making arithmetical calculations') - Score: 0.6546
+2026-03-01 12:19:03 - INFO:   Rank 13: HP:0001260 ('Difficulty articulating speech') - Score: 0.6449
+2026-03-01 12:19:03 - INFO:   Rank 14: HP:0001288 ('Gait difficulties') - Score: 0.6436
+2026-03-01 12:19:03 - INFO:   Rank 15: HP:0000750 ('Speech difficulties') - Score: 0.6429
+2026-03-01 12:19:03 - INFO:   Rank 16: HP:0002463 ('disabilities language') - Score: 0.6347
+2026-03-01 12:19:03 - INFO:   Rank 17: HP:0002015 ('difficulty swallowing') - Score: 0.6330
+2026-03-01 12:19:03 - INFO:   Rank 18: HP:0002015 ('Difficulty swallowing') - Score: 0.6330
+2026-03-01 12:19:03 - INFO:   Rank 19: HP:0010522 ('dyslexic') - Score: 0.6304
+2026-03-01 12:19:03 - INFO:   Rank 20: HP:0011098 ('Speech dyspraxia') - Score: 0.6301
+2026-03-01 12:19:03 - INFO:   Rank 21: HP:0010522 ('dyslexia') - Score: 0.6294
+2026-03-01 12:19:03 - INFO:   Rank 22: HP:0010522 ('Dyslexia') - Score: 0.6294
+2026-03-01 12:19:03 - INFO:   Rank 23: HP:0002167 ('defects speech') - Score: 0.6287
+2026-03-01 12:19:03 - INFO:   Rank 24: HP:0009046 ('difficulty running') - Score: 0.6280
+2026-03-01 12:19:03 - INFO:   Rank 25: HP:0009046 ('Difficulty running') - Score: 0.6280
+2026-03-01 12:19:03 - INFO:   Rank 26: HP:0009046 ('Difficulty running') - Score: 0.6280
+2026-03-01 12:19:03 - INFO:   Rank 27: HP:0002015 ('difficulty in swallowing') - Score: 0.6268
+2026-03-01 12:19:03 - INFO:   Rank 28: HP:0005216 ('difficulty chewing') - Score: 0.6267
+2026-03-01 12:19:03 - INFO:   Rank 29: HP:0005216 ('Difficulty chewing') - Score: 0.6267
+2026-03-01 12:19:03 - INFO:   Rank 30: HP:0002463 ('disability language') - Score: 0.6254
+2026-03-01 12:19:03 - INFO:   Rank 31: HP:0002465 ('Poor speech') - Score: 0.6227
+2026-03-01 12:19:03 - INFO:   Rank 32: HP:0002465 ('Poor speech') - Score: 0.6227
+2026-03-01 12:19:03 - INFO:   Rank 33: HP:0005216 ('chewing difficulty') - Score: 0.6226
+2026-03-01 12:19:03 - INFO:   Rank 34: HP:0005216 ('Chewing difficulty') - Score: 0.6226
+2026-03-01 12:19:03 - INFO:   Rank 35: HP:0002463 ('language disability') - Score: 0.6198
+2026-03-01 12:19:03 - INFO:   Rank 36: HP:0009088 ('Speech articulation difficulties') - Score: 0.6193
+2026-03-01 12:19:03 - INFO:   Rank 37: HP:0011968 ('difficulty feeding') - Score: 0.6188
+2026-03-01 12:19:03 - INFO:   Rank 38: HP:0002015 ('swallowing difficulty') - Score: 0.6179
+2026-03-01 12:19:03 - INFO:   Rank 39: HP:0002015 ('Swallowing difficulty') - Score: 0.6179
+2026-03-01 12:19:03 - INFO:   Rank 40: HP:0000750 ('Language delayed') - Score: 0.6157
+2026-03-01 12:19:03 - INFO:   Rank 41: HP:0000505 ('visual difficulty') - Score: 0.6152
+2026-03-01 12:19:03 - INFO:   Rank 42: HP:0001288 ('gait problems') - Score: 0.6150
+2026-03-01 12:19:03 - INFO:   Rank 43: HP:4000090 ('Abnormal gestures') - Score: 0.6141
+2026-03-01 12:19:03 - INFO:   Rank 44: HP:0003698 ('difficulty standing') - Score: 0.6140
+2026-03-01 12:19:03 - INFO: --- Final Search Results for 'difficulty in writing' (Top 15) ---
+2026-03-01 12:19:03 - INFO:   Final Rank 0: HP:0002381 (Synonym: 'Difficulty finding words') - Score: 0.7365
+2026-03-01 12:19:03 - INFO:   Final Rank 1: HP:0002465 (Synonym: 'Difficulty speaking') - Score: 0.7292
+2026-03-01 12:19:03 - INFO:   Final Rank 2: HP:0030784 (Synonym: 'Word-finding difficulty') - Score: 0.7134
+2026-03-01 12:19:03 - INFO:   Final Rank 3: HP:0006977 (Synonym: 'Deficit in grammar') - Score: 0.6846
+2026-03-01 12:19:03 - INFO:   Final Rank 4: HP:0001288 (Synonym: 'Difficulty in walking') - Score: 0.6726
+2026-03-01 12:19:03 - INFO:   Final Rank 5: HP:0010526 (Synonym: 'dysgraphia') - Score: 0.6689
+2026-03-01 12:19:03 - INFO:   Final Rank 6: HP:0000365 (Synonym: 'difficulty hearing') - Score: 0.6596
+2026-03-01 12:19:03 - INFO:   Final Rank 7: HP:0002356 (Synonym: 'writers' paralysis') - Score: 0.6584
+2026-03-01 12:19:03 - INFO:   Final Rank 8: HP:0002442 (Synonym: 'Difficulty making arithmetical calculations') - Score: 0.6546
+2026-03-01 12:19:03 - INFO:   Final Rank 9: HP:0001260 (Synonym: 'Difficulty articulating speech') - Score: 0.6449
+2026-03-01 12:19:03 - INFO:   Final Rank 10: HP:0000750 (Synonym: 'Speech difficulties') - Score: 0.6429
+2026-03-01 12:19:03 - INFO:   Final Rank 11: HP:0002463 (Synonym: 'disabilities language') - Score: 0.6347
+2026-03-01 12:19:03 - INFO:   Final Rank 12: HP:0002015 (Synonym: 'difficulty swallowing') - Score: 0.6330
+2026-03-01 12:19:03 - INFO:   Final Rank 13: HP:0010522 (Synonym: 'dyslexic') - Score: 0.6304
+2026-03-01 12:19:03 - INFO:   Final Rank 14: HP:0011098 (Synonym: 'Speech dyspraxia') - Score: 0.6301
+2026-03-01 12:19:03 - INFO: For phrase 'difficulty in writing', matched context sentence: 'A 17-year-old unmarried girl from Bodo community (an ethnic community of Assam), resident of Barpeta district of Assam, born of nonconsanguineous marriage, with normal birth and developmental history, presented with imbalance while walking since around 2 years ago, with tendency to reel and fall in an unpredictable direction, along with in-coordination of both hands since same duration, causing difficulty in writing, eating, and operating appliances'
+2026-03-01 12:19:03 - INFO: --- Phrase Search Results for 'difficulty in eating' ---
+2026-03-01 12:19:03 - INFO:   Rank 0: HP:0011968 ('difficulty feeding') - Score: 0.8551
+2026-03-01 12:19:03 - INFO:   Rank 1: HP:0011968 ('difficulties feeding') - Score: 0.8397
+2026-03-01 12:19:03 - INFO:   Rank 2: HP:0004396 ('poor appetite') - Score: 0.8200
+2026-03-01 12:19:03 - INFO:   Rank 3: HP:0004396 ('Poor appetite') - Score: 0.8200
+2026-03-01 12:19:03 - INFO:   Rank 4: HP:0004396 ('Poor appetite') - Score: 0.8200
+2026-03-01 12:19:03 - INFO:   Rank 5: HP:0011968 ('feeding difficulties') - Score: 0.8181
+2026-03-01 12:19:03 - INFO:   Rank 6: HP:0011968 ('Feeding difficulties') - Score: 0.8181
+2026-03-01 12:19:03 - INFO:   Rank 7: HP:0011968 ('Feeding difficulties') - Score: 0.8181
+2026-03-01 12:19:03 - INFO:   Rank 8: HP:0005216 ('difficulty chewing') - Score: 0.8076
+2026-03-01 12:19:03 - INFO:   Rank 9: HP:0005216 ('Difficulty chewing') - Score: 0.8076
+2026-03-01 12:19:03 - INFO:   Rank 10: HP:0031063 ('Impaired feeding ability') - Score: 0.7985
+2026-03-01 12:19:03 - INFO:   Rank 11: HP:0002015 ('difficulty in swallowing') - Score: 0.7981
+2026-03-01 12:19:03 - INFO:   Rank 12: HP:0005216 ('chewing difficulty') - Score: 0.7964
+2026-03-01 12:19:03 - INFO:   Rank 13: HP:0005216 ('Chewing difficulty') - Score: 0.7964
+2026-03-01 12:19:03 - INFO:   Rank 14: HP:0002015 ('difficulty swallowing') - Score: 0.7962
+2026-03-01 12:19:03 - INFO:   Rank 15: HP:0002015 ('Difficulty swallowing') - Score: 0.7962
+2026-03-01 12:19:03 - INFO:   Rank 16: HP:0005216 ('chewing difficulties') - Score: 0.7876
+2026-03-01 12:19:03 - INFO:   Rank 17: HP:0005216 ('Chewing difficulties') - Score: 0.7876
+2026-03-01 12:19:03 - INFO:   Rank 18: HP:0004396 ('appetite poor') - Score: 0.7725
+2026-03-01 12:19:03 - INFO:   Rank 19: HP:0011968 ('Poor feeding') - Score: 0.7655
+2026-03-01 12:19:03 - INFO:   Rank 20: HP:0011968 ('feeding problems') - Score: 0.7637
+2026-03-01 12:19:03 - INFO:   Rank 21: HP:0011968 ('Feeding problems') - Score: 0.7637
+2026-03-01 12:19:03 - INFO:   Rank 22: HP:0002015 ('Swallowing difficulties') - Score: 0.7594
+2026-03-01 12:19:03 - INFO:   Rank 23: HP:0002015 ('swallowing difficulty') - Score: 0.7593
+2026-03-01 12:19:03 - INFO:   Rank 24: HP:0002015 ('Swallowing difficulty') - Score: 0.7593
+2026-03-01 12:19:03 - INFO:   Rank 25: HP:0004396 ('decreased appetite') - Score: 0.7546
+2026-03-01 12:19:03 - INFO:   Rank 26: HP:0004396 ('Decreased appetite') - Score: 0.7546
+2026-03-01 12:19:03 - INFO:   Rank 27: HP:0004396 ('reduced appetite') - Score: 0.7535
+2026-03-01 12:19:03 - INFO:   Rank 28: HP:0011968 ('feeding problem') - Score: 0.7526
+2026-03-01 12:19:03 - INFO:   Rank 29: HP:0100738 ('Abnormal eating behavior') - Score: 0.7495
+2026-03-01 12:19:03 - INFO:   Rank 30: HP:0100738 ('Abnormal eating behavior') - Score: 0.7495
+2026-03-01 12:19:03 - INFO:   Rank 31: HP:0011968 ('Decreased oral intake') - Score: 0.7449
+2026-03-01 12:19:03 - INFO:   Rank 32: HP:0002015 ('difficult swallowing') - Score: 0.7389
+2026-03-01 12:19:03 - INFO:   Rank 33: HP:0002015 ('Poor swallowing') - Score: 0.7353
+2026-03-01 12:19:03 - INFO:   Rank 34: HP:0100738 ('Abnormal eating behaviour') - Score: 0.7325
+2026-03-01 12:19:03 - INFO:   Rank 35: HP:0002360 ('Difficulty sleeping') - Score: 0.7297
+2026-03-01 12:19:03 - INFO:   Rank 36: HP:0002015 ('swallowing difficult') - Score: 0.7281
+2026-03-01 12:19:03 - INFO:   Rank 37: HP:0004396 ('decrease appetite') - Score: 0.7269
+2026-03-01 12:19:03 - INFO:   Rank 38: HP:0004396 ('appetite decreased') - Score: 0.7241
+2026-03-01 12:19:03 - INFO:   Rank 39: HP:0002015 ('dysphagias') - Score: 0.7185
+2026-03-01 12:19:03 - INFO:   Rank 40: HP:0002094 ('Difficulty breathing') - Score: 0.7109
+2026-03-01 12:19:03 - INFO:   Rank 41: HP:0004396 ('Loss of appetite') - Score: 0.7098
+2026-03-01 12:19:03 - INFO:   Rank 42: HP:0001288 ('Difficulty in walking') - Score: 0.7072
+2026-03-01 12:19:03 - INFO:   Rank 43: HP:0004396 ('decrease in appetite') - Score: 0.7047
+2026-03-01 12:19:03 - INFO:   Rank 44: HP:0002015 ('dysphagia') - Score: 0.7045
+2026-03-01 12:19:03 - INFO: --- Final Search Results for 'difficulty in eating' (Top 9) ---
+2026-03-01 12:19:03 - INFO:   Final Rank 0: HP:0011968 (Synonym: 'difficulty feeding') - Score: 0.8551
+2026-03-01 12:19:03 - INFO:   Final Rank 1: HP:0004396 (Synonym: 'poor appetite') - Score: 0.8200
+2026-03-01 12:19:03 - INFO:   Final Rank 2: HP:0005216 (Synonym: 'difficulty chewing') - Score: 0.8076
+2026-03-01 12:19:03 - INFO:   Final Rank 3: HP:0031063 (Synonym: 'Impaired feeding ability') - Score: 0.7985
+2026-03-01 12:19:03 - INFO:   Final Rank 4: HP:0002015 (Synonym: 'difficulty in swallowing') - Score: 0.7981
+2026-03-01 12:19:03 - INFO:   Final Rank 5: HP:0100738 (Synonym: 'Abnormal eating behavior') - Score: 0.7495
+2026-03-01 12:19:03 - INFO:   Final Rank 6: HP:0002360 (Synonym: 'Difficulty sleeping') - Score: 0.7297
+2026-03-01 12:19:03 - INFO:   Final Rank 7: HP:0002094 (Synonym: 'Difficulty breathing') - Score: 0.7109
+2026-03-01 12:19:03 - INFO:   Final Rank 8: HP:0001288 (Synonym: 'Difficulty in walking') - Score: 0.7072
+2026-03-01 12:19:03 - INFO: For phrase 'difficulty in eating', matched context sentence: 'A 17-year-old unmarried girl from Bodo community (an ethnic community of Assam), resident of Barpeta district of Assam, born of nonconsanguineous marriage, with normal birth and developmental history, presented with imbalance while walking since around 2 years ago, with tendency to reel and fall in an unpredictable direction, along with in-coordination of both hands since same duration, causing difficulty in writing, eating, and operating appliances'
+2026-03-01 12:19:03 - INFO: --- Phrase Search Results for 'difficulty in operating appliances' ---
+2026-03-01 12:19:03 - INFO:   Rank 0: HP:0000658 ('Difficulty opening the eyelids') - Score: 0.6555
+2026-03-01 12:19:03 - INFO:   Rank 1: HP:0031815 ('Abnormal oral physiology') - Score: 0.6210
+2026-03-01 12:19:03 - INFO:   Rank 2: HP:0011968 ('difficulty feeding') - Score: 0.6183
+2026-03-01 12:19:03 - INFO:   Rank 3: HP:0002015 ('difficulty swallowing') - Score: 0.6171
+2026-03-01 12:19:03 - INFO:   Rank 4: HP:0002015 ('Difficulty swallowing') - Score: 0.6171
+2026-03-01 12:19:03 - INFO:   Rank 5: HP:0011968 ('difficulties feeding') - Score: 0.6139
+2026-03-01 12:19:03 - INFO:   Rank 6: HP:0030511 ('Difficulty seeing moving objects') - Score: 0.6126
+2026-03-01 12:19:03 - INFO:   Rank 7: HP:0000153 ('Abnormal mouth') - Score: 0.6114
+2026-03-01 12:19:03 - INFO:   Rank 8: HP:0002098 ('Breathing difficulties') - Score: 0.6102
+2026-03-01 12:19:03 - INFO:   Rank 9: HP:0002094 ('Difficulty breathing') - Score: 0.6058
+2026-03-01 12:19:03 - INFO:   Rank 10: HP:0002015 ('difficulty in swallowing') - Score: 0.6048
+2026-03-01 12:19:03 - INFO:   Rank 11: HP:0000736 ('Problem paying attention') - Score: 0.6014
+2026-03-01 12:19:03 - INFO:   Rank 12: HP:0002094 ('Trouble breathing') - Score: 0.6008
+2026-03-01 12:19:03 - INFO:   Rank 13: HP:0031816 ('Abnormal oral morphology') - Score: 0.6005
+2026-03-01 12:19:03 - INFO:   Rank 14: HP:0011968 ('feeding problem') - Score: 0.5999
+2026-03-01 12:19:03 - INFO:   Rank 15: HP:0000019 ('Difficulty with flow') - Score: 0.5989
+2026-03-01 12:19:03 - INFO:   Rank 16: HP:0002094 ('Breathing difficulty') - Score: 0.5972
+2026-03-01 12:19:03 - INFO:   Rank 17: HP:0002311 ('Difficulties in coordination') - Score: 0.5964
+2026-03-01 12:19:03 - INFO:   Rank 18: HP:0011968 ('feeding problems') - Score: 0.5944
+2026-03-01 12:19:03 - INFO:   Rank 19: HP:0011968 ('Feeding problems') - Score: 0.5944
+2026-03-01 12:19:03 - INFO:   Rank 20: HP:0002015 ('difficult swallowing') - Score: 0.5939
+2026-03-01 12:19:03 - INFO:   Rank 21: HP:0000692 ('Abnormal dental position') - Score: 0.5928
+2026-03-01 12:19:03 - INFO:   Rank 22: HP:0002015 ('Swallowing difficulties') - Score: 0.5880
+2026-03-01 12:19:03 - INFO:   Rank 23: HP:0003698 ('Difficulty in standing') - Score: 0.5858
+2026-03-01 12:19:03 - INFO:   Rank 24: HP:0002381 ('Difficulty finding words') - Score: 0.5841
+2026-03-01 12:19:03 - INFO:   Rank 25: HP:0012373 ('Abnormal eye physiology') - Score: 0.5834
+2026-03-01 12:19:03 - INFO:   Rank 26: HP:0012373 ('Abnormal eye physiology') - Score: 0.5834
+2026-03-01 12:19:03 - INFO:   Rank 27: HP:0003698 ('difficulty standing') - Score: 0.5822
+2026-03-01 12:19:03 - INFO:   Rank 28: HP:0003698 ('Difficulty standing') - Score: 0.5822
+2026-03-01 12:19:03 - INFO:   Rank 29: HP:0011968 ('feeding difficulties') - Score: 0.5822
+2026-03-01 12:19:03 - INFO:   Rank 30: HP:0011968 ('Feeding difficulties') - Score: 0.5822
+2026-03-01 12:19:03 - INFO:   Rank 31: HP:0011968 ('Feeding difficulties') - Score: 0.5822
+2026-03-01 12:19:03 - INFO:   Rank 32: HP:0000505 ('visual difficulty') - Score: 0.5818
+2026-03-01 12:19:03 - INFO:   Rank 33: HP:0033071 ('Impaired task monitoring') - Score: 0.5818
+2026-03-01 12:19:03 - INFO:   Rank 34: HP:0002015 ('swallowing difficult') - Score: 0.5815
+2026-03-01 12:19:03 - INFO:   Rank 35: HP:0002015 ('swallowing difficulty') - Score: 0.5810
+2026-03-01 12:19:03 - INFO:   Rank 36: HP:0002015 ('Swallowing difficulty') - Score: 0.5810
+2026-03-01 12:19:03 - INFO:   Rank 37: HP:0000478 ('Abnormal eye') - Score: 0.5798
+2026-03-01 12:19:03 - INFO:   Rank 38: HP:0005216 ('difficulty chewing') - Score: 0.5781
+2026-03-01 12:19:03 - INFO:   Rank 39: HP:0005216 ('Difficulty chewing') - Score: 0.5781
+2026-03-01 12:19:03 - INFO:   Rank 40: HP:0031066 ('Abnormal ovarian physiology') - Score: 0.5737
+2026-03-01 12:19:03 - INFO:   Rank 41: HP:0040064 ('Dysmelia') - Score: 0.5726
+2026-03-01 12:19:03 - INFO:   Rank 42: HP:0001155 ('Abnormal hands') - Score: 0.5719
+2026-03-01 12:19:03 - INFO:   Rank 43: HP:0031879 ('Abnormal eyelid physiology') - Score: 0.5719
+2026-03-01 12:19:03 - INFO:   Rank 44: HP:0000708 ('Behavioural problems') - Score: 0.5701
+2026-03-01 12:19:03 - INFO: --- Final Search Results for 'difficulty in operating appliances' (Top 15) ---
+2026-03-01 12:19:03 - INFO:   Final Rank 0: HP:0000658 (Synonym: 'Difficulty opening the eyelids') - Score: 0.6555
+2026-03-01 12:19:03 - INFO:   Final Rank 1: HP:0031815 (Synonym: 'Abnormal oral physiology') - Score: 0.6210
+2026-03-01 12:19:03 - INFO:   Final Rank 2: HP:0011968 (Synonym: 'difficulty feeding') - Score: 0.6183
+2026-03-01 12:19:03 - INFO:   Final Rank 3: HP:0002015 (Synonym: 'difficulty swallowing') - Score: 0.6171
+2026-03-01 12:19:03 - INFO:   Final Rank 4: HP:0030511 (Synonym: 'Difficulty seeing moving objects') - Score: 0.6126
+2026-03-01 12:19:03 - INFO:   Final Rank 5: HP:0000153 (Synonym: 'Abnormal mouth') - Score: 0.6114
+2026-03-01 12:19:03 - INFO:   Final Rank 6: HP:0002098 (Synonym: 'Breathing difficulties') - Score: 0.6102
+2026-03-01 12:19:03 - INFO:   Final Rank 7: HP:0002094 (Synonym: 'Difficulty breathing') - Score: 0.6058
+2026-03-01 12:19:03 - INFO:   Final Rank 8: HP:0000736 (Synonym: 'Problem paying attention') - Score: 0.6014
+2026-03-01 12:19:03 - INFO:   Final Rank 9: HP:0031816 (Synonym: 'Abnormal oral morphology') - Score: 0.6005
+2026-03-01 12:19:03 - INFO:   Final Rank 10: HP:0000019 (Synonym: 'Difficulty with flow') - Score: 0.5989
+2026-03-01 12:19:03 - INFO:   Final Rank 11: HP:0002311 (Synonym: 'Difficulties in coordination') - Score: 0.5964
+2026-03-01 12:19:03 - INFO:   Final Rank 12: HP:0000692 (Synonym: 'Abnormal dental position') - Score: 0.5928
+2026-03-01 12:19:03 - INFO:   Final Rank 13: HP:0003698 (Synonym: 'Difficulty in standing') - Score: 0.5858
+2026-03-01 12:19:03 - INFO:   Final Rank 14: HP:0002381 (Synonym: 'Difficulty finding words') - Score: 0.5841
+2026-03-01 12:19:03 - INFO: For phrase 'difficulty in operating appliances', matched context sentence: 'A 17-year-old unmarried girl from Bodo community (an ethnic community of Assam), resident of Barpeta district of Assam, born of nonconsanguineous marriage, with normal birth and developmental history, presented with imbalance while walking since around 2 years ago, with tendency to reel and fall in an unpredictable direction, along with in-coordination of both hands since same duration, causing difficulty in writing, eating, and operating appliances'
+2026-03-01 12:19:03 - INFO: --- Phrase Search Results for 'ataxic gait' ---
+2026-03-01 12:19:03 - INFO:   Rank 0: HP:0002066 ('ataxic gait') - Score: 1.0000
+2026-03-01 12:19:03 - INFO:   Rank 1: HP:0002066 ('Ataxic gait') - Score: 1.0000
+2026-03-01 12:19:03 - INFO:   Rank 2: HP:0002066 ('Ataxia of gait') - Score: 0.9037
+2026-03-01 12:19:03 - INFO:   Rank 3: HP:0002066 ('ataxia of gait') - Score: 0.9037
+2026-03-01 12:19:03 - INFO:   Rank 4: HP:0002066 ('gait ataxia') - Score: 0.8900
+2026-03-01 12:19:03 - INFO:   Rank 5: HP:0002066 ('Gait ataxia') - Score: 0.8900
+2026-03-01 12:19:03 - INFO:   Rank 6: HP:0001288 ('abnormal gaits') - Score: 0.8235
+2026-03-01 12:19:03 - INFO:   Rank 7: HP:0010521 ('apraxic gait') - Score: 0.8235
+2026-03-01 12:19:03 - INFO:   Rank 8: HP:0001288 ('abnormal gait') - Score: 0.8229
+2026-03-01 12:19:03 - INFO:   Rank 9: HP:0001288 ('Abnormal gait') - Score: 0.8229
+2026-03-01 12:19:03 - INFO:   Rank 10: HP:0001288 ('Impaired gait') - Score: 0.8187
+2026-03-01 12:19:03 - INFO:   Rank 11: HP:0001288 ('Gait abnormalities') - Score: 0.8158
+2026-03-01 12:19:03 - INFO:   Rank 12: HP:0007240 ('Progressive gait ataxia') - Score: 0.8141
+2026-03-01 12:19:03 - INFO:   Rank 13: HP:0001288 ('gait abnormal') - Score: 0.8137
+2026-03-01 12:19:03 - INFO:   Rank 14: HP:0001288 ('abnormalities gait') - Score: 0.8106
+2026-03-01 12:19:03 - INFO:   Rank 15: HP:0001288 ('gait disorder') - Score: 0.8059
+2026-03-01 12:19:03 - INFO:   Rank 16: HP:0001288 ('gait abnormality') - Score: 0.8055
+2026-03-01 12:19:03 - INFO:   Rank 17: HP:0002317 ('unsteady gait') - Score: 0.8020
+2026-03-01 12:19:03 - INFO:   Rank 18: HP:0002317 ('Unsteady gait') - Score: 0.8020
+2026-03-01 12:19:03 - INFO:   Rank 19: HP:0001288 ('Gait difficulties') - Score: 0.7994
+2026-03-01 12:19:03 - INFO:   Rank 20: HP:0007240 ('Gait ataxia, progressive') - Score: 0.7951
+2026-03-01 12:19:03 - INFO:   Rank 21: HP:0001288 ('gait difficulty') - Score: 0.7936
+2026-03-01 12:19:03 - INFO:   Rank 22: HP:0010521 ('apraxia of gait') - Score: 0.7897
+2026-03-01 12:19:03 - INFO:   Rank 23: HP:0001288 ('difficulties gait') - Score: 0.7892
+2026-03-01 12:19:03 - INFO:   Rank 24: HP:0010521 ('gait apraxia') - Score: 0.7890
+2026-03-01 12:19:03 - INFO:   Rank 25: HP:0010521 ('Gait apraxia') - Score: 0.7890
+2026-03-01 12:19:03 - INFO:   Rank 26: HP:0031954 ('Dystonic gait') - Score: 0.7887
+2026-03-01 12:19:03 - INFO:   Rank 27: HP:0001288 ('disorders gait') - Score: 0.7875
+2026-03-01 12:19:03 - INFO:   Rank 28: HP:0009878 ('Cerebellar ataxia associated with quadrupedal gait') - Score: 0.7832
+2026-03-01 12:19:03 - INFO:   Rank 29: HP:0001288 ('gait disturbance') - Score: 0.7793
+2026-03-01 12:19:03 - INFO:   Rank 30: HP:0001288 ('Gait disturbance') - Score: 0.7793
+2026-03-01 12:19:03 - INFO:   Rank 31: HP:0001288 ('abnormality of gait') - Score: 0.7751
+2026-03-01 12:19:03 - INFO:   Rank 32: HP:0001288 ('gait disturbances') - Score: 0.7742
+2026-03-01 12:19:03 - INFO:   Rank 33: HP:0001288 ('Gait disturbances') - Score: 0.7742
+2026-03-01 12:19:03 - INFO:   Rank 34: HP:0031629 ('Impaired tandem gait') - Score: 0.7655
+2026-03-01 12:19:03 - INFO:   Rank 35: HP:0031953 ('Cautious gait') - Score: 0.7614
+2026-03-01 12:19:03 - INFO:   Rank 36: HP:0001288 ('gait problems') - Score: 0.7580
+2026-03-01 12:19:03 - INFO:   Rank 37: HP:0031825 ('Freezing of gait') - Score: 0.7527
+2026-03-01 12:19:03 - INFO:   Rank 38: HP:0002317 ('Gait instability') - Score: 0.7485
+2026-03-01 12:19:03 - INFO:   Rank 39: HP:0031825 ('Freezing gait') - Score: 0.7464
+2026-03-01 12:19:03 - INFO:   Rank 40: HP:0002064 ('spastic gait') - Score: 0.7459
+2026-03-01 12:19:03 - INFO:   Rank 41: HP:0002064 ('Spastic gait') - Score: 0.7459
+2026-03-01 12:19:03 - INFO:   Rank 42: HP:6001360 ('Hyperlordotic gait') - Score: 0.7441
+2026-03-01 12:19:03 - INFO:   Rank 43: HP:0002345 ('Ataxic tremor') - Score: 0.7424
+2026-03-01 12:19:03 - INFO:   Rank 44: HP:0001288 ('gait problem') - Score: 0.7411
+2026-03-01 12:19:03 - INFO: --- Final Search Results for 'ataxic gait' (Top 13) ---
+2026-03-01 12:19:03 - INFO:   Final Rank 0: HP:0002066 (Synonym: 'ataxic gait') - Score: 1.0000
+2026-03-01 12:19:03 - INFO:   Final Rank 1: HP:0001288 (Synonym: 'abnormal gaits') - Score: 0.8235
+2026-03-01 12:19:03 - INFO:   Final Rank 2: HP:0010521 (Synonym: 'apraxic gait') - Score: 0.8235
+2026-03-01 12:19:03 - INFO:   Final Rank 3: HP:0007240 (Synonym: 'Progressive gait ataxia') - Score: 0.8141
+2026-03-01 12:19:03 - INFO:   Final Rank 4: HP:0002317 (Synonym: 'unsteady gait') - Score: 0.8020
+2026-03-01 12:19:03 - INFO:   Final Rank 5: HP:0031954 (Synonym: 'Dystonic gait') - Score: 0.7887
+2026-03-01 12:19:03 - INFO:   Final Rank 6: HP:0009878 (Synonym: 'Cerebellar ataxia associated with quadrupedal gait') - Score: 0.7832
+2026-03-01 12:19:03 - INFO:   Final Rank 7: HP:0031629 (Synonym: 'Impaired tandem gait') - Score: 0.7655
+2026-03-01 12:19:03 - INFO:   Final Rank 8: HP:0031953 (Synonym: 'Cautious gait') - Score: 0.7614
+2026-03-01 12:19:03 - INFO:   Final Rank 9: HP:0031825 (Synonym: 'Freezing of gait') - Score: 0.7527
+2026-03-01 12:19:03 - INFO:   Final Rank 10: HP:0002064 (Synonym: 'spastic gait') - Score: 0.7459
+2026-03-01 12:19:03 - INFO:   Final Rank 11: HP:6001360 (Synonym: 'Hyperlordotic gait') - Score: 0.7441
+2026-03-01 12:19:03 - INFO:   Final Rank 12: HP:0002345 (Synonym: 'Ataxic tremor') - Score: 0.7424
+2026-03-01 12:19:03 - INFO: For phrase 'ataxic gait', matched context sentence: 'There were cerebellar signs in both upper and lower limbs with ataxic gait'
+2026-03-01 12:19:03 - INFO: --- Phrase Search Results for 'cerebellar atrophy' ---
+2026-03-01 12:19:03 - INFO:   Rank 0: HP:0001272 ('Cerebellar atrophy') - Score: 1.0000
+2026-03-01 12:19:03 - INFO:   Rank 1: HP:0001272 ('Atrophic cerebellum') - Score: 0.8960
+2026-03-01 12:19:03 - INFO:   Rank 2: HP:0001251 ('Cerebellar ataxia') - Score: 0.8856
+2026-03-01 12:19:03 - INFO:   Rank 3: HP:0100275 ('Diffuse cerebellar atrophy') - Score: 0.8845
+2026-03-01 12:19:03 - INFO:   Rank 4: HP:0007360 ('Cerebellar hypoplasia/atrophy') - Score: 0.8835
+2026-03-01 12:19:03 - INFO:   Rank 5: HP:0008278 ('Cerebellar cortical atrophy') - Score: 0.8826
+2026-03-01 12:19:03 - INFO:   Rank 6: HP:0001321 ('hypoplasia cerebellar') - Score: 0.8551
+2026-03-01 12:19:03 - INFO:   Rank 7: HP:0006855 ('Cerebellar vermis atrophy') - Score: 0.8544
+2026-03-01 12:19:03 - INFO:   Rank 8: HP:0007360 ('Atrophy/Degeneration affecting the cerebellum') - Score: 0.8535
+2026-03-01 12:19:03 - INFO:   Rank 9: HP:0001321 ('cerebellar hypoplasia') - Score: 0.8496
+2026-03-01 12:19:03 - INFO:   Rank 10: HP:0001321 ('Cerebellar hypoplasia') - Score: 0.8496
+2026-03-01 12:19:03 - INFO:   Rank 11: HP:0002059 ('Cerebral atrophy') - Score: 0.8454
+2026-03-01 12:19:03 - INFO:   Rank 12: HP:0006855 ('Atrophy of cerebellar vermis') - Score: 0.8372
+2026-03-01 12:19:03 - INFO:   Rank 13: HP:0001317 ('Cerebellar abnormalities') - Score: 0.8323
+2026-03-01 12:19:03 - INFO:   Rank 14: HP:0007360 ('Atrophy/Hypoplasia of the cerebellum') - Score: 0.8290
+2026-03-01 12:19:03 - INFO:   Rank 15: HP:0001317 ('Cerebellar anomaly') - Score: 0.8281
+2026-03-01 12:19:03 - INFO:   Rank 16: HP:0006855 ('Atrophy of the cerebellar vermis') - Score: 0.8257
+2026-03-01 12:19:03 - INFO:   Rank 17: HP:0002073 ('progressive cerebellar ataxia') - Score: 0.8213
+2026-03-01 12:19:03 - INFO:   Rank 18: HP:0002073 ('Progressive cerebellar ataxia') - Score: 0.8213
+2026-03-01 12:19:03 - INFO:   Rank 19: HP:0001272 ('Degeneration of cerebellum') - Score: 0.8199
+2026-03-01 12:19:03 - INFO:   Rank 20: HP:0006855 ('Vermian atrophy') - Score: 0.8191
+2026-03-01 12:19:03 - INFO:   Rank 21: HP:0001317 ('Cerebellar abnormality') - Score: 0.8173
+2026-03-01 12:19:03 - INFO:   Rank 22: HP:0001321 ('congenital cerebellar hypoplasia') - Score: 0.8165
+2026-03-01 12:19:03 - INFO:   Rank 23: HP:0001321 ('Congenital cerebellar hypoplasia') - Score: 0.8165
+2026-03-01 12:19:03 - INFO:   Rank 24: HP:0012444 ('Brain atrophy') - Score: 0.8142
+2026-03-01 12:19:03 - INFO:   Rank 25: HP:0001321 ('hypoplasia cerebellum') - Score: 0.8106
+2026-03-01 12:19:03 - INFO:   Rank 26: HP:0006855 ('progressive cerebellar vermis atrophy') - Score: 0.8095
+2026-03-01 12:19:03 - INFO:   Rank 27: HP:0001321 ('cerebellum hypoplasia') - Score: 0.8089
+2026-03-01 12:19:03 - INFO:   Rank 28: HP:0012642 ('Cerebellar agenesis') - Score: 0.8071
+2026-03-01 12:19:03 - INFO:   Rank 29: HP:0008278 ('Cerebellar cortex degeneration') - Score: 0.8068
+2026-03-01 12:19:03 - INFO:   Rank 30: HP:0002542 ('olivocerebellar atrophy') - Score: 0.8029
+2026-03-01 12:19:03 - INFO:   Rank 31: HP:0007033 ('cerebellar dysplasia') - Score: 0.7979
+2026-03-01 12:19:03 - INFO:   Rank 32: HP:0007033 ('Cerebellar dysplasia') - Score: 0.7979
+2026-03-01 12:19:03 - INFO:   Rank 33: HP:0002073 ('Cerebellar ataxia, progressive') - Score: 0.7914
+2026-03-01 12:19:03 - INFO:   Rank 34: HP:0001321 ('Hypoplasia of cerebellum') - Score: 0.7907
+2026-03-01 12:19:03 - INFO:   Rank 35: HP:0006855 ('cerebellar vermis wasting disease') - Score: 0.7905
+2026-03-01 12:19:03 - INFO:   Rank 36: HP:0007263 ('spinocerebellar atrophy') - Score: 0.7904
+2026-03-01 12:19:03 - INFO:   Rank 37: HP:0007263 ('Spinocerebellar atrophy') - Score: 0.7904
+2026-03-01 12:19:03 - INFO:   Rank 38: HP:0002340 ('Caudate atrophy') - Score: 0.7802
+2026-03-01 12:19:03 - INFO:   Rank 39: HP:0001321 ('congenital hypoplasia of cerebellum') - Score: 0.7783
+2026-03-01 12:19:03 - INFO:   Rank 40: HP:0007360 ('Aplasia/Hypoplasia of the cerebellum') - Score: 0.7775
+2026-03-01 12:19:03 - INFO:   Rank 41: HP:0007360 ('Absent/small cerebellum') - Score: 0.7744
+2026-03-01 12:19:03 - INFO:   Rank 42: HP:0001251 ('Ataxia') - Score: 0.7735
+2026-03-01 12:19:03 - INFO:   Rank 43: HP:0007366 ('Brainstem atrophy') - Score: 0.7699
+2026-03-01 12:19:03 - INFO:   Rank 44: HP:0002131 ('Intermittent cerebellar ataxia') - Score: 0.7651
+2026-03-01 12:19:03 - INFO: --- Final Search Results for 'cerebellar atrophy' (Top 15) ---
+2026-03-01 12:19:03 - INFO:   Final Rank 0: HP:0001272 (Synonym: 'Cerebellar atrophy') - Score: 1.0000
+2026-03-01 12:19:03 - INFO:   Final Rank 1: HP:0001251 (Synonym: 'Cerebellar ataxia') - Score: 0.8856
+2026-03-01 12:19:03 - INFO:   Final Rank 2: HP:0100275 (Synonym: 'Diffuse cerebellar atrophy') - Score: 0.8845
+2026-03-01 12:19:03 - INFO:   Final Rank 3: HP:0007360 (Synonym: 'Cerebellar hypoplasia/atrophy') - Score: 0.8835
+2026-03-01 12:19:03 - INFO:   Final Rank 4: HP:0008278 (Synonym: 'Cerebellar cortical atrophy') - Score: 0.8826
+2026-03-01 12:19:03 - INFO:   Final Rank 5: HP:0001321 (Synonym: 'hypoplasia cerebellar') - Score: 0.8551
+2026-03-01 12:19:03 - INFO:   Final Rank 6: HP:0006855 (Synonym: 'Cerebellar vermis atrophy') - Score: 0.8544
+2026-03-01 12:19:03 - INFO:   Final Rank 7: HP:0002059 (Synonym: 'Cerebral atrophy') - Score: 0.8454
+2026-03-01 12:19:03 - INFO:   Final Rank 8: HP:0001317 (Synonym: 'Cerebellar abnormalities') - Score: 0.8323
+2026-03-01 12:19:03 - INFO:   Final Rank 9: HP:0002073 (Synonym: 'progressive cerebellar ataxia') - Score: 0.8213
+2026-03-01 12:19:03 - INFO:   Final Rank 10: HP:0012444 (Synonym: 'Brain atrophy') - Score: 0.8142
+2026-03-01 12:19:03 - INFO:   Final Rank 11: HP:0012642 (Synonym: 'Cerebellar agenesis') - Score: 0.8071
+2026-03-01 12:19:03 - INFO:   Final Rank 12: HP:0002542 (Synonym: 'olivocerebellar atrophy') - Score: 0.8029
+2026-03-01 12:19:03 - INFO:   Final Rank 13: HP:0007033 (Synonym: 'cerebellar dysplasia') - Score: 0.7979
+2026-03-01 12:19:03 - INFO:   Final Rank 14: HP:0007263 (Synonym: 'spinocerebellar atrophy') - Score: 0.7904
+2026-03-01 12:19:03 - INFO: For phrase 'cerebellar atrophy', matched context sentence: 'magnetic resonance imaging brain revealed cerebellar atrophy'
+2026-03-01 12:19:03 - INFO: --- Phrase Search Results for 'cerebellar signs in upper limbs' ---
+2026-03-01 12:19:03 - INFO:   Rank 0: HP:0001317 ('Cerebellar signs') - Score: 0.8239
+2026-03-01 12:19:03 - INFO:   Rank 1: HP:0002483 ('Bulbar signs') - Score: 0.6951
+2026-03-01 12:19:03 - INFO:   Rank 2: HP:0020036 ('Upper limb dysmetria') - Score: 0.6949
+2026-03-01 12:19:03 - INFO:   Rank 3: HP:0006986 ('Spastic upper limbs') - Score: 0.6787
+2026-03-01 12:19:03 - INFO:   Rank 4: HP:0007256 ('pyramidal signs') - Score: 0.6777
+2026-03-01 12:19:03 - INFO:   Rank 5: HP:0007256 ('Pyramidal signs') - Score: 0.6777
+2026-03-01 12:19:03 - INFO:   Rank 6: HP:0006986 ('Spastic upper extremities') - Score: 0.6731
+2026-03-01 12:19:03 - INFO:   Rank 7: HP:0034355 ('White cerebellum sign') - Score: 0.6725
+2026-03-01 12:19:03 - INFO:   Rank 8: HP:0006986 ('Spastic upper limb') - Score: 0.6702
+2026-03-01 12:19:03 - INFO:   Rank 9: HP:0006986 ('Spastic upper extremity') - Score: 0.6621
+2026-03-01 12:19:03 - INFO:   Rank 10: HP:0007256 ('Corticospinal signs') - Score: 0.6530
+2026-03-01 12:19:03 - INFO:   Rank 11: HP:0002071 ('Extrapyramidal signs') - Score: 0.6529
+2026-03-01 12:19:03 - INFO:   Rank 12: HP:0006986 ('Spasticity in upper limbs') - Score: 0.6473
+2026-03-01 12:19:03 - INFO:   Rank 13: HP:0002071 ('Extrapyramidal tract signs') - Score: 0.6472
+2026-03-01 12:19:03 - INFO:   Rank 14: HP:0007256 ('pyramidal sign') - Score: 0.6464
+2026-03-01 12:19:03 - INFO:   Rank 15: HP:0001317 ('Cerebellar abnormalities') - Score: 0.6451
+2026-03-01 12:19:03 - INFO:   Rank 16: HP:0006986 ('Spasticity in upper limb') - Score: 0.6449
+2026-03-01 12:19:03 - INFO:   Rank 17: HP:0001317 ('Cerebellar anomaly') - Score: 0.6443
+2026-03-01 12:19:03 - INFO:   Rank 18: HP:0002071 ('extrapyramidal sign') - Score: 0.6431
+2026-03-01 12:19:03 - INFO:   Rank 19: HP:0006986 ('Spasticity of upper limbs') - Score: 0.6430
+2026-03-01 12:19:03 - INFO:   Rank 20: HP:0006986 ('Spasticity of upper limb') - Score: 0.6405
+2026-03-01 12:19:03 - INFO:   Rank 21: HP:0006986 ('Spasticity in upper extremities') - Score: 0.6404
+2026-03-01 12:19:03 - INFO:   Rank 22: HP:0006986 ('upper limb spasticity') - Score: 0.6402
+2026-03-01 12:19:03 - INFO:   Rank 23: HP:0006986 ('Upper limb spasticity') - Score: 0.6402
+2026-03-01 12:19:03 - INFO:   Rank 24: HP:0006986 ('Spasticity of upper extremities') - Score: 0.6384
+2026-03-01 12:19:03 - INFO:   Rank 25: HP:0006986 ('Uncontrollable movement in upper arms') - Score: 0.6361
+2026-03-01 12:19:03 - INFO:   Rank 26: HP:0007256 ('Pyramidal tract signs') - Score: 0.6357
+2026-03-01 12:19:03 - INFO:   Rank 27: HP:0012046 ('Areflexia of upper limbs') - Score: 0.6355
+2026-03-01 12:19:03 - INFO:   Rank 28: HP:0006986 ('Spasticity in upper extremity') - Score: 0.6354
+2026-03-01 12:19:03 - INFO:   Rank 29: HP:0006986 ('Spasticity of upper extremity') - Score: 0.6340
+2026-03-01 12:19:03 - INFO:   Rank 30: HP:0006986 ('Upper extremities spasticity') - Score: 0.6328
+2026-03-01 12:19:03 - INFO:   Rank 31: HP:0001251 ('Cerebellar ataxia') - Score: 0.6324
+2026-03-01 12:19:03 - INFO:   Rank 32: HP:0007256 ('Abnormal pyramidal sign') - Score: 0.6323
+2026-03-01 12:19:03 - INFO:   Rank 33: HP:0006986 ('Upper extremity spasticity') - Score: 0.6318
+2026-03-01 12:19:03 - INFO:   Rank 34: HP:0025091 ('Wrist sign') - Score: 0.6315
+2026-03-01 12:19:03 - INFO:   Rank 35: HP:0001317 ('Cerebellar abnormality') - Score: 0.6279
+2026-03-01 12:19:03 - INFO:   Rank 36: HP:0033412 ('Akinesia of the upper extremities') - Score: 0.6277
+2026-03-01 12:19:03 - INFO:   Rank 37: HP:0033412 ('Upper extremity akinesia') - Score: 0.6270
+2026-03-01 12:19:03 - INFO:   Rank 38: HP:0001446 ('Abnormal upper limb muscles') - Score: 0.6186
+2026-03-01 12:19:03 - INFO:   Rank 39: HP:0002070 ('Limb ataxia') - Score: 0.6171
+2026-03-01 12:19:03 - INFO:   Rank 40: HP:0007033 ('cerebellar dysplasia') - Score: 0.6169
+2026-03-01 12:19:03 - INFO:   Rank 41: HP:0007033 ('Cerebellar dysplasia') - Score: 0.6169
+2026-03-01 12:19:03 - INFO:   Rank 42: HP:0033413 ('Hypokinesia of the upper extremities') - Score: 0.6164
+2026-03-01 12:19:03 - INFO:   Rank 43: HP:0003487 ('babinski signs') - Score: 0.6158
+2026-03-01 12:19:03 - INFO:   Rank 44: HP:0020185 ('Superior cerebellar dysplasia') - Score: 0.6125
+2026-03-01 12:19:03 - INFO: --- Final Search Results for 'cerebellar signs in upper limbs' (Top 15) ---
+2026-03-01 12:19:03 - INFO:   Final Rank 0: HP:0001317 (Synonym: 'Cerebellar signs') - Score: 0.8239
+2026-03-01 12:19:03 - INFO:   Final Rank 1: HP:0002483 (Synonym: 'Bulbar signs') - Score: 0.6951
+2026-03-01 12:19:03 - INFO:   Final Rank 2: HP:0020036 (Synonym: 'Upper limb dysmetria') - Score: 0.6949
+2026-03-01 12:19:03 - INFO:   Final Rank 3: HP:0006986 (Synonym: 'Spastic upper limbs') - Score: 0.6787
+2026-03-01 12:19:03 - INFO:   Final Rank 4: HP:0007256 (Synonym: 'pyramidal signs') - Score: 0.6777
+2026-03-01 12:19:03 - INFO:   Final Rank 5: HP:0034355 (Synonym: 'White cerebellum sign') - Score: 0.6725
+2026-03-01 12:19:03 - INFO:   Final Rank 6: HP:0002071 (Synonym: 'Extrapyramidal signs') - Score: 0.6529
+2026-03-01 12:19:03 - INFO:   Final Rank 7: HP:0012046 (Synonym: 'Areflexia of upper limbs') - Score: 0.6355
+2026-03-01 12:19:03 - INFO:   Final Rank 8: HP:0001251 (Synonym: 'Cerebellar ataxia') - Score: 0.6324
+2026-03-01 12:19:03 - INFO:   Final Rank 9: HP:0025091 (Synonym: 'Wrist sign') - Score: 0.6315
+2026-03-01 12:19:03 - INFO:   Final Rank 10: HP:0033412 (Synonym: 'Akinesia of the upper extremities') - Score: 0.6277
+2026-03-01 12:19:03 - INFO:   Final Rank 11: HP:0001446 (Synonym: 'Abnormal upper limb muscles') - Score: 0.6186
+2026-03-01 12:19:03 - INFO:   Final Rank 12: HP:0002070 (Synonym: 'Limb ataxia') - Score: 0.6171
+2026-03-01 12:19:03 - INFO:   Final Rank 13: HP:0007033 (Synonym: 'cerebellar dysplasia') - Score: 0.6169
+2026-03-01 12:19:03 - INFO:   Final Rank 14: HP:0033413 (Synonym: 'Hypokinesia of the upper extremities') - Score: 0.6164
+2026-03-01 12:19:03 - INFO: For phrase 'cerebellar signs in upper limbs', matched context sentence: 'There were cerebellar signs in both upper and lower limbs with ataxic gait'
+2026-03-01 12:19:04 - INFO: --- Phrase Search Results for 'cerebellar signs in lower limbs' ---
+2026-03-01 12:19:04 - INFO:   Rank 0: HP:0001317 ('Cerebellar signs') - Score: 0.8008
+2026-03-01 12:19:04 - INFO:   Rank 1: HP:0007232 ('Spinocerebellar tract disease in lower limbs') - Score: 0.7353
+2026-03-01 12:19:04 - INFO:   Rank 2: HP:0020035 ('Lower limb dysmetria') - Score: 0.7106
+2026-03-01 12:19:04 - INFO:   Rank 3: HP:0034355 ('White cerebellum sign') - Score: 0.7054
+2026-03-01 12:19:04 - INFO:   Rank 4: HP:0002366 ('Lower motor neuron signs') - Score: 0.7052
+2026-03-01 12:19:04 - INFO:   Rank 5: HP:0002070 ('Limb ataxia') - Score: 0.6774
+2026-03-01 12:19:04 - INFO:   Rank 6: HP:0007340 ('extremity lower weakness') - Score: 0.6755
+2026-03-01 12:19:04 - INFO:   Rank 7: HP:0010550 ('Leg paralysis') - Score: 0.6737
+2026-03-01 12:19:04 - INFO:   Rank 8: HP:0007340 ('lower extremity weakness') - Score: 0.6722
+2026-03-01 12:19:04 - INFO:   Rank 9: HP:0007340 ('Lower extremity weakness') - Score: 0.6722
+2026-03-01 12:19:04 - INFO:   Rank 10: HP:0007340 ('Leg weakness') - Score: 0.6696
+2026-03-01 12:19:04 - INFO:   Rank 11: HP:0007340 ('Lower limb weakness') - Score: 0.6661
+2026-03-01 12:19:04 - INFO:   Rank 12: HP:0002483 ('Bulbar signs') - Score: 0.6658
+2026-03-01 12:19:04 - INFO:   Rank 13: HP:0002522 ('Areflexia, lower limbs') - Score: 0.6626
+2026-03-01 12:19:04 - INFO:   Rank 14: HP:0001317 ('Cerebellar abnormalities') - Score: 0.6615
+2026-03-01 12:19:04 - INFO:   Rank 15: HP:0002522 ('Areflexia in lower limbs') - Score: 0.6615
+2026-03-01 12:19:04 - INFO:   Rank 16: HP:0001317 ('Cerebellar anomaly') - Score: 0.6547
+2026-03-01 12:19:04 - INFO:   Rank 17: HP:0002522 ('Areflexia of lower limbs') - Score: 0.6541
+2026-03-01 12:19:04 - INFO:   Rank 18: HP:0033414 ('Hypokinesia of the lower extremities') - Score: 0.6511
+2026-03-01 12:19:04 - INFO:   Rank 19: HP:0033414 ('Lower extremity hypokinesia') - Score: 0.6503
+2026-03-01 12:19:04 - INFO:   Rank 20: HP:0009816 ('Hypoplasia of the lower limbs') - Score: 0.6501
+2026-03-01 12:19:04 - INFO:   Rank 21: HP:0002522 ('Areflexia of the lower limbs') - Score: 0.6497
+2026-03-01 12:19:04 - INFO:   Rank 22: HP:0002061 ('limb lower spasticity') - Score: 0.6467
+2026-03-01 12:19:04 - INFO:   Rank 23: HP:0002061 ('Spastic lower extremities') - Score: 0.6464
+2026-03-01 12:19:04 - INFO:   Rank 24: HP:0410262 ('Lower cranial nerve dysfunction') - Score: 0.6462
+2026-03-01 12:19:04 - INFO:   Rank 25: HP:0002061 ('Spastic lower limbs') - Score: 0.6461
+2026-03-01 12:19:04 - INFO:   Rank 26: HP:0003690 ('limbs weakness') - Score: 0.6457
+2026-03-01 12:19:04 - INFO:   Rank 27: HP:0007340 ('Muscle weakness in lower limbs') - Score: 0.6403
+2026-03-01 12:19:04 - INFO:   Rank 28: HP:0002061 ('Spastic lower limb') - Score: 0.6401
+2026-03-01 12:19:04 - INFO:   Rank 29: HP:0001317 ('Cerebellar abnormality') - Score: 0.6398
+2026-03-01 12:19:04 - INFO:   Rank 30: HP:0002366 ('Lower motor neuron manifestations') - Score: 0.6389
+2026-03-01 12:19:04 - INFO:   Rank 31: HP:0002814 ('lower limb deformity') - Score: 0.6384
+2026-03-01 12:19:04 - INFO:   Rank 32: HP:0001251 ('Cerebellar ataxia') - Score: 0.6378
+2026-03-01 12:19:04 - INFO:   Rank 33: HP:0002395 ('Brisk lower extremity reflexes') - Score: 0.6376
+2026-03-01 12:19:04 - INFO:   Rank 34: HP:0008944 ('Lower limb degeneration') - Score: 0.6363
+2026-03-01 12:19:04 - INFO:   Rank 35: HP:0002814 ('Lower limb deformities') - Score: 0.6360
+2026-03-01 12:19:04 - INFO:   Rank 36: HP:0001272 ('Cerebellar atrophy') - Score: 0.6355
+2026-03-01 12:19:04 - INFO:   Rank 37: HP:0002061 ('Spasticity in lower limb') - Score: 0.6342
+2026-03-01 12:19:04 - INFO:   Rank 38: HP:0002061 ('Spastic lower extremity') - Score: 0.6335
+2026-03-01 12:19:04 - INFO:   Rank 39: HP:0002600 ('Hyporeflexia, lower limbs') - Score: 0.6330
+2026-03-01 12:19:04 - INFO:   Rank 40: HP:0002061 ('Spasticity in lower limbs') - Score: 0.6327
+2026-03-01 12:19:04 - INFO:   Rank 41: HP:0002061 ('Spasticity of lower limb') - Score: 0.6325
+2026-03-01 12:19:04 - INFO:   Rank 42: HP:0002936 ('Distal sensory impairment in lower limbs') - Score: 0.6319
+2026-03-01 12:19:04 - INFO:   Rank 43: HP:0002061 ('Spasticity of lower limbs') - Score: 0.6306
+2026-03-01 12:19:04 - INFO:   Rank 44: HP:0003690 ('limb weakness') - Score: 0.6300
+2026-03-01 12:19:04 - INFO: --- Final Search Results for 'cerebellar signs in lower limbs' (Top 15) ---
+2026-03-01 12:19:04 - INFO:   Final Rank 0: HP:0001317 (Synonym: 'Cerebellar signs') - Score: 0.8008
+2026-03-01 12:19:04 - INFO:   Final Rank 1: HP:0007232 (Synonym: 'Spinocerebellar tract disease in lower limbs') - Score: 0.7353
+2026-03-01 12:19:04 - INFO:   Final Rank 2: HP:0020035 (Synonym: 'Lower limb dysmetria') - Score: 0.7106
+2026-03-01 12:19:04 - INFO:   Final Rank 3: HP:0034355 (Synonym: 'White cerebellum sign') - Score: 0.7054
+2026-03-01 12:19:04 - INFO:   Final Rank 4: HP:0002366 (Synonym: 'Lower motor neuron signs') - Score: 0.7052
+2026-03-01 12:19:04 - INFO:   Final Rank 5: HP:0002070 (Synonym: 'Limb ataxia') - Score: 0.6774
+2026-03-01 12:19:04 - INFO:   Final Rank 6: HP:0007340 (Synonym: 'extremity lower weakness') - Score: 0.6755
+2026-03-01 12:19:04 - INFO:   Final Rank 7: HP:0010550 (Synonym: 'Leg paralysis') - Score: 0.6737
+2026-03-01 12:19:04 - INFO:   Final Rank 8: HP:0002483 (Synonym: 'Bulbar signs') - Score: 0.6658
+2026-03-01 12:19:04 - INFO:   Final Rank 9: HP:0002522 (Synonym: 'Areflexia, lower limbs') - Score: 0.6626
+2026-03-01 12:19:04 - INFO:   Final Rank 10: HP:0033414 (Synonym: 'Hypokinesia of the lower extremities') - Score: 0.6511
+2026-03-01 12:19:04 - INFO:   Final Rank 11: HP:0009816 (Synonym: 'Hypoplasia of the lower limbs') - Score: 0.6501
+2026-03-01 12:19:04 - INFO:   Final Rank 12: HP:0002061 (Synonym: 'limb lower spasticity') - Score: 0.6467
+2026-03-01 12:19:04 - INFO:   Final Rank 13: HP:0410262 (Synonym: 'Lower cranial nerve dysfunction') - Score: 0.6462
+2026-03-01 12:19:04 - INFO:   Final Rank 14: HP:0003690 (Synonym: 'limbs weakness') - Score: 0.6457
+2026-03-01 12:19:04 - INFO: For phrase 'cerebellar signs in lower limbs', matched context sentence: 'There were cerebellar signs in both upper and lower limbs with ataxic gait'
+2026-03-01 12:19:04 - INFO: --- Phrase Search Results for 'imbalance while walking (progressive)' ---
+2026-03-01 12:19:04 - INFO:   Rank 0: HP:0002141 ('Imbalanced walk') - Score: 0.7991
+2026-03-01 12:19:04 - INFO:   Rank 1: HP:0002141 ('Gait imbalance') - Score: 0.7606
+2026-03-01 12:19:04 - INFO:   Rank 2: HP:0006409 ('Progressive leg bowing') - Score: 0.6869
+2026-03-01 12:19:04 - INFO:   Rank 3: HP:0002317 ('unsteady when walking') - Score: 0.6760
+2026-03-01 12:19:04 - INFO:   Rank 4: HP:0002317 ('Gait instability') - Score: 0.6706
+2026-03-01 12:19:04 - INFO:   Rank 5: HP:0002172 ('Balance impairment') - Score: 0.6687
+2026-03-01 12:19:04 - INFO:   Rank 6: HP:0007240 ('Progressive gait ataxia') - Score: 0.6660
+2026-03-01 12:19:04 - INFO:   Rank 7: HP:0002141 ('Abnormality of balance') - Score: 0.6612
+2026-03-01 12:19:04 - INFO:   Rank 8: HP:0002066 ('Inability to coordinate movements when walking') - Score: 0.6581
+2026-03-01 12:19:04 - INFO:   Rank 9: HP:0003698 ('Standing instability') - Score: 0.6331
+2026-03-01 12:19:04 - INFO:   Rank 10: HP:0005891 ('Progressive forearm bowing') - Score: 0.6316
+2026-03-01 12:19:04 - INFO:   Rank 11: HP:0002317 ('unsteady gait') - Score: 0.6276
+2026-03-01 12:19:04 - INFO:   Rank 12: HP:0002317 ('Unsteady gait') - Score: 0.6276
+2026-03-01 12:19:04 - INFO:   Rank 13: HP:0031847 ('Difficulty walking backward') - Score: 0.6272
+2026-03-01 12:19:04 - INFO:   Rank 14: HP:0007240 ('Gait ataxia, progressive') - Score: 0.6267
+2026-03-01 12:19:04 - INFO:   Rank 15: HP:0002172 ('Postural instability') - Score: 0.6260
+2026-03-01 12:19:04 - INFO:   Rank 16: HP:0002172 ('Imbalance') - Score: 0.6255
+2026-03-01 12:19:04 - INFO:   Rank 17: HP:0001288 ('Difficulty in walking') - Score: 0.6254
+2026-03-01 12:19:04 - INFO:   Rank 18: HP:0002317 ('Unsteady walk') - Score: 0.6220
+2026-03-01 12:19:04 - INFO:   Rank 19: HP:0003307 ('Prominent swayback') - Score: 0.6188
+2026-03-01 12:19:04 - INFO:   Rank 20: HP:0003376 ('gait steppage') - Score: 0.6126
+2026-03-01 12:19:04 - INFO:   Rank 21: HP:0031629 ('Impaired tandem gait') - Score: 0.6105
+2026-03-01 12:19:04 - INFO:   Rank 22: HP:0031936 ('Delayed walking') - Score: 0.6094
+2026-03-01 12:19:04 - INFO:   Rank 23: HP:0001288 ('Walking disability') - Score: 0.6078
+2026-03-01 12:19:04 - INFO:   Rank 24: HP:0001288 ('gait difficulty') - Score: 0.6052
+2026-03-01 12:19:04 - INFO:   Rank 25: HP:0002362 ('shuffling gait') - Score: 0.6033
+2026-03-01 12:19:04 - INFO:   Rank 26: HP:0002362 ('Shuffling gait') - Score: 0.6033
+2026-03-01 12:19:04 - INFO:   Rank 27: HP:0003376 ('stepping') - Score: 0.6010
+2026-03-01 12:19:04 - INFO:   Rank 28: HP:0003551 ('difficulty walking up stairs') - Score: 0.5983
+2026-03-01 12:19:04 - INFO:   Rank 29: HP:0003551 ('Difficulty walking up stairs') - Score: 0.5983
+2026-03-01 12:19:04 - INFO:   Rank 30: HP:0006962 ('Unstable walking, worse in the dark') - Score: 0.5960
+2026-03-01 12:19:04 - INFO:   Rank 31: HP:0002141 ('Abnormality of equilibrium') - Score: 0.5957
+2026-03-01 12:19:04 - INFO:   Rank 32: HP:0031825 ('Freezing of gait') - Score: 0.5922
+2026-03-01 12:19:04 - INFO:   Rank 33: HP:0001288 ('Gait difficulties') - Score: 0.5918
+2026-03-01 12:19:04 - INFO:   Rank 34: HP:0001288 ('gait problems') - Score: 0.5911
+2026-03-01 12:19:04 - INFO:   Rank 35: HP:0003698 ('Difficulty in standing') - Score: 0.5909
+2026-03-01 12:19:04 - INFO:   Rank 36: HP:0002979 ('Bowed legs') - Score: 0.5909
+2026-03-01 12:19:04 - INFO:   Rank 37: HP:0001288 ('difficulties gait') - Score: 0.5906
+2026-03-01 12:19:04 - INFO:   Rank 38: HP:0002066 ('Ataxia of gait') - Score: 0.5904
+2026-03-01 12:19:04 - INFO:   Rank 39: HP:0002066 ('ataxia of gait') - Score: 0.5904
+2026-03-01 12:19:04 - INFO:   Rank 40: HP:0007838 ('Progressive ptosis') - Score: 0.5901
+2026-03-01 12:19:04 - INFO:   Rank 41: HP:0003376 ('Steppage gait') - Score: 0.5898
+2026-03-01 12:19:04 - INFO:   Rank 42: HP:0003376 ('steppage gait') - Score: 0.5898
+2026-03-01 12:19:04 - INFO:   Rank 43: HP:0001288 ('gait disturbances') - Score: 0.5893
+2026-03-01 12:19:04 - INFO:   Rank 44: HP:0001288 ('Gait disturbances') - Score: 0.5893
+2026-03-01 12:19:04 - INFO: --- Final Search Results for 'imbalance while walking (progressive)' (Top 15) ---
+2026-03-01 12:19:04 - INFO:   Final Rank 0: HP:0002141 (Synonym: 'Imbalanced walk') - Score: 0.7991
+2026-03-01 12:19:04 - INFO:   Final Rank 1: HP:0006409 (Synonym: 'Progressive leg bowing') - Score: 0.6869
+2026-03-01 12:19:04 - INFO:   Final Rank 2: HP:0002317 (Synonym: 'unsteady when walking') - Score: 0.6760
+2026-03-01 12:19:04 - INFO:   Final Rank 3: HP:0002172 (Synonym: 'Balance impairment') - Score: 0.6687
+2026-03-01 12:19:04 - INFO:   Final Rank 4: HP:0007240 (Synonym: 'Progressive gait ataxia') - Score: 0.6660
+2026-03-01 12:19:04 - INFO:   Final Rank 5: HP:0002066 (Synonym: 'Inability to coordinate movements when walking') - Score: 0.6581
+2026-03-01 12:19:04 - INFO:   Final Rank 6: HP:0003698 (Synonym: 'Standing instability') - Score: 0.6331
+2026-03-01 12:19:04 - INFO:   Final Rank 7: HP:0005891 (Synonym: 'Progressive forearm bowing') - Score: 0.6316
+2026-03-01 12:19:04 - INFO:   Final Rank 8: HP:0031847 (Synonym: 'Difficulty walking backward') - Score: 0.6272
+2026-03-01 12:19:04 - INFO:   Final Rank 9: HP:0001288 (Synonym: 'Difficulty in walking') - Score: 0.6254
+2026-03-01 12:19:04 - INFO:   Final Rank 10: HP:0003307 (Synonym: 'Prominent swayback') - Score: 0.6188
+2026-03-01 12:19:04 - INFO:   Final Rank 11: HP:0003376 (Synonym: 'gait steppage') - Score: 0.6126
+2026-03-01 12:19:04 - INFO:   Final Rank 12: HP:0031629 (Synonym: 'Impaired tandem gait') - Score: 0.6105
+2026-03-01 12:19:04 - INFO:   Final Rank 13: HP:0031936 (Synonym: 'Delayed walking') - Score: 0.6094
+2026-03-01 12:19:04 - INFO:   Final Rank 14: HP:0002362 (Synonym: 'shuffling gait') - Score: 0.6033
+2026-03-01 12:19:04 - INFO: For phrase 'imbalance while walking (progressive)', matched context sentence: 'A 17-year-old unmarried girl from Bodo community (an ethnic community of Assam), resident of Barpeta district of Assam, born of nonconsanguineous marriage, with normal birth and developmental history, presented with imbalance while walking since around 2 years ago, with tendency to reel and fall in an unpredictable direction, along with in-coordination of both hands since same duration, causing difficulty in writing, eating, and operating appliances'
+2026-03-01 12:19:04 - INFO: --- Phrase Search Results for 'in-coordination of both hands (progressive)' ---
+2026-03-01 12:19:04 - INFO:   Rank 0: HP:0001310 ('Lack of coordination of movement') - Score: 0.6338
+2026-03-01 12:19:04 - INFO:   Rank 1: HP:0001335 ('Bimanual synkinesia') - Score: 0.6311
+2026-03-01 12:19:04 - INFO:   Rank 2: HP:0007057 ('Poor hand-eye coordination') - Score: 0.6242
+2026-03-01 12:19:04 - INFO:   Rank 3: HP:0002311 ('Difficulties in coordination') - Score: 0.6159
+2026-03-01 12:19:04 - INFO:   Rank 4: HP:0002311 ('Poor coordination') - Score: 0.6157
+2026-03-01 12:19:04 - INFO:   Rank 5: HP:0002311 ('Poor motor coordination') - Score: 0.5956
+2026-03-01 12:19:04 - INFO:   Rank 6: HP:0011443 ('Abnormality of coordination') - Score: 0.5906
+2026-03-01 12:19:04 - INFO:   Rank 7: HP:0011443 ('Abnormality of coordination') - Score: 0.5906
+2026-03-01 12:19:04 - INFO:   Rank 8: HP:0002311 ('Limb incoordination') - Score: 0.5811
+2026-03-01 12:19:04 - INFO:   Rank 9: HP:0001335 ('Mirror hand movements') - Score: 0.5800
+2026-03-01 12:19:04 - INFO:   Rank 10: HP:0002066 ('Inability to coordinate movements when walking') - Score: 0.5778
+2026-03-01 12:19:04 - INFO:   Rank 11: HP:0002311 ('incoordination') - Score: 0.5751
+2026-03-01 12:19:04 - INFO:   Rank 12: HP:0002311 ('Incoordination') - Score: 0.5751
+2026-03-01 12:19:04 - INFO:   Rank 13: HP:0002311 ('Incoordination') - Score: 0.5751
+2026-03-01 12:19:04 - INFO:   Rank 14: HP:0007015 ('Poor gross motor coordination') - Score: 0.5747
+2026-03-01 12:19:04 - INFO:   Rank 15: HP:0002311 ('Incoordination of limb movements') - Score: 0.5685
+2026-03-01 12:19:04 - INFO:   Rank 16: HP:0007010 ('Poor fine motor coordination') - Score: 0.5676
+2026-03-01 12:19:04 - INFO:   Rank 17: HP:0001335 ('Hand mirror movements') - Score: 0.5635
+2026-03-01 12:19:04 - INFO:   Rank 18: HP:0002075 ('Difficulty performing quick and alternating movements') - Score: 0.5602
+2026-03-01 12:19:04 - INFO:   Rank 19: HP:0001335 ('Mirror movements') - Score: 0.5530
+2026-03-01 12:19:04 - INFO:   Rank 20: HP:0032588 ('Hand apraxia') - Score: 0.5459
+2026-03-01 12:19:04 - INFO:   Rank 21: HP:0031629 ('Clumsy tandem walking') - Score: 0.5372
+2026-03-01 12:19:04 - INFO:   Rank 22: HP:0033412 ('Akinesia of the upper extremities') - Score: 0.5324
+2026-03-01 12:19:04 - INFO:   Rank 23: HP:0033851 ('Oculomotor synkinesis') - Score: 0.5290
+2026-03-01 12:19:04 - INFO:   Rank 24: HP:5200009 ('Midline hand movements') - Score: 0.5247
+2026-03-01 12:19:04 - INFO:   Rank 25: HP:6001121 ('Single finger involvement') - Score: 0.5236
+2026-03-01 12:19:04 - INFO:   Rank 26: HP:0011443 ('Coordination issue') - Score: 0.5234
+2026-03-01 12:19:04 - INFO:   Rank 27: HP:0011445 ('dyskinetic cerebral palsy') - Score: 0.5210
+2026-03-01 12:19:04 - INFO:   Rank 28: HP:0011445 ('Dyskinetic cerebral palsy') - Score: 0.5210
+2026-03-01 12:19:04 - INFO:   Rank 29: HP:0032588 ('Lack of purposeful hand use') - Score: 0.5198
+2026-03-01 12:19:04 - INFO:   Rank 30: HP:6001121 ('Single-finger involvement') - Score: 0.5198
+2026-03-01 12:19:04 - INFO:   Rank 31: HP:4000076 ('Hand-taking gestures') - Score: 0.5195
+2026-03-01 12:19:04 - INFO:   Rank 32: HP:0200085 ('Involuntary shaking of limb') - Score: 0.5189
+2026-03-01 12:19:04 - INFO:   Rank 33: HP:0100248 ('Ballismus') - Score: 0.5166
+2026-03-01 12:19:04 - INFO:   Rank 34: HP:0009999 ('Partial duplication of hand bones') - Score: 0.5166
+2026-03-01 12:19:04 - INFO:   Rank 35: HP:0020045 ('Convergent squint') - Score: 0.5163
+2026-03-01 12:19:04 - INFO:   Rank 36: HP:0012832 ('both sides') - Score: 0.5162
+2026-03-01 12:19:04 - INFO:   Rank 37: HP:0033412 ('Upper extremity akinesia') - Score: 0.5159
+2026-03-01 12:19:04 - INFO:   Rank 38: HP:0020041 ('double elevator palsy condition') - Score: 0.5153
+2026-03-01 12:19:04 - INFO:   Rank 39: HP:0031726 ('Incyclotropia') - Score: 0.5145
+2026-03-01 12:19:04 - INFO:   Rank 40: HP:0002186 ('apraxias') - Score: 0.5145
+2026-03-01 12:19:04 - INFO:   Rank 41: HP:0002186 ('Apraxias') - Score: 0.5145
+2026-03-01 12:19:04 - INFO:   Rank 42: HP:0020041 ('Double elevator palsy') - Score: 0.5140
+2026-03-01 12:19:04 - INFO:   Rank 43: HP:0010690 ('Mirror image duplication of fingers') - Score: 0.5138
+2026-03-01 12:19:04 - INFO:   Rank 44: HP:0002067 ('bradykinesia') - Score: 0.5134
+2026-03-01 12:19:04 - INFO: --- Final Search Results for 'in-coordination of both hands (progressive)' (Top 15) ---
+2026-03-01 12:19:04 - INFO:   Final Rank 0: HP:0001310 (Synonym: 'Lack of coordination of movement') - Score: 0.6338
+2026-03-01 12:19:04 - INFO:   Final Rank 1: HP:0001335 (Synonym: 'Bimanual synkinesia') - Score: 0.6311
+2026-03-01 12:19:04 - INFO:   Final Rank 2: HP:0007057 (Synonym: 'Poor hand-eye coordination') - Score: 0.6242
+2026-03-01 12:19:04 - INFO:   Final Rank 3: HP:0002311 (Synonym: 'Difficulties in coordination') - Score: 0.6159
+2026-03-01 12:19:04 - INFO:   Final Rank 4: HP:0011443 (Synonym: 'Abnormality of coordination') - Score: 0.5906
+2026-03-01 12:19:04 - INFO:   Final Rank 5: HP:0002066 (Synonym: 'Inability to coordinate movements when walking') - Score: 0.5778
+2026-03-01 12:19:04 - INFO:   Final Rank 6: HP:0007015 (Synonym: 'Poor gross motor coordination') - Score: 0.5747
+2026-03-01 12:19:04 - INFO:   Final Rank 7: HP:0007010 (Synonym: 'Poor fine motor coordination') - Score: 0.5676
+2026-03-01 12:19:04 - INFO:   Final Rank 8: HP:0002075 (Synonym: 'Difficulty performing quick and alternating movements') - Score: 0.5602
+2026-03-01 12:19:04 - INFO:   Final Rank 9: HP:0032588 (Synonym: 'Hand apraxia') - Score: 0.5459
+2026-03-01 12:19:04 - INFO:   Final Rank 10: HP:0031629 (Synonym: 'Clumsy tandem walking') - Score: 0.5372
+2026-03-01 12:19:04 - INFO:   Final Rank 11: HP:0033412 (Synonym: 'Akinesia of the upper extremities') - Score: 0.5324
+2026-03-01 12:19:04 - INFO:   Final Rank 12: HP:0033851 (Synonym: 'Oculomotor synkinesis') - Score: 0.5290
+2026-03-01 12:19:04 - INFO:   Final Rank 13: HP:5200009 (Synonym: 'Midline hand movements') - Score: 0.5247
+2026-03-01 12:19:04 - INFO:   Final Rank 14: HP:6001121 (Synonym: 'Single finger involvement') - Score: 0.5236
+2026-03-01 12:19:04 - INFO: For phrase 'in-coordination of both hands (progressive)', matched context sentence: 'A 17-year-old unmarried girl from Bodo community (an ethnic community of Assam), resident of Barpeta district of Assam, born of nonconsanguineous marriage, with normal birth and developmental history, presented with imbalance while walking since around 2 years ago, with tendency to reel and fall in an unpredictable direction, along with in-coordination of both hands since same duration, causing difficulty in writing, eating, and operating appliances'
+2026-03-01 12:19:04 - INFO: --- Phrase Search Results for 'ataxic gait (progressive)' ---
+2026-03-01 12:19:04 - INFO:   Rank 0: HP:0002066 ('ataxic gait') - Score: 0.9148
+2026-03-01 12:19:04 - INFO:   Rank 1: HP:0002066 ('Ataxic gait') - Score: 0.9148
+2026-03-01 12:19:04 - INFO:   Rank 2: HP:0007240 ('Progressive gait ataxia') - Score: 0.8931
+2026-03-01 12:19:04 - INFO:   Rank 3: HP:0007240 ('Gait ataxia, progressive') - Score: 0.8888
+2026-03-01 12:19:04 - INFO:   Rank 4: HP:0002066 ('Ataxia of gait') - Score: 0.8420
+2026-03-01 12:19:04 - INFO:   Rank 5: HP:0002066 ('ataxia of gait') - Score: 0.8420
+2026-03-01 12:19:04 - INFO:   Rank 6: HP:0002066 ('gait ataxia') - Score: 0.8204
+2026-03-01 12:19:04 - INFO:   Rank 7: HP:0002066 ('Gait ataxia') - Score: 0.8204
+2026-03-01 12:19:04 - INFO:   Rank 8: HP:0010521 ('apraxic gait') - Score: 0.7759
+2026-03-01 12:19:04 - INFO:   Rank 9: HP:0002073 ('Progressive ataxia') - Score: 0.7522
+2026-03-01 12:19:04 - INFO:   Rank 10: HP:0010521 ('apraxia of gait') - Score: 0.7504
+2026-03-01 12:19:04 - INFO:   Rank 11: HP:0010521 ('gait apraxia') - Score: 0.7486
+2026-03-01 12:19:04 - INFO:   Rank 12: HP:0010521 ('Gait apraxia') - Score: 0.7486
+2026-03-01 12:19:04 - INFO:   Rank 13: HP:0002317 ('unsteady gait') - Score: 0.7473
+2026-03-01 12:19:04 - INFO:   Rank 14: HP:0002317 ('Unsteady gait') - Score: 0.7473
+2026-03-01 12:19:04 - INFO:   Rank 15: HP:0009878 ('Cerebellar ataxia associated with quadrupedal gait') - Score: 0.7453
+2026-03-01 12:19:04 - INFO:   Rank 16: HP:0001288 ('abnormal gaits') - Score: 0.7307
+2026-03-01 12:19:04 - INFO:   Rank 17: HP:0001288 ('Impaired gait') - Score: 0.7271
+2026-03-01 12:19:04 - INFO:   Rank 18: HP:0031954 ('Dystonic gait') - Score: 0.7267
+2026-03-01 12:19:04 - INFO:   Rank 19: HP:0001288 ('abnormal gait') - Score: 0.7189
+2026-03-01 12:19:04 - INFO:   Rank 20: HP:0001288 ('Abnormal gait') - Score: 0.7189
+2026-03-01 12:19:04 - INFO:   Rank 21: HP:0001288 ('gait disorder') - Score: 0.7175
+2026-03-01 12:19:04 - INFO:   Rank 22: HP:0001288 ('Gait abnormalities') - Score: 0.7158
+2026-03-01 12:19:04 - INFO:   Rank 23: HP:0001288 ('gait difficulty') - Score: 0.7144
+2026-03-01 12:19:04 - INFO:   Rank 24: HP:0001288 ('gait abnormal') - Score: 0.7139
+2026-03-01 12:19:04 - INFO:   Rank 25: HP:0002073 ('progressive ataxia syndrome') - Score: 0.7123
+2026-03-01 12:19:04 - INFO:   Rank 26: HP:0001288 ('Gait difficulties') - Score: 0.7093
+2026-03-01 12:19:04 - INFO:   Rank 27: HP:0001288 ('abnormalities gait') - Score: 0.7071
+2026-03-01 12:19:04 - INFO:   Rank 28: HP:0031825 ('Freezing of gait') - Score: 0.7041
+2026-03-01 12:19:04 - INFO:   Rank 29: HP:0001288 ('gait abnormality') - Score: 0.7011
+2026-03-01 12:19:04 - INFO:   Rank 30: HP:0001288 ('difficulties gait') - Score: 0.7010
+2026-03-01 12:19:04 - INFO:   Rank 31: HP:0002073 ('progressive cerebellar ataxia') - Score: 0.7004
+2026-03-01 12:19:04 - INFO:   Rank 32: HP:0002073 ('Progressive cerebellar ataxia') - Score: 0.7004
+2026-03-01 12:19:04 - INFO:   Rank 33: HP:0002515 ('waddling gait') - Score: 0.6990
+2026-03-01 12:19:04 - INFO:   Rank 34: HP:0002515 ('Waddling gait') - Score: 0.6990
+2026-03-01 12:19:04 - INFO:   Rank 35: HP:0002515 ('Waddling gait') - Score: 0.6990
+2026-03-01 12:19:04 - INFO:   Rank 36: HP:0031629 ('Impaired tandem gait') - Score: 0.6989
+2026-03-01 12:19:04 - INFO:   Rank 37: HP:0001288 ('disorders gait') - Score: 0.6986
+2026-03-01 12:19:04 - INFO:   Rank 38: HP:0002064 ('paralytic gait') - Score: 0.6978
+2026-03-01 12:19:04 - INFO:   Rank 39: HP:0002073 ('Cerebellar ataxia, progressive') - Score: 0.6975
+2026-03-01 12:19:04 - INFO:   Rank 40: HP:0007221 ('Progressive truncal ataxia') - Score: 0.6927
+2026-03-01 12:19:04 - INFO:   Rank 41: HP:0001288 ('gait disturbance') - Score: 0.6894
+2026-03-01 12:19:04 - INFO:   Rank 42: HP:0001288 ('Gait disturbance') - Score: 0.6894
+2026-03-01 12:19:04 - INFO:   Rank 43: HP:0001288 ('gait disturbances') - Score: 0.6878
+2026-03-01 12:19:04 - INFO:   Rank 44: HP:0001288 ('Gait disturbances') - Score: 0.6878
+2026-03-01 12:19:04 - INFO: --- Final Search Results for 'ataxic gait (progressive)' (Top 13) ---
+2026-03-01 12:19:04 - INFO:   Final Rank 0: HP:0002066 (Synonym: 'ataxic gait') - Score: 0.9148
+2026-03-01 12:19:04 - INFO:   Final Rank 1: HP:0007240 (Synonym: 'Progressive gait ataxia') - Score: 0.8931
+2026-03-01 12:19:04 - INFO:   Final Rank 2: HP:0010521 (Synonym: 'apraxic gait') - Score: 0.7759
+2026-03-01 12:19:04 - INFO:   Final Rank 3: HP:0002073 (Synonym: 'Progressive ataxia') - Score: 0.7522
+2026-03-01 12:19:04 - INFO:   Final Rank 4: HP:0002317 (Synonym: 'unsteady gait') - Score: 0.7473
+2026-03-01 12:19:04 - INFO:   Final Rank 5: HP:0009878 (Synonym: 'Cerebellar ataxia associated with quadrupedal gait') - Score: 0.7453
+2026-03-01 12:19:04 - INFO:   Final Rank 6: HP:0001288 (Synonym: 'abnormal gaits') - Score: 0.7307
+2026-03-01 12:19:04 - INFO:   Final Rank 7: HP:0031954 (Synonym: 'Dystonic gait') - Score: 0.7267
+2026-03-01 12:19:04 - INFO:   Final Rank 8: HP:0031825 (Synonym: 'Freezing of gait') - Score: 0.7041
+2026-03-01 12:19:04 - INFO:   Final Rank 9: HP:0002515 (Synonym: 'waddling gait') - Score: 0.6990
+2026-03-01 12:19:04 - INFO:   Final Rank 10: HP:0031629 (Synonym: 'Impaired tandem gait') - Score: 0.6989
+2026-03-01 12:19:04 - INFO:   Final Rank 11: HP:0002064 (Synonym: 'paralytic gait') - Score: 0.6978
+2026-03-01 12:19:04 - INFO:   Final Rank 12: HP:0007221 (Synonym: 'Progressive truncal ataxia') - Score: 0.6927
+2026-03-01 12:19:04 - INFO: For phrase 'ataxic gait (progressive)', matched context sentence: 'There were cerebellar signs in both upper and lower limbs with ataxic gait'
+2026-03-01 12:19:04 - INFO: --- Phrase Search Results for 'imbalance while walking (since 2 years ago)' ---
+2026-03-01 12:19:04 - INFO:   Rank 0: HP:0002141 ('Imbalanced walk') - Score: 0.6983
+2026-03-01 12:19:04 - INFO:   Rank 1: HP:0002141 ('Gait imbalance') - Score: 0.6469
+2026-03-01 12:19:04 - INFO:   Rank 2: HP:0002141 ('Abnormality of balance') - Score: 0.6107
+2026-03-01 12:19:04 - INFO:   Rank 3: HP:0002172 ('Balance impairment') - Score: 0.5992
+2026-03-01 12:19:04 - INFO:   Rank 4: HP:0003698 ('Standing instability') - Score: 0.5748
+2026-03-01 12:19:04 - INFO:   Rank 5: HP:0002172 ('Imbalance') - Score: 0.5622
+2026-03-01 12:19:04 - INFO:   Rank 6: HP:0002141 ('Abnormality of equilibrium') - Score: 0.5608
+2026-03-01 12:19:04 - INFO:   Rank 7: HP:0000324 ('Unbalanced face') - Score: 0.5461
+2026-03-01 12:19:04 - INFO:   Rank 8: HP:0006962 ('Unstable walking, worse in the dark') - Score: 0.5398
+2026-03-01 12:19:04 - INFO:   Rank 9: HP:0001137 ('Alternating cross eyes') - Score: 0.5386
+2026-03-01 12:19:04 - INFO:   Rank 10: HP:0003698 ('the patient experiences frequent sitting down due to their difficulty standing.') - Score: 0.5381
+2026-03-01 12:19:04 - INFO:   Rank 11: HP:0002317 ('Gait instability') - Score: 0.5335
+2026-03-01 12:19:04 - INFO:   Rank 12: HP:0002172 ('Postural instability') - Score: 0.5316
+2026-03-01 12:19:04 - INFO:   Rank 13: HP:0031847 ('Difficulty walking backward') - Score: 0.5313
+2026-03-01 12:19:04 - INFO:   Rank 14: HP:0002317 ('unsteady when walking') - Score: 0.5285
+2026-03-01 12:19:04 - INFO:   Rank 15: HP:0003307 ('Prominent swayback') - Score: 0.5228
+2026-03-01 12:19:04 - INFO:   Rank 16: HP:0005259 ('Abnormal facility in opposing the shoulders') - Score: 0.5218
+2026-03-01 12:19:04 - INFO:   Rank 17: HP:0032989 ('Delayed ability to roll over') - Score: 0.5212
+2026-03-01 12:19:04 - INFO:   Rank 18: HP:0006962 ('Gait instability, worse in the dark') - Score: 0.5204
+2026-03-01 12:19:04 - INFO:   Rank 19: HP:0031936 ('Delayed walking') - Score: 0.5180
+2026-03-01 12:19:04 - INFO:   Rank 20: HP:0500073 ('Abnormal ocular alignment') - Score: 0.5160
+2026-03-01 12:19:04 - INFO:   Rank 21: HP:0003698 ('Difficulty in standing') - Score: 0.5117
+2026-03-01 12:19:04 - INFO:   Rank 22: HP:0001289 ('Disorientation') - Score: 0.5113
+2026-03-01 12:19:04 - INFO:   Rank 23: HP:0011579 ('AVC unbalanced') - Score: 0.5102
+2026-03-01 12:19:04 - INFO:   Rank 24: HP:0003698 ('frequent sitting down due to standing difficulty') - Score: 0.5098
+2026-03-01 12:19:04 - INFO:   Rank 25: HP:0001289 ('disorientation confusion') - Score: 0.5092
+2026-03-01 12:19:04 - INFO:   Rank 26: HP:0004360 ('acid base balance abnormal') - Score: 0.5057
+2026-03-01 12:19:04 - INFO:   Rank 27: HP:0004360 ('acid base imbalance') - Score: 0.5054
+2026-03-01 12:19:04 - INFO:   Rank 28: HP:0004360 ('Acid base imbalance') - Score: 0.5054
+2026-03-01 12:19:04 - INFO:   Rank 29: HP:0100559 ('Lower limb asymmetry') - Score: 0.5045
+2026-03-01 12:19:04 - INFO:   Rank 30: HP:0003698 ('difficulty standing') - Score: 0.5041
+2026-03-01 12:19:04 - INFO:   Rank 31: HP:0003698 ('Difficulty standing') - Score: 0.5041
+2026-03-01 12:19:04 - INFO:   Rank 32: HP:0032989 ('delayed ahcievement of the ability to roll front to back and back to front.') - Score: 0.5028
+2026-03-01 12:19:04 - INFO:   Rank 33: HP:0002066 ('Inability to coordinate movements when walking') - Score: 0.5005
+2026-03-01 12:19:04 - INFO:   Rank 34: HP:0200053 ('Asymmetric leg shortening') - Score: 0.4997
+2026-03-01 12:19:04 - INFO:   Rank 35: HP:4000092 ('Failure of normal back-and-forth conversation') - Score: 0.4986
+2026-03-01 12:19:04 - INFO:   Rank 36: HP:0000651 ('Double vision') - Score: 0.4984
+2026-03-01 12:19:04 - INFO:   Rank 37: HP:0033329 ('Abnormal postural reaction') - Score: 0.4983
+2026-03-01 12:19:04 - INFO:   Rank 38: HP:0010507 ('Foot asymmetry') - Score: 0.4982
+2026-03-01 12:19:04 - INFO:   Rank 39: HP:0004360 ('abnormal acid-base balance') - Score: 0.4980
+2026-03-01 12:19:04 - INFO:   Rank 40: HP:0002317 ('Unsteady walk') - Score: 0.4971
+2026-03-01 12:19:04 - INFO:   Rank 41: HP:0025330 ('Downgaze paresis') - Score: 0.4966
+2026-03-01 12:19:04 - INFO:   Rank 42: HP:0010453 ('Pelvic asymmetry') - Score: 0.4958
+2026-03-01 12:19:04 - INFO:   Rank 43: HP:0002979 ('Bow legs') - Score: 0.4957
+2026-03-01 12:19:04 - INFO:   Rank 44: HP:0001289 ('confusion disorientation') - Score: 0.4945
+2026-03-01 12:19:04 - INFO: --- Final Search Results for 'imbalance while walking (since 2 years ago)' (Top 15) ---
+2026-03-01 12:19:04 - INFO:   Final Rank 0: HP:0002141 (Synonym: 'Imbalanced walk') - Score: 0.6983
+2026-03-01 12:19:04 - INFO:   Final Rank 1: HP:0002172 (Synonym: 'Balance impairment') - Score: 0.5992
+2026-03-01 12:19:04 - INFO:   Final Rank 2: HP:0003698 (Synonym: 'Standing instability') - Score: 0.5748
+2026-03-01 12:19:04 - INFO:   Final Rank 3: HP:0000324 (Synonym: 'Unbalanced face') - Score: 0.5461
+2026-03-01 12:19:04 - INFO:   Final Rank 4: HP:0006962 (Synonym: 'Unstable walking, worse in the dark') - Score: 0.5398
+2026-03-01 12:19:04 - INFO:   Final Rank 5: HP:0001137 (Synonym: 'Alternating cross eyes') - Score: 0.5386
+2026-03-01 12:19:04 - INFO:   Final Rank 6: HP:0002317 (Synonym: 'Gait instability') - Score: 0.5335
+2026-03-01 12:19:04 - INFO:   Final Rank 7: HP:0031847 (Synonym: 'Difficulty walking backward') - Score: 0.5313
+2026-03-01 12:19:04 - INFO:   Final Rank 8: HP:0003307 (Synonym: 'Prominent swayback') - Score: 0.5228
+2026-03-01 12:19:04 - INFO:   Final Rank 9: HP:0005259 (Synonym: 'Abnormal facility in opposing the shoulders') - Score: 0.5218
+2026-03-01 12:19:04 - INFO:   Final Rank 10: HP:0032989 (Synonym: 'Delayed ability to roll over') - Score: 0.5212
+2026-03-01 12:19:04 - INFO:   Final Rank 11: HP:0031936 (Synonym: 'Delayed walking') - Score: 0.5180
+2026-03-01 12:19:04 - INFO:   Final Rank 12: HP:0500073 (Synonym: 'Abnormal ocular alignment') - Score: 0.5160
+2026-03-01 12:19:04 - INFO:   Final Rank 13: HP:0001289 (Synonym: 'Disorientation') - Score: 0.5113
+2026-03-01 12:19:04 - INFO:   Final Rank 14: HP:0011579 (Synonym: 'AVC unbalanced') - Score: 0.5102
+2026-03-01 12:19:04 - INFO: For phrase 'imbalance while walking (since 2 years ago)', matched context sentence: 'A 17-year-old unmarried girl from Bodo community (an ethnic community of Assam), resident of Barpeta district of Assam, born of nonconsanguineous marriage, with normal birth and developmental history, presented with imbalance while walking since around 2 years ago, with tendency to reel and fall in an unpredictable direction, along with in-coordination of both hands since same duration, causing difficulty in writing, eating, and operating appliances'
+2026-03-01 12:19:04 - INFO: --- Phrase Search Results for 'in-coordination of both hands (since 2 years ago)' ---
+2026-03-01 12:19:04 - INFO:   Rank 0: HP:0007057 ('Poor hand-eye coordination') - Score: 0.5867
+2026-03-01 12:19:04 - INFO:   Rank 1: HP:0001335 ('Bimanual synkinesia') - Score: 0.5797
+2026-03-01 12:19:04 - INFO:   Rank 2: HP:0011443 ('Abnormality of coordination') - Score: 0.5562
+2026-03-01 12:19:04 - INFO:   Rank 3: HP:0011443 ('Abnormality of coordination') - Score: 0.5562
+2026-03-01 12:19:04 - INFO:   Rank 4: HP:0002311 ('Difficulties in coordination') - Score: 0.5537
+2026-03-01 12:19:04 - INFO:   Rank 5: HP:0002311 ('Poor coordination') - Score: 0.5508
+2026-03-01 12:19:04 - INFO:   Rank 6: HP:0001310 ('Lack of coordination of movement') - Score: 0.5481
+2026-03-01 12:19:04 - INFO:   Rank 7: HP:0001335 ('Mirror hand movements') - Score: 0.5440
+2026-03-01 12:19:04 - INFO:   Rank 8: HP:0012832 ('both sides') - Score: 0.5416
+2026-03-01 12:19:04 - INFO:   Rank 9: HP:0001335 ('Hand mirror movements') - Score: 0.5296
+2026-03-01 12:19:04 - INFO:   Rank 10: HP:0007932 ('Bilateral congenital mydriasis') - Score: 0.5286
+2026-03-01 12:19:04 - INFO:   Rank 11: HP:0010690 ('Mirror image duplication of fingers') - Score: 0.5205
+2026-03-01 12:19:04 - INFO:   Rank 12: HP:0001335 ('Mirror movements') - Score: 0.5198
+2026-03-01 12:19:04 - INFO:   Rank 13: HP:0012832 ('bilateral') - Score: 0.5192
+2026-03-01 12:19:04 - INFO:   Rank 14: HP:0012832 ('Bilateral') - Score: 0.5192
+2026-03-01 12:19:04 - INFO:   Rank 15: HP:0002311 ('Poor motor coordination') - Score: 0.5191
+2026-03-01 12:19:04 - INFO:   Rank 16: HP:0002311 ('Limb incoordination') - Score: 0.5164
+2026-03-01 12:19:04 - INFO:   Rank 17: HP:0009545 ('Fused index finger bones') - Score: 0.5156
+2026-03-01 12:19:04 - INFO:   Rank 18: HP:0007188 ('Congenital bilateral facial weakness') - Score: 0.5117
+2026-03-01 12:19:04 - INFO:   Rank 19: HP:0009705 ('Fusion involving the 2nd long bone of hand') - Score: 0.5113
+2026-03-01 12:19:04 - INFO:   Rank 20: HP:0034305 ('2:1 atrioventricular block') - Score: 0.5106
+2026-03-01 12:19:04 - INFO:   Rank 21: HP:0009945 ('Duplication of the bones of index finger') - Score: 0.5066
+2026-03-01 12:19:04 - INFO:   Rank 22: HP:0009999 ('Partial duplication of hand bones') - Score: 0.5050
+2026-03-01 12:19:04 - INFO:   Rank 23: HP:0430025 ('Weakness of both sides of the face') - Score: 0.5039
+2026-03-01 12:19:04 - INFO:   Rank 24: HP:0007010 ('Poor fine motor coordination') - Score: 0.5027
+2026-03-01 12:19:04 - INFO:   Rank 25: HP:0010690 ('mirror image dupliction of fingers') - Score: 0.5021
+2026-03-01 12:19:04 - INFO:   Rank 26: HP:0009916 ('Asymmetry of the pupils') - Score: 0.5008
+2026-03-01 12:19:04 - INFO:   Rank 27: HP:0031726 ('Incyclotropia') - Score: 0.5005
+2026-03-01 12:19:04 - INFO:   Rank 28: HP:0032856 ('Focal aware bilateral motor seizure') - Score: 0.5001
+2026-03-01 12:19:04 - INFO:   Rank 29: HP:4000152 ('Alternating sides of the body') - Score: 0.5000
+2026-03-01 12:19:04 - INFO:   Rank 30: HP:0007633 ('Abnormally small eyeball on both sides') - Score: 0.4991
+2026-03-01 12:19:04 - INFO:   Rank 31: HP:0011706 ('atrioventricular block second degree') - Score: 0.4991
+2026-03-01 12:19:04 - INFO:   Rank 32: HP:0002311 ('incoordination') - Score: 0.4985
+2026-03-01 12:19:04 - INFO:   Rank 33: HP:0002311 ('Incoordination') - Score: 0.4985
+2026-03-01 12:19:04 - INFO:   Rank 34: HP:0002311 ('Incoordination') - Score: 0.4985
+2026-03-01 12:19:04 - INFO:   Rank 35: HP:0004275 ('Duplication of hand bones') - Score: 0.4968
+2026-03-01 12:19:04 - INFO:   Rank 36: HP:0004275 ('Duplication of hand bones') - Score: 0.4968
+2026-03-01 12:19:04 - INFO:   Rank 37: HP:0009545 ('Symphalangism of the 2nd finger') - Score: 0.4957
+2026-03-01 12:19:04 - INFO:   Rank 38: HP:4000152 ('Alternating laterality') - Score: 0.4942
+2026-03-01 12:19:04 - INFO:   Rank 39: HP:0001349 ('Bilateral facial weakness') - Score: 0.4940
+2026-03-01 12:19:04 - INFO:   Rank 40: HP:0011706 ('2nd degree heart block') - Score: 0.4933
+2026-03-01 12:19:04 - INFO:   Rank 41: HP:0002075 ('Difficulty performing quick and alternating movements') - Score: 0.4930
+2026-03-01 12:19:04 - INFO:   Rank 42: HP:0009579 ('Proximal/middle symphalangism of the 2nd finger') - Score: 0.4928
+2026-03-01 12:19:04 - INFO:   Rank 43: HP:0011706 ('second degree heart block') - Score: 0.4928
+2026-03-01 12:19:04 - INFO:   Rank 44: HP:0002066 ('Inability to coordinate movements when walking') - Score: 0.4927
+2026-03-01 12:19:04 - INFO: --- Final Search Results for 'in-coordination of both hands (since 2 years ago)' (Top 15) ---
+2026-03-01 12:19:04 - INFO:   Final Rank 0: HP:0007057 (Synonym: 'Poor hand-eye coordination') - Score: 0.5867
+2026-03-01 12:19:04 - INFO:   Final Rank 1: HP:0001335 (Synonym: 'Bimanual synkinesia') - Score: 0.5797
+2026-03-01 12:19:04 - INFO:   Final Rank 2: HP:0011443 (Synonym: 'Abnormality of coordination') - Score: 0.5562
+2026-03-01 12:19:04 - INFO:   Final Rank 3: HP:0002311 (Synonym: 'Difficulties in coordination') - Score: 0.5537
+2026-03-01 12:19:04 - INFO:   Final Rank 4: HP:0001310 (Synonym: 'Lack of coordination of movement') - Score: 0.5481
+2026-03-01 12:19:04 - INFO:   Final Rank 5: HP:0012832 (Synonym: 'both sides') - Score: 0.5416
+2026-03-01 12:19:04 - INFO:   Final Rank 6: HP:0007932 (Synonym: 'Bilateral congenital mydriasis') - Score: 0.5286
+2026-03-01 12:19:04 - INFO:   Final Rank 7: HP:0010690 (Synonym: 'Mirror image duplication of fingers') - Score: 0.5205
+2026-03-01 12:19:04 - INFO:   Final Rank 8: HP:0009545 (Synonym: 'Fused index finger bones') - Score: 0.5156
+2026-03-01 12:19:04 - INFO:   Final Rank 9: HP:0007188 (Synonym: 'Congenital bilateral facial weakness') - Score: 0.5117
+2026-03-01 12:19:04 - INFO:   Final Rank 10: HP:0009705 (Synonym: 'Fusion involving the 2nd long bone of hand') - Score: 0.5113
+2026-03-01 12:19:04 - INFO:   Final Rank 11: HP:0034305 (Synonym: '2:1 atrioventricular block') - Score: 0.5106
+2026-03-01 12:19:04 - INFO:   Final Rank 12: HP:0009945 (Synonym: 'Duplication of the bones of index finger') - Score: 0.5066
+2026-03-01 12:19:04 - INFO:   Final Rank 13: HP:0009999 (Synonym: 'Partial duplication of hand bones') - Score: 0.5050
+2026-03-01 12:19:04 - INFO:   Final Rank 14: HP:0430025 (Synonym: 'Weakness of both sides of the face') - Score: 0.5039
+2026-03-01 12:19:04 - INFO: For phrase 'in-coordination of both hands (since 2 years ago)', matched context sentence: 'A 17-year-old unmarried girl from Bodo community (an ethnic community of Assam), resident of Barpeta district of Assam, born of nonconsanguineous marriage, with normal birth and developmental history, presented with imbalance while walking since around 2 years ago, with tendency to reel and fall in an unpredictable direction, along with in-coordination of both hands since same duration, causing difficulty in writing, eating, and operating appliances'
+2026-03-01 12:19:04 - INFO: --- Phrase Search Results for 'imbalance while walking (unpredictable direction)' ---
+2026-03-01 12:19:04 - INFO:   Rank 0: HP:0002141 ('Imbalanced walk') - Score: 0.7867
+2026-03-01 12:19:04 - INFO:   Rank 1: HP:0002141 ('Gait imbalance') - Score: 0.7412
+2026-03-01 12:19:04 - INFO:   Rank 2: HP:0002141 ('Abnormality of balance') - Score: 0.6938
+2026-03-01 12:19:04 - INFO:   Rank 3: HP:0002317 ('Gait instability') - Score: 0.6494
+2026-03-01 12:19:04 - INFO:   Rank 4: HP:0002141 ('Abnormality of equilibrium') - Score: 0.6466
+2026-03-01 12:19:04 - INFO:   Rank 5: HP:0002172 ('Balance impairment') - Score: 0.6424
+2026-03-01 12:19:04 - INFO:   Rank 6: HP:0002317 ('unsteady when walking') - Score: 0.6369
+2026-03-01 12:19:04 - INFO:   Rank 7: HP:0006962 ('Gait instability, worse in the dark') - Score: 0.6309
+2026-03-01 12:19:04 - INFO:   Rank 8: HP:0002172 ('Imbalance') - Score: 0.6285
+2026-03-01 12:19:04 - INFO:   Rank 9: HP:0006962 ('Unstable walking, worse in the dark') - Score: 0.6273
+2026-03-01 12:19:04 - INFO:   Rank 10: HP:0002317 ('Unsteady walk') - Score: 0.6258
+2026-03-01 12:19:04 - INFO:   Rank 11: HP:0002317 ('unsteady gait') - Score: 0.6247
+2026-03-01 12:19:04 - INFO:   Rank 12: HP:0002317 ('Unsteady gait') - Score: 0.6247
+2026-03-01 12:19:04 - INFO:   Rank 13: HP:0002172 ('Postural instability') - Score: 0.6221
+2026-03-01 12:19:04 - INFO:   Rank 14: HP:0003698 ('Standing instability') - Score: 0.6210
+2026-03-01 12:19:04 - INFO:   Rank 15: HP:0002066 ('Inability to coordinate movements when walking') - Score: 0.6191
+2026-03-01 12:19:04 - INFO:   Rank 16: HP:0033569 ('Extreme axis deviation') - Score: 0.6085
+2026-03-01 12:19:04 - INFO:   Rank 17: HP:0500073 ('Abnormal ocular alignment') - Score: 0.6039
+2026-03-01 12:19:04 - INFO:   Rank 18: HP:0031847 ('Difficulty walking backward') - Score: 0.6014
+2026-03-01 12:19:04 - INFO:   Rank 19: HP:0002362 ('shuffling gait') - Score: 0.5979
+2026-03-01 12:19:04 - INFO:   Rank 20: HP:0002362 ('Shuffling gait') - Score: 0.5979
+2026-03-01 12:19:04 - INFO:   Rank 21: HP:0001288 ('Abnormal walk') - Score: 0.5969
+2026-03-01 12:19:04 - INFO:   Rank 22: HP:4000033 ('Non-spinning vertigo') - Score: 0.5966
+2026-03-01 12:19:04 - INFO:   Rank 23: HP:0002362 ('Shuffled walk') - Score: 0.5955
+2026-03-01 12:19:04 - INFO:   Rank 24: HP:0001288 ('gait disturbances') - Score: 0.5842
+2026-03-01 12:19:04 - INFO:   Rank 25: HP:0001288 ('Gait disturbances') - Score: 0.5842
+2026-03-01 12:19:04 - INFO:   Rank 26: HP:0007772 ('Abnormality of visual tracking') - Score: 0.5835
+2026-03-01 12:19:04 - INFO:   Rank 27: HP:0001288 ('abnormal gaits') - Score: 0.5833
+2026-03-01 12:19:04 - INFO:   Rank 28: HP:0033329 ('Abnormal postural reaction') - Score: 0.5828
+2026-03-01 12:19:04 - INFO:   Rank 29: HP:0025405 ('Visual fixation instability') - Score: 0.5802
+2026-03-01 12:19:04 - INFO:   Rank 30: HP:0001288 ('Gait difficulties') - Score: 0.5795
+2026-03-01 12:19:04 - INFO:   Rank 31: HP:0003307 ('Prominent swayback') - Score: 0.5763
+2026-03-01 12:19:04 - INFO:   Rank 32: HP:0001288 ('gait difficulty') - Score: 0.5740
+2026-03-01 12:19:04 - INFO:   Rank 33: HP:0000617 ('Irregular visual pursuit movements') - Score: 0.5739
+2026-03-01 12:19:04 - INFO:   Rank 34: HP:0003698 ('Difficulty in standing') - Score: 0.5729
+2026-03-01 12:19:04 - INFO:   Rank 35: HP:0001288 ('gait abnormal') - Score: 0.5728
+2026-03-01 12:19:04 - INFO:   Rank 36: HP:0001288 ('abnormal gait') - Score: 0.5719
+2026-03-01 12:19:04 - INFO:   Rank 37: HP:0001288 ('Abnormal gait') - Score: 0.5719
+2026-03-01 12:19:04 - INFO:   Rank 38: HP:0032649 ('Skew foot') - Score: 0.5678
+2026-03-01 12:19:04 - INFO:   Rank 39: HP:0001288 ('gait disturbance') - Score: 0.5662
+2026-03-01 12:19:04 - INFO:   Rank 40: HP:0001288 ('Gait disturbance') - Score: 0.5662
+2026-03-01 12:19:04 - INFO:   Rank 41: HP:0001288 ('difficulties gait') - Score: 0.5661
+2026-03-01 12:19:04 - INFO:   Rank 42: HP:0001288 ('Difficulty in walking') - Score: 0.5624
+2026-03-01 12:19:04 - INFO:   Rank 43: HP:0033055 ('Impaired ability to plan') - Score: 0.5623
+2026-03-01 12:19:04 - INFO:   Rank 44: HP:0001289 ('Disorientation') - Score: 0.5621
+2026-03-01 12:19:04 - INFO: --- Final Search Results for 'imbalance while walking (unpredictable direction)' (Top 15) ---
+2026-03-01 12:19:04 - INFO:   Final Rank 0: HP:0002141 (Synonym: 'Imbalanced walk') - Score: 0.7867
+2026-03-01 12:19:04 - INFO:   Final Rank 1: HP:0002317 (Synonym: 'Gait instability') - Score: 0.6494
+2026-03-01 12:19:04 - INFO:   Final Rank 2: HP:0002172 (Synonym: 'Balance impairment') - Score: 0.6424
+2026-03-01 12:19:04 - INFO:   Final Rank 3: HP:0006962 (Synonym: 'Gait instability, worse in the dark') - Score: 0.6309
+2026-03-01 12:19:04 - INFO:   Final Rank 4: HP:0003698 (Synonym: 'Standing instability') - Score: 0.6210
+2026-03-01 12:19:04 - INFO:   Final Rank 5: HP:0002066 (Synonym: 'Inability to coordinate movements when walking') - Score: 0.6191
+2026-03-01 12:19:04 - INFO:   Final Rank 6: HP:0033569 (Synonym: 'Extreme axis deviation') - Score: 0.6085
+2026-03-01 12:19:04 - INFO:   Final Rank 7: HP:0500073 (Synonym: 'Abnormal ocular alignment') - Score: 0.6039
+2026-03-01 12:19:04 - INFO:   Final Rank 8: HP:0031847 (Synonym: 'Difficulty walking backward') - Score: 0.6014
+2026-03-01 12:19:04 - INFO:   Final Rank 9: HP:0002362 (Synonym: 'shuffling gait') - Score: 0.5979
+2026-03-01 12:19:04 - INFO:   Final Rank 10: HP:0001288 (Synonym: 'Abnormal walk') - Score: 0.5969
+2026-03-01 12:19:04 - INFO:   Final Rank 11: HP:4000033 (Synonym: 'Non-spinning vertigo') - Score: 0.5966
+2026-03-01 12:19:04 - INFO:   Final Rank 12: HP:0007772 (Synonym: 'Abnormality of visual tracking') - Score: 0.5835
+2026-03-01 12:19:04 - INFO:   Final Rank 13: HP:0033329 (Synonym: 'Abnormal postural reaction') - Score: 0.5828
+2026-03-01 12:19:04 - INFO:   Final Rank 14: HP:0025405 (Synonym: 'Visual fixation instability') - Score: 0.5802
+2026-03-01 12:19:04 - INFO: For phrase 'imbalance while walking (unpredictable direction)', matched context sentence: 'A 17-year-old unmarried girl from Bodo community (an ethnic community of Assam), resident of Barpeta district of Assam, born of nonconsanguineous marriage, with normal birth and developmental history, presented with imbalance while walking since around 2 years ago, with tendency to reel and fall in an unpredictable direction, along with in-coordination of both hands since same duration, causing difficulty in writing, eating, and operating appliances'
+2026-03-01 12:19:04 - INFO: --- Phrase Search Results for 'autosomal dominant inheritance' ---
+2026-03-01 12:19:04 - INFO:   Rank 0: HP:0000006 ('autosomal dominant inheritance') - Score: 1.0000
+2026-03-01 12:19:04 - INFO:   Rank 1: HP:0000006 ('Autosomal dominant inheritance') - Score: 1.0000
+2026-03-01 12:19:04 - INFO:   Rank 2: HP:0000006 ('autosomal dominant') - Score: 0.9392
+2026-03-01 12:19:04 - INFO:   Rank 3: HP:0000006 ('Autosomal dominant') - Score: 0.9392
+2026-03-01 12:19:04 - INFO:   Rank 4: HP:0000006 ('Autosomal dominant form') - Score: 0.9300
+2026-03-01 12:19:04 - INFO:   Rank 5: HP:0000006 ('Autosomal dominant type') - Score: 0.9076
+2026-03-01 12:19:04 - INFO:   Rank 6: HP:0000006 ('ad - autosomal dominant') - Score: 0.8746
+2026-03-01 12:19:04 - INFO:   Rank 7: HP:0000007 ('recessive autosomal inheritance') - Score: 0.8646
+2026-03-01 12:19:04 - INFO:   Rank 8: HP:0000007 ('autosomal recessive inheritance') - Score: 0.8593
+2026-03-01 12:19:04 - INFO:   Rank 9: HP:0000007 ('Autosomal recessive inheritance') - Score: 0.8593
+2026-03-01 12:19:04 - INFO:   Rank 10: HP:0000007 ('autosomal inheritance recessive') - Score: 0.8441
+2026-03-01 12:19:04 - INFO:   Rank 11: HP:0001423 ('X-linked dominant inheritance') - Score: 0.8099
+2026-03-01 12:19:04 - INFO:   Rank 12: HP:0000007 ('Autosomal recessive form') - Score: 0.7871
+2026-03-01 12:19:04 - INFO:   Rank 13: HP:0032113 ('Semidominant inheritance') - Score: 0.7825
+2026-03-01 12:19:04 - INFO:   Rank 14: HP:0000007 ('autosomal recessive') - Score: 0.7762
+2026-03-01 12:19:04 - INFO:   Rank 15: HP:0000007 ('Autosomal recessive') - Score: 0.7762
+2026-03-01 12:19:04 - INFO:   Rank 16: HP:0000007 ('autosomal recessives') - Score: 0.7731
+2026-03-01 12:19:04 - INFO:   Rank 17: HP:0034340 ('Pseudoautosomal dominant inheritance') - Score: 0.7674
+2026-03-01 12:19:04 - INFO:   Rank 18: HP:0032113 ('Semidominant mode of inheritance') - Score: 0.7648
+2026-03-01 12:19:04 - INFO:   Rank 19: HP:0003743 ('Autosomal dominant with genetic anticipation') - Score: 0.7533
+2026-03-01 12:19:04 - INFO:   Rank 20: HP:0012275 ('Autosomal dominant inheritance with maternal imprinting') - Score: 0.7428
+2026-03-01 12:19:04 - INFO:   Rank 21: HP:0001423 ('X-linked dominant') - Score: 0.7382
+2026-03-01 12:19:04 - INFO:   Rank 22: HP:0034345 ('Mendelian inheritance') - Score: 0.7222
+2026-03-01 12:19:04 - INFO:   Rank 23: HP:0012274 ('Autosomal dominant inheritance with paternal imprinting') - Score: 0.7054
+2026-03-01 12:19:04 - INFO:   Rank 24: HP:0001442 ('Autosomal dominant somatic cell mutation') - Score: 0.7039
+2026-03-01 12:19:04 - INFO:   Rank 25: HP:0000005 ('Mode of inheritance') - Score: 0.6950
+2026-03-01 12:19:04 - INFO:   Rank 26: HP:0001450 ('Y-linked inheritance') - Score: 0.6899
+2026-03-01 12:19:04 - INFO:   Rank 27: HP:0000007 ('Autosomal recessive predisposition') - Score: 0.6898
+2026-03-01 12:19:04 - INFO:   Rank 28: HP:0001419 ('X-linked recessive inheritance') - Score: 0.6864
+2026-03-01 12:19:04 - INFO:   Rank 29: HP:0010982 ('Multifactorial inheritance') - Score: 0.6855
+2026-03-01 12:19:04 - INFO:   Rank 30: HP:0025352 ('Autosomal dominant germline de novo mutation') - Score: 0.6764
+2026-03-01 12:19:04 - INFO:   Rank 31: HP:0010982 ('polygenic inheritance') - Score: 0.6705
+2026-03-01 12:19:04 - INFO:   Rank 32: HP:0010982 ('Polygenic inheritance') - Score: 0.6705
+2026-03-01 12:19:04 - INFO:   Rank 33: HP:0000005 ('inheritance patterns') - Score: 0.6703
+2026-03-01 12:19:04 - INFO:   Rank 34: HP:0010984 ('Digenic inheritance') - Score: 0.6691
+2026-03-01 12:19:04 - INFO:   Rank 35: HP:0034341 ('Pseudoautosomal recessive inheritance') - Score: 0.6686
+2026-03-01 12:19:04 - INFO:   Rank 36: HP:0000005 ('inheritance pattern') - Score: 0.6685
+2026-03-01 12:19:04 - INFO:   Rank 37: HP:0000005 ('Inheritance') - Score: 0.6659
+2026-03-01 12:19:04 - INFO:   Rank 38: HP:0010983 ('Oligogenic inheritance') - Score: 0.6541
+2026-03-01 12:19:04 - INFO:   Rank 39: HP:0001426 ('Non-Mendelian inheritance') - Score: 0.6509
+2026-03-01 12:19:04 - INFO:   Rank 40: HP:0001417 ('x-linked inheritance') - Score: 0.6484
+2026-03-01 12:19:04 - INFO:   Rank 41: HP:0001417 ('X-linked inheritance') - Score: 0.6484
+2026-03-01 12:19:04 - INFO:   Rank 42: HP:0000006 ('monoallelic_autosomal') - Score: 0.6169
+2026-03-01 12:19:04 - INFO:   Rank 43: HP:0001419 ('X-linked recessive') - Score: 0.6037
+2026-03-01 12:19:04 - INFO:   Rank 44: HP:0034339 ('Pseudoautosomal inheritance') - Score: 0.5981
+2026-03-01 12:19:04 - INFO: --- Final Search Results for 'autosomal dominant inheritance' (Top 15) ---
+2026-03-01 12:19:04 - INFO:   Final Rank 0: HP:0000006 (Synonym: 'autosomal dominant inheritance') - Score: 1.0000
+2026-03-01 12:19:04 - INFO:   Final Rank 1: HP:0000007 (Synonym: 'recessive autosomal inheritance') - Score: 0.8646
+2026-03-01 12:19:04 - INFO:   Final Rank 2: HP:0001423 (Synonym: 'X-linked dominant inheritance') - Score: 0.8099
+2026-03-01 12:19:04 - INFO:   Final Rank 3: HP:0032113 (Synonym: 'Semidominant inheritance') - Score: 0.7825
+2026-03-01 12:19:04 - INFO:   Final Rank 4: HP:0034340 (Synonym: 'Pseudoautosomal dominant inheritance') - Score: 0.7674
+2026-03-01 12:19:04 - INFO:   Final Rank 5: HP:0003743 (Synonym: 'Autosomal dominant with genetic anticipation') - Score: 0.7533
+2026-03-01 12:19:04 - INFO:   Final Rank 6: HP:0012275 (Synonym: 'Autosomal dominant inheritance with maternal imprinting') - Score: 0.7428
+2026-03-01 12:19:04 - INFO:   Final Rank 7: HP:0034345 (Synonym: 'Mendelian inheritance') - Score: 0.7222
+2026-03-01 12:19:04 - INFO:   Final Rank 8: HP:0012274 (Synonym: 'Autosomal dominant inheritance with paternal imprinting') - Score: 0.7054
+2026-03-01 12:19:04 - INFO:   Final Rank 9: HP:0001442 (Synonym: 'Autosomal dominant somatic cell mutation') - Score: 0.7039
+2026-03-01 12:19:04 - INFO:   Final Rank 10: HP:0000005 (Synonym: 'Mode of inheritance') - Score: 0.6950
+2026-03-01 12:19:04 - INFO:   Final Rank 11: HP:0001450 (Synonym: 'Y-linked inheritance') - Score: 0.6899
+2026-03-01 12:19:04 - INFO:   Final Rank 12: HP:0001419 (Synonym: 'X-linked recessive inheritance') - Score: 0.6864
+2026-03-01 12:19:04 - INFO:   Final Rank 13: HP:0010982 (Synonym: 'Multifactorial inheritance') - Score: 0.6855
+2026-03-01 12:19:04 - INFO:   Final Rank 14: HP:0025352 (Synonym: 'Autosomal dominant germline de novo mutation') - Score: 0.6764
+2026-03-01 12:19:04 - INFO: For phrase 'autosomal dominant inheritance', matched context sentence: 'There was history of similar symptoms in her mother and maternal uncle, suggestive of autosomal dominant inheritance'
+Processing Log for Patient ID: 71
+============================================================
+2026-03-01 13:28:27 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'imbalance while walking'
+2026-03-01 13:28:29 - INFO: Mapping Result: Phrase='imbalance while walking' -> HPO='HP:0002141' (Reason: ok)
+2026-03-01 13:28:29 - INFO: Generated HPO Term for index 1191: HP:0002141
+Processing Log for Patient ID: 71
+============================================================
+2026-03-01 13:28:29 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'tendency to reel and fall in an unpredictable direction'
+2026-03-01 13:28:32 - INFO: Mapping Result: Phrase='tendency to reel and fall in an unpredictable direction' -> HPO='HP:0033329' (Reason: ok)
+2026-03-01 13:28:32 - INFO: Generated HPO Term for index 1192: HP:0033329
+Processing Log for Patient ID: 71
+============================================================
+2026-03-01 13:28:32 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'in-coordination of both hands'
+2026-03-01 13:28:35 - INFO: Mapping Result: Phrase='in-coordination of both hands' -> HPO='HP:0007010' (Reason: ok)
+2026-03-01 13:28:35 - INFO: Generated HPO Term for index 1193: HP:0007010
+Processing Log for Patient ID: 71
+============================================================
+2026-03-01 13:28:35 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'difficulty in writing'
+2026-03-01 13:28:38 - INFO: Mapping Result: Phrase='difficulty in writing' -> HPO='HP:0010526' (Reason: ok)
+2026-03-01 13:28:38 - INFO: Generated HPO Term for index 1194: HP:0010526
+Processing Log for Patient ID: 71
+============================================================
+2026-03-01 13:28:38 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'difficulty in eating'
+2026-03-01 13:28:40 - INFO: Mapping Result: Phrase='difficulty in eating' -> HPO='HP:0011968' (Reason: ok)
+2026-03-01 13:28:40 - INFO: Generated HPO Term for index 1195: HP:0011968
+Processing Log for Patient ID: 71
+============================================================
+2026-03-01 13:28:40 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'difficulty in operating appliances'
+2026-03-01 13:28:42 - INFO: Mapping Result: Phrase='difficulty in operating appliances' -> HPO='HP:0002311' (Reason: ok)
+2026-03-01 13:28:42 - INFO: Generated HPO Term for index 1196: HP:0002311
+Processing Log for Patient ID: 71
+============================================================
+2026-03-01 13:28:42 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'cerebellar signs in upper limbs'
+2026-03-01 13:28:45 - INFO: Mapping Result: Phrase='cerebellar signs in upper limbs' -> HPO='HP:0002070' (Reason: ok)
+2026-03-01 13:28:45 - INFO: Generated HPO Term for index 1199: HP:0002070
+Processing Log for Patient ID: 71
+============================================================
+2026-03-01 13:28:45 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'cerebellar signs in lower limbs'
+2026-03-01 13:28:48 - INFO: Mapping Result: Phrase='cerebellar signs in lower limbs' -> HPO='HP:0020035' (Reason: ok)
+2026-03-01 13:28:48 - INFO: Generated HPO Term for index 1200: HP:0020035
+Processing Log for Patient ID: 71
+============================================================
+2026-03-01 13:28:48 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'imbalance while walking (progressive)'
+2026-03-01 13:28:50 - INFO: Mapping Result: Phrase='imbalance while walking (progressive)' -> HPO='HP:0007240' (Reason: ok)
+2026-03-01 13:28:50 - INFO: Generated HPO Term for index 1201: HP:0007240
+Processing Log for Patient ID: 71
+============================================================
+2026-03-01 13:28:50 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'in-coordination of both hands (progressive)'
+2026-03-01 13:28:53 - INFO: Mapping Result: Phrase='in-coordination of both hands (progressive)' -> HPO='HP:0002311' (Reason: ok)
+2026-03-01 13:28:53 - INFO: Generated HPO Term for index 1202: HP:0002311
+Processing Log for Patient ID: 71
+============================================================
+2026-03-01 13:28:53 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'ataxic gait (progressive)'
+2026-03-01 13:28:55 - INFO: Mapping Result: Phrase='ataxic gait (progressive)' -> HPO='HP:0007240' (Reason: ok)
+2026-03-01 13:28:55 - INFO: Generated HPO Term for index 1203: HP:0007240
+Processing Log for Patient ID: 71
+============================================================
+2026-03-01 13:28:55 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'imbalance while walking (since 2 years ago)'
+2026-03-01 13:28:58 - INFO: Mapping Result: Phrase='imbalance while walking (since 2 years ago)' -> HPO='HP:0002141' (Reason: ok)
+2026-03-01 13:28:58 - INFO: Generated HPO Term for index 1204: HP:0002141
+Processing Log for Patient ID: 71
+============================================================
+2026-03-01 13:28:58 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'in-coordination of both hands (since 2 years ago)'
+2026-03-01 13:29:00 - INFO: Mapping Result: Phrase='in-coordination of both hands (since 2 years ago)' -> HPO='HP:0011443' (Reason: ok)
+2026-03-01 13:29:00 - INFO: Generated HPO Term for index 1205: HP:0011443
+Processing Log for Patient ID: 71
+============================================================
+2026-03-01 13:29:00 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'imbalance while walking (unpredictable direction)'
+2026-03-01 13:29:03 - INFO: Mapping Result: Phrase='imbalance while walking (unpredictable direction)' -> HPO='HP:0002066' (Reason: ok)
+2026-03-01 13:29:03 - INFO: Generated HPO Term for index 1206: HP:0002066

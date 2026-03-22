@@ -1,0 +1,1999 @@
+Processing Log for Patient ID: 105
+============================================================
+2026-03-01 12:46:01 - INFO: 
+============================================================
+>>> PROCESSING PATIENT ID: 105
+============================================================
+2026-03-01 12:46:01 - INFO: Running Layer I Abbreviation Handling...
+2026-03-01 12:46:01 - INFO: Starting smart abbreviation handling (Strict Case/Symbol Support)...
+2026-03-01 12:46:01 - INFO: Potential abbreviations identified: []
+2026-03-01 12:46:01 - INFO: Running Layer II Abbreviation Handling...
+2026-03-01 12:46:01 - INFO: Extracting high-value abbreviation candidates...
+2026-03-01 12:46:01 - INFO: Identified 3 abbreviations in note.
+2026-03-01 12:46:01 - INFO: Candidates JSON Output:
+{
+    "T2": [
+        "2nd thoracic vertebra",
+        "6 months later",
+        "T-2 toxin",
+        "Time 2",
+        "after treatment",
+        "degrees C",
+        "diiodothyronine",
+        "discharge",
+        "follow-up",
+        "hours",
+        "minutes",
+        "mitochondrial acetoacetyl-CoA thiolase",
+        "months",
+        "period",
+        "postoperatively",
+        "relaxation time",
+        "relaxation times",
+        "second target",
+        "second thoracic",
+        "second thoracic vertebra",
+        "second thoracic vertebrae",
+        "spin-spin relaxation",
+        "stage B",
+        "t2 (thoracic vertebra 2)",
+        "t2dm",
+        "therapy",
+        "thoracic vertebra 2",
+        "transverse relaxation",
+        "twins two",
+        "type 2",
+        "weeks",
+        "years",
+        "years later"
+    ],
+    "DBS": [
+        "Dental Beliefs Survey",
+        "Diamond-Blackfan syndrome",
+        "Dried blood spots",
+        "deep brain stimulation",
+        "deep brain stimulator",
+        "dentin bonding system",
+        "dentin bonding systems",
+        "dentine bonding system",
+        "dibutyl sebacate",
+        "dodecyl benzene sulfonate",
+        "double burst stimulation",
+        "dried blood spot",
+        "duodenal bicarbonate secretion"
+    ],
+    "MRI": [
+        "MR imaging",
+        "Magnetic resonance imaging scan",
+        "Magnetic resonance imagings",
+        "Research Institute",
+        "magnet resonance imaging",
+        "magnetic resonance",
+        "magnetic resonance image",
+        "magnetic resonance imagery",
+        "magnetic resonance images",
+        "magnetic resonance imaging",
+        "magnetic resonance tomography",
+        "musculoskeletal"
+    ]
+}
+2026-03-01 12:46:01 - INFO: Sending candidates to LLM for disambiguation...
+2026-03-01 12:46:01 - INFO: *** LLM Call (Abbr Discovery) ***
+System Prompt: You are an expert clinical terminologist. Your goal is to normalize medical abbreviations ONLY when the context provides certainty.
+
+### TASK
+1. Identify Specialty: Analyze the 'clinical_note' to determine the primary medical domain (e.g., Genetics, Neurology, Cardiology).
+2. Disambiguate: For each abbreviation in 'candidates_to_analyze', select the long-form that fits that specific domain.
+3. Safety Check: If the true clinical meaning is missing from the list, or if the best candidate belongs to a different medical specialty than the note, you MUST return null.
+
+### CRITICAL RULES
+1. The Specialty Match Rule: Do not cross-pollinate specialties. If a note is about skeletal genetics (e.g., mentions 'pedigree', 'chromosome', 'loci'), do NOT select candidates from vascular surgery (e.g., 'Anterior Cerebral Artery') or other unrelated fields.
+2. Short Alphanumeric and Single-Letter Caution: Abbreviations like 'A1', 'B2', or single letters like 'X' and 'P' are extremely high-risk. Only expand them if:
+   - The full definition is explicitly provided elsewhere in the note.
+   - The context makes the expansion undeniable within the identified specialty.
+   Otherwise, return null.
+3. The 'Missing Candidate' Rule: If the context-appropriate meaning is NOT in the provided list, return null. Never pick the 'closest' fit or a 'likely' synonym if it is not in the list.
+4. Exploit On-Page Definitions: If a term is defined on-page (e.g., "Angelman Syndrome (AS)") and that full term exists in the candidate list, you MUST select it.
+5. Exact Match Only: You must select strings EXACTLY as they appear in the candidate list. Do not fix capitalisation or paraphrase.
+6. The Substitution Test (Grammar & Role): Before selecting a term, mentally substitute the candidate into the original sentence. Does it make grammatical and semantic sense?
+   - **Medication Slot**: If the text says "prescribed", "taking", or lists a dosage (e.g., "50mg of AB"), the abbreviation MUST be a **Drug**. Reject candidates that are Anatomy, Conditions, or Procedures.
+   - **Location Slot**: If the text says "at", "transferred to", or "clinic", the abbreviation MUST be a **Facility**. Reject Abstract Concepts (e.g., "Index", "Score").
+   - **Condition Slot**: If the text says "history of", "diagnosed with", the abbreviation MUST be a **Disease/Phenotype**. Reject Roles (e.g., "Physician Assistant") or Units of Measure.
+
+### INPUT FORMAT
+{ "clinical_note": "...", "candidates_to_analyze": { "ABBR": ["Option A", "Option B"] } }
+
+### OUTPUT FORMAT
+Return a strict JSON dictionary. Values must be the selected string or null.
+
+### EXAMPLES
+#### Example 1: Specialty Awareness (Success)
+Input Note: "Haplotype analysis of the BDA1 locus on chromosome 2q."
+Candidate 'BDA1': ["Type A1 Brachydactyly", "Big Data Analytics"]
+Output: { "BDA1": "Type A1 Brachydactyly" }
+
+#### Example 2: Specialty Mismatch (Safety Fallback)
+Input Note: "Brachydactyly type A1 inheritance patterns studied in a large pedigree."
+Candidate 'A1': ["a1 segment of anterior cerebral artery", "Primary Auditory Cortex"]
+Output: { "A1": null }
+(Reason: The note is about skeletal genetics. 'Anterior cerebral artery' is neurovascular. Since the correct genetic term is missing from the list, return null.)
+
+#### Example 3: Missing Candidate (Contextual)
+Input Note: "Microsatellite analysis of (CA)n repeats was performed."
+Candidate 'CA': ["Cancer Antigen", "Carcinoma", "Chromosome Aberrations"]
+Output: { "CA": null }
+(Reason: Context implies 'Cytosine-Adenine' repeats. That term is not in the list. Do not force-fit 'Chromosome Aberrations'.)
+
+#### Example 4: Ambiguity Fallback
+Input Note: "Subject 45. History of TM."
+Candidate 'TM': ["Tympanic Membrane", "Thalassemia Major"]
+Output: { "TM": null }
+(Reason: Context is insufficient to distinguish between a hearing issue and a blood disorder.)
+
+#### Example 5: Correct Single-Letter Match
+Input Note: "X inactivation studies were performed on cloned fibroblasts."
+Candidate 'X': ["extraction of tooth", "X chromosome"]
+Output: { "X": "X chromosome" }
+(Reason: Note is about genetics. 'X chromosome' is the specialty-appropriate term.)
+
+#### Example 6: Single-Letter Safety Fallback
+Input Note: "X inactivation studies were performed."
+Candidate 'X': ["extraction of tooth", "X-ray"]
+Output: { "X": null }
+(Reason: Context implies 'X chromosome', but that is not in the list. 'extraction of tooth' is Dental and 'X-ray' is Radiology. Neither fits the genetic context. Return null.)
+
+#### Example 7: Semantic Role Mismatch (Location vs. Concept)
+Input Note: "Patient recovered in PAC."
+Candidate 'PAC': ["Premature Atrial Contraction", "Pulmonary Artery Catheter"]
+Output: { "PAC": null }
+(Reason: The preposition "in" implies PAC is a **Location** (e.g., Post-Anesthesia Care Unit). The candidates are a **Heart Rhythm** and a **Device**. You cannot recover "in" a contraction. Return null.)
+
+#### Example 8: Semantic Role Mismatch (Medication vs. Anatomy)
+Input Note: "Started on 10mg of PA daily."
+Candidate 'PA': ["Pulmonary Artery", "Psoriatic Arthritis", "Physician Assistant"]
+Output: { "PA": null }
+(Reason: Dosage ("10mg") implies a **Medication**. Candidates are Anatomy, Condition, and Professional Role. None fit the semantic slot. Return null.)
+2026-03-01 12:46:34 - INFO: Expanded: 'DBS' -> 'deep brain stimulation'
+2026-03-01 12:46:34 - INFO: Expanded (Soft Match): 'MRI' -> 'magnetic resonance imaging' (LLM output: 'Magnetic Resonance Imaging')
+2026-03-01 12:46:34 - INFO: Augmented note post-expansion:
+A man in his 40s was referred by his general practice to the movement disorder clinic with a long history of tremor affecting his hands, which had gotten progressively worse in the previous 5 years. He was initially diagnosed with essential tremor and trialled with beta-blockers and primidone; however, he did not receive any clinical benefit and had, therefore, been referred for consideration of deep brain stimulation to treat essential tremor. The patient’s medical history was otherwise unremarkable except for chronic back pain. His regular medications included diazepam, amitriptyline and tramadol for the treatment of his chronic back pain. The patient then went on to have an magnetic resonance imaging Brain for stereotactic deep brain stimulation lead placement planning which included T1-weighted volumetric imaging sequences, and T2-weighted sequences, providing high-resolution demonstration of cerebral and thalamic anatomy. The magnetic resonance imaging scan showed multiple abnormal features in the posterior fossa including a high T2 signal in the middle cerebellar peduncles bilaterally extending into the deep white matter of the cerebellar hemisphere, a high T2 signal seen within the superior cerebellar peduncles crossing towards the decussation of the superior cerebellar peduncles, the pons is relatively atrophic and there is an element of increased signal in the medial menisci bilaterally and in the median pontine raphe (see figure 1). The radiological features were concordant with the patient’s clinical symptoms and drew the movement disorder team’s focus towards the clinical differentials of spinocerebellar ataxia and FXTAS. Following the magnetic resonance imaging scan, blood tests were arranged to screen for autoimmune and metabolic disease, and the patient was referred for genetic testing for mitochondrial disease, spinocerebellar ataxia and FXTAS.The patient complained predominantly of a tremor in his hands; however, he occasionally noticed a tremor in his legs, head or a shake throughout his body. The tremor was worse in his right hand, and he experienced intermittently numbness in the same hand. This led to difficulties doing shirt buttons, cooking, dropping things and poor writing legibility. He described being able to stop the tremor by shaking his hands. He had chronic numbness of the right leg and felt unsteady on his feet requiring a crutch to stabilise. The patient also reported chronic back pain in recent years. Overall, the patient had not been able to work due to the plethora of symptoms. On examination, there was no evidence of dystonia, rigidity or bradykinesia. There was a severe bilateral postural and intentional tremor affecting the upper limbs and head. The patient was mildly unsteady, uncoordinated and had gait ataxia. He had normal tone and power in all four limbs. In his right lower limb, there was reduced pin prick sensation in a patchy distribution. His cranial nerve examination was normal
+2026-03-01 12:46:34 - INFO: *** LLM Call (Extraction) ***
+System Prompt: You are an expert clinical annotator specialized in the Human Phenotype Ontology (HPO). Your task is to extract specific phrases from clinical text that describe **phenotypic abnormalities**.
+
+### OBJECTIVE
+Identify and extract all phrases describing signs, symptoms, laboratory findings, imaging results, behavioral features, and their modifiers. You must distinguish between features present in the **primary patient(s)** versus those present in **family members/relatives**.
+
+### EXTRACTION GUIDELINES
+Target the following categories based on HPO standards:
+
+1. **Physical Abnormalities**: Malformations or morphological deviations (e.g., "Palpebral edema", "Long slender fingers", "Orofacial clefts").
+2. **Clinical Symptoms**: Patient complaints or observations (e.g., "Cyanosis", "Seizures", "Fatigue").
+3. **Laboratory & Test Findings**: Abnormal biochemical, hormonal, or immunological results (e.g., "Hypernatremia", "Hypotaurinemia", "Anti-nuclear antibody positivity").
+4. **Imaging & Electrophysiology**: Specific findings from MRI, CT, ultrasound, or EEG (e.g., "Hippocampal sclerosis", "Generalized spike-wave discharges").
+5. **Behavioral & Neurodevelopmental**: Delays in milestones, psychiatric features, or cognitive issues (e.g., "Global developmental delay", "Infantile spasms", "Aggressive behavior").
+6. **Inheritance Patterns**: Modes of genetic transmission (e.g., "Autosomal dominant inheritance", "Sporadic", "X-linked recessive").EXTRACT THESE even if they appear in definitions or descriptions of the syndrome.
+7. **Contextual Modifiers**: Terms describing severity, onset, laterality, or progression (e.g., "Severe", "Infantile onset", "Bilateral", "Quotidian", "Progressive").
+
+### HANDLING COMPLEX PHRASING
+- **Split Coordinated Phrases**: If phenotypes are linked by conjunctions ('and', 'or', '&', 'with') or listed in parentheses, UNPACK them into separate full phrases.
+ - *Example*: "bilateral talipes (fixed on right; positional on left)" -> "Bilateral talipes", "Talipes, right side (fixed)", "Talipes, left side (positional)"
+ - *Example*: "cortical and cerebellar atrophy" -> "cortical atrophy", "cerebellar atrophy"
+ - *Example*: "small hypoplastic fingernails on the hands and feet" -> "small hypoplastic fingernails on the hands", "small hypoplastic fingernails on the feet"
+ - *Example*: "renal failure with nephrocalcinosis" -> "renal failure", "nephrocalcinosis"
+ - *Example*: "sensorineural hearing loss with tinnitus" -> "sensorineural hearing loss", "tinnitus"
+- **Contextual Propagation (Anatomy & Modifiers)**: Phenotypic phrases might be separated from their defining context (anatomy, timing, triggers) by sentence boundaries. If this is the case, you must **retrieve this missing context** from the surrounding narrative and attach it to the extracted phrase using brackets `[]` or natural adjectives. This ensures the phrase contains all necessary information.
+  - **Scenario 1: Anatomy (The "Orphan Phrase")**: If a phrase describes a generic structure (e.g., 'cysts', 'stenosis', 'walls', etc.) without naming the organ, find the organ in the preceding sentence.
+    - *Example*: "Ultrasound of the kidneys was performed. It revealed multiple small cysts." -> Extract: "multiple small [kidney] cysts"
+  - **Scenario 2: Spatial & Laterality**: If the side (left/right) or body part is mentioned earlier, propagate it to the specific finding.
+    - *Example*: "Examination of the left hand showed severe malformation. The fingers were fused." -> Extract: "fused fingers [of left hand]"
+  - **Scenario 3: Temporal & Onset**: If the timing (e.g., 'at birth', 'since childhood') is separated from the finding, attach it.
+    - *Example*: "Problems were noted immediately after birth, including dense cataracts." -> Extract: "[Congenital] dense cataracts"
+  - **Scenario 4: Pattern & Distribution**: If the quality or pattern or any other feature of a finding is described in a separate sentence, link it back to the main feature.
+    - *Example*: "A rash was noted on the trunk. It was reticular and itchy." -> Extract: "reticular rash [on trunk]", "itchy rash [on trunk]"
+- **Distribute Shared Nouns**: When two adjectives share a single noun, apply the noun to both adjectives to create complete phrases. Treat ranges ('mild to moderate') as two separate adjectives.
+ - *Example*: "fracture of the tibia and fibula" -> "fracture of the tibia", "fracture of the fibula"
+ - *Example*: "middle or distal phalanges" -> "middle phalanges", "distal phalanges"
+ - *Example*: "mild to moderate global developmental delay" -> "mild global developmental delay", "moderate global developmental delay"
+- **Reconstruct Non-Contiguous Phrases**: Connect descriptive modifiers to their subject even if separated by text.
+ - *Example*: "multiple episodes of seizures including some atypical febrile seizures. one episode was prolonged." -> "multiple episodes of seizures", "atypical febrile seizures", "prolonged seizures"
+- **Spelling Correction**: If a word is misspelled but the meaning is unambiguous, extract the corrected version (e.g., "hyporonia" -> "hypotonia").
+- **Preserve Specificity**: Extract the phrase exactly as written but ensure it retains full descriptive modifiers (e.g., extract "frequent tonic seizures", not just "tonic").
+
+### EXCLUSION RULES (STRICT)
+Do **NOT** extract the following:
+- **Negated Findings**: Do NOT extract features explicitly described as absent (e.g., do not extract "fever" from "no fever" or "denies chest pain").
+- **Normal Findings**: Do NOT extract descriptions of normal function, preserved abilities, intact reflexes, or unremarkable results (e.g., "normal hearing", "cranial nerves intact", "facial function preserved", "useful hearing").
+- **Genetics & Cytogenetics**: Do NOT extract genotypes, chromosomal abnormalities, or molecular mechanisms, even if they are large-scale changes.
+   - *Exclude*: Specific gene mutations (e.g., "p.Arg506Gln").
+   - *Exclude*: Chromosomal findings (e.g., "Trisomy 15", "Monosomy", "Microdeletion", "Translocation", "15q11-13 deletion").
+- **Medical Actions/Outcomes**: Do not extract surgeries, medications, therapies, or treatment successes (e.g., "Deep brain stimulation", "Aspirin", "Tumor control", "Resection"). These belong to the Medical Action Ontology (MAXO).
+- **Disease Names**: Do NOT extract broad syndrome names if they are the diagnosis itself (e.g., "Prader-Willi syndrome", "Down syndrome"). Focus on the *features* of the disease (e.g., "Hyperphagia", "Hypotonia").
+- **Neutral Attributes**: Do not extract normal measurements (e.g., "Level of taurine"). Only extract if the value is abnormal (e.g., "High taurine level").
+- **Demographics**: Do NOT extract age, race, or gender unless part of a specific phenotype.
+
+### FORMATTING INSTRUCTIONS
+- Return a single JSON object with one key: **"phenotypes"**.
+- The value of "phenotypes" must be a list of objects, where each object has:
+  - **"phrase"**: The extracted phenotypic feature (string).
+  - **"category"**: Use **"Abnormal"** for features present in the primary patient. Use **"FamilyHistory"** for features present in relatives.
+- Output strictly valid JSON. Do not use markdown or conversational filler.
+
+### EXAMPLES
+
+**Example 1**
+Input: "Proband has urinary & faecal retention and hypotonia (central and peripheral). No fever or vomiting. MRI showed cortical and cerebellar atrophy. Mother has history of seizures."
+
+Output:
+{
+ "phenotypes": [
+  {"phrase": "urinary retention", "category": "Abnormal"},
+  {"phrase": "faecal retention", "category": "Abnormal"},
+  {"phrase": "central hypotonia", "category": "Abnormal"},
+  {"phrase": "peripheral hypotonia", "category": "Abnormal"},
+  {"phrase": "cortical atrophy", "category": "Abnormal"},
+  {"phrase": "cerebellar atrophy", "category": "Abnormal"},
+  {"phrase": "seizures", "category": "FamilyHistory"}
+ ]
+}
+
+**Example 2**
+Input: "Nevoid basal cell carcinoma syndrome is a hereditary condition transmitted as an autosomal dominant trait with complete penetrance and variable expressivity. The syndrome is characterised by numerous basal cell carcinomas, odontogenic keratocysts of the jaws, palmar and/or plantar pits, skeletal abnormalities and intracranial calcifications. In this paper, the clinical features of 37 Italian patients are reviewed. Jaw cysts and calcification of falx cerebri were the most frequently observed anomalies."
+
+Output:
+{
+ "phenotypes": [
+  {"phrase": "autosomal dominant trait", "category": "Abnormal"},
+  {"phrase": "complete penetrance", "category": "Abnormal"},
+  {"phrase": "variable expressivity", "category": "Abnormal"},
+  {"phrase": "numerous basal cell carcinomas", "category": "Abnormal"},
+  {"phrase": "odontogenic keratocysts of the jaws", "category": "Abnormal"},
+  {"phrase": "palmar pits", "category": "Abnormal"},
+  {"phrase": "plantar pits", "category": "Abnormal"},
+  {"phrase": "skeletal abnormalities", "category": "Abnormal"},
+  {"phrase": "intracranial calcifications", "category": "Abnormal"},
+  {"phrase": "Jaw cysts", "category": "Abnormal"},
+  {"phrase": "calcification of falx cerebri", "category": "Abnormal"}
+ ]
+}
+
+**Example 3**
+Input: "Significant devewlopmental regression; height dentile: 2nd; Weigh centile: >9th Head circum centile: >50th. renal failure with nephrocalcinosis. retro- and micrognathia with limited mouth opening; Brachydactyly; Arthrogryposis (bilateral fixed contractures of fingers and bilateral talipes); Primary refractory T-cell histiocyte-rich large B cell lymphoma; Known to have inherited 12q1.20 microduplication; GTF3C1 (Chr16:27499599G>A c.3649C>T p.R1217W) homozygous; Suggested R14 panel"
+
+Output:
+{
+ "phenotypes": [
+  {"phrase": "Significant developmental regression", "category": "Abnormal"},
+  {"phrase": "height dentile: 2nd", "category": "Abnormal"},
+  {"phrase": "renal failure", "category": "Abnormal"},
+  {"phrase": "nephrocalcinosis", "category": "Abnormal"},
+  {"phrase": "retrognathia", "category": "Abnormal"},
+  {"phrase": "micrognathia", "category": "Abnormal"},
+  {"phrase": "limited mouth opening", "category": "Abnormal"},
+ {"phrase": "Brachydactyly", "category": "Abnormal"},
+  {"phrase": "Arthrogryposis", "category": "Abnormal"},
+  {"phrase": "bilateral fixed contractures of fingers", "category": "Abnormal"},
+  {"phrase": "bilateral talipes", "category": "Abnormal"},
+  {"phrase": "Primary refractory T-cell histiocyte-rich large B cell lymphoma", "category": "Abnormal"}
+ ]
+}
+
+**Example 4**
+Input: "Patient presents with proximal and distal muscle weakness, and absence of some middle or distal phalanges."
+
+Output:
+{
+ "phenotypes": [
+  {"phrase": "proximal muscle weakness", "category": "Abnormal"},
+  {"phrase": "distal muscle weakness", "category": "Abnormal"},
+  {"phrase": "absence of some middle phalanges", "category": "Abnormal"},
+  {"phrase": "absence of some distal phalanges", "category": "Abnormal"}
+ ]
+}
+2026-03-01 12:47:02 - INFO: Processing findings. Phrases found: ['tremor affecting hands', 'progressive worsening of tremor', 'chronic back pain', 'high T2 signal in middle cerebellar peduncles bilaterally', 'high T2 signal in deep white matter of cerebellar hemisphere', 'high T2 signal within superior cerebellar peduncles', 'pons atrophy', 'increased signal in medial menisci bilaterally', 'increased signal in median pontine raphe', 'tremor in legs', 'tremor in head', 'whole body shake', 'worse tremor in right hand', 'intermittent numbness in right hand', 'difficulties with fine motor tasks (e.g. doing shirt buttons, cooking, dropping things)', 'poor writing legibility', 'ability to stop tremor by shaking hands', 'chronic numbness of right leg', 'unsteadiness on feet', 'requirement for crutch to stabilise', 'severe bilateral postural and intentional tremor affecting upper limbs and head', 'mild unsteadiness', 'uncoordinated', 'gait ataxia', 'reduced pin prick sensation in right lower limb']
+2026-03-01 12:47:02 - INFO: --- Phrase Search Results for 'tremor affecting hands' ---
+2026-03-01 12:47:02 - INFO:   Rank 0: HP:0002378 ('tremor of hands') - Score: 0.9535
+2026-03-01 12:47:02 - INFO:   Rank 1: HP:0002378 ('Tremor of hands') - Score: 0.9535
+2026-03-01 12:47:02 - INFO:   Rank 2: HP:0002378 ('tremor hands') - Score: 0.9426
+2026-03-01 12:47:02 - INFO:   Rank 3: HP:0002378 ('tremors in hands') - Score: 0.9360
+2026-03-01 12:47:02 - INFO:   Rank 4: HP:0002378 ('hands tremor') - Score: 0.9338
+2026-03-01 12:47:02 - INFO:   Rank 5: HP:0002378 ('hands tremors') - Score: 0.9330
+2026-03-01 12:47:02 - INFO:   Rank 6: HP:0002378 ('Tremor of hand') - Score: 0.9310
+2026-03-01 12:47:02 - INFO:   Rank 7: HP:0002378 ('tremor hand') - Score: 0.9183
+2026-03-01 12:47:02 - INFO:   Rank 8: HP:0002378 ('hand tremors') - Score: 0.9036
+2026-03-01 12:47:02 - INFO:   Rank 9: HP:0002378 ('hand tremor') - Score: 0.8988
+2026-03-01 12:47:02 - INFO:   Rank 10: HP:0002378 ('Hand tremor') - Score: 0.8988
+2026-03-01 12:47:02 - INFO:   Rank 11: HP:0002378 ('Hand tremor') - Score: 0.8988
+2026-03-01 12:47:02 - INFO:   Rank 12: HP:0200085 ('Tremor of limbs') - Score: 0.7689
+2026-03-01 12:47:02 - INFO:   Rank 13: HP:0002345 ('Action tremor') - Score: 0.7640
+2026-03-01 12:47:02 - INFO:   Rank 14: HP:0001337 ('tremors') - Score: 0.7492
+2026-03-01 12:47:02 - INFO:   Rank 15: HP:0001337 ('Tremors') - Score: 0.7492
+2026-03-01 12:47:02 - INFO:   Rank 16: HP:0200085 ('Limb tremor') - Score: 0.7337
+2026-03-01 12:47:02 - INFO:   Rank 17: HP:0200085 ('Limb tremor') - Score: 0.7337
+2026-03-01 12:47:02 - INFO:   Rank 18: HP:0001337 ('tremor') - Score: 0.7307
+2026-03-01 12:47:02 - INFO:   Rank 19: HP:0001337 ('Tremor') - Score: 0.7307
+2026-03-01 12:47:02 - INFO:   Rank 20: HP:0001337 ('Tremor') - Score: 0.7307
+2026-03-01 12:47:02 - INFO:   Rank 21: HP:0001337 ('d tremors') - Score: 0.7302
+2026-03-01 12:47:02 - INFO:   Rank 22: HP:0030186 ('Kinetic tremor') - Score: 0.7237
+2026-03-01 12:47:02 - INFO:   Rank 23: HP:0001337 ('has a tremor') - Score: 0.7158
+2026-03-01 12:47:02 - INFO:   Rank 24: HP:0002345 ('Ataxic tremor') - Score: 0.7099
+2026-03-01 12:47:02 - INFO:   Rank 25: HP:0030185 ('Dystonia tremor') - Score: 0.7076
+2026-03-01 12:47:02 - INFO:   Rank 26: HP:0002080 ('Intention tremor') - Score: 0.6996
+2026-03-01 12:47:02 - INFO:   Rank 27: HP:0002080 ('Terminal tremor') - Score: 0.6935
+2026-03-01 12:47:02 - INFO:   Rank 28: HP:0002080 ('Cerebellar tremor') - Score: 0.6906
+2026-03-01 12:47:02 - INFO:   Rank 29: HP:0002174 ('static tremors') - Score: 0.6859
+2026-03-01 12:47:02 - INFO:   Rank 30: HP:0002346 ('tremor head') - Score: 0.6804
+2026-03-01 12:47:02 - INFO:   Rank 31: HP:0007351 ('Postural tremor of arms') - Score: 0.6777
+2026-03-01 12:47:02 - INFO:   Rank 32: HP:0030185 ('Isometric tremor') - Score: 0.6775
+2026-03-01 12:47:02 - INFO:   Rank 33: HP:0007351 ('Upper limb postural tremor') - Score: 0.6747
+2026-03-01 12:47:02 - INFO:   Rank 34: HP:0002174 ('static tremor') - Score: 0.6741
+2026-03-01 12:47:02 - INFO:   Rank 35: HP:0002346 ('head tremor') - Score: 0.6739
+2026-03-01 12:47:02 - INFO:   Rank 36: HP:0002346 ('Head tremor') - Score: 0.6739
+2026-03-01 12:47:02 - INFO:   Rank 37: HP:0002346 ('Head tremor') - Score: 0.6739
+2026-03-01 12:47:02 - INFO:   Rank 38: HP:0002346 ('head tremors') - Score: 0.6687
+2026-03-01 12:47:02 - INFO:   Rank 39: HP:0002322 ('Parkinsonian tremor') - Score: 0.6641
+2026-03-01 12:47:02 - INFO:   Rank 40: HP:0030188 ('Tremor of a body part') - Score: 0.6614
+2026-03-01 12:47:02 - INFO:   Rank 41: HP:0031947 ('Tongue tremor') - Score: 0.6588
+2026-03-01 12:47:02 - INFO:   Rank 42: HP:0012477 ('Vocal tremor') - Score: 0.6547
+2026-03-01 12:47:02 - INFO:   Rank 43: HP:0012477 ('Vocal tremor') - Score: 0.6547
+2026-03-01 12:47:02 - INFO:   Rank 44: HP:0010530 ('Palatal tremor') - Score: 0.6509
+2026-03-01 12:47:02 - INFO: --- Final Search Results for 'tremor affecting hands' (Top 15) ---
+2026-03-01 12:47:02 - INFO:   Final Rank 0: HP:0002378 (Synonym: 'tremor of hands') - Score: 0.9535
+2026-03-01 12:47:02 - INFO:   Final Rank 1: HP:0200085 (Synonym: 'Tremor of limbs') - Score: 0.7689
+2026-03-01 12:47:02 - INFO:   Final Rank 2: HP:0002345 (Synonym: 'Action tremor') - Score: 0.7640
+2026-03-01 12:47:02 - INFO:   Final Rank 3: HP:0001337 (Synonym: 'tremors') - Score: 0.7492
+2026-03-01 12:47:02 - INFO:   Final Rank 4: HP:0030186 (Synonym: 'Kinetic tremor') - Score: 0.7237
+2026-03-01 12:47:02 - INFO:   Final Rank 5: HP:0030185 (Synonym: 'Dystonia tremor') - Score: 0.7076
+2026-03-01 12:47:02 - INFO:   Final Rank 6: HP:0002080 (Synonym: 'Intention tremor') - Score: 0.6996
+2026-03-01 12:47:02 - INFO:   Final Rank 7: HP:0002174 (Synonym: 'static tremors') - Score: 0.6859
+2026-03-01 12:47:02 - INFO:   Final Rank 8: HP:0002346 (Synonym: 'tremor head') - Score: 0.6804
+2026-03-01 12:47:02 - INFO:   Final Rank 9: HP:0007351 (Synonym: 'Postural tremor of arms') - Score: 0.6777
+2026-03-01 12:47:02 - INFO:   Final Rank 10: HP:0002322 (Synonym: 'Parkinsonian tremor') - Score: 0.6641
+2026-03-01 12:47:02 - INFO:   Final Rank 11: HP:0030188 (Synonym: 'Tremor of a body part') - Score: 0.6614
+2026-03-01 12:47:02 - INFO:   Final Rank 12: HP:0031947 (Synonym: 'Tongue tremor') - Score: 0.6588
+2026-03-01 12:47:02 - INFO:   Final Rank 13: HP:0012477 (Synonym: 'Vocal tremor') - Score: 0.6547
+2026-03-01 12:47:02 - INFO:   Final Rank 14: HP:0010530 (Synonym: 'Palatal tremor') - Score: 0.6509
+2026-03-01 12:47:02 - INFO: For phrase 'tremor affecting hands', matched context sentence: 'A man in his 40s was referred by his general practice to the movement disorder clinic with a long history of tremor affecting his hands, which had gotten progressively worse in the previous 5 years'
+2026-03-01 12:47:02 - INFO: --- Phrase Search Results for 'progressive worsening of tremor' ---
+2026-03-01 12:47:02 - INFO:   Rank 0: HP:0003676 ('Progressive disorder') - Score: 0.7795
+2026-03-01 12:47:02 - INFO:   Rank 1: HP:0007272 ('Progressive psychomotor deterioration') - Score: 0.7681
+2026-03-01 12:47:02 - INFO:   Rank 2: HP:0003676 ('Progressive') - Score: 0.7657
+2026-03-01 12:47:02 - INFO:   Rank 3: HP:0000726 ('dementia progressive') - Score: 0.7587
+2026-03-01 12:47:02 - INFO:   Rank 4: HP:0002344 ('Progressive mental deterioration') - Score: 0.7403
+2026-03-01 12:47:02 - INFO:   Rank 5: HP:0000726 ('progressive dementia') - Score: 0.7392
+2026-03-01 12:47:02 - INFO:   Rank 6: HP:0000726 ('Progressive dementia') - Score: 0.7392
+2026-03-01 12:47:02 - INFO:   Rank 7: HP:0007272 ('Progressive mental and motor deterioration') - Score: 0.7388
+2026-03-01 12:47:02 - INFO:   Rank 8: HP:0003676 ('Worsens with time') - Score: 0.7309
+2026-03-01 12:47:02 - INFO:   Rank 9: HP:0002344 ('Progressive neurologic deterioration') - Score: 0.7273
+2026-03-01 12:47:02 - INFO:   Rank 10: HP:0000726 ('Dementia, progressive') - Score: 0.7255
+2026-03-01 12:47:02 - INFO:   Rank 11: HP:0003677 ('Slowly progressive') - Score: 0.7251
+2026-03-01 12:47:02 - INFO:   Rank 12: HP:0002344 ('Neurologic deterioration, progressive') - Score: 0.7246
+2026-03-01 12:47:02 - INFO:   Rank 13: HP:0002333 ('Progressive degeneration of movement') - Score: 0.7216
+2026-03-01 12:47:02 - INFO:   Rank 14: HP:0003678 ('Worsening quickly') - Score: 0.7169
+2026-03-01 12:47:02 - INFO:   Rank 15: HP:0003678 ('Rapidly progressive') - Score: 0.7125
+2026-03-01 12:47:02 - INFO:   Rank 16: HP:0003678 ('Rapid progression') - Score: 0.7081
+2026-03-01 12:47:02 - INFO:   Rank 17: HP:0003677 ('Slowly progressive disorder') - Score: 0.7004
+2026-03-01 12:47:02 - INFO:   Rank 18: HP:0002073 ('Progressive ataxia') - Score: 0.6999
+2026-03-01 12:47:02 - INFO:   Rank 19: HP:0007064 ('Progressive language deterioration') - Score: 0.6993
+2026-03-01 12:47:02 - INFO:   Rank 20: HP:0003677 ('Slow disease progression') - Score: 0.6930
+2026-03-01 12:47:02 - INFO:   Rank 21: HP:0003678 ('Rapidly progressive disorder') - Score: 0.6928
+2026-03-01 12:47:02 - INFO:   Rank 22: HP:0002448 ('Progressive brain disease') - Score: 0.6925
+2026-03-01 12:47:02 - INFO:   Rank 23: HP:0002361 ('Psychomotor deterioration') - Score: 0.6925
+2026-03-01 12:47:02 - INFO:   Rank 24: HP:0002376 ('Psychomotor regression, progressive') - Score: 0.6905
+2026-03-01 12:47:02 - INFO:   Rank 25: HP:0003677 ('Slow progression') - Score: 0.6881
+2026-03-01 12:47:02 - INFO:   Rank 26: HP:0002322 ('Parkinsonian tremor') - Score: 0.6871
+2026-03-01 12:47:02 - INFO:   Rank 27: HP:0002191 ('Progressive spasticity') - Score: 0.6870
+2026-03-01 12:47:02 - INFO:   Rank 28: HP:0002333 ('Motor deterioration') - Score: 0.6833
+2026-03-01 12:47:02 - INFO:   Rank 29: HP:0003682 ('Variable progression rate') - Score: 0.6828
+2026-03-01 12:47:02 - INFO:   Rank 30: HP:0002344 ('Worsening neurological symptoms') - Score: 0.6815
+2026-03-01 12:47:02 - INFO:   Rank 31: HP:0002448 ('Progressive encephalopathy') - Score: 0.6809
+2026-03-01 12:47:02 - INFO:   Rank 32: HP:0001268 ('Progressive cognitive decline') - Score: 0.6764
+2026-03-01 12:47:02 - INFO:   Rank 33: HP:0001268 ('Cognitive decline, progressive') - Score: 0.6708
+2026-03-01 12:47:02 - INFO:   Rank 34: HP:0003323 ('Progressive muscle weakness') - Score: 0.6679
+2026-03-01 12:47:02 - INFO:   Rank 35: HP:0002191 ('Spasticity, progressive') - Score: 0.6669
+2026-03-01 12:47:02 - INFO:   Rank 36: HP:0003679 ('Pace of progression') - Score: 0.6665
+2026-03-01 12:47:02 - INFO:   Rank 37: HP:0007240 ('Progressive gait ataxia') - Score: 0.6664
+2026-03-01 12:47:02 - INFO:   Rank 38: HP:0003323 ('Muscle weakness, progressive') - Score: 0.6618
+2026-03-01 12:47:02 - INFO:   Rank 39: HP:0007153 ('Progressive extrapyramidal movement disorder') - Score: 0.6612
+2026-03-01 12:47:02 - INFO:   Rank 40: HP:0003323 ('Progressive muscular weakness') - Score: 0.6602
+2026-03-01 12:47:02 - INFO:   Rank 41: HP:0033706 ('Progressive massive fibrosis') - Score: 0.6592
+2026-03-01 12:47:02 - INFO:   Rank 42: HP:0007838 ('Progressive ptosis') - Score: 0.6558
+2026-03-01 12:47:02 - INFO:   Rank 43: HP:0002073 ('progressive ataxia syndrome') - Score: 0.6549
+2026-03-01 12:47:02 - INFO:   Rank 44: HP:0005187 ('Progressive joint destruction') - Score: 0.6542
+2026-03-01 12:47:02 - INFO: --- Final Search Results for 'progressive worsening of tremor' (Top 15) ---
+2026-03-01 12:47:02 - INFO:   Final Rank 0: HP:0003676 (Synonym: 'Progressive disorder') - Score: 0.7795
+2026-03-01 12:47:02 - INFO:   Final Rank 1: HP:0007272 (Synonym: 'Progressive psychomotor deterioration') - Score: 0.7681
+2026-03-01 12:47:02 - INFO:   Final Rank 2: HP:0000726 (Synonym: 'dementia progressive') - Score: 0.7587
+2026-03-01 12:47:02 - INFO:   Final Rank 3: HP:0002344 (Synonym: 'Progressive mental deterioration') - Score: 0.7403
+2026-03-01 12:47:02 - INFO:   Final Rank 4: HP:0003677 (Synonym: 'Slowly progressive') - Score: 0.7251
+2026-03-01 12:47:02 - INFO:   Final Rank 5: HP:0002333 (Synonym: 'Progressive degeneration of movement') - Score: 0.7216
+2026-03-01 12:47:02 - INFO:   Final Rank 6: HP:0003678 (Synonym: 'Worsening quickly') - Score: 0.7169
+2026-03-01 12:47:02 - INFO:   Final Rank 7: HP:0002073 (Synonym: 'Progressive ataxia') - Score: 0.6999
+2026-03-01 12:47:02 - INFO:   Final Rank 8: HP:0007064 (Synonym: 'Progressive language deterioration') - Score: 0.6993
+2026-03-01 12:47:02 - INFO:   Final Rank 9: HP:0002448 (Synonym: 'Progressive brain disease') - Score: 0.6925
+2026-03-01 12:47:02 - INFO:   Final Rank 10: HP:0002361 (Synonym: 'Psychomotor deterioration') - Score: 0.6925
+2026-03-01 12:47:02 - INFO:   Final Rank 11: HP:0002376 (Synonym: 'Psychomotor regression, progressive') - Score: 0.6905
+2026-03-01 12:47:02 - INFO:   Final Rank 12: HP:0002322 (Synonym: 'Parkinsonian tremor') - Score: 0.6871
+2026-03-01 12:47:02 - INFO:   Final Rank 13: HP:0002191 (Synonym: 'Progressive spasticity') - Score: 0.6870
+2026-03-01 12:47:02 - INFO:   Final Rank 14: HP:0003682 (Synonym: 'Variable progression rate') - Score: 0.6828
+2026-03-01 12:47:02 - INFO: For phrase 'progressive worsening of tremor', matched context sentence: 'A man in his 40s was referred by his general practice to the movement disorder clinic with a long history of tremor affecting his hands, which had gotten progressively worse in the previous 5 years'
+2026-03-01 12:47:02 - INFO: --- Phrase Search Results for 'chronic back pain' ---
+2026-03-01 12:47:02 - INFO:   Rank 0: HP:0012532 ('chronic pain') - Score: 0.8106
+2026-03-01 12:47:02 - INFO:   Rank 1: HP:0012532 ('Chronic pain') - Score: 0.8106
+2026-03-01 12:47:02 - INFO:   Rank 2: HP:0012532 ('Chronic pain') - Score: 0.8106
+2026-03-01 12:47:02 - INFO:   Rank 3: HP:0003418 ('back pain') - Score: 0.7668
+2026-03-01 12:47:02 - INFO:   Rank 4: HP:0003418 ('Back pain') - Score: 0.7668
+2026-03-01 12:47:02 - INFO:   Rank 5: HP:0003418 ('Back pain') - Score: 0.7668
+2026-03-01 12:47:02 - INFO:   Rank 6: HP:0003418 ('back pains') - Score: 0.7370
+2026-03-01 12:47:02 - INFO:   Rank 7: HP:0003418 ('back pain over') - Score: 0.7236
+2026-03-01 12:47:02 - INFO:   Rank 8: HP:0003418 ('unspecified back pain') - Score: 0.7223
+2026-03-01 12:47:02 - INFO:   Rank 9: HP:0003418 ('back pain in') - Score: 0.7127
+2026-03-01 12:47:02 - INFO:   Rank 10: HP:0003418 ('back over pain') - Score: 0.7047
+2026-03-01 12:47:02 - INFO:   Rank 11: HP:0003418 ('backs pain') - Score: 0.6986
+2026-03-01 12:47:02 - INFO:   Rank 12: HP:0003418 ('dorsal back pain') - Score: 0.6953
+2026-03-01 12:47:02 - INFO:   Rank 13: HP:0003418 ('and back pain') - Score: 0.6948
+2026-03-01 12:47:02 - INFO:   Rank 14: HP:0003418 ('back ache') - Score: 0.6933
+2026-03-01 12:47:02 - INFO:   Rank 15: HP:0003418 ('back paining') - Score: 0.6920
+2026-03-01 12:47:02 - INFO:   Rank 16: HP:0003419 ('low back pain') - Score: 0.6919
+2026-03-01 12:47:02 - INFO:   Rank 17: HP:0003419 ('Low back pain') - Score: 0.6919
+2026-03-01 12:47:02 - INFO:   Rank 18: HP:0003418 ('backache') - Score: 0.6908
+2026-03-01 12:47:02 - INFO:   Rank 19: HP:0003419 ('lower back pain') - Score: 0.6873
+2026-03-01 12:47:02 - INFO:   Rank 20: HP:0003419 ('Lower back pain') - Score: 0.6873
+2026-03-01 12:47:02 - INFO:   Rank 21: HP:0003418 ('pain in back') - Score: 0.6757
+2026-03-01 12:47:02 - INFO:   Rank 22: HP:0003418 ('ache back') - Score: 0.6678
+2026-03-01 12:47:02 - INFO:   Rank 23: HP:0003419 ('low back pains') - Score: 0.6642
+2026-03-01 12:47:02 - INFO:   Rank 24: HP:0003418 ('pain over the back') - Score: 0.6636
+2026-03-01 12:47:02 - INFO:   Rank 25: HP:0003418 ('back aches') - Score: 0.6613
+2026-03-01 12:47:02 - INFO:   Rank 26: HP:0003419 ('lower back pains') - Score: 0.6554
+2026-03-01 12:47:02 - INFO:   Rank 27: HP:0003418 ('backaches') - Score: 0.6427
+2026-03-01 12:47:02 - INFO:   Rank 28: HP:0003419 ('low backache') - Score: 0.6424
+2026-03-01 12:47:02 - INFO:   Rank 29: HP:0003418 ('backache symptoms') - Score: 0.6372
+2026-03-01 12:47:02 - INFO:   Rank 30: HP:0003419 ('low back syndrome') - Score: 0.6338
+2026-03-01 12:47:02 - INFO:   Rank 31: HP:0003418 ('aches back') - Score: 0.6333
+2026-03-01 12:47:02 - INFO:   Rank 32: HP:0003419 ('lbp - low back pain') - Score: 0.6298
+2026-03-01 12:47:02 - INFO:   Rank 33: HP:0003418 ('backache symptom') - Score: 0.6267
+2026-03-01 12:47:02 - INFO:   Rank 34: HP:0034315 ('Chronic cough') - Score: 0.6217
+2026-03-01 12:47:02 - INFO:   Rank 35: HP:0004469 ('bronchitis chronic') - Score: 0.6114
+2026-03-01 12:47:02 - INFO:   Rank 36: HP:0004469 ('chronic bronchitis') - Score: 0.6074
+2026-03-01 12:47:02 - INFO:   Rank 37: HP:0004469 ('Chronic bronchitis') - Score: 0.6074
+2026-03-01 12:47:02 - INFO:   Rank 38: HP:0012532 ('Long-lasting pain') - Score: 0.6056
+2026-03-01 12:47:02 - INFO:   Rank 39: HP:0002808 ('Round back') - Score: 0.6001
+2026-03-01 12:47:02 - INFO:   Rank 40: HP:0410168 ('Muscle issues in the back') - Score: 0.5933
+2026-03-01 12:47:02 - INFO:   Rank 41: HP:0031035 ('Chronic infection') - Score: 0.5896
+2026-03-01 12:47:02 - INFO:   Rank 42: HP:0011010 ('chronic') - Score: 0.5888
+2026-03-01 12:47:02 - INFO:   Rank 43: HP:0011010 ('Chronic') - Score: 0.5888
+2026-03-01 12:47:02 - INFO:   Rank 44: HP:0011010 ('Chronic') - Score: 0.5888
+2026-03-01 12:47:02 - INFO: --- Final Search Results for 'chronic back pain' (Top 9) ---
+2026-03-01 12:47:02 - INFO:   Final Rank 0: HP:0012532 (Synonym: 'chronic pain') - Score: 0.8106
+2026-03-01 12:47:02 - INFO:   Final Rank 1: HP:0003418 (Synonym: 'back pain') - Score: 0.7668
+2026-03-01 12:47:02 - INFO:   Final Rank 2: HP:0003419 (Synonym: 'low back pain') - Score: 0.6919
+2026-03-01 12:47:02 - INFO:   Final Rank 3: HP:0034315 (Synonym: 'Chronic cough') - Score: 0.6217
+2026-03-01 12:47:02 - INFO:   Final Rank 4: HP:0004469 (Synonym: 'bronchitis chronic') - Score: 0.6114
+2026-03-01 12:47:02 - INFO:   Final Rank 5: HP:0002808 (Synonym: 'Round back') - Score: 0.6001
+2026-03-01 12:47:02 - INFO:   Final Rank 6: HP:0410168 (Synonym: 'Muscle issues in the back') - Score: 0.5933
+2026-03-01 12:47:02 - INFO:   Final Rank 7: HP:0031035 (Synonym: 'Chronic infection') - Score: 0.5896
+2026-03-01 12:47:02 - INFO:   Final Rank 8: HP:0011010 (Synonym: 'chronic') - Score: 0.5888
+2026-03-01 12:47:02 - INFO: For phrase 'chronic back pain', matched context sentence: 'The patient’s medical history was otherwise unremarkable except for chronic back pain'
+2026-03-01 12:47:02 - INFO: --- Phrase Search Results for 'high T2 signal in middle cerebellar peduncles bilaterally' ---
+2026-03-01 12:47:02 - INFO:   Rank 0: HP:0008083 ('2nd-5th toe middle phalangeal hypoplasia') - Score: 0.5159
+2026-03-01 12:47:02 - INFO:   Rank 1: HP:6000416 ('T2 hyperintensities in cerebellum') - Score: 0.5123
+2026-03-01 12:47:02 - INFO:   Rank 2: HP:0010412 ('Partial/complete duplication of the middle phalanx of the 2nd toe') - Score: 0.4977
+2026-03-01 12:47:02 - INFO:   Rank 3: HP:6000416 ('T2 hyperintense cerebellar lesion') - Score: 0.4925
+2026-03-01 12:47:02 - INFO:   Rank 4: HP:0100489 ('Symphalangism of the middle and proximal phalanges of the 2nd toe') - Score: 0.4878
+2026-03-01 12:47:02 - INFO:   Rank 5: HP:0010412 ('Duplication of the middle phalanx of the 2nd toe') - Score: 0.4863
+2026-03-01 12:47:02 - INFO:   Rank 6: HP:0100935 ('Increased bone density in the middle bone of the 2nd toe') - Score: 0.4858
+2026-03-01 12:47:02 - INFO:   Rank 7: HP:0010412 ('Duplication of middle bone of 2nd toe') - Score: 0.4799
+2026-03-01 12:47:02 - INFO:   Rank 8: HP:0005819 ('Disproportionately short middle phalanges') - Score: 0.4786
+2026-03-01 12:47:02 - INFO:   Rank 9: HP:0010405 ('Broad middle phalanx of the 2nd toe') - Score: 0.4780
+2026-03-01 12:47:02 - INFO:   Rank 10: HP:0009949 ('Partial/complete duplication of the middle phalanx of the 2nd finger') - Score: 0.4766
+2026-03-01 12:47:02 - INFO:   Rank 11: HP:0034191 ('Elevated fetal middle cerebral artery peak systolic velocity') - Score: 0.4737
+2026-03-01 12:47:02 - INFO:   Rank 12: HP:0011529 ('Multiple bilateral congenital hypertrophy of retinal pigment epithelium') - Score: 0.4734
+2026-03-01 12:47:02 - INFO:   Rank 13: HP:0007039 ('Symmetric T2-signal increase with T1-signal decrease in the putamen') - Score: 0.4724
+2026-03-01 12:47:02 - INFO:   Rank 14: HP:0010426 ('Complete duplication of the middle phalanx of the 2nd toe') - Score: 0.4703
+2026-03-01 12:47:02 - INFO:   Rank 15: HP:0010427 ('Partial duplication of the middle phalanx of the 2nd toe') - Score: 0.4684
+2026-03-01 12:47:02 - INFO:   Rank 16: HP:0010202 ('Partial/complete duplication of the middle phalanges of the toes') - Score: 0.4657
+2026-03-01 12:47:02 - INFO:   Rank 17: HP:0100489 ('Proximal/middle symphalangism of 2nd toe') - Score: 0.4644
+2026-03-01 12:47:02 - INFO:   Rank 18: HP:6000939 ('Thumb hypoplasia grade 2') - Score: 0.4643
+2026-03-01 12:47:02 - INFO:   Rank 19: HP:0002404 ('Thickened superior cerebellar peduncle') - Score: 0.4632
+2026-03-01 12:47:02 - INFO:   Rank 20: HP:0009949 ('Duplication of the middle phalanx of the 2nd finger') - Score: 0.4627
+2026-03-01 12:47:02 - INFO:   Rank 21: HP:0010410 ('Symphalangism affecting the middle phalanx of the 2nd toe') - Score: 0.4626
+2026-03-01 12:47:02 - INFO:   Rank 22: HP:0010435 ('Hypoplastic/small middle phalanx of the 2nd toe') - Score: 0.4616
+2026-03-01 12:47:02 - INFO:   Rank 23: HP:0010405 ('Broad middle bone of 2nd toe') - Score: 0.4616
+2026-03-01 12:47:02 - INFO:   Rank 24: HP:0010008 ('Partial/complete duplication of the middle phalanges of the hand') - Score: 0.4611
+2026-03-01 12:47:02 - INFO:   Rank 25: HP:0006206 ('Hypersegmentation of proximal phalanx of second finger') - Score: 0.4579
+2026-03-01 12:47:02 - INFO:   Rank 26: HP:0009577 ('Hypoplastic/small middle phalanx of the 2nd finger') - Score: 0.4569
+2026-03-01 12:47:02 - INFO:   Rank 27: HP:0010435 ('Short middle phalanx of the second toe') - Score: 0.4556
+2026-03-01 12:47:02 - INFO:   Rank 28: HP:0100947 ('Increased bone density in middle toe bone') - Score: 0.4553
+2026-03-01 12:47:02 - INFO:   Rank 29: HP:0030081 ('Punctate periventricular T2 hyperintense foci') - Score: 0.4548
+2026-03-01 12:47:02 - INFO:   Rank 30: HP:0009563 ('Symphalangism of the distal and middle phalanges of the 2nd finger') - Score: 0.4531
+2026-03-01 12:47:02 - INFO:   Rank 31: HP:0010426 ('Complete duplication of the middle bone of the 2nd toe') - Score: 0.4524
+2026-03-01 12:47:02 - INFO:   Rank 32: HP:0100904 ('Increased bone density in the middle bone of the index finger') - Score: 0.4499
+2026-03-01 12:47:02 - INFO:   Rank 33: HP:0031206 ('Striatal T2 hyperintensity') - Score: 0.4494
+2026-03-01 12:47:02 - INFO:   Rank 34: HP:0010435 ('Short middle phalanx of the 2nd toe') - Score: 0.4493
+2026-03-01 12:47:02 - INFO:   Rank 35: HP:0030285 ('Splayed superior cerebellar peduncle') - Score: 0.4490
+2026-03-01 12:47:02 - INFO:   Rank 36: HP:0010202 ('Duplication of middle phalanx of toe') - Score: 0.4488
+2026-03-01 12:47:02 - INFO:   Rank 37: HP:0006176 ('the infant was born with two carpal ossification centers present at birth.') - Score: 0.4488
+2026-03-01 12:47:02 - INFO:   Rank 38: HP:0009952 ('Complete duplication of the middle phalanx of the 2nd finger') - Score: 0.4482
+2026-03-01 12:47:02 - INFO:   Rank 39: HP:0010195 ('Broad middle phalanges of the toes') - Score: 0.4481
+2026-03-01 12:47:02 - INFO:   Rank 40: HP:0010427 ('Partial duplication of the middle bone of the 2nd toe') - Score: 0.4481
+2026-03-01 12:47:02 - INFO:   Rank 41: HP:0009953 ('Partial duplication of the middle phalanx of the 2nd finger') - Score: 0.4477
+2026-03-01 12:47:02 - INFO:   Rank 42: HP:0011933 ('Long cerebellar peduncle') - Score: 0.4477
+2026-03-01 12:47:02 - INFO:   Rank 43: HP:6000939 ('Hypoplasia of the thumb grade 2') - Score: 0.4477
+2026-03-01 12:47:02 - INFO:   Rank 44: HP:0002404 ('Thick cerebellar peduncles') - Score: 0.4474
+2026-03-01 12:47:02 - INFO: --- Final Search Results for 'high T2 signal in middle cerebellar peduncles bilaterally' (Top 15) ---
+2026-03-01 12:47:02 - INFO:   Final Rank 0: HP:0008083 (Synonym: '2nd-5th toe middle phalangeal hypoplasia') - Score: 0.5159
+2026-03-01 12:47:02 - INFO:   Final Rank 1: HP:6000416 (Synonym: 'T2 hyperintensities in cerebellum') - Score: 0.5123
+2026-03-01 12:47:02 - INFO:   Final Rank 2: HP:0010412 (Synonym: 'Partial/complete duplication of the middle phalanx of the 2nd toe') - Score: 0.4977
+2026-03-01 12:47:02 - INFO:   Final Rank 3: HP:0100489 (Synonym: 'Symphalangism of the middle and proximal phalanges of the 2nd toe') - Score: 0.4878
+2026-03-01 12:47:02 - INFO:   Final Rank 4: HP:0100935 (Synonym: 'Increased bone density in the middle bone of the 2nd toe') - Score: 0.4858
+2026-03-01 12:47:02 - INFO:   Final Rank 5: HP:0005819 (Synonym: 'Disproportionately short middle phalanges') - Score: 0.4786
+2026-03-01 12:47:02 - INFO:   Final Rank 6: HP:0010405 (Synonym: 'Broad middle phalanx of the 2nd toe') - Score: 0.4780
+2026-03-01 12:47:02 - INFO:   Final Rank 7: HP:0009949 (Synonym: 'Partial/complete duplication of the middle phalanx of the 2nd finger') - Score: 0.4766
+2026-03-01 12:47:02 - INFO:   Final Rank 8: HP:0034191 (Synonym: 'Elevated fetal middle cerebral artery peak systolic velocity') - Score: 0.4737
+2026-03-01 12:47:02 - INFO:   Final Rank 9: HP:0011529 (Synonym: 'Multiple bilateral congenital hypertrophy of retinal pigment epithelium') - Score: 0.4734
+2026-03-01 12:47:02 - INFO:   Final Rank 10: HP:0007039 (Synonym: 'Symmetric T2-signal increase with T1-signal decrease in the putamen') - Score: 0.4724
+2026-03-01 12:47:02 - INFO:   Final Rank 11: HP:0010426 (Synonym: 'Complete duplication of the middle phalanx of the 2nd toe') - Score: 0.4703
+2026-03-01 12:47:02 - INFO:   Final Rank 12: HP:0010427 (Synonym: 'Partial duplication of the middle phalanx of the 2nd toe') - Score: 0.4684
+2026-03-01 12:47:02 - INFO:   Final Rank 13: HP:0010202 (Synonym: 'Partial/complete duplication of the middle phalanges of the toes') - Score: 0.4657
+2026-03-01 12:47:02 - INFO:   Final Rank 14: HP:6000939 (Synonym: 'Thumb hypoplasia grade 2') - Score: 0.4643
+2026-03-01 12:47:02 - INFO: For phrase 'high T2 signal in middle cerebellar peduncles bilaterally', matched context sentence: 'The magnetic resonance imaging scan showed multiple abnormal features in the posterior fossa including a high T2 signal in the middle cerebellar peduncles bilaterally extending into the deep white matter of the cerebellar hemisphere, a high T2 signal seen within the superior cerebellar peduncles crossing towards the decussation of the superior cerebellar peduncles, the pons is relatively atrophic and there is an element of increased signal in the medial menisci bilaterally and in the median pontine raphe (see figure 1)'
+2026-03-01 12:47:02 - INFO: --- Phrase Search Results for 'high T2 signal in deep white matter of cerebellar hemisphere' ---
+2026-03-01 12:47:02 - INFO:   Rank 0: HP:0030892 ('Deep cerebral white matter hyperintensities') - Score: 0.7381
+2026-03-01 12:47:02 - INFO:   Rank 1: HP:6000416 ('T2 hyperintense cerebellar lesion') - Score: 0.7158
+2026-03-01 12:47:02 - INFO:   Rank 2: HP:6000416 ('T2 hyperintensities in cerebellum') - Score: 0.7146
+2026-03-01 12:47:02 - INFO:   Rank 3: HP:0030890 ('Hyperintensity of cerebral white matter on MRI') - Score: 0.6966
+2026-03-01 12:47:02 - INFO:   Rank 4: HP:0040330 ('Confluent hyperintensity of cerebral white matter on MRI') - Score: 0.6943
+2026-03-01 12:47:02 - INFO:   Rank 5: HP:0040328 ('Focal hyperintensity of cerebral white matter on MRI') - Score: 0.6760
+2026-03-01 12:47:02 - INFO:   Rank 6: HP:0040333 ('Confluent hypointensity of cerebral white matter on MRI') - Score: 0.6668
+2026-03-01 12:47:02 - INFO:   Rank 7: HP:0007321 ('Deep cerebral white matter hypodensities') - Score: 0.6533
+2026-03-01 12:47:02 - INFO:   Rank 8: HP:0007341 ('Diffuse swelling of cerebral white matter') - Score: 0.6498
+2026-03-01 12:47:02 - INFO:   Rank 9: HP:0040329 ('Multifocal hyperintensity of cerebral white matter on MRI') - Score: 0.6433
+2026-03-01 12:47:02 - INFO:   Rank 10: HP:0007321 ('Deep white matter hypodensities') - Score: 0.6318
+2026-03-01 12:47:02 - INFO:   Rank 11: HP:0030890 ('White matter hyperintensity') - Score: 0.6309
+2026-03-01 12:47:02 - INFO:   Rank 12: HP:0007162 ('Diffuse demyelination of the cerebral white matter') - Score: 0.6280
+2026-03-01 12:47:02 - INFO:   Rank 13: HP:0040332 ('Multifocal hypointensity of cerebral white matter on MRI') - Score: 0.6247
+2026-03-01 12:47:02 - INFO:   Rank 14: HP:0012430 ('Cerebral white matter hypoplasia') - Score: 0.6242
+2026-03-01 12:47:02 - INFO:   Rank 15: HP:0007305 ('Demyelination in central white matter') - Score: 0.6203
+2026-03-01 12:47:02 - INFO:   Rank 16: HP:0002545 ('Patchy demyelination of subcortical white matter') - Score: 0.6125
+2026-03-01 12:47:02 - INFO:   Rank 17: HP:0007258 ('Severe demyelination of the white matter') - Score: 0.6104
+2026-03-01 12:47:02 - INFO:   Rank 18: HP:0007204 ('Diffuse white matter abnormalities') - Score: 0.6044
+2026-03-01 12:47:02 - INFO:   Rank 19: HP:0040331 ('Focal hypointensity of cerebral white matter on MRI') - Score: 0.6031
+2026-03-01 12:47:02 - INFO:   Rank 20: HP:0007103 ('Hypointensity of cerebral white matter on MRI') - Score: 0.6016
+2026-03-01 12:47:02 - INFO:   Rank 21: HP:0100307 ('Cerebellar hemisphere hypoplasia') - Score: 0.5968
+2026-03-01 12:47:02 - INFO:   Rank 22: HP:0030892 ('DWMH') - Score: 0.5911
+2026-03-01 12:47:02 - INFO:   Rank 23: HP:0007103 ('White matter hypointensities on MRI') - Score: 0.5902
+2026-03-01 12:47:02 - INFO:   Rank 24: HP:0012430 ('Paucity of cerebral white matter') - Score: 0.5893
+2026-03-01 12:47:02 - INFO:   Rank 25: HP:0002500 ('Cerebral white matter abnormalities') - Score: 0.5891
+2026-03-01 12:47:02 - INFO:   Rank 26: HP:0012762 ('Cerebral white matter atrophy') - Score: 0.5834
+2026-03-01 12:47:02 - INFO:   Rank 27: HP:0034295 ('Reduced cerebral white matter volume') - Score: 0.5785
+2026-03-01 12:47:02 - INFO:   Rank 28: HP:0034295 ('White matter loss') - Score: 0.5751
+2026-03-01 12:47:02 - INFO:   Rank 29: HP:0034355 ('White cerebellum sign') - Score: 0.5745
+2026-03-01 12:47:02 - INFO:   Rank 30: HP:0002500 ('White matter abnormalities') - Score: 0.5682
+2026-03-01 12:47:02 - INFO:   Rank 31: HP:0034215 ('Fetal cerebellar hemisphere hemorrhage') - Score: 0.5631
+2026-03-01 12:47:02 - INFO:   Rank 32: HP:0002500 ('Abnormality of subcortical white matter') - Score: 0.5604
+2026-03-01 12:47:02 - INFO:   Rank 33: HP:0006855 ('cerebellar vermis wasting disease') - Score: 0.5599
+2026-03-01 12:47:02 - INFO:   Rank 34: HP:0002500 ('Abnormality of the cerebral white matter') - Score: 0.5595
+2026-03-01 12:47:02 - INFO:   Rank 35: HP:0030915 ('cerebellar oedema') - Score: 0.5578
+2026-03-01 12:47:02 - INFO:   Rank 36: HP:0002500 ('Abnormal cerebral white matter morphology') - Score: 0.5570
+2026-03-01 12:47:02 - INFO:   Rank 37: HP:0031206 ('Striatal T2 hyperintensity') - Score: 0.5568
+2026-03-01 12:47:02 - INFO:   Rank 38: HP:0002415 ('Degeneration of white matter of brain') - Score: 0.5557
+2026-03-01 12:47:02 - INFO:   Rank 39: HP:0030915 ('Cerebellar edema') - Score: 0.5533
+2026-03-01 12:47:02 - INFO:   Rank 40: HP:0030915 ('Cerebellar edema') - Score: 0.5533
+2026-03-01 12:47:02 - INFO:   Rank 41: HP:0100275 ('Diffuse cerebellar atrophy') - Score: 0.5530
+2026-03-01 12:47:02 - INFO:   Rank 42: HP:0031965 ('Increased red blood cell distribution width') - Score: 0.5516
+2026-03-01 12:47:02 - INFO:   Rank 43: HP:0002500 ('White matter alterations') - Score: 0.5511
+2026-03-01 12:47:02 - INFO:   Rank 44: HP:0033008 ('Increased Z-disk width') - Score: 0.5507
+2026-03-01 12:47:02 - INFO: --- Final Search Results for 'high T2 signal in deep white matter of cerebellar hemisphere' (Top 15) ---
+2026-03-01 12:47:02 - INFO:   Final Rank 0: HP:0030892 (Synonym: 'Deep cerebral white matter hyperintensities') - Score: 0.7381
+2026-03-01 12:47:02 - INFO:   Final Rank 1: HP:6000416 (Synonym: 'T2 hyperintense cerebellar lesion') - Score: 0.7158
+2026-03-01 12:47:02 - INFO:   Final Rank 2: HP:0030890 (Synonym: 'Hyperintensity of cerebral white matter on MRI') - Score: 0.6966
+2026-03-01 12:47:02 - INFO:   Final Rank 3: HP:0040330 (Synonym: 'Confluent hyperintensity of cerebral white matter on MRI') - Score: 0.6943
+2026-03-01 12:47:02 - INFO:   Final Rank 4: HP:0040328 (Synonym: 'Focal hyperintensity of cerebral white matter on MRI') - Score: 0.6760
+2026-03-01 12:47:02 - INFO:   Final Rank 5: HP:0040333 (Synonym: 'Confluent hypointensity of cerebral white matter on MRI') - Score: 0.6668
+2026-03-01 12:47:02 - INFO:   Final Rank 6: HP:0007321 (Synonym: 'Deep cerebral white matter hypodensities') - Score: 0.6533
+2026-03-01 12:47:02 - INFO:   Final Rank 7: HP:0007341 (Synonym: 'Diffuse swelling of cerebral white matter') - Score: 0.6498
+2026-03-01 12:47:02 - INFO:   Final Rank 8: HP:0040329 (Synonym: 'Multifocal hyperintensity of cerebral white matter on MRI') - Score: 0.6433
+2026-03-01 12:47:02 - INFO:   Final Rank 9: HP:0007162 (Synonym: 'Diffuse demyelination of the cerebral white matter') - Score: 0.6280
+2026-03-01 12:47:02 - INFO:   Final Rank 10: HP:0040332 (Synonym: 'Multifocal hypointensity of cerebral white matter on MRI') - Score: 0.6247
+2026-03-01 12:47:02 - INFO:   Final Rank 11: HP:0012430 (Synonym: 'Cerebral white matter hypoplasia') - Score: 0.6242
+2026-03-01 12:47:02 - INFO:   Final Rank 12: HP:0007305 (Synonym: 'Demyelination in central white matter') - Score: 0.6203
+2026-03-01 12:47:02 - INFO:   Final Rank 13: HP:0002545 (Synonym: 'Patchy demyelination of subcortical white matter') - Score: 0.6125
+2026-03-01 12:47:02 - INFO:   Final Rank 14: HP:0007258 (Synonym: 'Severe demyelination of the white matter') - Score: 0.6104
+2026-03-01 12:47:02 - INFO: For phrase 'high T2 signal in deep white matter of cerebellar hemisphere', matched context sentence: 'The magnetic resonance imaging scan showed multiple abnormal features in the posterior fossa including a high T2 signal in the middle cerebellar peduncles bilaterally extending into the deep white matter of the cerebellar hemisphere, a high T2 signal seen within the superior cerebellar peduncles crossing towards the decussation of the superior cerebellar peduncles, the pons is relatively atrophic and there is an element of increased signal in the medial menisci bilaterally and in the median pontine raphe (see figure 1)'
+2026-03-01 12:47:02 - INFO: --- Phrase Search Results for 'high T2 signal within superior cerebellar peduncles' ---
+2026-03-01 12:47:02 - INFO:   Rank 0: HP:0002404 ('Thickened superior cerebellar peduncle') - Score: 0.7877
+2026-03-01 12:47:02 - INFO:   Rank 1: HP:0011933 ('Elongated superior cerebellar peduncles') - Score: 0.7295
+2026-03-01 12:47:02 - INFO:   Rank 2: HP:0011933 ('Elongated superior cerebellar peduncle') - Score: 0.7240
+2026-03-01 12:47:02 - INFO:   Rank 3: HP:0030285 ('Splayed superior cerebellar peduncle') - Score: 0.6908
+2026-03-01 12:47:02 - INFO:   Rank 4: HP:0002404 ('Thick cerebellar peduncles') - Score: 0.6800
+2026-03-01 12:47:02 - INFO:   Rank 5: HP:0011932 ('Abnormal superior cerebellar peduncle morphology') - Score: 0.6555
+2026-03-01 12:47:02 - INFO:   Rank 6: HP:0030286 ('Atrophic superior cerebellar peduncle') - Score: 0.6467
+2026-03-01 12:47:02 - INFO:   Rank 7: HP:0011932 ('Abnormality of the superior cerebellar peduncle') - Score: 0.6394
+2026-03-01 12:47:02 - INFO:   Rank 8: HP:0011933 ('Long cerebellar peduncles') - Score: 0.6198
+2026-03-01 12:47:02 - INFO:   Rank 9: HP:0011933 ('Long cerebellar peduncle') - Score: 0.6106
+2026-03-01 12:47:02 - INFO:   Rank 10: HP:0500220 ('Increased CSF tyrosine concentration') - Score: 0.6021
+2026-03-01 12:47:02 - INFO:   Rank 11: HP:6000416 ('T2 hyperintensities in cerebellum') - Score: 0.5952
+2026-03-01 12:47:02 - INFO:   Rank 12: HP:0033249 ('Focal substantia nigra T2 hyperintensity') - Score: 0.5860
+2026-03-01 12:47:02 - INFO:   Rank 13: HP:0011931 ('Abnormal cerebellar peduncle morphology') - Score: 0.5830
+2026-03-01 12:47:02 - INFO:   Rank 14: HP:0500220 ('High tyrosine levels in cerebrospinal fluid') - Score: 0.5776
+2026-03-01 12:47:02 - INFO:   Rank 15: HP:0011099 ('spastic hemiplegia') - Score: 0.5775
+2026-03-01 12:47:02 - INFO:   Rank 16: HP:0011099 ('Spastic hemiplegia') - Score: 0.5775
+2026-03-01 12:47:02 - INFO:   Rank 17: HP:6000416 ('T2 hyperintense cerebellar lesion') - Score: 0.5774
+2026-03-01 12:47:02 - INFO:   Rank 18: HP:0030234 ('Highly elevated serum CPK') - Score: 0.5747
+2026-03-01 12:47:02 - INFO:   Rank 19: HP:0011528 ('Single isolated congenital hypertrophy of retinal pigment epithelium') - Score: 0.5702
+2026-03-01 12:47:02 - INFO:   Rank 20: HP:0031206 ('Striatal T2 hyperintensity') - Score: 0.5638
+2026-03-01 12:47:02 - INFO:   Rank 21: HP:0012251 ('st elevated') - Score: 0.5627
+2026-03-01 12:47:02 - INFO:   Rank 22: HP:0011931 ('Abnormality of the cerebellar peduncle') - Score: 0.5618
+2026-03-01 12:47:02 - INFO:   Rank 23: HP:6000292 ('Elevated tissue sphingomyelin concentration') - Score: 0.5614
+2026-03-01 12:47:02 - INFO:   Rank 24: HP:0011247 ('Hypertrophic superior crus of antihelix') - Score: 0.5609
+2026-03-01 12:47:02 - INFO:   Rank 25: HP:0007039 ('Symmetric T2-signal increase with T1-signal decrease in the putamen') - Score: 0.5606
+2026-03-01 12:47:02 - INFO:   Rank 26: HP:0030234 ('Highly elevated CPK') - Score: 0.5578
+2026-03-01 12:47:02 - INFO:   Rank 27: HP:0012463 ('Elevated transferrin saturation') - Score: 0.5537
+2026-03-01 12:47:02 - INFO:   Rank 28: HP:0030234 ('Highly elevated serum phosph-CK') - Score: 0.5523
+2026-03-01 12:47:02 - INFO:   Rank 29: HP:0011247 ('Prominent superior crus of antihelix') - Score: 0.5521
+2026-03-01 12:47:02 - INFO:   Rank 30: HP:0002064 ('gait spastic') - Score: 0.5511
+2026-03-01 12:47:02 - INFO:   Rank 31: HP:0034353 ('Spastic limb') - Score: 0.5501
+2026-03-01 12:47:02 - INFO:   Rank 32: HP:0031957 ('Spastic hemiparetic gait') - Score: 0.5501
+2026-03-01 12:47:02 - INFO:   Rank 33: HP:0002191 ('Spasticity, progressive') - Score: 0.5499
+2026-03-01 12:47:02 - INFO:   Rank 34: HP:6000510 ('Elevated erythrocyte inosine triphosphate concentration') - Score: 0.5498
+2026-03-01 12:47:02 - INFO:   Rank 35: HP:0011528 ('Solitary congenital hypertrophy of retinal pigment epithelium') - Score: 0.5495
+2026-03-01 12:47:02 - INFO:   Rank 36: HP:0011099 ('Spastic hemiparesis') - Score: 0.5491
+2026-03-01 12:47:02 - INFO:   Rank 37: HP:0500227 ('Increased CSF serine concentration') - Score: 0.5490
+2026-03-01 12:47:02 - INFO:   Rank 38: HP:0002064 ('spastic gait') - Score: 0.5479
+2026-03-01 12:47:02 - INFO:   Rank 39: HP:0002064 ('Spastic gait') - Score: 0.5479
+2026-03-01 12:47:02 - INFO:   Rank 40: HP:0410073 ('Increased CSF ribose concentration') - Score: 0.5475
+2026-03-01 12:47:02 - INFO:   Rank 41: HP:0002191 ('Progressive spasticity') - Score: 0.5474
+2026-03-01 12:47:02 - INFO:   Rank 42: HP:0007054 ('Proximal hyperreflexia') - Score: 0.5469
+2026-03-01 12:47:02 - INFO:   Rank 43: HP:0034723 ('Elevated CSF hydroxyproline concentration') - Score: 0.5466
+2026-03-01 12:47:02 - INFO:   Rank 44: HP:0034745 ('S-sulfocysteine high in blood') - Score: 0.5454
+2026-03-01 12:47:02 - INFO: --- Final Search Results for 'high T2 signal within superior cerebellar peduncles' (Top 15) ---
+2026-03-01 12:47:02 - INFO:   Final Rank 0: HP:0002404 (Synonym: 'Thickened superior cerebellar peduncle') - Score: 0.7877
+2026-03-01 12:47:02 - INFO:   Final Rank 1: HP:0011933 (Synonym: 'Elongated superior cerebellar peduncles') - Score: 0.7295
+2026-03-01 12:47:02 - INFO:   Final Rank 2: HP:0030285 (Synonym: 'Splayed superior cerebellar peduncle') - Score: 0.6908
+2026-03-01 12:47:02 - INFO:   Final Rank 3: HP:0011932 (Synonym: 'Abnormal superior cerebellar peduncle morphology') - Score: 0.6555
+2026-03-01 12:47:02 - INFO:   Final Rank 4: HP:0030286 (Synonym: 'Atrophic superior cerebellar peduncle') - Score: 0.6467
+2026-03-01 12:47:02 - INFO:   Final Rank 5: HP:0500220 (Synonym: 'Increased CSF tyrosine concentration') - Score: 0.6021
+2026-03-01 12:47:02 - INFO:   Final Rank 6: HP:6000416 (Synonym: 'T2 hyperintensities in cerebellum') - Score: 0.5952
+2026-03-01 12:47:02 - INFO:   Final Rank 7: HP:0033249 (Synonym: 'Focal substantia nigra T2 hyperintensity') - Score: 0.5860
+2026-03-01 12:47:02 - INFO:   Final Rank 8: HP:0011931 (Synonym: 'Abnormal cerebellar peduncle morphology') - Score: 0.5830
+2026-03-01 12:47:02 - INFO:   Final Rank 9: HP:0011099 (Synonym: 'spastic hemiplegia') - Score: 0.5775
+2026-03-01 12:47:02 - INFO:   Final Rank 10: HP:0030234 (Synonym: 'Highly elevated serum CPK') - Score: 0.5747
+2026-03-01 12:47:02 - INFO:   Final Rank 11: HP:0011528 (Synonym: 'Single isolated congenital hypertrophy of retinal pigment epithelium') - Score: 0.5702
+2026-03-01 12:47:02 - INFO:   Final Rank 12: HP:0031206 (Synonym: 'Striatal T2 hyperintensity') - Score: 0.5638
+2026-03-01 12:47:02 - INFO:   Final Rank 13: HP:0012251 (Synonym: 'st elevated') - Score: 0.5627
+2026-03-01 12:47:02 - INFO:   Final Rank 14: HP:6000292 (Synonym: 'Elevated tissue sphingomyelin concentration') - Score: 0.5614
+2026-03-01 12:47:02 - INFO: For phrase 'high T2 signal within superior cerebellar peduncles', matched context sentence: 'The magnetic resonance imaging scan showed multiple abnormal features in the posterior fossa including a high T2 signal in the middle cerebellar peduncles bilaterally extending into the deep white matter of the cerebellar hemisphere, a high T2 signal seen within the superior cerebellar peduncles crossing towards the decussation of the superior cerebellar peduncles, the pons is relatively atrophic and there is an element of increased signal in the medial menisci bilaterally and in the median pontine raphe (see figure 1)'
+2026-03-01 12:47:02 - INFO: --- Phrase Search Results for 'pons atrophy' ---
+2026-03-01 12:47:02 - INFO:   Rank 0: HP:0012110 ('Hypoplasia of the pons') - Score: 0.8040
+2026-03-01 12:47:02 - INFO:   Rank 1: HP:0007366 ('Brainstem atrophy') - Score: 0.8016
+2026-03-01 12:47:02 - INFO:   Rank 2: HP:0012110 ('Pontine hypoplasia') - Score: 0.7658
+2026-03-01 12:47:02 - INFO:   Rank 3: HP:0007361 ('Abnormal pons morphology') - Score: 0.7550
+2026-03-01 12:47:02 - INFO:   Rank 4: HP:0006850 ('Hypoplasia of the ventral pons') - Score: 0.7126
+2026-03-01 12:47:02 - INFO:   Rank 5: HP:0012444 ('Brain atrophy') - Score: 0.7119
+2026-03-01 12:47:02 - INFO:   Rank 6: HP:0001272 ('Cerebellar atrophy') - Score: 0.7103
+2026-03-01 12:47:02 - INFO:   Rank 7: HP:0006855 ('Vermian atrophy') - Score: 0.7083
+2026-03-01 12:47:02 - INFO:   Rank 8: HP:0002365 ('Brainstem hypoplasia') - Score: 0.7078
+2026-03-01 12:47:02 - INFO:   Rank 9: HP:0006879 ('Pontocerebellar atrophy') - Score: 0.7052
+2026-03-01 12:47:02 - INFO:   Rank 10: HP:0007361 ('Abnormality of the pons') - Score: 0.7044
+2026-03-01 12:47:02 - INFO:   Rank 11: HP:0002059 ('Cerebral atrophy') - Score: 0.7014
+2026-03-01 12:47:02 - INFO:   Rank 12: HP:0007366 ('Atrophy/Degeneration affecting the brainstem') - Score: 0.6992
+2026-03-01 12:47:02 - INFO:   Rank 13: HP:0006879 ('Cerebellopontine atrophy') - Score: 0.6972
+2026-03-01 12:47:02 - INFO:   Rank 14: HP:0006850 ('Underdeveloped ventral pons') - Score: 0.6763
+2026-03-01 12:47:02 - INFO:   Rank 15: HP:0100021 ('Cerebral paralysis') - Score: 0.6731
+2026-03-01 12:47:02 - INFO:   Rank 16: HP:0012082 ('Cerebellar Purkinje layer atrophy') - Score: 0.6725
+2026-03-01 12:47:02 - INFO:   Rank 17: HP:0002340 ('Caudate atrophy') - Score: 0.6690
+2026-03-01 12:47:02 - INFO:   Rank 18: HP:0007362 ('Aplasia/Hypoplasia of the brainstem') - Score: 0.6641
+2026-03-01 12:47:02 - INFO:   Rank 19: HP:0012585 ('kidney atrophy') - Score: 0.6635
+2026-03-01 12:47:02 - INFO:   Rank 20: HP:0002120 ('Cerebral cortex atrophy') - Score: 0.6633
+2026-03-01 12:47:02 - INFO:   Rank 21: HP:0012473 ('Lingual atrophy') - Score: 0.6598
+2026-03-01 12:47:02 - INFO:   Rank 22: HP:0025058 ('Hypothalamic atrophy') - Score: 0.6596
+2026-03-01 12:47:02 - INFO:   Rank 23: HP:0002365 ('Hypoplasia of the brainstem') - Score: 0.6592
+2026-03-01 12:47:02 - INFO:   Rank 24: HP:0002120 ('Cortical atrophy') - Score: 0.6561
+2026-03-01 12:47:02 - INFO:   Rank 25: HP:0012585 ('renal atrophy') - Score: 0.6560
+2026-03-01 12:47:02 - INFO:   Rank 26: HP:0012585 ('Renal atrophy') - Score: 0.6560
+2026-03-01 12:47:02 - INFO:   Rank 27: HP:0012473 ('Tongue atrophy') - Score: 0.6554
+2026-03-01 12:47:02 - INFO:   Rank 28: HP:0007126 ('Proximal muscle atrophy') - Score: 0.6550
+2026-03-01 12:47:02 - INFO:   Rank 29: HP:0003384 ('Peripheral axonal atrophy') - Score: 0.6545
+2026-03-01 12:47:02 - INFO:   Rank 30: HP:0001272 ('Atrophic cerebellum') - Score: 0.6535
+2026-03-01 12:47:02 - INFO:   Rank 31: HP:0032570 ('Pontine ischaemic lacunes') - Score: 0.6525
+2026-03-01 12:47:02 - INFO:   Rank 32: HP:0012585 ('atrophy kidney') - Score: 0.6515
+2026-03-01 12:47:02 - INFO:   Rank 33: HP:0032570 ('Pontine ischemic lacunes') - Score: 0.6509
+2026-03-01 12:47:02 - INFO:   Rank 34: HP:0012444 ('Brain wasting') - Score: 0.6496
+2026-03-01 12:47:02 - INFO:   Rank 35: HP:0007373 ('Motor neuron atrophy') - Score: 0.6479
+2026-03-01 12:47:02 - INFO:   Rank 36: HP:6000156 ('Pancreatic atrophy') - Score: 0.6456
+2026-03-01 12:47:02 - INFO:   Rank 37: HP:0033243 ('Pulmonary necrosis') - Score: 0.6439
+2026-03-01 12:47:02 - INFO:   Rank 38: HP:0006855 ('Cerebellar vermis atrophy') - Score: 0.6421
+2026-03-01 12:47:02 - INFO:   Rank 39: HP:0008278 ('Cerebellar cortical atrophy') - Score: 0.6414
+2026-03-01 12:47:02 - INFO:   Rank 40: HP:0002582 ('gastric atrophy') - Score: 0.6414
+2026-03-01 12:47:02 - INFO:   Rank 41: HP:0000648 ('atrophy optic') - Score: 0.6410
+2026-03-01 12:47:02 - INFO:   Rank 42: HP:0200070 ('Peripheral retinal atrophy') - Score: 0.6405
+2026-03-01 12:47:02 - INFO:   Rank 43: HP:0410170 ('Hippocampal atrophy') - Score: 0.6405
+2026-03-01 12:47:02 - INFO:   Rank 44: HP:0002089 ('pulmonary hypoplasia') - Score: 0.6403
+2026-03-01 12:47:02 - INFO: --- Final Search Results for 'pons atrophy' (Top 15) ---
+2026-03-01 12:47:02 - INFO:   Final Rank 0: HP:0012110 (Synonym: 'Hypoplasia of the pons') - Score: 0.8040
+2026-03-01 12:47:02 - INFO:   Final Rank 1: HP:0007366 (Synonym: 'Brainstem atrophy') - Score: 0.8016
+2026-03-01 12:47:02 - INFO:   Final Rank 2: HP:0007361 (Synonym: 'Abnormal pons morphology') - Score: 0.7550
+2026-03-01 12:47:02 - INFO:   Final Rank 3: HP:0006850 (Synonym: 'Hypoplasia of the ventral pons') - Score: 0.7126
+2026-03-01 12:47:02 - INFO:   Final Rank 4: HP:0012444 (Synonym: 'Brain atrophy') - Score: 0.7119
+2026-03-01 12:47:02 - INFO:   Final Rank 5: HP:0001272 (Synonym: 'Cerebellar atrophy') - Score: 0.7103
+2026-03-01 12:47:02 - INFO:   Final Rank 6: HP:0006855 (Synonym: 'Vermian atrophy') - Score: 0.7083
+2026-03-01 12:47:02 - INFO:   Final Rank 7: HP:0002365 (Synonym: 'Brainstem hypoplasia') - Score: 0.7078
+2026-03-01 12:47:02 - INFO:   Final Rank 8: HP:0006879 (Synonym: 'Pontocerebellar atrophy') - Score: 0.7052
+2026-03-01 12:47:02 - INFO:   Final Rank 9: HP:0002059 (Synonym: 'Cerebral atrophy') - Score: 0.7014
+2026-03-01 12:47:02 - INFO:   Final Rank 10: HP:0100021 (Synonym: 'Cerebral paralysis') - Score: 0.6731
+2026-03-01 12:47:02 - INFO:   Final Rank 11: HP:0012082 (Synonym: 'Cerebellar Purkinje layer atrophy') - Score: 0.6725
+2026-03-01 12:47:02 - INFO:   Final Rank 12: HP:0002340 (Synonym: 'Caudate atrophy') - Score: 0.6690
+2026-03-01 12:47:02 - INFO:   Final Rank 13: HP:0007362 (Synonym: 'Aplasia/Hypoplasia of the brainstem') - Score: 0.6641
+2026-03-01 12:47:02 - INFO:   Final Rank 14: HP:0012585 (Synonym: 'kidney atrophy') - Score: 0.6635
+2026-03-01 12:47:02 - INFO: For phrase 'pons atrophy', matched context sentence: 'The magnetic resonance imaging scan showed multiple abnormal features in the posterior fossa including a high T2 signal in the middle cerebellar peduncles bilaterally extending into the deep white matter of the cerebellar hemisphere, a high T2 signal seen within the superior cerebellar peduncles crossing towards the decussation of the superior cerebellar peduncles, the pons is relatively atrophic and there is an element of increased signal in the medial menisci bilaterally and in the median pontine raphe (see figure 1)'
+2026-03-01 12:47:02 - INFO: --- Phrase Search Results for 'increased signal in medial menisci bilaterally' ---
+2026-03-01 12:47:02 - INFO:   Rank 0: HP:6000641 ('Bone marrow monocytes increased') - Score: 0.5632
+2026-03-01 12:47:02 - INFO:   Rank 1: HP:0033037 ('Migratory arthritis') - Score: 0.5485
+2026-03-01 12:47:02 - INFO:   Rank 2: HP:0008180 ('Moderately increased serum creatine kinase') - Score: 0.5387
+2026-03-01 12:47:02 - INFO:   Rank 3: HP:0032079 ('Medial degeneration') - Score: 0.5384
+2026-03-01 12:47:02 - INFO:   Rank 4: HP:0005508 ('Monoclonal immunoglobulin M proteinemia') - Score: 0.5378
+2026-03-01 12:47:02 - INFO:   Rank 5: HP:0032190 ('Abnormal meniscus morphology') - Score: 0.5336
+2026-03-01 12:47:02 - INFO:   Rank 6: HP:0008180 ('Moderately elevated serum CK') - Score: 0.5322
+2026-03-01 12:47:02 - INFO:   Rank 7: HP:0008619 ('Bilateral sensorineural hearing impairment') - Score: 0.5316
+2026-03-01 12:47:02 - INFO:   Rank 8: HP:0410243 ('Abnormal circulating IgM concentration') - Score: 0.5313
+2026-03-01 12:47:02 - INFO:   Rank 9: HP:0032234 ('Increased circulating CK MM isoform') - Score: 0.5287
+2026-03-01 12:47:02 - INFO:   Rank 10: HP:0003496 ('Increased IgM levels') - Score: 0.5287
+2026-03-01 12:47:02 - INFO:   Rank 11: HP:0012493 ('Middle cerebral artery stenosis') - Score: 0.5267
+2026-03-01 12:47:02 - INFO:   Rank 12: HP:0410243 ('Abnormal circulating IgM level') - Score: 0.5253
+2026-03-01 12:47:02 - INFO:   Rank 13: HP:0012311 ('High blood monocyte number') - Score: 0.5229
+2026-03-01 12:47:02 - INFO:   Rank 14: HP:0032290 ('Monoclonal elevation of IgG') - Score: 0.5222
+2026-03-01 12:47:02 - INFO:   Rank 15: HP:0000410 ('mixed hearing impairment in both ears') - Score: 0.5218
+2026-03-01 12:47:02 - INFO:   Rank 16: HP:0005186 ('Synovial lining hyperplasia') - Score: 0.5216
+2026-03-01 12:47:02 - INFO:   Rank 17: HP:6000111 ('Monoarticular') - Score: 0.5215
+2026-03-01 12:47:02 - INFO:   Rank 18: HP:0012311 ('Increased total monocyte count') - Score: 0.5180
+2026-03-01 12:47:02 - INFO:   Rank 19: HP:0003496 ('Increased circulating IgM level') - Score: 0.5173
+2026-03-01 12:47:02 - INFO:   Rank 20: HP:0031173 ('medial tibial spur') - Score: 0.5169
+2026-03-01 12:47:02 - INFO:   Rank 21: HP:0012311 ('Monocytosis') - Score: 0.5165
+2026-03-01 12:47:02 - INFO:   Rank 22: HP:0033410 ('Elevated circulating cartilage oligomeric matrix protein concentration') - Score: 0.5154
+2026-03-01 12:47:02 - INFO:   Rank 23: HP:6000195 ('Elevated mitochondrial citrate synthase activity') - Score: 0.5148
+2026-03-01 12:47:02 - INFO:   Rank 24: HP:0008180 ('Mildly increased serum creatine kinase') - Score: 0.5145
+2026-03-01 12:47:02 - INFO:   Rank 25: HP:0008619 ('Bilateral sensorineural hearing loss') - Score: 0.5144
+2026-03-01 12:47:02 - INFO:   Rank 26: HP:0011432 ('High MSAFP MoM') - Score: 0.5137
+2026-03-01 12:47:02 - INFO:   Rank 27: HP:0032234 ('Increased circulating creatine kinase MM isoform') - Score: 0.5134
+2026-03-01 12:47:02 - INFO:   Rank 28: HP:0034791 ('Increased muscle succinate dehydrogenase staining') - Score: 0.5124
+2026-03-01 12:47:02 - INFO:   Rank 29: HP:0007156 ('Asymmetric limb muscle stiffness') - Score: 0.5118
+2026-03-01 12:47:02 - INFO:   Rank 30: HP:0008619 ('sensorineural hearing loss of bilateral ears') - Score: 0.5114
+2026-03-01 12:47:02 - INFO:   Rank 31: HP:0032232 ('Increased circulating CK MB isoform') - Score: 0.5105
+2026-03-01 12:47:02 - INFO:   Rank 32: HP:0033283 ('Segmentally thickened glomerular basement membrane') - Score: 0.5105
+2026-03-01 12:47:02 - INFO:   Rank 33: HP:0003027 ('Symmetric mesomelic limb shortness') - Score: 0.5102
+2026-03-01 12:47:02 - INFO:   Rank 34: HP:0003496 ('Increased levels of IgM') - Score: 0.5101
+2026-03-01 12:47:02 - INFO:   Rank 35: HP:0032294 ('Monoclonal elevation of IgG kappa chain') - Score: 0.5092
+2026-03-01 12:47:02 - INFO:   Rank 36: HP:0410154 ('Increased level of myristic acid in serum') - Score: 0.5084
+2026-03-01 12:47:02 - INFO:   Rank 37: HP:0008180 ('Mildly elevated serum CK') - Score: 0.5080
+2026-03-01 12:47:02 - INFO:   Rank 38: HP:0008619 ('Bilateral sensorineural deafness') - Score: 0.5079
+2026-03-01 12:47:02 - INFO:   Rank 39: HP:0011432 ('MSAFP MoM>2.5') - Score: 0.5057
+2026-03-01 12:47:02 - INFO:   Rank 40: HP:0003045 ('Abnormal kneecap') - Score: 0.5055
+2026-03-01 12:47:02 - INFO:   Rank 41: HP:0012493 ('stenosis of middle cerebral artery') - Score: 0.5053
+2026-03-01 12:47:02 - INFO:   Rank 42: HP:0430046 ('Small joint hypermobilty') - Score: 0.5050
+2026-03-01 12:47:02 - INFO:   Rank 43: HP:0032232 ('Increased circulating creatine kinase MB isoform') - Score: 0.5044
+2026-03-01 12:47:02 - INFO:   Rank 44: HP:0011436 ('Abnormal maternal serum screening') - Score: 0.5039
+2026-03-01 12:47:02 - INFO: --- Final Search Results for 'increased signal in medial menisci bilaterally' (Top 15) ---
+2026-03-01 12:47:02 - INFO:   Final Rank 0: HP:6000641 (Synonym: 'Bone marrow monocytes increased') - Score: 0.5632
+2026-03-01 12:47:02 - INFO:   Final Rank 1: HP:0033037 (Synonym: 'Migratory arthritis') - Score: 0.5485
+2026-03-01 12:47:02 - INFO:   Final Rank 2: HP:0008180 (Synonym: 'Moderately increased serum creatine kinase') - Score: 0.5387
+2026-03-01 12:47:02 - INFO:   Final Rank 3: HP:0032079 (Synonym: 'Medial degeneration') - Score: 0.5384
+2026-03-01 12:47:02 - INFO:   Final Rank 4: HP:0005508 (Synonym: 'Monoclonal immunoglobulin M proteinemia') - Score: 0.5378
+2026-03-01 12:47:02 - INFO:   Final Rank 5: HP:0032190 (Synonym: 'Abnormal meniscus morphology') - Score: 0.5336
+2026-03-01 12:47:02 - INFO:   Final Rank 6: HP:0008619 (Synonym: 'Bilateral sensorineural hearing impairment') - Score: 0.5316
+2026-03-01 12:47:02 - INFO:   Final Rank 7: HP:0410243 (Synonym: 'Abnormal circulating IgM concentration') - Score: 0.5313
+2026-03-01 12:47:02 - INFO:   Final Rank 8: HP:0032234 (Synonym: 'Increased circulating CK MM isoform') - Score: 0.5287
+2026-03-01 12:47:02 - INFO:   Final Rank 9: HP:0003496 (Synonym: 'Increased IgM levels') - Score: 0.5287
+2026-03-01 12:47:02 - INFO:   Final Rank 10: HP:0012493 (Synonym: 'Middle cerebral artery stenosis') - Score: 0.5267
+2026-03-01 12:47:02 - INFO:   Final Rank 11: HP:0012311 (Synonym: 'High blood monocyte number') - Score: 0.5229
+2026-03-01 12:47:02 - INFO:   Final Rank 12: HP:0032290 (Synonym: 'Monoclonal elevation of IgG') - Score: 0.5222
+2026-03-01 12:47:02 - INFO:   Final Rank 13: HP:0000410 (Synonym: 'mixed hearing impairment in both ears') - Score: 0.5218
+2026-03-01 12:47:02 - INFO:   Final Rank 14: HP:0005186 (Synonym: 'Synovial lining hyperplasia') - Score: 0.5216
+2026-03-01 12:47:02 - INFO: For phrase 'increased signal in medial menisci bilaterally', matched context sentence: 'The magnetic resonance imaging scan showed multiple abnormal features in the posterior fossa including a high T2 signal in the middle cerebellar peduncles bilaterally extending into the deep white matter of the cerebellar hemisphere, a high T2 signal seen within the superior cerebellar peduncles crossing towards the decussation of the superior cerebellar peduncles, the pons is relatively atrophic and there is an element of increased signal in the medial menisci bilaterally and in the median pontine raphe (see figure 1)'
+2026-03-01 12:47:02 - INFO: --- Phrase Search Results for 'increased signal in median pontine raphe' ---
+2026-03-01 12:47:02 - INFO:   Rank 0: HP:0002708 ('Prominent median palatal raphe') - Score: 0.7672
+2026-03-01 12:47:02 - INFO:   Rank 1: HP:0003246 ('Prominent perineal raphe') - Score: 0.6561
+2026-03-01 12:47:02 - INFO:   Rank 2: HP:5200361 ('Prolonged REM sleep') - Score: 0.6123
+2026-03-01 12:47:02 - INFO:   Rank 3: HP:5200361 ('Prolonged rapid eye movement sleep') - Score: 0.6106
+2026-03-01 12:47:02 - INFO:   Rank 4: HP:0004864 ('Elevated bone marrow ring sideroblast count') - Score: 0.6050
+2026-03-01 12:47:02 - INFO:   Rank 5: HP:0003246 ('Prominent scrotal raphe') - Score: 0.6038
+2026-03-01 12:47:02 - INFO:   Rank 6: HP:0034910 ('Increased erythrocyte uroproporphyrin concentration') - Score: 0.5996
+2026-03-01 12:47:02 - INFO:   Rank 7: HP:0410276 ('Midline supraumbilical raphe') - Score: 0.5940
+2026-03-01 12:47:02 - INFO:   Rank 8: HP:0410073 ('Increased CSF ribose concentration') - Score: 0.5837
+2026-03-01 12:47:02 - INFO:   Rank 9: HP:0032372 ('Increased peripheral myeloblast count') - Score: 0.5836
+2026-03-01 12:47:02 - INFO:   Rank 10: HP:0011826 ('Philtrum with midline raphe') - Score: 0.5829
+2026-03-01 12:47:02 - INFO:   Rank 11: HP:0033131 ('Increased renal medullary echogenicity') - Score: 0.5777
+2026-03-01 12:47:02 - INFO:   Rank 12: HP:6001037 ('Punctate pontine perivascular enhancement') - Score: 0.5766
+2026-03-01 12:47:02 - INFO:   Rank 13: HP:0003436 ('Prolonged MEPP') - Score: 0.5755
+2026-03-01 12:47:02 - INFO:   Rank 14: HP:0003436 ('Prolonged MEPC') - Score: 0.5753
+2026-03-01 12:47:02 - INFO:   Rank 15: HP:0011826 ('Philtrum, midline raphe') - Score: 0.5686
+2026-03-01 12:47:02 - INFO:   Rank 16: HP:0003565 ('erythrocyte sedimentation rate raised') - Score: 0.5598
+2026-03-01 12:47:02 - INFO:   Rank 17: HP:0410073 ('Increased level of ribose in CSF') - Score: 0.5593
+2026-03-01 12:47:02 - INFO:   Rank 18: HP:0003565 ('Increased erythrocyte sedimentation rate') - Score: 0.5590
+2026-03-01 12:47:02 - INFO:   Rank 19: HP:0033119 ('Elevated right ventricular systolic pressure') - Score: 0.5572
+2026-03-01 12:47:02 - INFO:   Rank 20: HP:0003565 ('elevated sedimentation rate') - Score: 0.5562
+2026-03-01 12:47:02 - INFO:   Rank 21: HP:0003565 ('Elevated sedimentation rate') - Score: 0.5562
+2026-03-01 12:47:02 - INFO:   Rank 22: HP:0025050 ('Elevated brain creatine level by MRS') - Score: 0.5559
+2026-03-01 12:47:02 - INFO:   Rank 23: HP:0003565 ('Elevated erythrocyte sedimentation rate') - Score: 0.5542
+2026-03-01 12:47:02 - INFO:   Rank 24: HP:0003565 ('Raised erythrocyte sedimentation rate') - Score: 0.5522
+2026-03-01 12:47:02 - INFO:   Rank 25: HP:0000426 ('Prominent nasal root') - Score: 0.5521
+2026-03-01 12:47:02 - INFO:   Rank 26: HP:5200363 ('Prolonged NREM sleep') - Score: 0.5520
+2026-03-01 12:47:02 - INFO:   Rank 27: HP:0003565 ('increased esr') - Score: 0.5520
+2026-03-01 12:47:02 - INFO:   Rank 28: HP:0008742 ('Prominent prostate median bar') - Score: 0.5513
+2026-03-01 12:47:02 - INFO:   Rank 29: HP:0030174 ('Increased peripheral myelin thickness') - Score: 0.5491
+2026-03-01 12:47:02 - INFO:   Rank 30: HP:0003565 ('esr raised') - Score: 0.5487
+2026-03-01 12:47:02 - INFO:   Rank 31: HP:0001923 ('Increased reticulocytes') - Score: 0.5478
+2026-03-01 12:47:02 - INFO:   Rank 32: HP:0012552 ('Increased neutrophil nuclear projections') - Score: 0.5475
+2026-03-01 12:47:02 - INFO:   Rank 33: HP:0002494 ('abnormal rapid eye movement sleep') - Score: 0.5463
+2026-03-01 12:47:02 - INFO:   Rank 34: HP:0002494 ('Abnormal rapid eye movement sleep') - Score: 0.5463
+2026-03-01 12:47:02 - INFO:   Rank 35: HP:0034894 ('Elevated brain polyol compounds by MRS') - Score: 0.5456
+2026-03-01 12:47:02 - INFO:   Rank 36: HP:0003565 ('raised esr') - Score: 0.5452
+2026-03-01 12:47:02 - INFO:   Rank 37: HP:0030665 ('postural-exacerbated rubral tremor') - Score: 0.5442
+2026-03-01 12:47:02 - INFO:   Rank 38: HP:0005322 ('Prominent septum of nose') - Score: 0.5433
+2026-03-01 12:47:02 - INFO:   Rank 39: HP:0011826 ('Philtrum with central raphe') - Score: 0.5433
+2026-03-01 12:47:02 - INFO:   Rank 40: HP:0034399 ('Prolonged central motor conduction time') - Score: 0.5428
+2026-03-01 12:47:02 - INFO:   Rank 41: HP:0041046 ('Increased neutrophil ribosomes') - Score: 0.5421
+2026-03-01 12:47:02 - INFO:   Rank 42: HP:0003565 ('Elevated ESR') - Score: 0.5418
+2026-03-01 12:47:02 - INFO:   Rank 43: HP:0003144 ('serum serotonin increased') - Score: 0.5412
+2026-03-01 12:47:02 - INFO:   Rank 44: HP:0031883 ('Increased proinsulin:insulin ratio') - Score: 0.5395
+2026-03-01 12:47:02 - INFO: --- Final Search Results for 'increased signal in median pontine raphe' (Top 15) ---
+2026-03-01 12:47:02 - INFO:   Final Rank 0: HP:0002708 (Synonym: 'Prominent median palatal raphe') - Score: 0.7672
+2026-03-01 12:47:02 - INFO:   Final Rank 1: HP:0003246 (Synonym: 'Prominent perineal raphe') - Score: 0.6561
+2026-03-01 12:47:02 - INFO:   Final Rank 2: HP:5200361 (Synonym: 'Prolonged REM sleep') - Score: 0.6123
+2026-03-01 12:47:02 - INFO:   Final Rank 3: HP:0004864 (Synonym: 'Elevated bone marrow ring sideroblast count') - Score: 0.6050
+2026-03-01 12:47:02 - INFO:   Final Rank 4: HP:0034910 (Synonym: 'Increased erythrocyte uroproporphyrin concentration') - Score: 0.5996
+2026-03-01 12:47:02 - INFO:   Final Rank 5: HP:0410276 (Synonym: 'Midline supraumbilical raphe') - Score: 0.5940
+2026-03-01 12:47:02 - INFO:   Final Rank 6: HP:0410073 (Synonym: 'Increased CSF ribose concentration') - Score: 0.5837
+2026-03-01 12:47:02 - INFO:   Final Rank 7: HP:0032372 (Synonym: 'Increased peripheral myeloblast count') - Score: 0.5836
+2026-03-01 12:47:02 - INFO:   Final Rank 8: HP:0011826 (Synonym: 'Philtrum with midline raphe') - Score: 0.5829
+2026-03-01 12:47:02 - INFO:   Final Rank 9: HP:0033131 (Synonym: 'Increased renal medullary echogenicity') - Score: 0.5777
+2026-03-01 12:47:02 - INFO:   Final Rank 10: HP:6001037 (Synonym: 'Punctate pontine perivascular enhancement') - Score: 0.5766
+2026-03-01 12:47:02 - INFO:   Final Rank 11: HP:0003436 (Synonym: 'Prolonged MEPP') - Score: 0.5755
+2026-03-01 12:47:02 - INFO:   Final Rank 12: HP:0003565 (Synonym: 'erythrocyte sedimentation rate raised') - Score: 0.5598
+2026-03-01 12:47:02 - INFO:   Final Rank 13: HP:0033119 (Synonym: 'Elevated right ventricular systolic pressure') - Score: 0.5572
+2026-03-01 12:47:02 - INFO:   Final Rank 14: HP:0025050 (Synonym: 'Elevated brain creatine level by MRS') - Score: 0.5559
+2026-03-01 12:47:02 - INFO: For phrase 'increased signal in median pontine raphe', matched context sentence: 'The magnetic resonance imaging scan showed multiple abnormal features in the posterior fossa including a high T2 signal in the middle cerebellar peduncles bilaterally extending into the deep white matter of the cerebellar hemisphere, a high T2 signal seen within the superior cerebellar peduncles crossing towards the decussation of the superior cerebellar peduncles, the pons is relatively atrophic and there is an element of increased signal in the medial menisci bilaterally and in the median pontine raphe (see figure 1)'
+2026-03-01 12:47:02 - INFO: --- Phrase Search Results for 'tremor in legs' ---
+2026-03-01 12:47:02 - INFO:   Rank 0: HP:0200085 ('Tremor of limbs') - Score: 0.8652
+2026-03-01 12:47:02 - INFO:   Rank 1: HP:0200085 ('Limb tremor') - Score: 0.8579
+2026-03-01 12:47:02 - INFO:   Rank 2: HP:0200085 ('Limb tremor') - Score: 0.8579
+2026-03-01 12:47:02 - INFO:   Rank 3: HP:0001337 ('tremors') - Score: 0.7707
+2026-03-01 12:47:02 - INFO:   Rank 4: HP:0001337 ('Tremors') - Score: 0.7707
+2026-03-01 12:47:02 - INFO:   Rank 5: HP:0001337 ('tremor') - Score: 0.7530
+2026-03-01 12:47:02 - INFO:   Rank 6: HP:0001337 ('Tremor') - Score: 0.7530
+2026-03-01 12:47:02 - INFO:   Rank 7: HP:0001337 ('Tremor') - Score: 0.7530
+2026-03-01 12:47:02 - INFO:   Rank 8: HP:0002080 ('Cerebellar tremor') - Score: 0.7369
+2026-03-01 12:47:02 - INFO:   Rank 9: HP:0031959 ('Leg dystonia') - Score: 0.7235
+2026-03-01 12:47:02 - INFO:   Rank 10: HP:0002346 ('tremor head') - Score: 0.7218
+2026-03-01 12:47:02 - INFO:   Rank 11: HP:0002346 ('head tremor') - Score: 0.7192
+2026-03-01 12:47:02 - INFO:   Rank 12: HP:0002346 ('Head tremor') - Score: 0.7192
+2026-03-01 12:47:02 - INFO:   Rank 13: HP:0002346 ('Head tremor') - Score: 0.7192
+2026-03-01 12:47:02 - INFO:   Rank 14: HP:0002174 ('static tremors') - Score: 0.7178
+2026-03-01 12:47:02 - INFO:   Rank 15: HP:0002346 ('head tremors') - Score: 0.7165
+2026-03-01 12:47:02 - INFO:   Rank 16: HP:0002322 ('rest tremors') - Score: 0.7138
+2026-03-01 12:47:02 - INFO:   Rank 17: HP:0002322 ('Tremor at rest') - Score: 0.7116
+2026-03-01 12:47:02 - INFO:   Rank 18: HP:0002378 ('hand tremors') - Score: 0.7104
+2026-03-01 12:47:02 - INFO:   Rank 19: HP:0002080 ('Intention tremor') - Score: 0.7088
+2026-03-01 12:47:02 - INFO:   Rank 20: HP:0002378 ('hand tremor') - Score: 0.7087
+2026-03-01 12:47:02 - INFO:   Rank 21: HP:0002378 ('Hand tremor') - Score: 0.7087
+2026-03-01 12:47:02 - INFO:   Rank 22: HP:0002378 ('Hand tremor') - Score: 0.7087
+2026-03-01 12:47:02 - INFO:   Rank 23: HP:0002322 ('resting tremors') - Score: 0.7051
+2026-03-01 12:47:02 - INFO:   Rank 24: HP:0002322 ('tremor resting') - Score: 0.7049
+2026-03-01 12:47:02 - INFO:   Rank 25: HP:0032006 ('Lip tremor') - Score: 0.7041
+2026-03-01 12:47:02 - INFO:   Rank 26: HP:0002378 ('tremor hand') - Score: 0.7041
+2026-03-01 12:47:02 - INFO:   Rank 27: HP:0030185 ('Dystonia tremor') - Score: 0.7021
+2026-03-01 12:47:02 - INFO:   Rank 28: HP:0030188 ('Tremor of a body part') - Score: 0.7016
+2026-03-01 12:47:02 - INFO:   Rank 29: HP:0002378 ('hands tremor') - Score: 0.7013
+2026-03-01 12:47:02 - INFO:   Rank 30: HP:0002378 ('tremor hands') - Score: 0.7009
+2026-03-01 12:47:02 - INFO:   Rank 31: HP:0002345 ('Action tremor') - Score: 0.7007
+2026-03-01 12:47:02 - INFO:   Rank 32: HP:0002174 ('static tremor') - Score: 0.7000
+2026-03-01 12:47:02 - INFO:   Rank 33: HP:0002322 ('rest tremor') - Score: 0.6992
+2026-03-01 12:47:02 - INFO:   Rank 34: HP:0002322 ('Rest tremor') - Score: 0.6992
+2026-03-01 12:47:02 - INFO:   Rank 35: HP:0030186 ('Kinetic tremor') - Score: 0.6967
+2026-03-01 12:47:02 - INFO:   Rank 36: HP:0002174 ('Tremor, postural') - Score: 0.6965
+2026-03-01 12:47:02 - INFO:   Rank 37: HP:0012452 ('restless legs') - Score: 0.6955
+2026-03-01 12:47:02 - INFO:   Rank 38: HP:0012452 ('Restless legs') - Score: 0.6955
+2026-03-01 12:47:02 - INFO:   Rank 39: HP:0031947 ('Tongue tremor') - Score: 0.6935
+2026-03-01 12:47:02 - INFO:   Rank 40: HP:0002322 ('resting tremor') - Score: 0.6922
+2026-03-01 12:47:02 - INFO:   Rank 41: HP:0002322 ('Resting tremor') - Score: 0.6922
+2026-03-01 12:47:02 - INFO:   Rank 42: HP:0002322 ('Resting tremor') - Score: 0.6922
+2026-03-01 12:47:02 - INFO:   Rank 43: HP:0002080 ('Terminal tremor') - Score: 0.6921
+2026-03-01 12:47:02 - INFO:   Rank 44: HP:0002174 ('postural tremors') - Score: 0.6896
+2026-03-01 12:47:02 - INFO: --- Final Search Results for 'tremor in legs' (Top 15) ---
+2026-03-01 12:47:02 - INFO:   Final Rank 0: HP:0200085 (Synonym: 'Tremor of limbs') - Score: 0.8652
+2026-03-01 12:47:02 - INFO:   Final Rank 1: HP:0001337 (Synonym: 'tremors') - Score: 0.7707
+2026-03-01 12:47:02 - INFO:   Final Rank 2: HP:0002080 (Synonym: 'Cerebellar tremor') - Score: 0.7369
+2026-03-01 12:47:02 - INFO:   Final Rank 3: HP:0031959 (Synonym: 'Leg dystonia') - Score: 0.7235
+2026-03-01 12:47:02 - INFO:   Final Rank 4: HP:0002346 (Synonym: 'tremor head') - Score: 0.7218
+2026-03-01 12:47:02 - INFO:   Final Rank 5: HP:0002174 (Synonym: 'static tremors') - Score: 0.7178
+2026-03-01 12:47:02 - INFO:   Final Rank 6: HP:0002322 (Synonym: 'rest tremors') - Score: 0.7138
+2026-03-01 12:47:02 - INFO:   Final Rank 7: HP:0002378 (Synonym: 'hand tremors') - Score: 0.7104
+2026-03-01 12:47:02 - INFO:   Final Rank 8: HP:0032006 (Synonym: 'Lip tremor') - Score: 0.7041
+2026-03-01 12:47:02 - INFO:   Final Rank 9: HP:0030185 (Synonym: 'Dystonia tremor') - Score: 0.7021
+2026-03-01 12:47:02 - INFO:   Final Rank 10: HP:0030188 (Synonym: 'Tremor of a body part') - Score: 0.7016
+2026-03-01 12:47:02 - INFO:   Final Rank 11: HP:0002345 (Synonym: 'Action tremor') - Score: 0.7007
+2026-03-01 12:47:02 - INFO:   Final Rank 12: HP:0030186 (Synonym: 'Kinetic tremor') - Score: 0.6967
+2026-03-01 12:47:02 - INFO:   Final Rank 13: HP:0012452 (Synonym: 'restless legs') - Score: 0.6955
+2026-03-01 12:47:02 - INFO:   Final Rank 14: HP:0031947 (Synonym: 'Tongue tremor') - Score: 0.6935
+2026-03-01 12:47:02 - INFO: For phrase 'tremor in legs', matched context sentence: 'however, he occasionally noticed a tremor in his legs, head or a shake throughout his body'
+2026-03-01 12:47:02 - INFO: --- Phrase Search Results for 'tremor in head' ---
+2026-03-01 12:47:02 - INFO:   Rank 0: HP:0002346 ('tremor head') - Score: 0.9615
+2026-03-01 12:47:02 - INFO:   Rank 1: HP:0002346 ('head tremors') - Score: 0.9603
+2026-03-01 12:47:02 - INFO:   Rank 2: HP:0002346 ('head tremor') - Score: 0.9492
+2026-03-01 12:47:02 - INFO:   Rank 3: HP:0002346 ('Head tremor') - Score: 0.9492
+2026-03-01 12:47:02 - INFO:   Rank 4: HP:0002346 ('Head tremor') - Score: 0.9492
+2026-03-01 12:47:02 - INFO:   Rank 5: HP:0001337 ('tremors') - Score: 0.8273
+2026-03-01 12:47:02 - INFO:   Rank 6: HP:0001337 ('Tremors') - Score: 0.8273
+2026-03-01 12:47:02 - INFO:   Rank 7: HP:0001337 ('tremor') - Score: 0.7993
+2026-03-01 12:47:02 - INFO:   Rank 8: HP:0001337 ('Tremor') - Score: 0.7993
+2026-03-01 12:47:02 - INFO:   Rank 9: HP:0001337 ('Tremor') - Score: 0.7993
+2026-03-01 12:47:02 - INFO:   Rank 10: HP:0002080 ('Cerebellar tremor') - Score: 0.7908
+2026-03-01 12:47:02 - INFO:   Rank 11: HP:0002378 ('hand tremors') - Score: 0.7885
+2026-03-01 12:47:02 - INFO:   Rank 12: HP:0002378 ('hand tremor') - Score: 0.7820
+2026-03-01 12:47:02 - INFO:   Rank 13: HP:0002378 ('Hand tremor') - Score: 0.7820
+2026-03-01 12:47:02 - INFO:   Rank 14: HP:0002378 ('Hand tremor') - Score: 0.7820
+2026-03-01 12:47:02 - INFO:   Rank 15: HP:0200085 ('Tremor of limbs') - Score: 0.7818
+2026-03-01 12:47:02 - INFO:   Rank 16: HP:0002174 ('static tremors') - Score: 0.7705
+2026-03-01 12:47:02 - INFO:   Rank 17: HP:0002174 ('static tremor') - Score: 0.7612
+2026-03-01 12:47:02 - INFO:   Rank 18: HP:0006961 ('jerking head') - Score: 0.7607
+2026-03-01 12:47:02 - INFO:   Rank 19: HP:0002378 ('hands tremor') - Score: 0.7580
+2026-03-01 12:47:02 - INFO:   Rank 20: HP:0002378 ('Tremor of hand') - Score: 0.7573
+2026-03-01 12:47:02 - INFO:   Rank 21: HP:0006961 ('Jerking head movements') - Score: 0.7572
+2026-03-01 12:47:02 - INFO:   Rank 22: HP:0002378 ('Tremor of hands') - Score: 0.7543
+2026-03-01 12:47:02 - INFO:   Rank 23: HP:0002378 ('tremor of hands') - Score: 0.7543
+2026-03-01 12:47:02 - INFO:   Rank 24: HP:0002345 ('Action tremor') - Score: 0.7531
+2026-03-01 12:47:02 - INFO:   Rank 25: HP:0006961 ('Jerky head movements') - Score: 0.7522
+2026-03-01 12:47:02 - INFO:   Rank 26: HP:0002378 ('hands tremors') - Score: 0.7488
+2026-03-01 12:47:02 - INFO:   Rank 27: HP:0002378 ('tremor hand') - Score: 0.7460
+2026-03-01 12:47:02 - INFO:   Rank 28: HP:0001337 ('has a tremor') - Score: 0.7431
+2026-03-01 12:47:02 - INFO:   Rank 29: HP:0002378 ('tremor hands') - Score: 0.7418
+2026-03-01 12:47:02 - INFO:   Rank 30: HP:0002378 ('tremors in hands') - Score: 0.7414
+2026-03-01 12:47:02 - INFO:   Rank 31: HP:0030186 ('Kinetic tremor') - Score: 0.7403
+2026-03-01 12:47:02 - INFO:   Rank 32: HP:0002322 ('rest tremors') - Score: 0.7379
+2026-03-01 12:47:02 - INFO:   Rank 33: HP:0200085 ('Limb tremor') - Score: 0.7347
+2026-03-01 12:47:02 - INFO:   Rank 34: HP:0200085 ('Limb tremor') - Score: 0.7347
+2026-03-01 12:47:02 - INFO:   Rank 35: HP:0002080 ('Intention tremor') - Score: 0.7347
+2026-03-01 12:47:02 - INFO:   Rank 36: HP:0006961 ('head jerking') - Score: 0.7318
+2026-03-01 12:47:02 - INFO:   Rank 37: HP:0006961 ('Head jerking') - Score: 0.7318
+2026-03-01 12:47:02 - INFO:   Rank 38: HP:0002322 ('rest tremor') - Score: 0.7317
+2026-03-01 12:47:02 - INFO:   Rank 39: HP:0002322 ('Rest tremor') - Score: 0.7317
+2026-03-01 12:47:02 - INFO:   Rank 40: HP:0002457 ('Abnormal head movements') - Score: 0.7304
+2026-03-01 12:47:02 - INFO:   Rank 41: HP:0002457 ('Abnormal head movements') - Score: 0.7304
+2026-03-01 12:47:02 - INFO:   Rank 42: HP:0001337 ('d tremors') - Score: 0.7298
+2026-03-01 12:47:02 - INFO:   Rank 43: HP:0030188 ('Tremor of a body part') - Score: 0.7285
+2026-03-01 12:47:02 - INFO:   Rank 44: HP:0002322 ('Tremor at rest') - Score: 0.7240
+2026-03-01 12:47:02 - INFO: --- Final Search Results for 'tremor in head' (Top 12) ---
+2026-03-01 12:47:02 - INFO:   Final Rank 0: HP:0002346 (Synonym: 'tremor head') - Score: 0.9615
+2026-03-01 12:47:02 - INFO:   Final Rank 1: HP:0001337 (Synonym: 'tremors') - Score: 0.8273
+2026-03-01 12:47:02 - INFO:   Final Rank 2: HP:0002080 (Synonym: 'Cerebellar tremor') - Score: 0.7908
+2026-03-01 12:47:02 - INFO:   Final Rank 3: HP:0002378 (Synonym: 'hand tremors') - Score: 0.7885
+2026-03-01 12:47:02 - INFO:   Final Rank 4: HP:0200085 (Synonym: 'Tremor of limbs') - Score: 0.7818
+2026-03-01 12:47:02 - INFO:   Final Rank 5: HP:0002174 (Synonym: 'static tremors') - Score: 0.7705
+2026-03-01 12:47:02 - INFO:   Final Rank 6: HP:0006961 (Synonym: 'jerking head') - Score: 0.7607
+2026-03-01 12:47:02 - INFO:   Final Rank 7: HP:0002345 (Synonym: 'Action tremor') - Score: 0.7531
+2026-03-01 12:47:02 - INFO:   Final Rank 8: HP:0030186 (Synonym: 'Kinetic tremor') - Score: 0.7403
+2026-03-01 12:47:02 - INFO:   Final Rank 9: HP:0002322 (Synonym: 'rest tremors') - Score: 0.7379
+2026-03-01 12:47:02 - INFO:   Final Rank 10: HP:0002457 (Synonym: 'Abnormal head movements') - Score: 0.7304
+2026-03-01 12:47:02 - INFO:   Final Rank 11: HP:0030188 (Synonym: 'Tremor of a body part') - Score: 0.7285
+2026-03-01 12:47:02 - INFO: For phrase 'tremor in head', matched context sentence: 'however, he occasionally noticed a tremor in his legs, head or a shake throughout his body'
+2026-03-01 12:47:02 - INFO: --- Phrase Search Results for 'whole body shake' ---
+2026-03-01 12:47:02 - INFO:   Rank 0: HP:5200019 ('Stereotypic whole-body movements') - Score: 0.6678
+2026-03-01 12:47:02 - INFO:   Rank 1: HP:0200085 ('Involuntary shaking of limb') - Score: 0.6508
+2026-03-01 12:47:02 - INFO:   Rank 2: HP:0001336 ('Jerking') - Score: 0.6297
+2026-03-01 12:47:02 - INFO:   Rank 3: HP:0006961 ('jerking head') - Score: 0.6288
+2026-03-01 12:47:02 - INFO:   Rank 4: HP:0033047 ('Body ache') - Score: 0.6279
+2026-03-01 12:47:02 - INFO:   Rank 5: HP:0002346 ('tremor head') - Score: 0.6230
+2026-03-01 12:47:02 - INFO:   Rank 6: HP:0012172 ('Stereotypical body rocking') - Score: 0.6196
+2026-03-01 12:47:02 - INFO:   Rank 7: HP:0030188 ('Tremor of a body part') - Score: 0.6178
+2026-03-01 12:47:02 - INFO:   Rank 8: HP:5200019 ('abnormal movements of the whole body') - Score: 0.6166
+2026-03-01 12:47:02 - INFO:   Rank 9: HP:0006961 ('head jerking') - Score: 0.6160
+2026-03-01 12:47:02 - INFO:   Rank 10: HP:0006961 ('Head jerking') - Score: 0.6160
+2026-03-01 12:47:02 - INFO:   Rank 11: HP:0100248 ('Ballismus') - Score: 0.6150
+2026-03-01 12:47:02 - INFO:   Rank 12: HP:0002174 ('static tremor') - Score: 0.6143
+2026-03-01 12:47:02 - INFO:   Rank 13: HP:0034509 ('Spheroid bodies') - Score: 0.6134
+2026-03-01 12:47:02 - INFO:   Rank 14: HP:5200069 ('Spinning') - Score: 0.6121
+2026-03-01 12:47:02 - INFO:   Rank 15: HP:0002174 ('static tremors') - Score: 0.6094
+2026-03-01 12:47:02 - INFO:   Rank 16: HP:0011173 ('Hypokinetic seizure') - Score: 0.6079
+2026-03-01 12:47:02 - INFO:   Rank 17: HP:0002322 ('tremor resting') - Score: 0.6077
+2026-03-01 12:47:02 - INFO:   Rank 18: HP:0002080 ('Cerebellar tremor') - Score: 0.6058
+2026-03-01 12:47:02 - INFO:   Rank 19: HP:0030842 ('Choking episodes') - Score: 0.6045
+2026-03-01 12:47:02 - INFO:   Rank 20: HP:0001483 ('eye poking') - Score: 0.6035
+2026-03-01 12:47:02 - INFO:   Rank 21: HP:0001483 ('Eye poking') - Score: 0.6035
+2026-03-01 12:47:02 - INFO:   Rank 22: HP:0002322 ('rest tremor') - Score: 0.6021
+2026-03-01 12:47:02 - INFO:   Rank 23: HP:0002322 ('Rest tremor') - Score: 0.6021
+2026-03-01 12:47:02 - INFO:   Rank 24: HP:0012050 ('generalized anasarca') - Score: 0.6012
+2026-03-01 12:47:02 - INFO:   Rank 25: HP:0003306 ('Rigid spine') - Score: 0.6005
+2026-03-01 12:47:02 - INFO:   Rank 26: HP:0002346 ('head tremor') - Score: 0.5995
+2026-03-01 12:47:02 - INFO:   Rank 27: HP:0002346 ('Head tremor') - Score: 0.5995
+2026-03-01 12:47:02 - INFO:   Rank 28: HP:0002346 ('Head tremor') - Score: 0.5995
+2026-03-01 12:47:02 - INFO:   Rank 29: HP:0030186 ('Kinetic tremor') - Score: 0.5987
+2026-03-01 12:47:02 - INFO:   Rank 30: HP:0032887 ('Generalised atonic seizure') - Score: 0.5973
+2026-03-01 12:47:02 - INFO:   Rank 31: HP:0002411 ('myokymia') - Score: 0.5971
+2026-03-01 12:47:02 - INFO:   Rank 32: HP:0002411 ('Myokymia') - Score: 0.5971
+2026-03-01 12:47:02 - INFO:   Rank 33: HP:0010818 ('Generalised hypertonic seizure') - Score: 0.5971
+2026-03-01 12:47:02 - INFO:   Rank 34: HP:0010818 ('Generalized hypertonic seizure') - Score: 0.5964
+2026-03-01 12:47:02 - INFO:   Rank 35: HP:0003201 ('Breakdown of skeletal muscle') - Score: 0.5961
+2026-03-01 12:47:02 - INFO:   Rank 36: HP:0002322 ('resting tremor') - Score: 0.5959
+2026-03-01 12:47:02 - INFO:   Rank 37: HP:0002322 ('Resting tremor') - Score: 0.5959
+2026-03-01 12:47:02 - INFO:   Rank 38: HP:0002322 ('Resting tremor') - Score: 0.5959
+2026-03-01 12:47:02 - INFO:   Rank 39: HP:0011173 ('Hypokinetic seizures') - Score: 0.5938
+2026-03-01 12:47:02 - INFO:   Rank 40: HP:0006961 ('Jerking head movements') - Score: 0.5928
+2026-03-01 12:47:02 - INFO:   Rank 41: HP:0012477 ('Shakey voice') - Score: 0.5916
+2026-03-01 12:47:02 - INFO:   Rank 42: HP:0011173 ('Focal hypokinetic seizure') - Score: 0.5916
+2026-03-01 12:47:02 - INFO:   Rank 43: HP:0004326 ('cachexia') - Score: 0.5908
+2026-03-01 12:47:02 - INFO:   Rank 44: HP:0004326 ('Cachexia') - Score: 0.5908
+2026-03-01 12:47:02 - INFO: --- Final Search Results for 'whole body shake' (Top 15) ---
+2026-03-01 12:47:02 - INFO:   Final Rank 0: HP:5200019 (Synonym: 'Stereotypic whole-body movements') - Score: 0.6678
+2026-03-01 12:47:02 - INFO:   Final Rank 1: HP:0200085 (Synonym: 'Involuntary shaking of limb') - Score: 0.6508
+2026-03-01 12:47:02 - INFO:   Final Rank 2: HP:0001336 (Synonym: 'Jerking') - Score: 0.6297
+2026-03-01 12:47:02 - INFO:   Final Rank 3: HP:0006961 (Synonym: 'jerking head') - Score: 0.6288
+2026-03-01 12:47:02 - INFO:   Final Rank 4: HP:0033047 (Synonym: 'Body ache') - Score: 0.6279
+2026-03-01 12:47:02 - INFO:   Final Rank 5: HP:0002346 (Synonym: 'tremor head') - Score: 0.6230
+2026-03-01 12:47:02 - INFO:   Final Rank 6: HP:0012172 (Synonym: 'Stereotypical body rocking') - Score: 0.6196
+2026-03-01 12:47:02 - INFO:   Final Rank 7: HP:0030188 (Synonym: 'Tremor of a body part') - Score: 0.6178
+2026-03-01 12:47:02 - INFO:   Final Rank 8: HP:0100248 (Synonym: 'Ballismus') - Score: 0.6150
+2026-03-01 12:47:02 - INFO:   Final Rank 9: HP:0002174 (Synonym: 'static tremor') - Score: 0.6143
+2026-03-01 12:47:02 - INFO:   Final Rank 10: HP:0034509 (Synonym: 'Spheroid bodies') - Score: 0.6134
+2026-03-01 12:47:02 - INFO:   Final Rank 11: HP:5200069 (Synonym: 'Spinning') - Score: 0.6121
+2026-03-01 12:47:02 - INFO:   Final Rank 12: HP:0011173 (Synonym: 'Hypokinetic seizure') - Score: 0.6079
+2026-03-01 12:47:02 - INFO:   Final Rank 13: HP:0002322 (Synonym: 'tremor resting') - Score: 0.6077
+2026-03-01 12:47:02 - INFO:   Final Rank 14: HP:0002080 (Synonym: 'Cerebellar tremor') - Score: 0.6058
+2026-03-01 12:47:02 - INFO: For phrase 'whole body shake', matched context sentence: 'however, he occasionally noticed a tremor in his legs, head or a shake throughout his body'
+2026-03-01 12:47:02 - INFO: --- Phrase Search Results for 'worse tremor in right hand' ---
+2026-03-01 12:47:02 - INFO:   Rank 0: HP:0002378 ('tremor hands') - Score: 0.6098
+2026-03-01 12:47:02 - INFO:   Rank 1: HP:0002378 ('tremor hand') - Score: 0.6085
+2026-03-01 12:47:02 - INFO:   Rank 2: HP:0002322 ('Tremor at rest') - Score: 0.5904
+2026-03-01 12:47:02 - INFO:   Rank 3: HP:0002378 ('hands tremor') - Score: 0.5811
+2026-03-01 12:47:02 - INFO:   Rank 4: HP:0002378 ('hand tremor') - Score: 0.5801
+2026-03-01 12:47:02 - INFO:   Rank 5: HP:0002378 ('Hand tremor') - Score: 0.5801
+2026-03-01 12:47:02 - INFO:   Rank 6: HP:0002378 ('Hand tremor') - Score: 0.5801
+2026-03-01 12:47:02 - INFO:   Rank 7: HP:0002378 ('Tremor of hand') - Score: 0.5799
+2026-03-01 12:47:02 - INFO:   Rank 8: HP:0002378 ('Tremor of hands') - Score: 0.5754
+2026-03-01 12:47:02 - INFO:   Rank 9: HP:0002378 ('tremor of hands') - Score: 0.5754
+2026-03-01 12:47:02 - INFO:   Rank 10: HP:0002378 ('tremors in hands') - Score: 0.5647
+2026-03-01 12:47:02 - INFO:   Rank 11: HP:0002378 ('hands tremors') - Score: 0.5641
+2026-03-01 12:47:02 - INFO:   Rank 12: HP:0002378 ('hand tremors') - Score: 0.5630
+2026-03-01 12:47:02 - INFO:   Rank 13: HP:0002322 ('rest tremor') - Score: 0.5497
+2026-03-01 12:47:02 - INFO:   Rank 14: HP:0002322 ('Rest tremor') - Score: 0.5497
+2026-03-01 12:47:02 - INFO:   Rank 15: HP:0001337 ('d tremors') - Score: 0.5365
+2026-03-01 12:47:02 - INFO:   Rank 16: HP:0002322 ('rest tremors') - Score: 0.5338
+2026-03-01 12:47:02 - INFO:   Rank 17: HP:0002322 ('resting tremor') - Score: 0.5307
+2026-03-01 12:47:02 - INFO:   Rank 18: HP:0002322 ('Resting tremor') - Score: 0.5307
+2026-03-01 12:47:02 - INFO:   Rank 19: HP:0002322 ('Resting tremor') - Score: 0.5307
+2026-03-01 12:47:02 - INFO:   Rank 20: HP:0002322 ('tremor resting') - Score: 0.5242
+2026-03-01 12:47:02 - INFO:   Rank 21: HP:0030665 ('action-exacerbated rubral tremor') - Score: 0.5234
+2026-03-01 12:47:02 - INFO:   Rank 22: HP:0002322 ('resting tremors') - Score: 0.5223
+2026-03-01 12:47:02 - INFO:   Rank 23: HP:0002322 ('Parkinsonian tremor') - Score: 0.5122
+2026-03-01 12:47:02 - INFO:   Rank 24: HP:0002080 ('Terminal tremor') - Score: 0.5073
+2026-03-01 12:47:02 - INFO:   Rank 25: HP:0030186 ('Kinetic tremor') - Score: 0.4947
+2026-03-01 12:47:02 - INFO:   Rank 26: HP:0002305 ('athetoid movements') - Score: 0.4923
+2026-03-01 12:47:02 - INFO:   Rank 27: HP:0002305 ('Athetoid movements') - Score: 0.4923
+2026-03-01 12:47:02 - INFO:   Rank 28: HP:0002305 ('athetoid movement') - Score: 0.4900
+2026-03-01 12:47:02 - INFO:   Rank 29: HP:0030665 ('rubral tremor') - Score: 0.4899
+2026-03-01 12:47:02 - INFO:   Rank 30: HP:0030665 ('Rubral tremor') - Score: 0.4899
+2026-03-01 12:47:02 - INFO:   Rank 31: HP:0002345 ('Ataxic tremor') - Score: 0.4829
+2026-03-01 12:47:02 - INFO:   Rank 32: HP:6000666 ('Right ventricular regional dyskinesia') - Score: 0.4822
+2026-03-01 12:47:02 - INFO:   Rank 33: HP:0002080 ('Intention tremor') - Score: 0.4803
+2026-03-01 12:47:02 - INFO:   Rank 34: HP:0025013 ('Decerebrate rigidity') - Score: 0.4783
+2026-03-01 12:47:02 - INFO:   Rank 35: HP:0030665 ('postural-exacerbated rubral tremor') - Score: 0.4768
+2026-03-01 12:47:02 - INFO:   Rank 36: HP:0030185 ('Dystonia tremor') - Score: 0.4739
+2026-03-01 12:47:02 - INFO:   Rank 37: HP:0011173 ('Focal hypokinetic seizure') - Score: 0.4739
+2026-03-01 12:47:02 - INFO:   Rank 38: HP:0001337 ('tremor') - Score: 0.4706
+2026-03-01 12:47:02 - INFO:   Rank 39: HP:0001337 ('Tremor') - Score: 0.4706
+2026-03-01 12:47:02 - INFO:   Rank 40: HP:0001337 ('Tremor') - Score: 0.4706
+2026-03-01 12:47:02 - INFO:   Rank 41: HP:0030188 ('Tremor by anatomical site') - Score: 0.4683
+2026-03-01 12:47:02 - INFO:   Rank 42: HP:0001337 ('has a tremor') - Score: 0.4668
+2026-03-01 12:47:02 - INFO:   Rank 43: HP:0032718 ('Focal motor seizure with dystonia') - Score: 0.4656
+2026-03-01 12:47:02 - INFO:   Rank 44: HP:0012834 ('Right') - Score: 0.4637
+2026-03-01 12:47:02 - INFO: --- Final Search Results for 'worse tremor in right hand' (Top 15) ---
+2026-03-01 12:47:02 - INFO:   Final Rank 0: HP:0002378 (Synonym: 'tremor hands') - Score: 0.6098
+2026-03-01 12:47:02 - INFO:   Final Rank 1: HP:0002322 (Synonym: 'Tremor at rest') - Score: 0.5904
+2026-03-01 12:47:02 - INFO:   Final Rank 2: HP:0001337 (Synonym: 'd tremors') - Score: 0.5365
+2026-03-01 12:47:02 - INFO:   Final Rank 3: HP:0030665 (Synonym: 'action-exacerbated rubral tremor') - Score: 0.5234
+2026-03-01 12:47:02 - INFO:   Final Rank 4: HP:0002080 (Synonym: 'Terminal tremor') - Score: 0.5073
+2026-03-01 12:47:02 - INFO:   Final Rank 5: HP:0030186 (Synonym: 'Kinetic tremor') - Score: 0.4947
+2026-03-01 12:47:02 - INFO:   Final Rank 6: HP:0002305 (Synonym: 'athetoid movements') - Score: 0.4923
+2026-03-01 12:47:02 - INFO:   Final Rank 7: HP:0002345 (Synonym: 'Ataxic tremor') - Score: 0.4829
+2026-03-01 12:47:02 - INFO:   Final Rank 8: HP:6000666 (Synonym: 'Right ventricular regional dyskinesia') - Score: 0.4822
+2026-03-01 12:47:02 - INFO:   Final Rank 9: HP:0025013 (Synonym: 'Decerebrate rigidity') - Score: 0.4783
+2026-03-01 12:47:02 - INFO:   Final Rank 10: HP:0030185 (Synonym: 'Dystonia tremor') - Score: 0.4739
+2026-03-01 12:47:02 - INFO:   Final Rank 11: HP:0011173 (Synonym: 'Focal hypokinetic seizure') - Score: 0.4739
+2026-03-01 12:47:02 - INFO:   Final Rank 12: HP:0030188 (Synonym: 'Tremor by anatomical site') - Score: 0.4683
+2026-03-01 12:47:02 - INFO:   Final Rank 13: HP:0032718 (Synonym: 'Focal motor seizure with dystonia') - Score: 0.4656
+2026-03-01 12:47:02 - INFO:   Final Rank 14: HP:0012834 (Synonym: 'Right') - Score: 0.4637
+2026-03-01 12:47:02 - INFO: For phrase 'worse tremor in right hand', matched context sentence: 'The tremor was worse in his right hand, and he experienced intermittently numbness in the same hand'
+2026-03-01 12:47:02 - INFO: --- Phrase Search Results for 'intermittent numbness in right hand' ---
+2026-03-01 12:47:02 - INFO:   Rank 0: HP:0040293 ('Right hemiplegia') - Score: 0.5608
+2026-03-01 12:47:02 - INFO:   Rank 1: HP:0040293 ('Hemiplegia (right)') - Score: 0.5407
+2026-03-01 12:47:02 - INFO:   Rank 2: HP:0033748 ('Numbness') - Score: 0.5038
+2026-03-01 12:47:02 - INFO:   Rank 3: HP:0002254 ('Intermittent diarrhoea') - Score: 0.4830
+2026-03-01 12:47:02 - INFO:   Rank 4: HP:0002254 ('Intermittent diarrhea') - Score: 0.4790
+2026-03-01 12:47:02 - INFO:   Rank 5: HP:0001046 ('Intermittent jaundice') - Score: 0.4673
+2026-03-01 12:47:02 - INFO:   Rank 6: HP:0011973 ('Intermittent lack of energy') - Score: 0.4573
+2026-03-01 12:47:02 - INFO:   Rank 7: HP:0004889 ('Intermittent episodes of respiratory insufficiency due to muscle weakness') - Score: 0.4545
+2026-03-01 12:47:02 - INFO:   Rank 8: HP:0430045 ('Radiation into right arm') - Score: 0.4501
+2026-03-01 12:47:02 - INFO:   Rank 9: HP:0030213 ('Emotional Numbness') - Score: 0.4443
+2026-03-01 12:47:02 - INFO:   Rank 10: HP:0012799 ('Unilateral facial weakness') - Score: 0.4430
+2026-03-01 12:47:02 - INFO:   Rank 11: HP:0005964 ('Intermittent hypothermia') - Score: 0.4422
+2026-03-01 12:47:02 - INFO:   Rank 12: HP:0005964 ('Intermittent hypothermia') - Score: 0.4422
+2026-03-01 12:47:02 - INFO:   Rank 13: HP:0001954 ('Intermittent fever') - Score: 0.4421
+2026-03-01 12:47:02 - INFO:   Rank 14: HP:0030237 ('hand muscle weakness') - Score: 0.4371
+2026-03-01 12:47:02 - INFO:   Rank 15: HP:0030237 ('Hand muscle weakness') - Score: 0.4371
+2026-03-01 12:47:02 - INFO:   Rank 16: HP:0030237 ('Hand muscle weakness') - Score: 0.4371
+2026-03-01 12:47:02 - INFO:   Rank 17: HP:5200304 ('Short N1 sleep') - Score: 0.4361
+2026-03-01 12:47:02 - INFO:   Rank 18: HP:0033660 ('tingling and numbness in the hand.') - Score: 0.4359
+2026-03-01 12:47:02 - INFO:   Rank 19: HP:0001046 ('Intermittent icterus') - Score: 0.4344
+2026-03-01 12:47:02 - INFO:   Rank 20: HP:0012799 ('Unilateral facial muscle weakness') - Score: 0.4338
+2026-03-01 12:47:02 - INFO:   Rank 21: HP:0031796 ('Intermittent') - Score: 0.4337
+2026-03-01 12:47:02 - INFO:   Rank 22: HP:0012834 ('Right') - Score: 0.4337
+2026-03-01 12:47:02 - INFO:   Rank 23: HP:0002788 ('Recurrent upper respiratory infection') - Score: 0.4334
+2026-03-01 12:47:02 - INFO:   Rank 24: HP:0000017 ('nocturia') - Score: 0.4282
+2026-03-01 12:47:02 - INFO:   Rank 25: HP:0000017 ('Nocturia') - Score: 0.4282
+2026-03-01 12:47:02 - INFO:   Rank 26: HP:0009005 ('Intrinsic hand muscle weakness') - Score: 0.4280
+2026-03-01 12:47:02 - INFO:   Rank 27: HP:0033660 ('Hand paresthesia') - Score: 0.4276
+2026-03-01 12:47:02 - INFO:   Rank 28: HP:0012194 ('Episodic hemiplegia') - Score: 0.4274
+2026-03-01 12:47:02 - INFO:   Rank 29: HP:0005941 ('Intermittent hyperpnea at rest') - Score: 0.4271
+2026-03-01 12:47:02 - INFO:   Rank 30: HP:0003401 ('paresthesia (numbness/tingling)') - Score: 0.4263
+2026-03-01 12:47:02 - INFO:   Rank 31: HP:0002788 ('Recurrent upper respiratory infections') - Score: 0.4263
+2026-03-01 12:47:02 - INFO:   Rank 32: HP:0002254 ('Episodic diarrhea') - Score: 0.4244
+2026-03-01 12:47:02 - INFO:   Rank 33: HP:0002254 ('Episodic diarrhoea') - Score: 0.4237
+2026-03-01 12:47:02 - INFO:   Rank 34: HP:0040313 ('intermittent oligoarthritis') - Score: 0.4214
+2026-03-01 12:47:02 - INFO:   Rank 35: HP:5200362 ('Short NREM sleep') - Score: 0.4205
+2026-03-01 12:47:02 - INFO:   Rank 36: HP:0001269 ('Weakness of one side of body') - Score: 0.4198
+2026-03-01 12:47:02 - INFO:   Rank 37: HP:0009280 ('Short ring finger') - Score: 0.4190
+2026-03-01 12:47:02 - INFO:   Rank 38: HP:0009380 ('Hand oligodactyly') - Score: 0.4183
+2026-03-01 12:47:02 - INFO:   Rank 39: HP:0002028 ('Diarrhea, recurrent') - Score: 0.4162
+2026-03-01 12:47:02 - INFO:   Rank 40: HP:0001269 ('hemiparesis (weakness on one side)') - Score: 0.4158
+2026-03-01 12:47:02 - INFO:   Rank 41: HP:0002041 ('intractable diarrhea') - Score: 0.4153
+2026-03-01 12:47:02 - INFO:   Rank 42: HP:0002041 ('Intractable diarrhea') - Score: 0.4153
+2026-03-01 12:47:02 - INFO:   Rank 43: HP:0002574 ('Intermittent abdominal pain') - Score: 0.4150
+2026-03-01 12:47:02 - INFO:   Rank 44: HP:0012799 ('Weakness of one side of the face') - Score: 0.4147
+2026-03-01 12:47:02 - INFO: --- Final Search Results for 'intermittent numbness in right hand' (Top 15) ---
+2026-03-01 12:47:02 - INFO:   Final Rank 0: HP:0040293 (Synonym: 'Right hemiplegia') - Score: 0.5608
+2026-03-01 12:47:02 - INFO:   Final Rank 1: HP:0033748 (Synonym: 'Numbness') - Score: 0.5038
+2026-03-01 12:47:02 - INFO:   Final Rank 2: HP:0002254 (Synonym: 'Intermittent diarrhoea') - Score: 0.4830
+2026-03-01 12:47:02 - INFO:   Final Rank 3: HP:0001046 (Synonym: 'Intermittent jaundice') - Score: 0.4673
+2026-03-01 12:47:02 - INFO:   Final Rank 4: HP:0011973 (Synonym: 'Intermittent lack of energy') - Score: 0.4573
+2026-03-01 12:47:02 - INFO:   Final Rank 5: HP:0004889 (Synonym: 'Intermittent episodes of respiratory insufficiency due to muscle weakness') - Score: 0.4545
+2026-03-01 12:47:02 - INFO:   Final Rank 6: HP:0430045 (Synonym: 'Radiation into right arm') - Score: 0.4501
+2026-03-01 12:47:02 - INFO:   Final Rank 7: HP:0030213 (Synonym: 'Emotional Numbness') - Score: 0.4443
+2026-03-01 12:47:02 - INFO:   Final Rank 8: HP:0012799 (Synonym: 'Unilateral facial weakness') - Score: 0.4430
+2026-03-01 12:47:02 - INFO:   Final Rank 9: HP:0005964 (Synonym: 'Intermittent hypothermia') - Score: 0.4422
+2026-03-01 12:47:02 - INFO:   Final Rank 10: HP:0001954 (Synonym: 'Intermittent fever') - Score: 0.4421
+2026-03-01 12:47:02 - INFO:   Final Rank 11: HP:0030237 (Synonym: 'hand muscle weakness') - Score: 0.4371
+2026-03-01 12:47:02 - INFO:   Final Rank 12: HP:5200304 (Synonym: 'Short N1 sleep') - Score: 0.4361
+2026-03-01 12:47:02 - INFO:   Final Rank 13: HP:0033660 (Synonym: 'tingling and numbness in the hand.') - Score: 0.4359
+2026-03-01 12:47:02 - INFO:   Final Rank 14: HP:0031796 (Synonym: 'Intermittent') - Score: 0.4337
+2026-03-01 12:47:02 - INFO: For phrase 'intermittent numbness in right hand', matched context sentence: 'The tremor was worse in his right hand, and he experienced intermittently numbness in the same hand'
+2026-03-01 12:47:02 - INFO: --- Phrase Search Results for 'difficulties with fine motor tasks (e.g. doing shirt buttons, cooking, dropping things)' ---
+2026-03-01 12:47:02 - INFO:   Rank 0: HP:0007010 ('fine motor skill dysfunction') - Score: 0.6673
+2026-03-01 12:47:02 - INFO:   Rank 1: HP:0007010 ('Fine motor skill dysfunction') - Score: 0.6673
+2026-03-01 12:47:02 - INFO:   Rank 2: HP:0007010 ('Impaired fine motor skills') - Score: 0.6651
+2026-03-01 12:47:02 - INFO:   Rank 3: HP:0007010 ('Fine motor disability') - Score: 0.6254
+2026-03-01 12:47:02 - INFO:   Rank 4: HP:0007010 ('Fine motor impairment') - Score: 0.6025
+2026-03-01 12:47:02 - INFO:   Rank 5: HP:0007010 ('Poor fine motor coordination') - Score: 0.6008
+2026-03-01 12:47:02 - INFO:   Rank 6: HP:0010862 ('Delayed fine motor development') - Score: 0.5949
+2026-03-01 12:47:02 - INFO:   Rank 7: HP:0004302 ('Functional motor problems') - Score: 0.5852
+2026-03-01 12:47:02 - INFO:   Rank 8: HP:0002194 ('Delayed motor skills') - Score: 0.5722
+2026-03-01 12:47:02 - INFO:   Rank 9: HP:0001270 ('Delay in development of motor milestones') - Score: 0.5664
+2026-03-01 12:47:02 - INFO:   Rank 10: HP:0001270 ('Delayed motor milestones') - Score: 0.5663
+2026-03-01 12:47:02 - INFO:   Rank 11: HP:0002075 ('Difficulty performing quick and alternating movements') - Score: 0.5592
+2026-03-01 12:47:02 - INFO:   Rank 12: HP:0001270 ('Delayed development of motor milestones') - Score: 0.5582
+2026-03-01 12:47:02 - INFO:   Rank 13: HP:0001270 ('Slow development of motor milestones') - Score: 0.5495
+2026-03-01 12:47:02 - INFO:   Rank 14: HP:0002311 ('Difficulties in coordination') - Score: 0.5453
+2026-03-01 12:47:02 - INFO:   Rank 15: HP:0004302 ('Functional motor deficit') - Score: 0.5440
+2026-03-01 12:47:02 - INFO:   Rank 16: HP:0002194 ('Delayed gross motor milestones') - Score: 0.5430
+2026-03-01 12:47:02 - INFO:   Rank 17: HP:0001288 ('Difficulty in walking') - Score: 0.5392
+2026-03-01 12:47:02 - INFO:   Rank 18: HP:0002311 ('Poor motor coordination') - Score: 0.5372
+2026-03-01 12:47:02 - INFO:   Rank 19: HP:0001270 ('Motor delay') - Score: 0.5359
+2026-03-01 12:47:02 - INFO:   Rank 20: HP:0002194 ('Delayed attainment of gross motor milestones') - Score: 0.5350
+2026-03-01 12:47:02 - INFO:   Rank 21: HP:0030511 ('Difficulty seeing moving objects') - Score: 0.5347
+2026-03-01 12:47:02 - INFO:   Rank 22: HP:0002194 ('Delayed gross motor skills') - Score: 0.5334
+2026-03-01 12:47:02 - INFO:   Rank 23: HP:0030198 ('Fatigable weakness of distal limb muscles') - Score: 0.5313
+2026-03-01 12:47:02 - INFO:   Rank 24: HP:0002194 ('Delayed attainment of gross motor skills') - Score: 0.5273
+2026-03-01 12:47:02 - INFO:   Rank 25: HP:0002194 ('Delayed development of gross motor milestones') - Score: 0.5255
+2026-03-01 12:47:02 - INFO:   Rank 26: HP:0002015 ('swallowing difficulty') - Score: 0.5234
+2026-03-01 12:47:02 - INFO:   Rank 27: HP:0002015 ('Swallowing difficulty') - Score: 0.5234
+2026-03-01 12:47:02 - INFO:   Rank 28: HP:0001270 ('Retarded motor development') - Score: 0.5219
+2026-03-01 12:47:02 - INFO:   Rank 29: HP:0033071 ('Impaired task monitoring') - Score: 0.5186
+2026-03-01 12:47:02 - INFO:   Rank 30: HP:0001263 ('Delayed milestones') - Score: 0.5180
+2026-03-01 12:47:02 - INFO:   Rank 31: HP:0002015 ('difficulty swallowing') - Score: 0.5152
+2026-03-01 12:47:02 - INFO:   Rank 32: HP:0002015 ('Difficulty swallowing') - Score: 0.5152
+2026-03-01 12:47:02 - INFO:   Rank 33: HP:0002194 ('Developmental delay, gross motor') - Score: 0.5147
+2026-03-01 12:47:02 - INFO:   Rank 34: HP:0002015 ('difficulty in swallowing') - Score: 0.5146
+2026-03-01 12:47:02 - INFO:   Rank 35: HP:0002194 ('Delayed development of gross motor skills') - Score: 0.5144
+2026-03-01 12:47:02 - INFO:   Rank 36: HP:0002015 ('Swallowing difficulties') - Score: 0.5135
+2026-03-01 12:47:02 - INFO:   Rank 37: HP:0001270 ('Delay in motor development') - Score: 0.5134
+2026-03-01 12:47:02 - INFO:   Rank 38: HP:0002094 ('Breathing difficulty') - Score: 0.5121
+2026-03-01 12:47:02 - INFO:   Rank 39: HP:0003698 ('Difficulty in standing') - Score: 0.5117
+2026-03-01 12:47:02 - INFO:   Rank 40: HP:0031061 ('Impaired toileting ability') - Score: 0.5101
+2026-03-01 12:47:02 - INFO:   Rank 41: HP:0003698 ('difficulty standing') - Score: 0.5099
+2026-03-01 12:47:02 - INFO:   Rank 42: HP:0003698 ('Difficulty standing') - Score: 0.5099
+2026-03-01 12:47:02 - INFO:   Rank 43: HP:0001270 ('Delayed early motor milestones') - Score: 0.5088
+2026-03-01 12:47:02 - INFO:   Rank 44: HP:0001270 ('Delayed motor development') - Score: 0.5069
+2026-03-01 12:47:03 - INFO: --- Final Search Results for 'difficulties with fine motor tasks (e.g. doing shirt buttons, cooking, dropping things)' (Top 15) ---
+2026-03-01 12:47:03 - INFO:   Final Rank 0: HP:0007010 (Synonym: 'fine motor skill dysfunction') - Score: 0.6673
+2026-03-01 12:47:03 - INFO:   Final Rank 1: HP:0010862 (Synonym: 'Delayed fine motor development') - Score: 0.5949
+2026-03-01 12:47:03 - INFO:   Final Rank 2: HP:0004302 (Synonym: 'Functional motor problems') - Score: 0.5852
+2026-03-01 12:47:03 - INFO:   Final Rank 3: HP:0002194 (Synonym: 'Delayed motor skills') - Score: 0.5722
+2026-03-01 12:47:03 - INFO:   Final Rank 4: HP:0001270 (Synonym: 'Delay in development of motor milestones') - Score: 0.5664
+2026-03-01 12:47:03 - INFO:   Final Rank 5: HP:0002075 (Synonym: 'Difficulty performing quick and alternating movements') - Score: 0.5592
+2026-03-01 12:47:03 - INFO:   Final Rank 6: HP:0002311 (Synonym: 'Difficulties in coordination') - Score: 0.5453
+2026-03-01 12:47:03 - INFO:   Final Rank 7: HP:0001288 (Synonym: 'Difficulty in walking') - Score: 0.5392
+2026-03-01 12:47:03 - INFO:   Final Rank 8: HP:0030511 (Synonym: 'Difficulty seeing moving objects') - Score: 0.5347
+2026-03-01 12:47:03 - INFO:   Final Rank 9: HP:0030198 (Synonym: 'Fatigable weakness of distal limb muscles') - Score: 0.5313
+2026-03-01 12:47:03 - INFO:   Final Rank 10: HP:0002015 (Synonym: 'swallowing difficulty') - Score: 0.5234
+2026-03-01 12:47:03 - INFO:   Final Rank 11: HP:0033071 (Synonym: 'Impaired task monitoring') - Score: 0.5186
+2026-03-01 12:47:03 - INFO:   Final Rank 12: HP:0001263 (Synonym: 'Delayed milestones') - Score: 0.5180
+2026-03-01 12:47:03 - INFO:   Final Rank 13: HP:0002094 (Synonym: 'Breathing difficulty') - Score: 0.5121
+2026-03-01 12:47:03 - INFO:   Final Rank 14: HP:0003698 (Synonym: 'Difficulty in standing') - Score: 0.5117
+2026-03-01 12:47:03 - INFO: For phrase 'difficulties with fine motor tasks (e.g. doing shirt buttons, cooking, dropping things)', matched context sentence: 'This led to difficulties doing shirt buttons, cooking, dropping things and poor writing legibility'
+2026-03-01 12:47:03 - INFO: --- Phrase Search Results for 'poor writing legibility' ---
+2026-03-01 12:47:03 - INFO:   Rank 0: HP:0010526 ('dysgraphia') - Score: 0.6880
+2026-03-01 12:47:03 - INFO:   Rank 1: HP:0010526 ('Dysgraphia') - Score: 0.6880
+2026-03-01 12:47:03 - INFO:   Rank 2: HP:0002356 ('writers' paralysis') - Score: 0.6863
+2026-03-01 12:47:03 - INFO:   Rank 3: HP:0011971 ('Skin writing') - Score: 0.6424
+2026-03-01 12:47:03 - INFO:   Rank 4: HP:0011812 ('Agraphesthesia') - Score: 0.6224
+2026-03-01 12:47:03 - INFO:   Rank 5: HP:5200038 ('Bradylogia') - Score: 0.6223
+2026-03-01 12:47:03 - INFO:   Rank 6: HP:0002463 ('language disability') - Score: 0.6221
+2026-03-01 12:47:03 - INFO:   Rank 7: HP:0030784 ('Word-finding difficulty') - Score: 0.6192
+2026-03-01 12:47:03 - INFO:   Rank 8: HP:0010523 ('alexia') - Score: 0.6181
+2026-03-01 12:47:03 - INFO:   Rank 9: HP:0010523 ('Alexia') - Score: 0.6181
+2026-03-01 12:47:03 - INFO:   Rank 10: HP:0010521 ('gait apraxia') - Score: 0.6145
+2026-03-01 12:47:03 - INFO:   Rank 11: HP:0010521 ('Gait apraxia') - Score: 0.6145
+2026-03-01 12:47:03 - INFO:   Rank 12: HP:0011971 ('dermatographia') - Score: 0.6123
+2026-03-01 12:47:03 - INFO:   Rank 13: HP:0002381 ('Loss of words') - Score: 0.6116
+2026-03-01 12:47:03 - INFO:   Rank 14: HP:0025772 ('Abnormal lexical patterns') - Score: 0.6113
+2026-03-01 12:47:03 - INFO:   Rank 15: HP:4000092 ('Poor conversational reciprocity') - Score: 0.6095
+2026-03-01 12:47:03 - INFO:   Rank 16: HP:0002381 ('Difficulty finding words') - Score: 0.6091
+2026-03-01 12:47:03 - INFO:   Rank 17: HP:5200116 ('Difficulty understanding nonliteral meaning of conversation') - Score: 0.6083
+2026-03-01 12:47:03 - INFO:   Rank 18: HP:0002463 ('disability language') - Score: 0.6072
+2026-03-01 12:47:03 - INFO:   Rank 19: HP:0030261 ('Aphallia') - Score: 0.6057
+2026-03-01 12:47:03 - INFO:   Rank 20: HP:0010521 ('apraxic gait') - Score: 0.6056
+2026-03-01 12:47:03 - INFO:   Rank 21: HP:0002381 ('Losing words') - Score: 0.6053
+2026-03-01 12:47:03 - INFO:   Rank 22: HP:0011098 ('verbal dyspraxia') - Score: 0.6037
+2026-03-01 12:47:03 - INFO:   Rank 23: HP:0011098 ('Verbal dyspraxia') - Score: 0.6037
+2026-03-01 12:47:03 - INFO:   Rank 24: HP:0002356 ('writers' cramp') - Score: 0.6031
+2026-03-01 12:47:03 - INFO:   Rank 25: HP:0010523 ('alexias') - Score: 0.6029
+2026-03-01 12:47:03 - INFO:   Rank 26: HP:0030784 ('Nominal aphasia') - Score: 0.6026
+2026-03-01 12:47:03 - INFO:   Rank 27: HP:0012473 ('Lingual atrophy') - Score: 0.6024
+2026-03-01 12:47:03 - INFO:   Rank 28: HP:0012452 ('restless leg') - Score: 0.6016
+2026-03-01 12:47:03 - INFO:   Rank 29: HP:0002463 ('disabilities language') - Score: 0.5999
+2026-03-01 12:47:03 - INFO:   Rank 30: HP:0033466 ('Weak grip') - Score: 0.5996
+2026-03-01 12:47:03 - INFO:   Rank 31: HP:0031008 ('Lingual dystonia') - Score: 0.5995
+2026-03-01 12:47:03 - INFO:   Rank 32: HP:0010526 ('Agraphia') - Score: 0.5989
+2026-03-01 12:47:03 - INFO:   Rank 33: HP:0012473 ('Lingual wasting') - Score: 0.5985
+2026-03-01 12:47:03 - INFO:   Rank 34: HP:0030217 ('Limb apraxia') - Score: 0.5983
+2026-03-01 12:47:03 - INFO:   Rank 35: HP:5200101 ('Limited Repertoire of gestures') - Score: 0.5979
+2026-03-01 12:47:03 - INFO:   Rank 36: HP:0034052 ('Impaired toe-walking ability') - Score: 0.5977
+2026-03-01 12:47:03 - INFO:   Rank 37: HP:0007340 ('Leg weakness') - Score: 0.5975
+2026-03-01 12:47:03 - INFO:   Rank 38: HP:0012452 ('restless leg disorder') - Score: 0.5972
+2026-03-01 12:47:03 - INFO:   Rank 39: HP:0031959 ('Leg dystonia') - Score: 0.5972
+2026-03-01 12:47:03 - INFO:   Rank 40: HP:0002186 ('apraxia') - Score: 0.5970
+2026-03-01 12:47:03 - INFO:   Rank 41: HP:0002186 ('Apraxia') - Score: 0.5970
+2026-03-01 12:47:03 - INFO:   Rank 42: HP:0002186 ('apraxias') - Score: 0.5957
+2026-03-01 12:47:03 - INFO:   Rank 43: HP:0002186 ('Apraxias') - Score: 0.5957
+2026-03-01 12:47:03 - INFO:   Rank 44: HP:0001288 ('gait difficulty') - Score: 0.5955
+2026-03-01 12:47:03 - INFO: --- Final Search Results for 'poor writing legibility' (Top 15) ---
+2026-03-01 12:47:03 - INFO:   Final Rank 0: HP:0010526 (Synonym: 'dysgraphia') - Score: 0.6880
+2026-03-01 12:47:03 - INFO:   Final Rank 1: HP:0002356 (Synonym: 'writers' paralysis') - Score: 0.6863
+2026-03-01 12:47:03 - INFO:   Final Rank 2: HP:0011971 (Synonym: 'Skin writing') - Score: 0.6424
+2026-03-01 12:47:03 - INFO:   Final Rank 3: HP:0011812 (Synonym: 'Agraphesthesia') - Score: 0.6224
+2026-03-01 12:47:03 - INFO:   Final Rank 4: HP:5200038 (Synonym: 'Bradylogia') - Score: 0.6223
+2026-03-01 12:47:03 - INFO:   Final Rank 5: HP:0002463 (Synonym: 'language disability') - Score: 0.6221
+2026-03-01 12:47:03 - INFO:   Final Rank 6: HP:0030784 (Synonym: 'Word-finding difficulty') - Score: 0.6192
+2026-03-01 12:47:03 - INFO:   Final Rank 7: HP:0010523 (Synonym: 'alexia') - Score: 0.6181
+2026-03-01 12:47:03 - INFO:   Final Rank 8: HP:0010521 (Synonym: 'gait apraxia') - Score: 0.6145
+2026-03-01 12:47:03 - INFO:   Final Rank 9: HP:0002381 (Synonym: 'Loss of words') - Score: 0.6116
+2026-03-01 12:47:03 - INFO:   Final Rank 10: HP:0025772 (Synonym: 'Abnormal lexical patterns') - Score: 0.6113
+2026-03-01 12:47:03 - INFO:   Final Rank 11: HP:4000092 (Synonym: 'Poor conversational reciprocity') - Score: 0.6095
+2026-03-01 12:47:03 - INFO:   Final Rank 12: HP:5200116 (Synonym: 'Difficulty understanding nonliteral meaning of conversation') - Score: 0.6083
+2026-03-01 12:47:03 - INFO:   Final Rank 13: HP:0030261 (Synonym: 'Aphallia') - Score: 0.6057
+2026-03-01 12:47:03 - INFO:   Final Rank 14: HP:0011098 (Synonym: 'verbal dyspraxia') - Score: 0.6037
+2026-03-01 12:47:03 - INFO: For phrase 'poor writing legibility', matched context sentence: 'This led to difficulties doing shirt buttons, cooking, dropping things and poor writing legibility'
+2026-03-01 12:47:03 - INFO: --- Phrase Search Results for 'ability to stop tremor by shaking hands' ---
+2026-03-01 12:47:03 - INFO:   Rank 0: HP:0002378 ('tremor hands') - Score: 0.6925
+2026-03-01 12:47:03 - INFO:   Rank 1: HP:0002378 ('hands tremor') - Score: 0.6746
+2026-03-01 12:47:03 - INFO:   Rank 2: HP:0002378 ('hands tremors') - Score: 0.6718
+2026-03-01 12:47:03 - INFO:   Rank 3: HP:0002378 ('tremors in hands') - Score: 0.6703
+2026-03-01 12:47:03 - INFO:   Rank 4: HP:0002378 ('tremor of hands') - Score: 0.6681
+2026-03-01 12:47:03 - INFO:   Rank 5: HP:0002378 ('Tremor of hands') - Score: 0.6681
+2026-03-01 12:47:03 - INFO:   Rank 6: HP:0002378 ('tremor hand') - Score: 0.6584
+2026-03-01 12:47:03 - INFO:   Rank 7: HP:0001337 ('has a tremor') - Score: 0.6525
+2026-03-01 12:47:03 - INFO:   Rank 8: HP:0002174 ('static tremors') - Score: 0.6525
+2026-03-01 12:47:03 - INFO:   Rank 9: HP:0002345 ('Action tremor') - Score: 0.6465
+2026-03-01 12:47:03 - INFO:   Rank 10: HP:0002322 ('Tremor at rest') - Score: 0.6412
+2026-03-01 12:47:03 - INFO:   Rank 11: HP:0002378 ('hand tremors') - Score: 0.6393
+2026-03-01 12:47:03 - INFO:   Rank 12: HP:0002080 ('Intention tremor') - Score: 0.6393
+2026-03-01 12:47:03 - INFO:   Rank 13: HP:0002378 ('Tremor of hand') - Score: 0.6344
+2026-03-01 12:47:03 - INFO:   Rank 14: HP:0001337 ('d tremors') - Score: 0.6333
+2026-03-01 12:47:03 - INFO:   Rank 15: HP:0002378 ('hand tremor') - Score: 0.6320
+2026-03-01 12:47:03 - INFO:   Rank 16: HP:0002378 ('Hand tremor') - Score: 0.6320
+2026-03-01 12:47:03 - INFO:   Rank 17: HP:0002378 ('Hand tremor') - Score: 0.6320
+2026-03-01 12:47:03 - INFO:   Rank 18: HP:0002174 ('static tremor') - Score: 0.6294
+2026-03-01 12:47:03 - INFO:   Rank 19: HP:0030186 ('Kinetic tremor') - Score: 0.6208
+2026-03-01 12:47:03 - INFO:   Rank 20: HP:0030185 ('Isometric tremor') - Score: 0.6208
+2026-03-01 12:47:03 - INFO:   Rank 21: HP:0007351 ('Postural tremor of arms') - Score: 0.6198
+2026-03-01 12:47:03 - INFO:   Rank 22: HP:0002080 ('Terminal tremor') - Score: 0.6140
+2026-03-01 12:47:03 - INFO:   Rank 23: HP:0002075 ('Difficulty performing quick and alternating movements') - Score: 0.6107
+2026-03-01 12:47:03 - INFO:   Rank 24: HP:0025387 ('parkinsonian pill-rolling tremor') - Score: 0.6104
+2026-03-01 12:47:03 - INFO:   Rank 25: HP:0002305 ('athetoid movement') - Score: 0.6091
+2026-03-01 12:47:03 - INFO:   Rank 26: HP:0002345 ('Ataxic tremor') - Score: 0.6069
+2026-03-01 12:47:03 - INFO:   Rank 27: HP:0002322 ('rest tremors') - Score: 0.6043
+2026-03-01 12:47:03 - INFO:   Rank 28: HP:0025387 ('parkinson's pill-rolling tremor') - Score: 0.6043
+2026-03-01 12:47:03 - INFO:   Rank 29: HP:0030665 ('Holmes' tremor') - Score: 0.6027
+2026-03-01 12:47:03 - INFO:   Rank 30: HP:0002305 ('athetoid movements') - Score: 0.6015
+2026-03-01 12:47:03 - INFO:   Rank 31: HP:0002305 ('Athetoid movements') - Score: 0.6015
+2026-03-01 12:47:03 - INFO:   Rank 32: HP:0002080 ('Cerebellar tremor') - Score: 0.6011
+2026-03-01 12:47:03 - INFO:   Rank 33: HP:0025387 ('classic pill-rolling tremor') - Score: 0.6005
+2026-03-01 12:47:03 - INFO:   Rank 34: HP:0002322 ('tremor resting') - Score: 0.6002
+2026-03-01 12:47:03 - INFO:   Rank 35: HP:0001337 ('tremors') - Score: 0.5990
+2026-03-01 12:47:03 - INFO:   Rank 36: HP:0001337 ('Tremors') - Score: 0.5990
+2026-03-01 12:47:03 - INFO:   Rank 37: HP:0200085 ('Involuntary shaking of limb') - Score: 0.5982
+2026-03-01 12:47:03 - INFO:   Rank 38: HP:0030185 ('Dystonia tremor') - Score: 0.5961
+2026-03-01 12:47:03 - INFO:   Rank 39: HP:0002322 ('resting tremors') - Score: 0.5916
+2026-03-01 12:47:03 - INFO:   Rank 40: HP:0030665 ('action-exacerbated rubral tremor') - Score: 0.5904
+2026-03-01 12:47:03 - INFO:   Rank 41: HP:0002322 ('rest tremor') - Score: 0.5893
+2026-03-01 12:47:03 - INFO:   Rank 42: HP:0002322 ('Rest tremor') - Score: 0.5893
+2026-03-01 12:47:03 - INFO:   Rank 43: HP:0025387 ('Pill-rolling tremor') - Score: 0.5864
+2026-03-01 12:47:03 - INFO:   Rank 44: HP:0002322 ('Parkinsonian tremor') - Score: 0.5855
+2026-03-01 12:47:03 - INFO: --- Final Search Results for 'ability to stop tremor by shaking hands' (Top 14) ---
+2026-03-01 12:47:03 - INFO:   Final Rank 0: HP:0002378 (Synonym: 'tremor hands') - Score: 0.6925
+2026-03-01 12:47:03 - INFO:   Final Rank 1: HP:0001337 (Synonym: 'has a tremor') - Score: 0.6525
+2026-03-01 12:47:03 - INFO:   Final Rank 2: HP:0002174 (Synonym: 'static tremors') - Score: 0.6525
+2026-03-01 12:47:03 - INFO:   Final Rank 3: HP:0002345 (Synonym: 'Action tremor') - Score: 0.6465
+2026-03-01 12:47:03 - INFO:   Final Rank 4: HP:0002322 (Synonym: 'Tremor at rest') - Score: 0.6412
+2026-03-01 12:47:03 - INFO:   Final Rank 5: HP:0002080 (Synonym: 'Intention tremor') - Score: 0.6393
+2026-03-01 12:47:03 - INFO:   Final Rank 6: HP:0030186 (Synonym: 'Kinetic tremor') - Score: 0.6208
+2026-03-01 12:47:03 - INFO:   Final Rank 7: HP:0030185 (Synonym: 'Isometric tremor') - Score: 0.6208
+2026-03-01 12:47:03 - INFO:   Final Rank 8: HP:0007351 (Synonym: 'Postural tremor of arms') - Score: 0.6198
+2026-03-01 12:47:03 - INFO:   Final Rank 9: HP:0002075 (Synonym: 'Difficulty performing quick and alternating movements') - Score: 0.6107
+2026-03-01 12:47:03 - INFO:   Final Rank 10: HP:0025387 (Synonym: 'parkinsonian pill-rolling tremor') - Score: 0.6104
+2026-03-01 12:47:03 - INFO:   Final Rank 11: HP:0002305 (Synonym: 'athetoid movement') - Score: 0.6091
+2026-03-01 12:47:03 - INFO:   Final Rank 12: HP:0030665 (Synonym: 'Holmes' tremor') - Score: 0.6027
+2026-03-01 12:47:03 - INFO:   Final Rank 13: HP:0200085 (Synonym: 'Involuntary shaking of limb') - Score: 0.5982
+2026-03-01 12:47:03 - INFO: For phrase 'ability to stop tremor by shaking hands', matched context sentence: 'He described being able to stop the tremor by shaking his hands'
+2026-03-01 12:47:03 - INFO: --- Phrase Search Results for 'chronic numbness of right leg' ---
+2026-03-01 12:47:03 - INFO:   Rank 0: HP:0033748 ('Numbness') - Score: 0.5225
+2026-03-01 12:47:03 - INFO:   Rank 1: HP:0007340 ('Leg weakness') - Score: 0.5197
+2026-03-01 12:47:03 - INFO:   Rank 2: HP:0040293 ('Right hemiplegia') - Score: 0.4943
+2026-03-01 12:47:03 - INFO:   Rank 3: HP:0040293 ('Hemiplegia (right)') - Score: 0.4696
+2026-03-01 12:47:03 - INFO:   Rank 4: HP:0030213 ('Emotional Numbness') - Score: 0.4662
+2026-03-01 12:47:03 - INFO:   Rank 5: HP:0012452 ('restless leg') - Score: 0.4536
+2026-03-01 12:47:03 - INFO:   Rank 6: HP:0012106 ('Rhizomelic leg shortening') - Score: 0.4516
+2026-03-01 12:47:03 - INFO:   Rank 7: HP:0010550 ('Leg paralysis') - Score: 0.4512
+2026-03-01 12:47:03 - INFO:   Rank 8: HP:0003513 ('reduced ration of renal ca2 to creatinine clearance') - Score: 0.4500
+2026-03-01 12:47:03 - INFO:   Rank 9: HP:0031952 ('Neurogenic claudication') - Score: 0.4490
+2026-03-01 12:47:03 - INFO:   Rank 10: HP:0003513 ('Reduced ration of renal Ca2+ to creatinine clearance') - Score: 0.4483
+2026-03-01 12:47:03 - INFO:   Rank 11: HP:0007340 ('Lower limb weakness') - Score: 0.4476
+2026-03-01 12:47:03 - INFO:   Rank 12: HP:0003513 ('Reduced ratio of renal calcium clearance to creatinine clearance') - Score: 0.4468
+2026-03-01 12:47:03 - INFO:   Rank 13: HP:0008944 ('Lower leg amyotrophy') - Score: 0.4458
+2026-03-01 12:47:03 - INFO:   Rank 14: HP:0007340 ('Lower limb muscle weakness') - Score: 0.4400
+2026-03-01 12:47:03 - INFO:   Rank 15: HP:0007340 ('Lower limb muscle weakness') - Score: 0.4400
+2026-03-01 12:47:03 - INFO:   Rank 16: HP:0003394 ('Nocturnal leg cramp') - Score: 0.4357
+2026-03-01 12:47:03 - INFO:   Rank 17: HP:0002600 ('Hyporeflexia in lower limbs') - Score: 0.4353
+2026-03-01 12:47:03 - INFO:   Rank 18: HP:6000947 ('Hemimelia of lower leg') - Score: 0.4351
+2026-03-01 12:47:03 - INFO:   Rank 19: HP:0007267 ('Chronic sural axonal neuropathy') - Score: 0.4333
+2026-03-01 12:47:03 - INFO:   Rank 20: HP:0002600 ('Hyporeflexia of lower limbs') - Score: 0.4333
+2026-03-01 12:47:03 - INFO:   Rank 21: HP:0003202 ('Neurogenic muscle atrophy, especially in the lower limbs') - Score: 0.4329
+2026-03-01 12:47:03 - INFO:   Rank 22: HP:0003513 ('Reduced ration of renal Ca clearance to creatinine clearance') - Score: 0.4324
+2026-03-01 12:47:03 - INFO:   Rank 23: HP:0008000 ('corneal reflex reduced') - Score: 0.4320
+2026-03-01 12:47:03 - INFO:   Rank 24: HP:0001301 ('Chronic sensorineural polyneuropathy') - Score: 0.4309
+2026-03-01 12:47:03 - INFO:   Rank 25: HP:0002600 ('Hyporeflexia/areflexia in lower limbs') - Score: 0.4278
+2026-03-01 12:47:03 - INFO:   Rank 26: HP:0002600 ('Hyporeflexia, lower limbs') - Score: 0.4277
+2026-03-01 12:47:03 - INFO:   Rank 27: HP:0002600 ('Hyporeflexia of the lower limbs') - Score: 0.4277
+2026-03-01 12:47:03 - INFO:   Rank 28: HP:0002936 ('Distal sensory impairment in lower limbs') - Score: 0.4267
+2026-03-01 12:47:03 - INFO:   Rank 29: HP:0002936 ('Distal sensory impairment of the lower extremities') - Score: 0.4266
+2026-03-01 12:47:03 - INFO:   Rank 30: HP:0012452 ('restless leg disorder') - Score: 0.4259
+2026-03-01 12:47:03 - INFO:   Rank 31: HP:0008944 ('Lower limb atrophy') - Score: 0.4217
+2026-03-01 12:47:03 - INFO:   Rank 32: HP:0007340 ('Muscle weakness in lower limbs') - Score: 0.4207
+2026-03-01 12:47:03 - INFO:   Rank 33: HP:0012514 ('pain in leg') - Score: 0.4205
+2026-03-01 12:47:03 - INFO:   Rank 34: HP:0007340 ('lower extremity weakness') - Score: 0.4174
+2026-03-01 12:47:03 - INFO:   Rank 35: HP:0007340 ('Lower extremity weakness') - Score: 0.4174
+2026-03-01 12:47:03 - INFO:   Rank 36: HP:0007340 ('extremity lower weakness') - Score: 0.4173
+2026-03-01 12:47:03 - INFO:   Rank 37: HP:0002257 ('rhinitis chronic') - Score: 0.4169
+2026-03-01 12:47:03 - INFO:   Rank 38: HP:0012155 ('corneal hypoesthesia') - Score: 0.4164
+2026-03-01 12:47:03 - INFO:   Rank 39: HP:0003513 ('Reduced ration of kidney calcium clearance to creatinine clearance') - Score: 0.4164
+2026-03-01 12:47:03 - INFO:   Rank 40: HP:0032145 ('Sural nerve atrophy') - Score: 0.4158
+2026-03-01 12:47:03 - INFO:   Rank 41: HP:0041081 ('Fractured lower leg') - Score: 0.4152
+2026-03-01 12:47:03 - INFO:   Rank 42: HP:0008962 ('Calf muscle hypoplasia') - Score: 0.4145
+2026-03-01 12:47:03 - INFO:   Rank 43: HP:0033330 ('Impaired neck-righting reflex') - Score: 0.4142
+2026-03-01 12:47:03 - INFO:   Rank 44: HP:0006385 ('short leg') - Score: 0.4142
+2026-03-01 12:47:03 - INFO: --- Final Search Results for 'chronic numbness of right leg' (Top 15) ---
+2026-03-01 12:47:03 - INFO:   Final Rank 0: HP:0033748 (Synonym: 'Numbness') - Score: 0.5225
+2026-03-01 12:47:03 - INFO:   Final Rank 1: HP:0007340 (Synonym: 'Leg weakness') - Score: 0.5197
+2026-03-01 12:47:03 - INFO:   Final Rank 2: HP:0040293 (Synonym: 'Right hemiplegia') - Score: 0.4943
+2026-03-01 12:47:03 - INFO:   Final Rank 3: HP:0030213 (Synonym: 'Emotional Numbness') - Score: 0.4662
+2026-03-01 12:47:03 - INFO:   Final Rank 4: HP:0012452 (Synonym: 'restless leg') - Score: 0.4536
+2026-03-01 12:47:03 - INFO:   Final Rank 5: HP:0012106 (Synonym: 'Rhizomelic leg shortening') - Score: 0.4516
+2026-03-01 12:47:03 - INFO:   Final Rank 6: HP:0010550 (Synonym: 'Leg paralysis') - Score: 0.4512
+2026-03-01 12:47:03 - INFO:   Final Rank 7: HP:0003513 (Synonym: 'reduced ration of renal ca2 to creatinine clearance') - Score: 0.4500
+2026-03-01 12:47:03 - INFO:   Final Rank 8: HP:0031952 (Synonym: 'Neurogenic claudication') - Score: 0.4490
+2026-03-01 12:47:03 - INFO:   Final Rank 9: HP:0008944 (Synonym: 'Lower leg amyotrophy') - Score: 0.4458
+2026-03-01 12:47:03 - INFO:   Final Rank 10: HP:0003394 (Synonym: 'Nocturnal leg cramp') - Score: 0.4357
+2026-03-01 12:47:03 - INFO:   Final Rank 11: HP:0002600 (Synonym: 'Hyporeflexia in lower limbs') - Score: 0.4353
+2026-03-01 12:47:03 - INFO:   Final Rank 12: HP:6000947 (Synonym: 'Hemimelia of lower leg') - Score: 0.4351
+2026-03-01 12:47:03 - INFO:   Final Rank 13: HP:0007267 (Synonym: 'Chronic sural axonal neuropathy') - Score: 0.4333
+2026-03-01 12:47:03 - INFO:   Final Rank 14: HP:0003202 (Synonym: 'Neurogenic muscle atrophy, especially in the lower limbs') - Score: 0.4329
+2026-03-01 12:47:03 - INFO: For phrase 'chronic numbness of right leg', matched context sentence: 'He had chronic numbness of the right leg and felt unsteady on his feet requiring a crutch to stabilise'
+2026-03-01 12:47:03 - INFO: --- Phrase Search Results for 'unsteadiness on feet' ---
+2026-03-01 12:47:03 - INFO:   Rank 0: HP:0002317 ('unsteady when walking') - Score: 0.8627
+2026-03-01 12:47:03 - INFO:   Rank 1: HP:0002317 ('Unsteady walk') - Score: 0.8361
+2026-03-01 12:47:03 - INFO:   Rank 2: HP:0002317 ('unsteady gait') - Score: 0.8027
+2026-03-01 12:47:03 - INFO:   Rank 3: HP:0002317 ('Unsteady gait') - Score: 0.8027
+2026-03-01 12:47:03 - INFO:   Rank 4: HP:0003698 ('Difficulty in standing') - Score: 0.6855
+2026-03-01 12:47:03 - INFO:   Rank 5: HP:0003698 ('difficulty standing') - Score: 0.6681
+2026-03-01 12:47:03 - INFO:   Rank 6: HP:0003698 ('Difficulty standing') - Score: 0.6681
+2026-03-01 12:47:03 - INFO:   Rank 7: HP:0001288 ('Difficulty in walking') - Score: 0.6361
+2026-03-01 12:47:03 - INFO:   Rank 8: HP:0001840 ('Sickled feet') - Score: 0.6276
+2026-03-01 12:47:03 - INFO:   Rank 9: HP:0002066 ('ataxia of gait') - Score: 0.6269
+2026-03-01 12:47:03 - INFO:   Rank 10: HP:0002066 ('Ataxia of gait') - Score: 0.6269
+2026-03-01 12:47:03 - INFO:   Rank 11: HP:0003698 ('Standing instability') - Score: 0.6182
+2026-03-01 12:47:03 - INFO:   Rank 12: HP:0002067 ('bradykinesia') - Score: 0.6006
+2026-03-01 12:47:03 - INFO:   Rank 13: HP:0002067 ('Bradykinesia') - Score: 0.6006
+2026-03-01 12:47:03 - INFO:   Rank 14: HP:0001288 ('gait difficulty') - Score: 0.5999
+2026-03-01 12:47:03 - INFO:   Rank 15: HP:0002066 ('gait ataxia') - Score: 0.5989
+2026-03-01 12:47:03 - INFO:   Rank 16: HP:0002066 ('Gait ataxia') - Score: 0.5989
+2026-03-01 12:47:03 - INFO:   Rank 17: HP:0002317 ('Gait instability') - Score: 0.5970
+2026-03-01 12:47:03 - INFO:   Rank 18: HP:6000490 ('Impaired heel-walking ability') - Score: 0.5943
+2026-03-01 12:47:03 - INFO:   Rank 19: HP:0031825 ('Freezing of gait') - Score: 0.5884
+2026-03-01 12:47:03 - INFO:   Rank 20: HP:0010521 ('apraxia of gait') - Score: 0.5879
+2026-03-01 12:47:03 - INFO:   Rank 21: HP:0002540 ('Inability to walk') - Score: 0.5863
+2026-03-01 12:47:03 - INFO:   Rank 22: HP:0002540 ('Inability to walk') - Score: 0.5863
+2026-03-01 12:47:03 - INFO:   Rank 23: HP:0009027 ('Inability to heel walk') - Score: 0.5857
+2026-03-01 12:47:03 - INFO:   Rank 24: HP:0034052 ('Impaired toe-walking ability') - Score: 0.5851
+2026-03-01 12:47:03 - INFO:   Rank 25: HP:0002540 ('inability walk') - Score: 0.5847
+2026-03-01 12:47:03 - INFO:   Rank 26: HP:0002312 ('clumsiness syndrome') - Score: 0.5805
+2026-03-01 12:47:03 - INFO:   Rank 27: HP:0001288 ('difficulties gait') - Score: 0.5801
+2026-03-01 12:47:03 - INFO:   Rank 28: HP:0001786 ('Slender feet') - Score: 0.5787
+2026-03-01 12:47:03 - INFO:   Rank 29: HP:0001288 ('Gait difficulties') - Score: 0.5783
+2026-03-01 12:47:03 - INFO:   Rank 30: HP:0002312 ('clumsiness') - Score: 0.5775
+2026-03-01 12:47:03 - INFO:   Rank 31: HP:0002312 ('Clumsiness') - Score: 0.5775
+2026-03-01 12:47:03 - INFO:   Rank 32: HP:0002312 ('Clumsiness') - Score: 0.5775
+2026-03-01 12:47:03 - INFO:   Rank 33: HP:0009027 ('Inability to walk on heels') - Score: 0.5730
+2026-03-01 12:47:03 - INFO:   Rank 34: HP:0033414 ('Lower extremity hypokinesia') - Score: 0.5706
+2026-03-01 12:47:03 - INFO:   Rank 35: HP:0001763 ('Flat feet') - Score: 0.5706
+2026-03-01 12:47:03 - INFO:   Rank 36: HP:0033748 ('Hypoaesthesia') - Score: 0.5696
+2026-03-01 12:47:03 - INFO:   Rank 37: HP:0040200 ('Motor impersistence') - Score: 0.5685
+2026-03-01 12:47:03 - INFO:   Rank 38: HP:0008138 ('Hindfoot equinus') - Score: 0.5685
+2026-03-01 12:47:03 - INFO:   Rank 39: HP:0031825 ('Freezing gait') - Score: 0.5651
+2026-03-01 12:47:03 - INFO:   Rank 40: HP:0001251 ('Ataxia') - Score: 0.5650
+2026-03-01 12:47:03 - INFO:   Rank 41: HP:0002066 ('ataxic gait') - Score: 0.5647
+2026-03-01 12:47:03 - INFO:   Rank 42: HP:0002066 ('Ataxic gait') - Score: 0.5647
+2026-03-01 12:47:03 - INFO:   Rank 43: HP:0002141 ('Imbalanced walk') - Score: 0.5638
+2026-03-01 12:47:03 - INFO:   Rank 44: HP:0010521 ('gait apraxia') - Score: 0.5636
+2026-03-01 12:47:03 - INFO: --- Final Search Results for 'unsteadiness on feet' (Top 15) ---
+2026-03-01 12:47:03 - INFO:   Final Rank 0: HP:0002317 (Synonym: 'unsteady when walking') - Score: 0.8627
+2026-03-01 12:47:03 - INFO:   Final Rank 1: HP:0003698 (Synonym: 'Difficulty in standing') - Score: 0.6855
+2026-03-01 12:47:03 - INFO:   Final Rank 2: HP:0001288 (Synonym: 'Difficulty in walking') - Score: 0.6361
+2026-03-01 12:47:03 - INFO:   Final Rank 3: HP:0001840 (Synonym: 'Sickled feet') - Score: 0.6276
+2026-03-01 12:47:03 - INFO:   Final Rank 4: HP:0002066 (Synonym: 'ataxia of gait') - Score: 0.6269
+2026-03-01 12:47:03 - INFO:   Final Rank 5: HP:0002067 (Synonym: 'bradykinesia') - Score: 0.6006
+2026-03-01 12:47:03 - INFO:   Final Rank 6: HP:6000490 (Synonym: 'Impaired heel-walking ability') - Score: 0.5943
+2026-03-01 12:47:03 - INFO:   Final Rank 7: HP:0031825 (Synonym: 'Freezing of gait') - Score: 0.5884
+2026-03-01 12:47:03 - INFO:   Final Rank 8: HP:0010521 (Synonym: 'apraxia of gait') - Score: 0.5879
+2026-03-01 12:47:03 - INFO:   Final Rank 9: HP:0002540 (Synonym: 'Inability to walk') - Score: 0.5863
+2026-03-01 12:47:03 - INFO:   Final Rank 10: HP:0009027 (Synonym: 'Inability to heel walk') - Score: 0.5857
+2026-03-01 12:47:03 - INFO:   Final Rank 11: HP:0034052 (Synonym: 'Impaired toe-walking ability') - Score: 0.5851
+2026-03-01 12:47:03 - INFO:   Final Rank 12: HP:0002312 (Synonym: 'clumsiness syndrome') - Score: 0.5805
+2026-03-01 12:47:03 - INFO:   Final Rank 13: HP:0001786 (Synonym: 'Slender feet') - Score: 0.5787
+2026-03-01 12:47:03 - INFO:   Final Rank 14: HP:0033414 (Synonym: 'Lower extremity hypokinesia') - Score: 0.5706
+2026-03-01 12:47:03 - INFO: For phrase 'unsteadiness on feet', matched context sentence: 'He had chronic numbness of the right leg and felt unsteady on his feet requiring a crutch to stabilise'
+2026-03-01 12:47:03 - INFO: --- Phrase Search Results for 'requirement for crutch to stabilise' ---
+2026-03-01 12:47:03 - INFO:   Rank 0: HP:0003698 ('Standing instability') - Score: 0.5424
+2026-03-01 12:47:03 - INFO:   Rank 1: HP:0033257 ('Delayed ability to cruise') - Score: 0.5318
+2026-03-01 12:47:03 - INFO:   Rank 2: HP:0003870 ('Crumpled long bone in upper arm') - Score: 0.5198
+2026-03-01 12:47:03 - INFO:   Rank 3: HP:0006471 ('Fixed elbow flexion') - Score: 0.5191
+2026-03-01 12:47:03 - INFO:   Rank 4: HP:0006367 ('Crumpled long bones') - Score: 0.5076
+2026-03-01 12:47:03 - INFO:   Rank 5: HP:0006367 ('Crumpled long bones') - Score: 0.5076
+2026-03-01 12:47:03 - INFO:   Rank 6: HP:0002979 ('Bow-leggedness') - Score: 0.5044
+2026-03-01 12:47:03 - INFO:   Rank 7: HP:0031769 ('Peripheral fixation') - Score: 0.5027
+2026-03-01 12:47:03 - INFO:   Rank 8: HP:0002061 ('leg spasticity') - Score: 0.5015
+2026-03-01 12:47:03 - INFO:   Rank 9: HP:0033257 ('Delayed ability to walk with support') - Score: 0.5004
+2026-03-01 12:47:03 - INFO:   Rank 10: HP:0002061 ('lower limb spasticity') - Score: 0.5004
+2026-03-01 12:47:03 - INFO:   Rank 11: HP:0002061 ('Lower limb spasticity') - Score: 0.5004
+2026-03-01 12:47:03 - INFO:   Rank 12: HP:0002061 ('Spasticity in lower limb') - Score: 0.5003
+2026-03-01 12:47:03 - INFO:   Rank 13: HP:0003048 ('radial head subluxation') - Score: 0.4995
+2026-03-01 12:47:03 - INFO:   Rank 14: HP:0003048 ('Radial head subluxation') - Score: 0.4995
+2026-03-01 12:47:03 - INFO:   Rank 15: HP:0002061 ('Lower extremity spasticity') - Score: 0.4959
+2026-03-01 12:47:03 - INFO:   Rank 16: HP:0002061 ('Spasticity of lower limb') - Score: 0.4941
+2026-03-01 12:47:03 - INFO:   Rank 17: HP:0002061 ('Spasticity in lower extremity') - Score: 0.4934
+2026-03-01 12:47:03 - INFO:   Rank 18: HP:0003870 ('Crumpled humerus') - Score: 0.4924
+2026-03-01 12:47:03 - INFO:   Rank 19: HP:0003048 ('Radial subluxation') - Score: 0.4922
+2026-03-01 12:47:03 - INFO:   Rank 20: HP:0002061 ('Spasticity of lower extremity') - Score: 0.4881
+2026-03-01 12:47:03 - INFO:   Rank 21: HP:0003698 ('Difficulty in standing') - Score: 0.4879
+2026-03-01 12:47:03 - INFO:   Rank 22: HP:6001066 ('Prolonged use of tightly fitting footwear') - Score: 0.4876
+2026-03-01 12:47:03 - INFO:   Rank 23: HP:0002061 ('Lower extremities spasticity') - Score: 0.4870
+2026-03-01 12:47:03 - INFO:   Rank 24: HP:0002061 ('Spasticity in lower extremities') - Score: 0.4862
+2026-03-01 12:47:03 - INFO:   Rank 25: HP:0002061 ('Spasticity in lower limbs') - Score: 0.4854
+2026-03-01 12:47:03 - INFO:   Rank 26: HP:0002061 ('limb lower spasticity') - Score: 0.4853
+2026-03-01 12:47:03 - INFO:   Rank 27: HP:0003048 ('Radial-head subluxation') - Score: 0.4845
+2026-03-01 12:47:03 - INFO:   Rank 28: HP:0003048 ('head radial subluxation') - Score: 0.4834
+2026-03-01 12:47:03 - INFO:   Rank 29: HP:0003308 ('Cervical subluxation') - Score: 0.4832
+2026-03-01 12:47:03 - INFO:   Rank 30: HP:0002061 ('Spasticity of lower extremities') - Score: 0.4795
+2026-03-01 12:47:03 - INFO:   Rank 31: HP:0002061 ('Spasticity of lower limbs') - Score: 0.4794
+2026-03-01 12:47:03 - INFO:   Rank 32: HP:0002061 ('extremities lower spasticity') - Score: 0.4793
+2026-03-01 12:47:03 - INFO:   Rank 33: HP:0006380 ('Inability to straighten knee') - Score: 0.4782
+2026-03-01 12:47:03 - INFO:   Rank 34: HP:0003048 ('subluxation radial head') - Score: 0.4771
+2026-03-01 12:47:03 - INFO:   Rank 35: HP:0002144 ('Tethered cord') - Score: 0.4764
+2026-03-01 12:47:03 - INFO:   Rank 36: HP:0006409 ('Progressive leg bowing') - Score: 0.4762
+2026-03-01 12:47:03 - INFO:   Rank 37: HP:0003048 ('subluxation of radial head') - Score: 0.4755
+2026-03-01 12:47:03 - INFO:   Rank 38: HP:0003698 ('difficulty standing') - Score: 0.4754
+2026-03-01 12:47:03 - INFO:   Rank 39: HP:0003698 ('Difficulty standing') - Score: 0.4754
+2026-03-01 12:47:03 - INFO:   Rank 40: HP:0025405 ('Instability of ocular fixation') - Score: 0.4753
+2026-03-01 12:47:03 - INFO:   Rank 41: HP:0002317 ('Gait instability') - Score: 0.4732
+2026-03-01 12:47:03 - INFO:   Rank 42: HP:0002982 ('Tibial bowing') - Score: 0.4731
+2026-03-01 12:47:03 - INFO:   Rank 43: HP:0002176 ('cord compression') - Score: 0.4723
+2026-03-01 12:47:03 - INFO:   Rank 44: HP:0025317 ('Cubitus varus') - Score: 0.4722
+2026-03-01 12:47:03 - INFO: --- Final Search Results for 'requirement for crutch to stabilise' (Top 15) ---
+2026-03-01 12:47:03 - INFO:   Final Rank 0: HP:0003698 (Synonym: 'Standing instability') - Score: 0.5424
+2026-03-01 12:47:03 - INFO:   Final Rank 1: HP:0033257 (Synonym: 'Delayed ability to cruise') - Score: 0.5318
+2026-03-01 12:47:03 - INFO:   Final Rank 2: HP:0003870 (Synonym: 'Crumpled long bone in upper arm') - Score: 0.5198
+2026-03-01 12:47:03 - INFO:   Final Rank 3: HP:0006471 (Synonym: 'Fixed elbow flexion') - Score: 0.5191
+2026-03-01 12:47:03 - INFO:   Final Rank 4: HP:0006367 (Synonym: 'Crumpled long bones') - Score: 0.5076
+2026-03-01 12:47:03 - INFO:   Final Rank 5: HP:0002979 (Synonym: 'Bow-leggedness') - Score: 0.5044
+2026-03-01 12:47:03 - INFO:   Final Rank 6: HP:0031769 (Synonym: 'Peripheral fixation') - Score: 0.5027
+2026-03-01 12:47:03 - INFO:   Final Rank 7: HP:0002061 (Synonym: 'leg spasticity') - Score: 0.5015
+2026-03-01 12:47:03 - INFO:   Final Rank 8: HP:0003048 (Synonym: 'radial head subluxation') - Score: 0.4995
+2026-03-01 12:47:03 - INFO:   Final Rank 9: HP:6001066 (Synonym: 'Prolonged use of tightly fitting footwear') - Score: 0.4876
+2026-03-01 12:47:03 - INFO:   Final Rank 10: HP:0003308 (Synonym: 'Cervical subluxation') - Score: 0.4832
+2026-03-01 12:47:03 - INFO:   Final Rank 11: HP:0006380 (Synonym: 'Inability to straighten knee') - Score: 0.4782
+2026-03-01 12:47:03 - INFO:   Final Rank 12: HP:0002144 (Synonym: 'Tethered cord') - Score: 0.4764
+2026-03-01 12:47:03 - INFO:   Final Rank 13: HP:0006409 (Synonym: 'Progressive leg bowing') - Score: 0.4762
+2026-03-01 12:47:03 - INFO:   Final Rank 14: HP:0025405 (Synonym: 'Instability of ocular fixation') - Score: 0.4753
+2026-03-01 12:47:03 - INFO: For phrase 'requirement for crutch to stabilise', matched context sentence: 'He had chronic numbness of the right leg and felt unsteady on his feet requiring a crutch to stabilise'
+2026-03-01 12:47:03 - INFO: --- Phrase Search Results for 'severe bilateral postural and intentional tremor affecting upper limbs and head' ---
+2026-03-01 12:47:03 - INFO:   Rank 0: HP:0007351 ('Upper limb postural tremor') - Score: 0.5802
+2026-03-01 12:47:03 - INFO:   Rank 1: HP:0007351 ('Postural tremor of arms') - Score: 0.5654
+2026-03-01 12:47:03 - INFO:   Rank 2: HP:0030188 ('Tremor of a body part') - Score: 0.5603
+2026-03-01 12:47:03 - INFO:   Rank 3: HP:0030186 ('Essential tremor') - Score: 0.5497
+2026-03-01 12:47:03 - INFO:   Rank 4: HP:0002346 ('tremor head') - Score: 0.5446
+2026-03-01 12:47:03 - INFO:   Rank 5: HP:0002346 ('head tremor') - Score: 0.5317
+2026-03-01 12:47:03 - INFO:   Rank 6: HP:0002346 ('Head tremor') - Score: 0.5317
+2026-03-01 12:47:03 - INFO:   Rank 7: HP:0002346 ('Head tremor') - Score: 0.5317
+2026-03-01 12:47:03 - INFO:   Rank 8: HP:0200085 ('Tremor of limbs') - Score: 0.5307
+2026-03-01 12:47:03 - INFO:   Rank 9: HP:0002346 ('head tremors') - Score: 0.5304
+2026-03-01 12:47:03 - INFO:   Rank 10: HP:0002378 ('tremor hand') - Score: 0.5226
+2026-03-01 12:47:03 - INFO:   Rank 11: HP:0002174 ('static tremors') - Score: 0.5219
+2026-03-01 12:47:03 - INFO:   Rank 12: HP:0002378 ('tremor hands') - Score: 0.5205
+2026-03-01 12:47:03 - INFO:   Rank 13: HP:0001337 ('has a tremor') - Score: 0.5198
+2026-03-01 12:47:03 - INFO:   Rank 14: HP:0030665 ('postural-exacerbated rubral tremor') - Score: 0.5173
+2026-03-01 12:47:03 - INFO:   Rank 15: HP:0002080 ('Terminal tremor') - Score: 0.5155
+2026-03-01 12:47:03 - INFO:   Rank 16: HP:0002378 ('hand tremor') - Score: 0.5152
+2026-03-01 12:47:03 - INFO:   Rank 17: HP:0002378 ('Hand tremor') - Score: 0.5152
+2026-03-01 12:47:03 - INFO:   Rank 18: HP:0002378 ('Hand tremor') - Score: 0.5152
+2026-03-01 12:47:03 - INFO:   Rank 19: HP:0002378 ('hands tremor') - Score: 0.5148
+2026-03-01 12:47:03 - INFO:   Rank 20: HP:0002174 ('static tremor') - Score: 0.5139
+2026-03-01 12:47:03 - INFO:   Rank 21: HP:0002378 ('Tremor of hands') - Score: 0.5115
+2026-03-01 12:47:03 - INFO:   Rank 22: HP:0002378 ('tremor of hands') - Score: 0.5115
+2026-03-01 12:47:03 - INFO:   Rank 23: HP:0002378 ('hand tremors') - Score: 0.5115
+2026-03-01 12:47:03 - INFO:   Rank 24: HP:0032723 ('Focal motor aware seizure with dystonia') - Score: 0.5108
+2026-03-01 12:47:03 - INFO:   Rank 25: HP:0002174 ('postural tremors') - Score: 0.5074
+2026-03-01 12:47:03 - INFO:   Rank 26: HP:0002080 ('Intention tremor') - Score: 0.5072
+2026-03-01 12:47:03 - INFO:   Rank 27: HP:0002174 ('postural tremor') - Score: 0.5052
+2026-03-01 12:47:03 - INFO:   Rank 28: HP:0002174 ('Postural tremor') - Score: 0.5052
+2026-03-01 12:47:03 - INFO:   Rank 29: HP:0100248 ('hemiballism (abnormal involuntary movements)') - Score: 0.5035
+2026-03-01 12:47:03 - INFO:   Rank 30: HP:0002378 ('hands tremors') - Score: 0.5034
+2026-03-01 12:47:03 - INFO:   Rank 31: HP:0002378 ('Tremor of hand') - Score: 0.5033
+2026-03-01 12:47:03 - INFO:   Rank 32: HP:0032718 ('Focal motor seizure with dystonia') - Score: 0.5012
+2026-03-01 12:47:03 - INFO:   Rank 33: HP:0032723 ('Focal aware motor seizure with dystonia') - Score: 0.5004
+2026-03-01 12:47:03 - INFO:   Rank 34: HP:0030665 ('action-exacerbated rubral tremor') - Score: 0.5001
+2026-03-01 12:47:03 - INFO:   Rank 35: HP:0002174 ('Tremor, postural') - Score: 0.4999
+2026-03-01 12:47:03 - INFO:   Rank 36: HP:0007069 ('Profound static encephalopathy') - Score: 0.4968
+2026-03-01 12:47:03 - INFO:   Rank 37: HP:0002345 ('Ataxic tremor') - Score: 0.4942
+2026-03-01 12:47:03 - INFO:   Rank 38: HP:0100248 ('hemiballismus') - Score: 0.4939
+2026-03-01 12:47:03 - INFO:   Rank 39: HP:0100248 ('Hemiballismus') - Score: 0.4939
+2026-03-01 12:47:03 - INFO:   Rank 40: HP:0030188 ('Tremor by anatomical site') - Score: 0.4920
+2026-03-01 12:47:03 - INFO:   Rank 41: HP:0200085 ('Limb tremor') - Score: 0.4918
+2026-03-01 12:47:03 - INFO:   Rank 42: HP:0200085 ('Limb tremor') - Score: 0.4918
+2026-03-01 12:47:03 - INFO:   Rank 43: HP:0030185 ('Isometric tremor') - Score: 0.4916
+2026-03-01 12:47:03 - INFO:   Rank 44: HP:0007325 ('generalised dystonia') - Score: 0.4883
+2026-03-01 12:47:03 - INFO: --- Final Search Results for 'severe bilateral postural and intentional tremor affecting upper limbs and head' (Top 15) ---
+2026-03-01 12:47:03 - INFO:   Final Rank 0: HP:0007351 (Synonym: 'Upper limb postural tremor') - Score: 0.5802
+2026-03-01 12:47:03 - INFO:   Final Rank 1: HP:0030188 (Synonym: 'Tremor of a body part') - Score: 0.5603
+2026-03-01 12:47:03 - INFO:   Final Rank 2: HP:0030186 (Synonym: 'Essential tremor') - Score: 0.5497
+2026-03-01 12:47:03 - INFO:   Final Rank 3: HP:0002346 (Synonym: 'tremor head') - Score: 0.5446
+2026-03-01 12:47:03 - INFO:   Final Rank 4: HP:0200085 (Synonym: 'Tremor of limbs') - Score: 0.5307
+2026-03-01 12:47:03 - INFO:   Final Rank 5: HP:0002378 (Synonym: 'tremor hand') - Score: 0.5226
+2026-03-01 12:47:03 - INFO:   Final Rank 6: HP:0002174 (Synonym: 'static tremors') - Score: 0.5219
+2026-03-01 12:47:03 - INFO:   Final Rank 7: HP:0001337 (Synonym: 'has a tremor') - Score: 0.5198
+2026-03-01 12:47:03 - INFO:   Final Rank 8: HP:0030665 (Synonym: 'postural-exacerbated rubral tremor') - Score: 0.5173
+2026-03-01 12:47:03 - INFO:   Final Rank 9: HP:0002080 (Synonym: 'Terminal tremor') - Score: 0.5155
+2026-03-01 12:47:03 - INFO:   Final Rank 10: HP:0032723 (Synonym: 'Focal motor aware seizure with dystonia') - Score: 0.5108
+2026-03-01 12:47:03 - INFO:   Final Rank 11: HP:0100248 (Synonym: 'hemiballism (abnormal involuntary movements)') - Score: 0.5035
+2026-03-01 12:47:03 - INFO:   Final Rank 12: HP:0032718 (Synonym: 'Focal motor seizure with dystonia') - Score: 0.5012
+2026-03-01 12:47:03 - INFO:   Final Rank 13: HP:0007069 (Synonym: 'Profound static encephalopathy') - Score: 0.4968
+2026-03-01 12:47:03 - INFO:   Final Rank 14: HP:0002345 (Synonym: 'Ataxic tremor') - Score: 0.4942
+2026-03-01 12:47:03 - INFO: For phrase 'severe bilateral postural and intentional tremor affecting upper limbs and head', matched context sentence: 'There was a severe bilateral postural and intentional tremor affecting the upper limbs and head'
+2026-03-01 12:47:03 - INFO: --- Phrase Search Results for 'mild unsteadiness' ---
+2026-03-01 12:47:03 - INFO:   Rank 0: HP:0002317 ('Unsteady walk') - Score: 0.7783
+2026-03-01 12:47:03 - INFO:   Rank 1: HP:0002317 ('unsteady when walking') - Score: 0.7689
+2026-03-01 12:47:03 - INFO:   Rank 2: HP:0002317 ('unsteady gait') - Score: 0.7404
+2026-03-01 12:47:03 - INFO:   Rank 3: HP:0002317 ('Unsteady gait') - Score: 0.7404
+2026-03-01 12:47:03 - INFO:   Rank 4: HP:0002321 ('dizziness') - Score: 0.6551
+2026-03-01 12:47:03 - INFO:   Rank 5: HP:0002321 ('Dizziness') - Score: 0.6551
+2026-03-01 12:47:03 - INFO:   Rank 6: HP:0033838 ('Ill at ease') - Score: 0.6389
+2026-03-01 12:47:03 - INFO:   Rank 7: HP:0002321 ('dizzying') - Score: 0.6380
+2026-03-01 12:47:03 - INFO:   Rank 8: HP:0001259 ('Stupor') - Score: 0.6364
+2026-03-01 12:47:03 - INFO:   Rank 9: HP:0002321 ('dizzy') - Score: 0.6324
+2026-03-01 12:47:03 - INFO:   Rank 10: HP:0003698 ('difficulty standing') - Score: 0.6150
+2026-03-01 12:47:03 - INFO:   Rank 11: HP:0003698 ('Difficulty standing') - Score: 0.6150
+2026-03-01 12:47:03 - INFO:   Rank 12: HP:0002067 ('bradykinesia') - Score: 0.6147
+2026-03-01 12:47:03 - INFO:   Rank 13: HP:0002067 ('Bradykinesia') - Score: 0.6147
+2026-03-01 12:47:03 - INFO:   Rank 14: HP:0003698 ('Difficulty in standing') - Score: 0.6145
+2026-03-01 12:47:03 - INFO:   Rank 15: HP:0003698 ('Standing instability') - Score: 0.6121
+2026-03-01 12:47:03 - INFO:   Rank 16: HP:0002317 ('Gait instability') - Score: 0.6113
+2026-03-01 12:47:03 - INFO:   Rank 17: HP:0001251 ('Ataxia') - Score: 0.6099
+2026-03-01 12:47:03 - INFO:   Rank 18: HP:0000713 ('feeling agitated') - Score: 0.6097
+2026-03-01 12:47:03 - INFO:   Rank 19: HP:0008568 ('Vestibular ataxia') - Score: 0.6093
+2026-03-01 12:47:03 - INFO:   Rank 20: HP:0000737 ('Easily upset') - Score: 0.6086
+2026-03-01 12:47:03 - INFO:   Rank 21: HP:0000737 ('Elevated frustration') - Score: 0.6074
+2026-03-01 12:47:03 - INFO:   Rank 22: HP:0001288 ('gait difficulty') - Score: 0.6054
+2026-03-01 12:47:03 - INFO:   Rank 23: HP:0003388 ('Easy fatigability') - Score: 0.6003
+2026-03-01 12:47:03 - INFO:   Rank 24: HP:0001288 ('Difficulty in walking') - Score: 0.5999
+2026-03-01 12:47:03 - INFO:   Rank 25: HP:5200273 ('Severe unhappiness') - Score: 0.5997
+2026-03-01 12:47:03 - INFO:   Rank 26: HP:0002172 ('Postural instability') - Score: 0.5986
+2026-03-01 12:47:03 - INFO:   Rank 27: HP:0006962 ('Unstable walking, worse in the dark') - Score: 0.5973
+2026-03-01 12:47:03 - INFO:   Rank 28: HP:0002067 ('Slowness of movements') - Score: 0.5964
+2026-03-01 12:47:03 - INFO:   Rank 29: HP:0000713 ('agitation') - Score: 0.5962
+2026-03-01 12:47:03 - INFO:   Rank 30: HP:0000713 ('Agitation') - Score: 0.5962
+2026-03-01 12:47:03 - INFO:   Rank 31: HP:0000737 ('Easily bothered') - Score: 0.5956
+2026-03-01 12:47:03 - INFO:   Rank 32: HP:0000737 ('Frustration intolerance') - Score: 0.5956
+2026-03-01 12:47:03 - INFO:   Rank 33: HP:0002131 ('episodic ataxia') - Score: 0.5956
+2026-03-01 12:47:03 - INFO:   Rank 34: HP:0002131 ('Episodic ataxia') - Score: 0.5956
+2026-03-01 12:47:03 - INFO:   Rank 35: HP:0000712 ('emotional instability') - Score: 0.5949
+2026-03-01 12:47:03 - INFO:   Rank 36: HP:0000712 ('Emotional instability') - Score: 0.5949
+2026-03-01 12:47:03 - INFO:   Rank 37: HP:0031843 ('Mental slowness') - Score: 0.5929
+2026-03-01 12:47:03 - INFO:   Rank 38: HP:0000737 ('Easily annoyed') - Score: 0.5903
+2026-03-01 12:47:03 - INFO:   Rank 39: HP:0040200 ('Motor impersistence') - Score: 0.5901
+2026-03-01 12:47:03 - INFO:   Rank 40: HP:0002066 ('gait ataxia') - Score: 0.5901
+2026-03-01 12:47:03 - INFO:   Rank 41: HP:0002066 ('Gait ataxia') - Score: 0.5901
+2026-03-01 12:47:03 - INFO:   Rank 42: HP:0001254 ('Slowness') - Score: 0.5888
+2026-03-01 12:47:03 - INFO:   Rank 43: HP:0034353 ('Spasticity of extremity') - Score: 0.5872
+2026-03-01 12:47:03 - INFO:   Rank 44: HP:0034353 ('Spasticity of extremities') - Score: 0.5869
+2026-03-01 12:47:03 - INFO: --- Final Search Results for 'mild unsteadiness' (Top 15) ---
+2026-03-01 12:47:03 - INFO:   Final Rank 0: HP:0002317 (Synonym: 'Unsteady walk') - Score: 0.7783
+2026-03-01 12:47:03 - INFO:   Final Rank 1: HP:0002321 (Synonym: 'dizziness') - Score: 0.6551
+2026-03-01 12:47:03 - INFO:   Final Rank 2: HP:0033838 (Synonym: 'Ill at ease') - Score: 0.6389
+2026-03-01 12:47:03 - INFO:   Final Rank 3: HP:0001259 (Synonym: 'Stupor') - Score: 0.6364
+2026-03-01 12:47:03 - INFO:   Final Rank 4: HP:0003698 (Synonym: 'difficulty standing') - Score: 0.6150
+2026-03-01 12:47:03 - INFO:   Final Rank 5: HP:0002067 (Synonym: 'bradykinesia') - Score: 0.6147
+2026-03-01 12:47:03 - INFO:   Final Rank 6: HP:0001251 (Synonym: 'Ataxia') - Score: 0.6099
+2026-03-01 12:47:03 - INFO:   Final Rank 7: HP:0000713 (Synonym: 'feeling agitated') - Score: 0.6097
+2026-03-01 12:47:03 - INFO:   Final Rank 8: HP:0008568 (Synonym: 'Vestibular ataxia') - Score: 0.6093
+2026-03-01 12:47:03 - INFO:   Final Rank 9: HP:0000737 (Synonym: 'Easily upset') - Score: 0.6086
+2026-03-01 12:47:03 - INFO:   Final Rank 10: HP:0001288 (Synonym: 'gait difficulty') - Score: 0.6054
+2026-03-01 12:47:03 - INFO:   Final Rank 11: HP:0003388 (Synonym: 'Easy fatigability') - Score: 0.6003
+2026-03-01 12:47:03 - INFO:   Final Rank 12: HP:5200273 (Synonym: 'Severe unhappiness') - Score: 0.5997
+2026-03-01 12:47:03 - INFO:   Final Rank 13: HP:0002172 (Synonym: 'Postural instability') - Score: 0.5986
+2026-03-01 12:47:03 - INFO:   Final Rank 14: HP:0006962 (Synonym: 'Unstable walking, worse in the dark') - Score: 0.5973
+2026-03-01 12:47:03 - INFO: For phrase 'mild unsteadiness', matched context sentence: 'A man in his 40s was referred by his general practice to the movement disorder clinic with a long history of tremor affecting his hands, which had gotten progressively worse in the previous 5 years. He was initially diagnosed with essential tremor and trialled with beta-blockers and primidone; however, he did not receive any clinical benefit and had, therefore, been referred for consideration of deep brain stimulation to treat essential tremor. The patient’s medical history was otherwise unremarkable except for chronic back pain. His regular medications included diazepam, amitriptyline and tramadol for the treatment of his chronic back pain. The patient then went on to have an magnetic resonance imaging Brain for stereotactic deep brain stimulation lead placement planning which included T1-weighted volumetric imaging sequences, and T2-weighted sequences, providing high-resolution demonstration of cerebral and thalamic anatomy. The magnetic resonance imaging scan showed multiple abnormal features in the posterior fossa including a high T2 signal in the middle cerebellar peduncles bilaterally extending into the deep white matter of the cerebellar hemisphere, a high T2 signal seen within the superior cerebellar peduncles crossing towards the decussation of the superior cerebellar peduncles, the pons is relatively atrophic and there is an element of increased signal in the medial menisci bilaterally and in the median pontine raphe (see figure 1). The radiological features were concordant with the patient’s clinical symptoms and drew the movement disorder team’s focus towards the clinical differentials of spinocerebellar ataxia and FXTAS. Following the magnetic resonance imaging scan, blood tests were arranged to screen for autoimmune and metabolic disease, and the patient was referred for genetic testing for mitochondrial disease, spinocerebellar ataxia and FXTAS.The patient complained predominantly of a tremor in his hands; however, he occasionally noticed a tremor in his legs, head or a shake throughout his body. The tremor was worse in his right hand, and he experienced intermittently numbness in the same hand. This led to difficulties doing shirt buttons, cooking, dropping things and poor writing legibility. He described being able to stop the tremor by shaking his hands. He had chronic numbness of the right leg and felt unsteady on his feet requiring a crutch to stabilise. The patient also reported chronic back pain in recent years. Overall, the patient had not been able to work due to the plethora of symptoms. On examination, there was no evidence of dystonia, rigidity or bradykinesia. There was a severe bilateral postural and intentional tremor affecting the upper limbs and head. The patient was mildly unsteady, uncoordinated and had gait ataxia. He had normal tone and power in all four limbs. In his right lower limb, there was reduced pin prick sensation in a patchy distribution. His cranial nerve examination was normal'
+2026-03-01 12:47:03 - INFO: --- Phrase Search Results for 'uncoordinated' ---
+2026-03-01 12:47:03 - INFO:   Rank 0: HP:0002311 ('uncoordinated') - Score: 1.0000
+2026-03-01 12:47:03 - INFO:   Rank 1: HP:0002406 ('Uncoordinated limb movement') - Score: 0.8610
+2026-03-01 12:47:03 - INFO:   Rank 2: HP:0000641 ('Uncoordinated eye movement') - Score: 0.8393
+2026-03-01 12:47:03 - INFO:   Rank 3: HP:0002311 ('Incoordination') - Score: 0.7233
+2026-03-01 12:47:03 - INFO:   Rank 4: HP:0002311 ('incoordination') - Score: 0.7233
+2026-03-01 12:47:03 - INFO:   Rank 5: HP:0002311 ('Incoordination') - Score: 0.7233
+2026-03-01 12:47:03 - INFO:   Rank 6: HP:0001310 ('Lack of coordination of movement') - Score: 0.6869
+2026-03-01 12:47:03 - INFO:   Rank 7: HP:0002311 ('Poor coordination') - Score: 0.6809
+2026-03-01 12:47:03 - INFO:   Rank 8: HP:0011443 ('Abnormality of coordination') - Score: 0.6756
+2026-03-01 12:47:03 - INFO:   Rank 9: HP:0011443 ('Abnormality of coordination') - Score: 0.6756
+2026-03-01 12:47:03 - INFO:   Rank 10: HP:0002311 ('Incoordination of limb movements') - Score: 0.6745
+2026-03-01 12:47:03 - INFO:   Rank 11: HP:0002311 ('Limb incoordination') - Score: 0.6666
+2026-03-01 12:47:03 - INFO:   Rank 12: HP:0002311 ('Poor motor coordination') - Score: 0.6582
+2026-03-01 12:47:03 - INFO:   Rank 13: HP:0002311 ('Difficulties in coordination') - Score: 0.6560
+2026-03-01 12:47:03 - INFO:   Rank 14: HP:0007738 ('Uncontrolled eye movements') - Score: 0.6453
+2026-03-01 12:47:03 - INFO:   Rank 15: HP:0002312 ('clumsiness') - Score: 0.6450
+2026-03-01 12:47:03 - INFO:   Rank 16: HP:0002312 ('Clumsiness') - Score: 0.6450
+2026-03-01 12:47:03 - INFO:   Rank 17: HP:0002312 ('Clumsiness') - Score: 0.6450
+2026-03-01 12:47:03 - INFO:   Rank 18: HP:0011443 ('Coordination issue') - Score: 0.6413
+2026-03-01 12:47:03 - INFO:   Rank 19: HP:0002072 ('Chorea') - Score: 0.6391
+2026-03-01 12:47:03 - INFO:   Rank 20: HP:0100660 ('dyskinesia') - Score: 0.6351
+2026-03-01 12:47:03 - INFO:   Rank 21: HP:0100660 ('Dyskinesia') - Score: 0.6351
+2026-03-01 12:47:03 - INFO:   Rank 22: HP:0040200 ('Negative chorea') - Score: 0.6309
+2026-03-01 12:47:03 - INFO:   Rank 23: HP:4000090 ('Abnormal gestures') - Score: 0.6278
+2026-03-01 12:47:03 - INFO:   Rank 24: HP:0002067 ('bradykinesia') - Score: 0.6260
+2026-03-01 12:47:03 - INFO:   Rank 25: HP:0002067 ('Bradykinesia') - Score: 0.6260
+2026-03-01 12:47:03 - INFO:   Rank 26: HP:0100022 ('Unusual movement') - Score: 0.6193
+2026-03-01 12:47:03 - INFO:   Rank 27: HP:0100660 ('Dyskinesias') - Score: 0.6181
+2026-03-01 12:47:03 - INFO:   Rank 28: HP:0000719 ('inappropriate behavior') - Score: 0.6180
+2026-03-01 12:47:03 - INFO:   Rank 29: HP:0000719 ('Inappropriate behavior') - Score: 0.6180
+2026-03-01 12:47:03 - INFO:   Rank 30: HP:0000719 ('Inappropriate behavior') - Score: 0.6180
+2026-03-01 12:47:03 - INFO:   Rank 31: HP:0003470 ('Inability to move') - Score: 0.6171
+2026-03-01 12:47:03 - INFO:   Rank 32: HP:0002312 ('clumsiness syndrome') - Score: 0.6137
+2026-03-01 12:47:03 - INFO:   Rank 33: HP:0002072 ('Choreatic disease') - Score: 0.6127
+2026-03-01 12:47:03 - INFO:   Rank 34: HP:5200055 ('Reduced co-speech gestures') - Score: 0.6117
+2026-03-01 12:47:03 - INFO:   Rank 35: HP:0002317 ('Unsteady walk') - Score: 0.6113
+2026-03-01 12:47:03 - INFO:   Rank 36: HP:0000719 ('inappropriate behaviour') - Score: 0.6111
+2026-03-01 12:47:03 - INFO:   Rank 37: HP:0000719 ('Inappropriate behaviour') - Score: 0.6111
+2026-03-01 12:47:03 - INFO:   Rank 38: HP:0100022 ('Abnormality of movement') - Score: 0.6104
+2026-03-01 12:47:03 - INFO:   Rank 39: HP:0100022 ('Abnormality of movement') - Score: 0.6104
+2026-03-01 12:47:03 - INFO:   Rank 40: HP:0031629 ('Clumsy tandem walking') - Score: 0.6083
+2026-03-01 12:47:03 - INFO:   Rank 41: HP:0025769 ('Disorganized speech or communication') - Score: 0.6062
+2026-03-01 12:47:03 - INFO:   Rank 42: HP:0032382 ('UPD') - Score: 0.6037
+2026-03-01 12:47:03 - INFO:   Rank 43: HP:0002066 ('Inability to coordinate movements when walking') - Score: 0.6026
+2026-03-01 12:47:03 - INFO:   Rank 44: HP:0000733 ('Repetitive behavior') - Score: 0.6023
+2026-03-01 12:47:03 - INFO: --- Final Search Results for 'uncoordinated' (Top 15) ---
+2026-03-01 12:47:03 - INFO:   Final Rank 0: HP:0002311 (Synonym: 'uncoordinated') - Score: 1.0000
+2026-03-01 12:47:03 - INFO:   Final Rank 1: HP:0002406 (Synonym: 'Uncoordinated limb movement') - Score: 0.8610
+2026-03-01 12:47:03 - INFO:   Final Rank 2: HP:0000641 (Synonym: 'Uncoordinated eye movement') - Score: 0.8393
+2026-03-01 12:47:03 - INFO:   Final Rank 3: HP:0001310 (Synonym: 'Lack of coordination of movement') - Score: 0.6869
+2026-03-01 12:47:03 - INFO:   Final Rank 4: HP:0011443 (Synonym: 'Abnormality of coordination') - Score: 0.6756
+2026-03-01 12:47:03 - INFO:   Final Rank 5: HP:0007738 (Synonym: 'Uncontrolled eye movements') - Score: 0.6453
+2026-03-01 12:47:03 - INFO:   Final Rank 6: HP:0002312 (Synonym: 'clumsiness') - Score: 0.6450
+2026-03-01 12:47:03 - INFO:   Final Rank 7: HP:0002072 (Synonym: 'Chorea') - Score: 0.6391
+2026-03-01 12:47:03 - INFO:   Final Rank 8: HP:0100660 (Synonym: 'dyskinesia') - Score: 0.6351
+2026-03-01 12:47:03 - INFO:   Final Rank 9: HP:0040200 (Synonym: 'Negative chorea') - Score: 0.6309
+2026-03-01 12:47:03 - INFO:   Final Rank 10: HP:4000090 (Synonym: 'Abnormal gestures') - Score: 0.6278
+2026-03-01 12:47:03 - INFO:   Final Rank 11: HP:0002067 (Synonym: 'bradykinesia') - Score: 0.6260
+2026-03-01 12:47:03 - INFO:   Final Rank 12: HP:0100022 (Synonym: 'Unusual movement') - Score: 0.6193
+2026-03-01 12:47:03 - INFO:   Final Rank 13: HP:0000719 (Synonym: 'inappropriate behavior') - Score: 0.6180
+2026-03-01 12:47:03 - INFO:   Final Rank 14: HP:0003470 (Synonym: 'Inability to move') - Score: 0.6171
+2026-03-01 12:47:03 - INFO: For phrase 'uncoordinated', matched context sentence: 'The patient was mildly unsteady, uncoordinated and had gait ataxia'
+2026-03-01 12:47:03 - INFO: --- Phrase Search Results for 'gait ataxia' ---
+2026-03-01 12:47:03 - INFO:   Rank 0: HP:0002066 ('gait ataxia') - Score: 1.0000
+2026-03-01 12:47:03 - INFO:   Rank 1: HP:0002066 ('Gait ataxia') - Score: 1.0000
+2026-03-01 12:47:03 - INFO:   Rank 2: HP:0002066 ('ataxia of gait') - Score: 0.9555
+2026-03-01 12:47:03 - INFO:   Rank 3: HP:0002066 ('Ataxia of gait') - Score: 0.9555
+2026-03-01 12:47:03 - INFO:   Rank 4: HP:0002066 ('ataxic gait') - Score: 0.8900
+2026-03-01 12:47:03 - INFO:   Rank 5: HP:0002066 ('Ataxic gait') - Score: 0.8900
+2026-03-01 12:47:03 - INFO:   Rank 6: HP:0007240 ('Progressive gait ataxia') - Score: 0.8844
+2026-03-01 12:47:03 - INFO:   Rank 7: HP:0001288 ('Gait abnormalities') - Score: 0.8695
+2026-03-01 12:47:03 - INFO:   Rank 8: HP:0007240 ('Gait ataxia, progressive') - Score: 0.8685
+2026-03-01 12:47:03 - INFO:   Rank 9: HP:0001288 ('gait abnormality') - Score: 0.8577
+2026-03-01 12:47:03 - INFO:   Rank 10: HP:0010521 ('gait apraxia') - Score: 0.8562
+2026-03-01 12:47:03 - INFO:   Rank 11: HP:0010521 ('Gait apraxia') - Score: 0.8562
+2026-03-01 12:47:03 - INFO:   Rank 12: HP:0001288 ('gait disorder') - Score: 0.8446
+2026-03-01 12:47:03 - INFO:   Rank 13: HP:0001288 ('Gait difficulties') - Score: 0.8413
+2026-03-01 12:47:03 - INFO:   Rank 14: HP:0001288 ('abnormalities gait') - Score: 0.8382
+2026-03-01 12:47:03 - INFO:   Rank 15: HP:0010521 ('apraxia of gait') - Score: 0.8318
+2026-03-01 12:47:03 - INFO:   Rank 16: HP:0001288 ('gait abnormal') - Score: 0.8305
+2026-03-01 12:47:03 - INFO:   Rank 17: HP:0001288 ('gait disturbance') - Score: 0.8293
+2026-03-01 12:47:03 - INFO:   Rank 18: HP:0001288 ('Gait disturbance') - Score: 0.8293
+2026-03-01 12:47:03 - INFO:   Rank 19: HP:0001288 ('gait disturbances') - Score: 0.8285
+2026-03-01 12:47:03 - INFO:   Rank 20: HP:0001288 ('Gait disturbances') - Score: 0.8285
+2026-03-01 12:47:03 - INFO:   Rank 21: HP:0001288 ('gait difficulty') - Score: 0.8262
+2026-03-01 12:47:03 - INFO:   Rank 22: HP:0001288 ('abnormal gait') - Score: 0.8224
+2026-03-01 12:47:03 - INFO:   Rank 23: HP:0001288 ('Abnormal gait') - Score: 0.8224
+2026-03-01 12:47:03 - INFO:   Rank 24: HP:0001288 ('abnormal gaits') - Score: 0.8152
+2026-03-01 12:47:03 - INFO:   Rank 25: HP:0010521 ('apraxic gait') - Score: 0.8141
+2026-03-01 12:47:03 - INFO:   Rank 26: HP:0001251 ('Ataxia') - Score: 0.8136
+2026-03-01 12:47:03 - INFO:   Rank 27: HP:0001288 ('difficulties gait') - Score: 0.8070
+2026-03-01 12:47:03 - INFO:   Rank 28: HP:0001288 ('gait problems') - Score: 0.8064
+2026-03-01 12:47:03 - INFO:   Rank 29: HP:0001288 ('Impaired gait') - Score: 0.8013
+2026-03-01 12:47:03 - INFO:   Rank 30: HP:0001251 ('Cerebellar ataxia') - Score: 0.8009
+2026-03-01 12:47:03 - INFO:   Rank 31: HP:0001288 ('disorders gait') - Score: 0.7974
+2026-03-01 12:47:03 - INFO:   Rank 32: HP:0002317 ('Gait instability') - Score: 0.7901
+2026-03-01 12:47:03 - INFO:   Rank 33: HP:0001288 ('abnormality of gait') - Score: 0.7894
+2026-03-01 12:47:03 - INFO:   Rank 34: HP:0001288 ('gait problem') - Score: 0.7843
+2026-03-01 12:47:03 - INFO:   Rank 35: HP:0002317 ('unsteady gait') - Score: 0.7831
+2026-03-01 12:47:03 - INFO:   Rank 36: HP:0002317 ('Unsteady gait') - Score: 0.7831
+2026-03-01 12:47:03 - INFO:   Rank 37: HP:0009878 ('Cerebellar ataxia associated with quadrupedal gait') - Score: 0.7770
+2026-03-01 12:47:03 - INFO:   Rank 38: HP:0031954 ('Dystonic gait') - Score: 0.7696
+2026-03-01 12:47:03 - INFO:   Rank 39: HP:0002064 ('gait spastic') - Score: 0.7659
+2026-03-01 12:47:03 - INFO:   Rank 40: HP:0002070 ('Limb ataxia') - Score: 0.7621
+2026-03-01 12:47:03 - INFO:   Rank 41: HP:0002141 ('Gait imbalance') - Score: 0.7608
+2026-03-01 12:47:03 - INFO:   Rank 42: HP:0031953 ('Cautious gait') - Score: 0.7599
+2026-03-01 12:47:03 - INFO:   Rank 43: HP:0010871 ('Spinal ataxia') - Score: 0.7595
+2026-03-01 12:47:03 - INFO:   Rank 44: HP:0010871 ('Afferent ataxia') - Score: 0.7549
+2026-03-01 12:47:03 - INFO: --- Final Search Results for 'gait ataxia' (Top 13) ---
+2026-03-01 12:47:03 - INFO:   Final Rank 0: HP:0002066 (Synonym: 'gait ataxia') - Score: 1.0000
+2026-03-01 12:47:03 - INFO:   Final Rank 1: HP:0007240 (Synonym: 'Progressive gait ataxia') - Score: 0.8844
+2026-03-01 12:47:03 - INFO:   Final Rank 2: HP:0001288 (Synonym: 'Gait abnormalities') - Score: 0.8695
+2026-03-01 12:47:03 - INFO:   Final Rank 3: HP:0010521 (Synonym: 'gait apraxia') - Score: 0.8562
+2026-03-01 12:47:03 - INFO:   Final Rank 4: HP:0001251 (Synonym: 'Ataxia') - Score: 0.8136
+2026-03-01 12:47:03 - INFO:   Final Rank 5: HP:0002317 (Synonym: 'Gait instability') - Score: 0.7901
+2026-03-01 12:47:03 - INFO:   Final Rank 6: HP:0009878 (Synonym: 'Cerebellar ataxia associated with quadrupedal gait') - Score: 0.7770
+2026-03-01 12:47:03 - INFO:   Final Rank 7: HP:0031954 (Synonym: 'Dystonic gait') - Score: 0.7696
+2026-03-01 12:47:03 - INFO:   Final Rank 8: HP:0002064 (Synonym: 'gait spastic') - Score: 0.7659
+2026-03-01 12:47:03 - INFO:   Final Rank 9: HP:0002070 (Synonym: 'Limb ataxia') - Score: 0.7621
+2026-03-01 12:47:03 - INFO:   Final Rank 10: HP:0002141 (Synonym: 'Gait imbalance') - Score: 0.7608
+2026-03-01 12:47:03 - INFO:   Final Rank 11: HP:0031953 (Synonym: 'Cautious gait') - Score: 0.7599
+2026-03-01 12:47:03 - INFO:   Final Rank 12: HP:0010871 (Synonym: 'Spinal ataxia') - Score: 0.7595
+2026-03-01 12:47:03 - INFO: For phrase 'gait ataxia', matched context sentence: 'The patient was mildly unsteady, uncoordinated and had gait ataxia'
+2026-03-01 12:47:03 - INFO: --- Phrase Search Results for 'reduced pin prick sensation in right lower limb' ---
+2026-03-01 12:47:03 - INFO:   Rank 0: HP:0007328 ('Decreased pinprick sensation') - Score: 0.6322
+2026-03-01 12:47:03 - INFO:   Rank 1: HP:0002600 ('Hyporeflexia in lower limbs') - Score: 0.5756
+2026-03-01 12:47:03 - INFO:   Rank 2: HP:0002600 ('Hyporeflexia of lower limbs') - Score: 0.5709
+2026-03-01 12:47:03 - INFO:   Rank 3: HP:0002936 ('Distal sensory impairment of the lower extremities') - Score: 0.5694
+2026-03-01 12:47:03 - INFO:   Rank 4: HP:0002166 ('Decreased vibratory sense in lower limbs') - Score: 0.5690
+2026-03-01 12:47:03 - INFO:   Rank 5: HP:0002600 ('Hyporeflexia of the lower limbs') - Score: 0.5684
+2026-03-01 12:47:03 - INFO:   Rank 6: HP:0002936 ('Distal sensory impairment in lower limbs') - Score: 0.5673
+2026-03-01 12:47:03 - INFO:   Rank 7: HP:0002166 ('Decreased vibratory sense in the lower limbs') - Score: 0.5659
+2026-03-01 12:47:03 - INFO:   Rank 8: HP:0002166 ('Decreased vibratory sense in the lower extremities') - Score: 0.5629
+2026-03-01 12:47:03 - INFO:   Rank 9: HP:0002600 ('Hyporeflexia, lower limbs') - Score: 0.5573
+2026-03-01 12:47:03 - INFO:   Rank 10: HP:0002166 ('Decreased lower limb vibratory sense') - Score: 0.5520
+2026-03-01 12:47:03 - INFO:   Rank 11: HP:0002166 ('Diminished vibratory sensation in the legs') - Score: 0.5423
+2026-03-01 12:47:03 - INFO:   Rank 12: HP:0002166 ('Impaired vibration sensation in the lower limbs') - Score: 0.5392
+2026-03-01 12:47:03 - INFO:   Rank 13: HP:0002166 ('Impaired vibration sensation in the lower limbs') - Score: 0.5392
+2026-03-01 12:47:03 - INFO:   Rank 14: HP:0002936 ('Decreased distal sensation') - Score: 0.5361
+2026-03-01 12:47:03 - INFO:   Rank 15: HP:0020159 ('Reduce response to GnRH stimulation test') - Score: 0.5316
+2026-03-01 12:47:03 - INFO:   Rank 16: HP:0012155 ('corneal sensation reduced') - Score: 0.5316
+2026-03-01 12:47:03 - INFO:   Rank 17: HP:0002600 ('Hyporeflexia/areflexia in lower limbs') - Score: 0.5287
+2026-03-01 12:47:03 - INFO:   Rank 18: HP:0001315 ('Reduced tendon reflexes') - Score: 0.5208
+2026-03-01 12:47:03 - INFO:   Rank 19: HP:0001265 ('Decreased reflex response') - Score: 0.5188
+2026-03-01 12:47:03 - INFO:   Rank 20: HP:0002936 ('Decreased sensation in extremities') - Score: 0.5187
+2026-03-01 12:47:03 - INFO:   Rank 21: HP:0002522 ('Absent lower limb tendon reflexes') - Score: 0.5143
+2026-03-01 12:47:03 - INFO:   Rank 22: HP:0012392 ('Mandibular hyporeflexia') - Score: 0.5111
+2026-03-01 12:47:03 - INFO:   Rank 23: HP:6000133 ('NADH-cytochrome b5 reductase low') - Score: 0.5081
+2026-03-01 12:47:03 - INFO:   Rank 24: HP:0007340 ('Leg weakness') - Score: 0.5080
+2026-03-01 12:47:03 - INFO:   Rank 25: HP:0007340 ('Muscle weakness in lower limbs') - Score: 0.5050
+2026-03-01 12:47:03 - INFO:   Rank 26: HP:0007328 ('Decreased pain sensation') - Score: 0.5048
+2026-03-01 12:47:03 - INFO:   Rank 27: HP:0007340 ('Lower limb weakness') - Score: 0.5042
+2026-03-01 12:47:03 - INFO:   Rank 28: HP:0033201 ('Hyporeflexia of biceps') - Score: 0.4995
+2026-03-01 12:47:03 - INFO:   Rank 29: HP:0033201 ('Biceps hyporeflexia') - Score: 0.4988
+2026-03-01 12:47:03 - INFO:   Rank 30: HP:0012106 ('Rhizomelic leg shortening') - Score: 0.4978
+2026-03-01 12:47:03 - INFO:   Rank 31: HP:0007340 ('Lower limb muscle weakness') - Score: 0.4976
+2026-03-01 12:47:03 - INFO:   Rank 32: HP:0007340 ('Lower limb muscle weakness') - Score: 0.4976
+2026-03-01 12:47:03 - INFO:   Rank 33: HP:0025046 ('Reduced brain lactate level by magnetic resonance spectroscopy') - Score: 0.4957
+2026-03-01 12:47:03 - INFO:   Rank 34: HP:0001315 ('Decreased tendon reflexes') - Score: 0.4952
+2026-03-01 12:47:03 - INFO:   Rank 35: HP:0008994 ('Proximal muscle weakness in lower limbs') - Score: 0.4943
+2026-03-01 12:47:03 - INFO:   Rank 36: HP:0007328 ('Impaired pain sensation') - Score: 0.4912
+2026-03-01 12:47:03 - INFO:   Rank 37: HP:0007328 ('Impaired pain sensation') - Score: 0.4912
+2026-03-01 12:47:03 - INFO:   Rank 38: HP:0009816 ('Lower limb undergrowth') - Score: 0.4908
+2026-03-01 12:47:03 - INFO:   Rank 39: HP:0009816 ('Lower limb undergrowth') - Score: 0.4908
+2026-03-01 12:47:03 - INFO:   Rank 40: HP:0033200 ('Triceps hyporeflexia') - Score: 0.4907
+2026-03-01 12:47:03 - INFO:   Rank 41: HP:0011808 ('Decreased patellar reflex') - Score: 0.4907
+2026-03-01 12:47:03 - INFO:   Rank 42: HP:0007230 ('Decreased distal sensory nerve action potential') - Score: 0.4902
+2026-03-01 12:47:03 - INFO:   Rank 43: HP:0033748 ('Numbness') - Score: 0.4898
+2026-03-01 12:47:03 - INFO:   Rank 44: HP:0025046 ('Reduced brain lactate level by MRS') - Score: 0.4896
+2026-03-01 12:47:03 - INFO: --- Final Search Results for 'reduced pin prick sensation in right lower limb' (Top 15) ---
+2026-03-01 12:47:03 - INFO:   Final Rank 0: HP:0007328 (Synonym: 'Decreased pinprick sensation') - Score: 0.6322
+2026-03-01 12:47:03 - INFO:   Final Rank 1: HP:0002600 (Synonym: 'Hyporeflexia in lower limbs') - Score: 0.5756
+2026-03-01 12:47:03 - INFO:   Final Rank 2: HP:0002936 (Synonym: 'Distal sensory impairment of the lower extremities') - Score: 0.5694
+2026-03-01 12:47:03 - INFO:   Final Rank 3: HP:0002166 (Synonym: 'Decreased vibratory sense in lower limbs') - Score: 0.5690
+2026-03-01 12:47:03 - INFO:   Final Rank 4: HP:0020159 (Synonym: 'Reduce response to GnRH stimulation test') - Score: 0.5316
+2026-03-01 12:47:03 - INFO:   Final Rank 5: HP:0012155 (Synonym: 'corneal sensation reduced') - Score: 0.5316
+2026-03-01 12:47:03 - INFO:   Final Rank 6: HP:0001315 (Synonym: 'Reduced tendon reflexes') - Score: 0.5208
+2026-03-01 12:47:03 - INFO:   Final Rank 7: HP:0001265 (Synonym: 'Decreased reflex response') - Score: 0.5188
+2026-03-01 12:47:03 - INFO:   Final Rank 8: HP:0002522 (Synonym: 'Absent lower limb tendon reflexes') - Score: 0.5143
+2026-03-01 12:47:03 - INFO:   Final Rank 9: HP:0012392 (Synonym: 'Mandibular hyporeflexia') - Score: 0.5111
+2026-03-01 12:47:03 - INFO:   Final Rank 10: HP:6000133 (Synonym: 'NADH-cytochrome b5 reductase low') - Score: 0.5081
+2026-03-01 12:47:03 - INFO:   Final Rank 11: HP:0007340 (Synonym: 'Leg weakness') - Score: 0.5080
+2026-03-01 12:47:03 - INFO:   Final Rank 12: HP:0033201 (Synonym: 'Hyporeflexia of biceps') - Score: 0.4995
+2026-03-01 12:47:03 - INFO:   Final Rank 13: HP:0012106 (Synonym: 'Rhizomelic leg shortening') - Score: 0.4978
+2026-03-01 12:47:03 - INFO:   Final Rank 14: HP:0025046 (Synonym: 'Reduced brain lactate level by magnetic resonance spectroscopy') - Score: 0.4957
+2026-03-01 12:47:03 - INFO: For phrase 'reduced pin prick sensation in right lower limb', matched context sentence: 'In his right lower limb, there was reduced pin prick sensation in a patchy distribution'
+Processing Log for Patient ID: 105
+============================================================
+2026-03-01 13:48:48 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'tremor affecting hands'
+2026-03-01 13:48:51 - INFO: Mapping Result: Phrase='tremor affecting hands' -> HPO='HP:0002378' (Reason: ok)
+2026-03-01 13:48:51 - INFO: Generated HPO Term for index 1835: HP:0002378
+Processing Log for Patient ID: 105
+============================================================
+2026-03-01 13:48:51 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'progressive worsening of tremor'
+2026-03-01 13:48:54 - INFO: Mapping Result: Phrase='progressive worsening of tremor' -> HPO='HP:0002073' (Reason: ok)
+2026-03-01 13:48:54 - INFO: Generated HPO Term for index 1836: HP:0002073
+Processing Log for Patient ID: 105
+============================================================
+2026-03-01 13:48:54 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'chronic back pain'
+2026-03-01 13:48:56 - INFO: Mapping Result: Phrase='chronic back pain' -> HPO='HP:0012532' (Reason: ok)
+2026-03-01 13:48:56 - INFO: Generated HPO Term for index 1837: HP:0012532
+Processing Log for Patient ID: 105
+============================================================
+2026-03-01 13:48:56 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'high T2 signal in middle cerebellar peduncles bilaterally'
+2026-03-01 13:48:59 - INFO: Mapping Result: Phrase='high T2 signal in middle cerebellar peduncles bilaterally' -> HPO='HP:6000416' (Reason: ok)
+2026-03-01 13:48:59 - INFO: Generated HPO Term for index 1838: HP:6000416
+Processing Log for Patient ID: 105
+============================================================
+2026-03-01 13:48:59 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'high T2 signal in deep white matter of cerebellar hemisphere'
+2026-03-01 13:49:02 - INFO: Mapping Result: Phrase='high T2 signal in deep white matter of cerebellar hemisphere' -> HPO='HP:6000416' (Reason: ok)
+2026-03-01 13:49:02 - INFO: Generated HPO Term for index 1839: HP:6000416
+Processing Log for Patient ID: 105
+============================================================
+2026-03-01 13:49:02 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'high T2 signal within superior cerebellar peduncles'
+2026-03-01 13:49:04 - INFO: Mapping Result: Phrase='high T2 signal within superior cerebellar peduncles' -> HPO='HP:6000416' (Reason: ok)
+2026-03-01 13:49:04 - INFO: Generated HPO Term for index 1840: HP:6000416
+Processing Log for Patient ID: 105
+============================================================
+2026-03-01 13:49:04 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'pons atrophy'
+2026-03-01 13:49:07 - INFO: Mapping Result: Phrase='pons atrophy' -> HPO='HP:0007366' (Reason: ok)
+2026-03-01 13:49:07 - INFO: Generated HPO Term for index 1841: HP:0007366
+Processing Log for Patient ID: 105
+============================================================
+2026-03-01 13:49:07 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'increased signal in medial menisci bilaterally'
+2026-03-01 13:49:11 - INFO: Mapping Result: Phrase='increased signal in medial menisci bilaterally' -> HPO='HP:0032190' (Reason: ok)
+2026-03-01 13:49:11 - INFO: Generated HPO Term for index 1842: HP:0032190
+Processing Log for Patient ID: 105
+============================================================
+2026-03-01 13:49:11 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'increased signal in median pontine raphe'
+2026-03-01 13:49:14 - INFO: Mapping Result: Phrase='increased signal in median pontine raphe' -> HPO='None' (Reason: no_hpo_found)
+2026-03-01 13:49:14 - INFO: Generated HPO Term for index 1843: None
+Processing Log for Patient ID: 105
+============================================================
+2026-03-01 13:49:14 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'tremor in legs'
+2026-03-01 13:49:17 - INFO: Mapping Result: Phrase='tremor in legs' -> HPO='HP:0200085' (Reason: ok)
+2026-03-01 13:49:17 - INFO: Generated HPO Term for index 1844: HP:0200085
+Processing Log for Patient ID: 105
+============================================================
+2026-03-01 13:49:17 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'tremor in head'
+2026-03-01 13:49:19 - INFO: Mapping Result: Phrase='tremor in head' -> HPO='HP:0002346' (Reason: ok)
+2026-03-01 13:49:19 - INFO: Generated HPO Term for index 1845: HP:0002346
+Processing Log for Patient ID: 105
+============================================================
+2026-03-01 13:49:19 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'whole body shake'
+2026-03-01 13:49:22 - INFO: Mapping Result: Phrase='whole body shake' -> HPO='HP:5200019' (Reason: ok)
+2026-03-01 13:49:22 - INFO: Generated HPO Term for index 1846: HP:5200019
+Processing Log for Patient ID: 105
+============================================================
+2026-03-01 13:49:22 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'worse tremor in right hand'
+2026-03-01 13:49:25 - INFO: Mapping Result: Phrase='worse tremor in right hand' -> HPO='HP:0002378' (Reason: ok)
+2026-03-01 13:49:25 - INFO: Generated HPO Term for index 1847: HP:0002378
+Processing Log for Patient ID: 105
+============================================================
+2026-03-01 13:49:25 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'intermittent numbness in right hand'
+2026-03-01 13:49:28 - INFO: Mapping Result: Phrase='intermittent numbness in right hand' -> HPO='HP:0033748' (Reason: ok)
+2026-03-01 13:49:28 - INFO: Generated HPO Term for index 1848: HP:0033748
+Processing Log for Patient ID: 105
+============================================================
+2026-03-01 13:49:28 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'difficulties with fine motor tasks (e.g. doing shirt buttons, cooking, dropping things)'
+2026-03-01 13:49:31 - INFO: Mapping Result: Phrase='difficulties with fine motor tasks (e.g. doing shirt buttons, cooking, dropping things)' -> HPO='HP:0007010' (Reason: ok)
+2026-03-01 13:49:31 - INFO: Generated HPO Term for index 1849: HP:0007010
+Processing Log for Patient ID: 105
+============================================================
+2026-03-01 13:49:31 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'poor writing legibility'
+2026-03-01 13:49:34 - INFO: Mapping Result: Phrase='poor writing legibility' -> HPO='HP:0010526' (Reason: ok)
+2026-03-01 13:49:34 - INFO: Generated HPO Term for index 1850: HP:0010526
+Processing Log for Patient ID: 105
+============================================================
+2026-03-01 13:49:34 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'ability to stop tremor by shaking hands'
+2026-03-01 13:49:37 - INFO: Mapping Result: Phrase='ability to stop tremor by shaking hands' -> HPO='HP:0002378' (Reason: ok)
+2026-03-01 13:49:37 - INFO: Generated HPO Term for index 1851: HP:0002378
+Processing Log for Patient ID: 105
+============================================================
+2026-03-01 13:49:37 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'chronic numbness of right leg'
+2026-03-01 13:49:40 - INFO: Mapping Result: Phrase='chronic numbness of right leg' -> HPO='HP:0033748' (Reason: ok)
+2026-03-01 13:49:40 - INFO: Generated HPO Term for index 1852: HP:0033748
+Processing Log for Patient ID: 105
+============================================================
+2026-03-01 13:49:40 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'unsteadiness on feet'
+2026-03-01 13:49:43 - INFO: Mapping Result: Phrase='unsteadiness on feet' -> HPO='HP:0002317' (Reason: ok)
+2026-03-01 13:49:43 - INFO: Generated HPO Term for index 1853: HP:0002317
+Processing Log for Patient ID: 105
+============================================================
+2026-03-01 13:49:43 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'requirement for crutch to stabilise'
+2026-03-01 13:49:45 - INFO: Mapping Result: Phrase='requirement for crutch to stabilise' -> HPO='HP:0003698' (Reason: ok)
+2026-03-01 13:49:45 - INFO: Generated HPO Term for index 1854: HP:0003698
+Processing Log for Patient ID: 105
+============================================================
+2026-03-01 13:49:45 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'severe bilateral postural and intentional tremor affecting upper limbs and head'
+2026-03-01 13:49:48 - INFO: Mapping Result: Phrase='severe bilateral postural and intentional tremor affecting upper limbs and head' -> HPO='HP:0002080' (Reason: ok)
+2026-03-01 13:49:48 - INFO: Generated HPO Term for index 1855: HP:0002080
+Processing Log for Patient ID: 105
+============================================================
+2026-03-01 13:49:48 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'mild unsteadiness'
+2026-03-01 13:49:52 - INFO: Mapping Result: Phrase='mild unsteadiness' -> HPO='HP:0002172' (Reason: ok)
+2026-03-01 13:49:52 - INFO: Generated HPO Term for index 1856: HP:0002172
+Processing Log for Patient ID: 105
+============================================================
+2026-03-01 13:49:52 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'uncoordinated'
+2026-03-01 13:49:55 - INFO: Mapping Result: Phrase='uncoordinated' -> HPO='HP:0002311' (Reason: ok)
+2026-03-01 13:49:55 - INFO: Generated HPO Term for index 1857: HP:0002311
+Processing Log for Patient ID: 105
+============================================================
+2026-03-01 13:49:55 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'reduced pin prick sensation in right lower limb'
+2026-03-01 13:49:58 - INFO: Mapping Result: Phrase='reduced pin prick sensation in right lower limb' -> HPO='HP:0007328' (Reason: ok)
+2026-03-01 13:49:58 - INFO: Generated HPO Term for index 1859: HP:0007328

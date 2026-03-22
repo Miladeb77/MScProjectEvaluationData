@@ -1,0 +1,1189 @@
+Processing Log for Patient ID: 18
+============================================================
+2026-03-01 11:36:09 - INFO: 
+============================================================
+>>> PROCESSING PATIENT ID: 18
+============================================================
+2026-03-01 11:36:09 - INFO: Running Layer I Abbreviation Handling...
+2026-03-01 11:36:09 - INFO: Starting smart abbreviation handling (Strict Case/Symbol Support)...
+2026-03-01 11:36:09 - INFO: Potential abbreviations identified: []
+2026-03-01 11:36:09 - INFO: Running Layer II Abbreviation Handling...
+2026-03-01 11:36:09 - INFO: Extracting high-value abbreviation candidates...
+2026-03-01 11:36:09 - INFO: Identified 2 abbreviations in note.
+2026-03-01 11:36:09 - INFO: Candidates JSON Output:
+{
+    "HNPCC": [
+        "Hereditary nonpolyposis colorectal carcinoma",
+        "hereditary nonpolyposis colon cancer",
+        "hereditary nonpolyposis colon cancer syndrome",
+        "hereditary nonpolyposis colorectal cancer",
+        "hereditary nonpolyposis colorectal cancer syndrome",
+        "hereditary nonpolyposis colorectal cancers"
+    ],
+    "MTS": [
+        "May-Thurner syndrome",
+        "Metallothioneins",
+        "Mohr-Tranebjaerg syndrome",
+        "magnetisation transfer contrast",
+        "matching-to-sample",
+        "menopausal transition",
+        "mental test score",
+        "mesenteric traction syndrome",
+        "mesial temporal sclerosis",
+        "methanethiosulphonate",
+        "microtubules",
+        "mitochondrial targeting sequence",
+        "mitochondrial targeting signal",
+        "motor thresholds",
+        "muir torre syndrome",
+        "multicellular tumor spheroids",
+        "multicellular tumour spheroid",
+        "musculotendinous structure",
+        "testing system"
+    ]
+}
+2026-03-01 11:36:09 - INFO: Sending candidates to LLM for disambiguation...
+2026-03-01 11:36:09 - INFO: *** LLM Call (Abbr Discovery) ***
+System Prompt: You are an expert clinical terminologist. Your goal is to normalize medical abbreviations ONLY when the context provides certainty.
+
+### TASK
+1. Identify Specialty: Analyze the 'clinical_note' to determine the primary medical domain (e.g., Genetics, Neurology, Cardiology).
+2. Disambiguate: For each abbreviation in 'candidates_to_analyze', select the long-form that fits that specific domain.
+3. Safety Check: If the true clinical meaning is missing from the list, or if the best candidate belongs to a different medical specialty than the note, you MUST return null.
+
+### CRITICAL RULES
+1. The Specialty Match Rule: Do not cross-pollinate specialties. If a note is about skeletal genetics (e.g., mentions 'pedigree', 'chromosome', 'loci'), do NOT select candidates from vascular surgery (e.g., 'Anterior Cerebral Artery') or other unrelated fields.
+2. Short Alphanumeric and Single-Letter Caution: Abbreviations like 'A1', 'B2', or single letters like 'X' and 'P' are extremely high-risk. Only expand them if:
+   - The full definition is explicitly provided elsewhere in the note.
+   - The context makes the expansion undeniable within the identified specialty.
+   Otherwise, return null.
+3. The 'Missing Candidate' Rule: If the context-appropriate meaning is NOT in the provided list, return null. Never pick the 'closest' fit or a 'likely' synonym if it is not in the list.
+4. Exploit On-Page Definitions: If a term is defined on-page (e.g., "Angelman Syndrome (AS)") and that full term exists in the candidate list, you MUST select it.
+5. Exact Match Only: You must select strings EXACTLY as they appear in the candidate list. Do not fix capitalisation or paraphrase.
+6. The Substitution Test (Grammar & Role): Before selecting a term, mentally substitute the candidate into the original sentence. Does it make grammatical and semantic sense?
+   - **Medication Slot**: If the text says "prescribed", "taking", or lists a dosage (e.g., "50mg of AB"), the abbreviation MUST be a **Drug**. Reject candidates that are Anatomy, Conditions, or Procedures.
+   - **Location Slot**: If the text says "at", "transferred to", or "clinic", the abbreviation MUST be a **Facility**. Reject Abstract Concepts (e.g., "Index", "Score").
+   - **Condition Slot**: If the text says "history of", "diagnosed with", the abbreviation MUST be a **Disease/Phenotype**. Reject Roles (e.g., "Physician Assistant") or Units of Measure.
+
+### INPUT FORMAT
+{ "clinical_note": "...", "candidates_to_analyze": { "ABBR": ["Option A", "Option B"] } }
+
+### OUTPUT FORMAT
+Return a strict JSON dictionary. Values must be the selected string or null.
+
+### EXAMPLES
+#### Example 1: Specialty Awareness (Success)
+Input Note: "Haplotype analysis of the BDA1 locus on chromosome 2q."
+Candidate 'BDA1': ["Type A1 Brachydactyly", "Big Data Analytics"]
+Output: { "BDA1": "Type A1 Brachydactyly" }
+
+#### Example 2: Specialty Mismatch (Safety Fallback)
+Input Note: "Brachydactyly type A1 inheritance patterns studied in a large pedigree."
+Candidate 'A1': ["a1 segment of anterior cerebral artery", "Primary Auditory Cortex"]
+Output: { "A1": null }
+(Reason: The note is about skeletal genetics. 'Anterior cerebral artery' is neurovascular. Since the correct genetic term is missing from the list, return null.)
+
+#### Example 3: Missing Candidate (Contextual)
+Input Note: "Microsatellite analysis of (CA)n repeats was performed."
+Candidate 'CA': ["Cancer Antigen", "Carcinoma", "Chromosome Aberrations"]
+Output: { "CA": null }
+(Reason: Context implies 'Cytosine-Adenine' repeats. That term is not in the list. Do not force-fit 'Chromosome Aberrations'.)
+
+#### Example 4: Ambiguity Fallback
+Input Note: "Subject 45. History of TM."
+Candidate 'TM': ["Tympanic Membrane", "Thalassemia Major"]
+Output: { "TM": null }
+(Reason: Context is insufficient to distinguish between a hearing issue and a blood disorder.)
+
+#### Example 5: Correct Single-Letter Match
+Input Note: "X inactivation studies were performed on cloned fibroblasts."
+Candidate 'X': ["extraction of tooth", "X chromosome"]
+Output: { "X": "X chromosome" }
+(Reason: Note is about genetics. 'X chromosome' is the specialty-appropriate term.)
+
+#### Example 6: Single-Letter Safety Fallback
+Input Note: "X inactivation studies were performed."
+Candidate 'X': ["extraction of tooth", "X-ray"]
+Output: { "X": null }
+(Reason: Context implies 'X chromosome', but that is not in the list. 'extraction of tooth' is Dental and 'X-ray' is Radiology. Neither fits the genetic context. Return null.)
+
+#### Example 7: Semantic Role Mismatch (Location vs. Concept)
+Input Note: "Patient recovered in PAC."
+Candidate 'PAC': ["Premature Atrial Contraction", "Pulmonary Artery Catheter"]
+Output: { "PAC": null }
+(Reason: The preposition "in" implies PAC is a **Location** (e.g., Post-Anesthesia Care Unit). The candidates are a **Heart Rhythm** and a **Device**. You cannot recover "in" a contraction. Return null.)
+
+#### Example 8: Semantic Role Mismatch (Medication vs. Anatomy)
+Input Note: "Started on 10mg of PA daily."
+Candidate 'PA': ["Pulmonary Artery", "Psoriatic Arthritis", "Physician Assistant"]
+Output: { "PA": null }
+(Reason: Dosage ("10mg") implies a **Medication**. Candidates are Anatomy, Condition, and Professional Role. None fit the semantic slot. Return null.)
+2026-03-01 11:36:29 - INFO: Expanded (Soft Match): 'HNPCC' -> 'hereditary nonpolyposis colorectal cancer' (LLM output: 'Hereditary non-polyposis colorectal cancer')
+2026-03-01 11:36:29 - INFO: Expanded (Soft Match): 'MTS' -> 'muir torre syndrome' (LLM output: 'Muir-Torre syndrome')
+2026-03-01 11:36:29 - INFO: Augmented note post-expansion:
+A 55-year-old woman presented with an 8-week history of a gradually enlarging lesion on the neck (figure 1). Medical history included uterine cancer in 2007 which was treated with hysterectomy, radiotherapy and chemotherapy. No family history of skin cancer was noted. A recent diagnosis of diabetes was revealed during serial attendances in the context of a postoperative wound infection. Histology demonstrated an ulcerated, markedly inflamed tumour, composed of lobules of sebocytes without surrounding desmoplasia and prominent mitoses; this raised suspicions about a diagnosis of a low-grade sebaceous carcinoma (figure 2A, B). The report, discussed further at a dermatopathology meeting, suggested that extraocular sebaceous carcinomas tend not to be associated with underlying malignancy but may recur locally. At a follow-up clinic, 11 months postsurgery, it emerged that a series of reviews by other medical specialities had recently culminated in a right hemicolectomy for excision of a bowel mass. Family history revealed multiple cases positive for bowel cancer, and the non-linked digital pathology records identified a history of rare clear cell endometrial carcinoma and mucinous adenocarcinoma of the bowel. Loosely placed among other numerous, random reports in the patient's chart was a genetics report, performed by the Oncology services posthysterectomy, noting a c.942+3A>T splice mutation in IVS5 of the MSH2 gene. This confirmed our suspicion of hereditary non-polyposis colorectal cancer (hereditary nonpolyposis colorectal cancer) and therefore, Muir-Torre syndrome (muir torre syndrome). Although the patient had discussed this diagnosis with a number of other physicians in the past, she had not disclosed this to us as she assumed that all physicians would be aware of her diagnosis. It was revealed that with the exception of regular gynaecological review, no other screening of the patient had occurred.
+2026-03-01 11:36:29 - INFO: *** LLM Call (Extraction) ***
+System Prompt: You are an expert clinical annotator specialized in the Human Phenotype Ontology (HPO). Your task is to extract specific phrases from clinical text that describe **phenotypic abnormalities**.
+
+### OBJECTIVE
+Identify and extract all phrases describing signs, symptoms, laboratory findings, imaging results, behavioral features, and their modifiers. You must distinguish between features present in the **primary patient(s)** versus those present in **family members/relatives**.
+
+### EXTRACTION GUIDELINES
+Target the following categories based on HPO standards:
+
+1. **Physical Abnormalities**: Malformations or morphological deviations (e.g., "Palpebral edema", "Long slender fingers", "Orofacial clefts").
+2. **Clinical Symptoms**: Patient complaints or observations (e.g., "Cyanosis", "Seizures", "Fatigue").
+3. **Laboratory & Test Findings**: Abnormal biochemical, hormonal, or immunological results (e.g., "Hypernatremia", "Hypotaurinemia", "Anti-nuclear antibody positivity").
+4. **Imaging & Electrophysiology**: Specific findings from MRI, CT, ultrasound, or EEG (e.g., "Hippocampal sclerosis", "Generalized spike-wave discharges").
+5. **Behavioral & Neurodevelopmental**: Delays in milestones, psychiatric features, or cognitive issues (e.g., "Global developmental delay", "Infantile spasms", "Aggressive behavior").
+6. **Inheritance Patterns**: Modes of genetic transmission (e.g., "Autosomal dominant inheritance", "Sporadic", "X-linked recessive").EXTRACT THESE even if they appear in definitions or descriptions of the syndrome.
+7. **Contextual Modifiers**: Terms describing severity, onset, laterality, or progression (e.g., "Severe", "Infantile onset", "Bilateral", "Quotidian", "Progressive").
+
+### HANDLING COMPLEX PHRASING
+- **Split Coordinated Phrases**: If phenotypes are linked by conjunctions ('and', 'or', '&', 'with') or listed in parentheses, UNPACK them into separate full phrases.
+ - *Example*: "bilateral talipes (fixed on right; positional on left)" -> "Bilateral talipes", "Talipes, right side (fixed)", "Talipes, left side (positional)"
+ - *Example*: "cortical and cerebellar atrophy" -> "cortical atrophy", "cerebellar atrophy"
+ - *Example*: "small hypoplastic fingernails on the hands and feet" -> "small hypoplastic fingernails on the hands", "small hypoplastic fingernails on the feet"
+ - *Example*: "renal failure with nephrocalcinosis" -> "renal failure", "nephrocalcinosis"
+ - *Example*: "sensorineural hearing loss with tinnitus" -> "sensorineural hearing loss", "tinnitus"
+- **Contextual Propagation (Anatomy & Modifiers)**: Phenotypic phrases might be separated from their defining context (anatomy, timing, triggers) by sentence boundaries. If this is the case, you must **retrieve this missing context** from the surrounding narrative and attach it to the extracted phrase using brackets `[]` or natural adjectives. This ensures the phrase contains all necessary information.
+  - **Scenario 1: Anatomy (The "Orphan Phrase")**: If a phrase describes a generic structure (e.g., 'cysts', 'stenosis', 'walls', etc.) without naming the organ, find the organ in the preceding sentence.
+    - *Example*: "Ultrasound of the kidneys was performed. It revealed multiple small cysts." -> Extract: "multiple small [kidney] cysts"
+  - **Scenario 2: Spatial & Laterality**: If the side (left/right) or body part is mentioned earlier, propagate it to the specific finding.
+    - *Example*: "Examination of the left hand showed severe malformation. The fingers were fused." -> Extract: "fused fingers [of left hand]"
+  - **Scenario 3: Temporal & Onset**: If the timing (e.g., 'at birth', 'since childhood') is separated from the finding, attach it.
+    - *Example*: "Problems were noted immediately after birth, including dense cataracts." -> Extract: "[Congenital] dense cataracts"
+  - **Scenario 4: Pattern & Distribution**: If the quality or pattern or any other feature of a finding is described in a separate sentence, link it back to the main feature.
+    - *Example*: "A rash was noted on the trunk. It was reticular and itchy." -> Extract: "reticular rash [on trunk]", "itchy rash [on trunk]"
+- **Distribute Shared Nouns**: When two adjectives share a single noun, apply the noun to both adjectives to create complete phrases. Treat ranges ('mild to moderate') as two separate adjectives.
+ - *Example*: "fracture of the tibia and fibula" -> "fracture of the tibia", "fracture of the fibula"
+ - *Example*: "middle or distal phalanges" -> "middle phalanges", "distal phalanges"
+ - *Example*: "mild to moderate global developmental delay" -> "mild global developmental delay", "moderate global developmental delay"
+- **Reconstruct Non-Contiguous Phrases**: Connect descriptive modifiers to their subject even if separated by text.
+ - *Example*: "multiple episodes of seizures including some atypical febrile seizures. one episode was prolonged." -> "multiple episodes of seizures", "atypical febrile seizures", "prolonged seizures"
+- **Spelling Correction**: If a word is misspelled but the meaning is unambiguous, extract the corrected version (e.g., "hyporonia" -> "hypotonia").
+- **Preserve Specificity**: Extract the phrase exactly as written but ensure it retains full descriptive modifiers (e.g., extract "frequent tonic seizures", not just "tonic").
+
+### EXCLUSION RULES (STRICT)
+Do **NOT** extract the following:
+- **Negated Findings**: Do NOT extract features explicitly described as absent (e.g., do not extract "fever" from "no fever" or "denies chest pain").
+- **Normal Findings**: Do NOT extract descriptions of normal function, preserved abilities, intact reflexes, or unremarkable results (e.g., "normal hearing", "cranial nerves intact", "facial function preserved", "useful hearing").
+- **Genetics & Cytogenetics**: Do NOT extract genotypes, chromosomal abnormalities, or molecular mechanisms, even if they are large-scale changes.
+   - *Exclude*: Specific gene mutations (e.g., "p.Arg506Gln").
+   - *Exclude*: Chromosomal findings (e.g., "Trisomy 15", "Monosomy", "Microdeletion", "Translocation", "15q11-13 deletion").
+- **Medical Actions/Outcomes**: Do not extract surgeries, medications, therapies, or treatment successes (e.g., "Deep brain stimulation", "Aspirin", "Tumor control", "Resection"). These belong to the Medical Action Ontology (MAXO).
+- **Disease Names**: Do NOT extract broad syndrome names if they are the diagnosis itself (e.g., "Prader-Willi syndrome", "Down syndrome"). Focus on the *features* of the disease (e.g., "Hyperphagia", "Hypotonia").
+- **Neutral Attributes**: Do not extract normal measurements (e.g., "Level of taurine"). Only extract if the value is abnormal (e.g., "High taurine level").
+- **Demographics**: Do NOT extract age, race, or gender unless part of a specific phenotype.
+
+### FORMATTING INSTRUCTIONS
+- Return a single JSON object with one key: **"phenotypes"**.
+- The value of "phenotypes" must be a list of objects, where each object has:
+  - **"phrase"**: The extracted phenotypic feature (string).
+  - **"category"**: Use **"Abnormal"** for features present in the primary patient. Use **"FamilyHistory"** for features present in relatives.
+- Output strictly valid JSON. Do not use markdown or conversational filler.
+
+### EXAMPLES
+
+**Example 1**
+Input: "Proband has urinary & faecal retention and hypotonia (central and peripheral). No fever or vomiting. MRI showed cortical and cerebellar atrophy. Mother has history of seizures."
+
+Output:
+{
+ "phenotypes": [
+  {"phrase": "urinary retention", "category": "Abnormal"},
+  {"phrase": "faecal retention", "category": "Abnormal"},
+  {"phrase": "central hypotonia", "category": "Abnormal"},
+  {"phrase": "peripheral hypotonia", "category": "Abnormal"},
+  {"phrase": "cortical atrophy", "category": "Abnormal"},
+  {"phrase": "cerebellar atrophy", "category": "Abnormal"},
+  {"phrase": "seizures", "category": "FamilyHistory"}
+ ]
+}
+
+**Example 2**
+Input: "Nevoid basal cell carcinoma syndrome is a hereditary condition transmitted as an autosomal dominant trait with complete penetrance and variable expressivity. The syndrome is characterised by numerous basal cell carcinomas, odontogenic keratocysts of the jaws, palmar and/or plantar pits, skeletal abnormalities and intracranial calcifications. In this paper, the clinical features of 37 Italian patients are reviewed. Jaw cysts and calcification of falx cerebri were the most frequently observed anomalies."
+
+Output:
+{
+ "phenotypes": [
+  {"phrase": "autosomal dominant trait", "category": "Abnormal"},
+  {"phrase": "complete penetrance", "category": "Abnormal"},
+  {"phrase": "variable expressivity", "category": "Abnormal"},
+  {"phrase": "numerous basal cell carcinomas", "category": "Abnormal"},
+  {"phrase": "odontogenic keratocysts of the jaws", "category": "Abnormal"},
+  {"phrase": "palmar pits", "category": "Abnormal"},
+  {"phrase": "plantar pits", "category": "Abnormal"},
+  {"phrase": "skeletal abnormalities", "category": "Abnormal"},
+  {"phrase": "intracranial calcifications", "category": "Abnormal"},
+  {"phrase": "Jaw cysts", "category": "Abnormal"},
+  {"phrase": "calcification of falx cerebri", "category": "Abnormal"}
+ ]
+}
+
+**Example 3**
+Input: "Significant devewlopmental regression; height dentile: 2nd; Weigh centile: >9th Head circum centile: >50th. renal failure with nephrocalcinosis. retro- and micrognathia with limited mouth opening; Brachydactyly; Arthrogryposis (bilateral fixed contractures of fingers and bilateral talipes); Primary refractory T-cell histiocyte-rich large B cell lymphoma; Known to have inherited 12q1.20 microduplication; GTF3C1 (Chr16:27499599G>A c.3649C>T p.R1217W) homozygous; Suggested R14 panel"
+
+Output:
+{
+ "phenotypes": [
+  {"phrase": "Significant developmental regression", "category": "Abnormal"},
+  {"phrase": "height dentile: 2nd", "category": "Abnormal"},
+  {"phrase": "renal failure", "category": "Abnormal"},
+  {"phrase": "nephrocalcinosis", "category": "Abnormal"},
+  {"phrase": "retrognathia", "category": "Abnormal"},
+  {"phrase": "micrognathia", "category": "Abnormal"},
+  {"phrase": "limited mouth opening", "category": "Abnormal"},
+ {"phrase": "Brachydactyly", "category": "Abnormal"},
+  {"phrase": "Arthrogryposis", "category": "Abnormal"},
+  {"phrase": "bilateral fixed contractures of fingers", "category": "Abnormal"},
+  {"phrase": "bilateral talipes", "category": "Abnormal"},
+  {"phrase": "Primary refractory T-cell histiocyte-rich large B cell lymphoma", "category": "Abnormal"}
+ ]
+}
+
+**Example 4**
+Input: "Patient presents with proximal and distal muscle weakness, and absence of some middle or distal phalanges."
+
+Output:
+{
+ "phenotypes": [
+  {"phrase": "proximal muscle weakness", "category": "Abnormal"},
+  {"phrase": "distal muscle weakness", "category": "Abnormal"},
+  {"phrase": "absence of some middle phalanges", "category": "Abnormal"},
+  {"phrase": "absence of some distal phalanges", "category": "Abnormal"}
+ ]
+}
+2026-03-01 11:36:45 - INFO: Processing findings. Phrases found: ['enlarging lesion on the neck', 'ulcerated tumour', 'markedly inflamed tumour', 'lobules of sebocytes without surrounding desmoplasia', 'prominent mitoses', 'low-grade sebaceous carcinoma', 'postoperative wound infection', 'diabetes', 'uterine cancer', 'bowel mass', 'clear cell endometrial carcinoma', 'mucinous adenocarcinoma of the bowel', 'hereditary non-polyposis colorectal cancer', 'Muir-Torre syndrome']
+2026-03-01 11:36:45 - INFO: --- Phrase Search Results for 'enlarging lesion on the neck' ---
+2026-03-01 11:36:45 - INFO:   Rank 0: HP:0100878 ('enlarging uterus') - Score: 0.6892
+2026-03-01 11:36:45 - INFO:   Rank 1: HP:0012893 ('Increased size of neck muscles') - Score: 0.6696
+2026-03-01 11:36:45 - INFO:   Rank 2: HP:0012893 ('Overgrowth of neck muscles') - Score: 0.6417
+2026-03-01 11:36:45 - INFO:   Rank 3: HP:0012893 ('Neck muscle hypertrophy') - Score: 0.6198
+2026-03-01 11:36:45 - INFO:   Rank 4: HP:0030812 ('enlargment of tonsils') - Score: 0.6110
+2026-03-01 11:36:45 - INFO:   Rank 5: HP:0000472 ('Elongated neck') - Score: 0.6109
+2026-03-01 11:36:45 - INFO:   Rank 6: HP:0000853 ('Enlarged thyroid gland in neck') - Score: 0.6078
+2026-03-01 11:36:45 - INFO:   Rank 7: HP:0100878 ('uterine enlargement') - Score: 0.6015
+2026-03-01 11:36:45 - INFO:   Rank 8: HP:0000472 ('Cervical elongation') - Score: 0.5983
+2026-03-01 11:36:45 - INFO:   Rank 9: HP:0004481 ('Progressively abnormally enlarging skull') - Score: 0.5938
+2026-03-01 11:36:45 - INFO:   Rank 10: HP:0004481 ('Progressively abnormally enlarging cranium') - Score: 0.5923
+2026-03-01 11:36:45 - INFO:   Rank 11: HP:0100878 ('uterus enlarged') - Score: 0.5895
+2026-03-01 11:36:45 - INFO:   Rank 12: HP:0004571 ('Widening of cervical spinal canal') - Score: 0.5885
+2026-03-01 11:36:45 - INFO:   Rank 13: HP:0025289 ('Swollen lymph nodes in the neck') - Score: 0.5883
+2026-03-01 11:36:45 - INFO:   Rank 14: HP:0000475 ('Increased width of neck') - Score: 0.5875
+2026-03-01 11:36:45 - INFO:   Rank 15: HP:0012893 ('Hyperplasia of neck muscles') - Score: 0.5862
+2026-03-01 11:36:45 - INFO:   Rank 16: HP:0030644 ('blind spot enlargment') - Score: 0.5859
+2026-03-01 11:36:45 - INFO:   Rank 17: HP:0025289 ('Cervical lymphadenopathy') - Score: 0.5851
+2026-03-01 11:36:45 - INFO:   Rank 18: HP:0000472 ('Increased length of neck') - Score: 0.5846
+2026-03-01 11:36:45 - INFO:   Rank 19: HP:0012893 ('Large neck muscles') - Score: 0.5812
+2026-03-01 11:36:45 - INFO:   Rank 20: HP:0010313 ('breast enlargement') - Score: 0.5780
+2026-03-01 11:36:45 - INFO:   Rank 21: HP:0010313 ('Breast enlargement') - Score: 0.5780
+2026-03-01 11:36:45 - INFO:   Rank 22: HP:0100878 ('enlarged uterus') - Score: 0.5776
+2026-03-01 11:36:45 - INFO:   Rank 23: HP:0100878 ('Enlarged uterus') - Score: 0.5776
+2026-03-01 11:36:45 - INFO:   Rank 24: HP:0100878 ('Enlarged uterus') - Score: 0.5776
+2026-03-01 11:36:45 - INFO:   Rank 25: HP:6000176 ('Anterior neck swelling') - Score: 0.5770
+2026-03-01 11:36:45 - INFO:   Rank 26: HP:0100879 ('ovarian enlargement') - Score: 0.5756
+2026-03-01 11:36:45 - INFO:   Rank 27: HP:0006267 ('Placental enlargement') - Score: 0.5745
+2026-03-01 11:36:45 - INFO:   Rank 28: HP:0012893 ('Hypertrophy of cervical muscles') - Score: 0.5722
+2026-03-01 11:36:45 - INFO:   Rank 29: HP:0000475 ('Wide neck') - Score: 0.5707
+2026-03-01 11:36:45 - INFO:   Rank 30: HP:0030644 ('blind-spot enlargment') - Score: 0.5680
+2026-03-01 11:36:45 - INFO:   Rank 31: HP:0010313 ('breast enlargements') - Score: 0.5670
+2026-03-01 11:36:45 - INFO:   Rank 32: HP:0000256 ('Increased size of head') - Score: 0.5660
+2026-03-01 11:36:45 - INFO:   Rank 33: HP:0100879 ('ovary enlargement') - Score: 0.5573
+2026-03-01 11:36:45 - INFO:   Rank 34: HP:0002181 ('intracranial swelling') - Score: 0.5572
+2026-03-01 11:36:45 - INFO:   Rank 35: HP:0003678 ('Worsening quickly') - Score: 0.5568
+2026-03-01 11:36:45 - INFO:   Rank 36: HP:0000065 ('Enlargement of the vaginal lips') - Score: 0.5561
+2026-03-01 11:36:45 - INFO:   Rank 37: HP:0011855 ('Swollen throat') - Score: 0.5554
+2026-03-01 11:36:45 - INFO:   Rank 38: HP:0011855 ('Throat swelling') - Score: 0.5535
+2026-03-01 11:36:45 - INFO:   Rank 39: HP:0000472 ('Increased cervical length') - Score: 0.5523
+2026-03-01 11:36:45 - INFO:   Rank 40: HP:0000475 ('Broad neck') - Score: 0.5521
+2026-03-01 11:36:45 - INFO:   Rank 41: HP:0000475 ('Broad neck') - Score: 0.5521
+2026-03-01 11:36:45 - INFO:   Rank 42: HP:0011801 ('parotid gland enlargement') - Score: 0.5472
+2026-03-01 11:36:45 - INFO:   Rank 43: HP:0005989 ('Excess neck skin') - Score: 0.5464
+2026-03-01 11:36:45 - INFO:   Rank 44: HP:6001147 ('Peripheral nerve enlargement') - Score: 0.5451
+2026-03-01 11:36:45 - INFO: --- Final Search Results for 'enlarging lesion on the neck' (Top 15) ---
+2026-03-01 11:36:45 - INFO:   Final Rank 0: HP:0100878 (Synonym: 'enlarging uterus') - Score: 0.6892
+2026-03-01 11:36:45 - INFO:   Final Rank 1: HP:0012893 (Synonym: 'Increased size of neck muscles') - Score: 0.6696
+2026-03-01 11:36:45 - INFO:   Final Rank 2: HP:0030812 (Synonym: 'enlargment of tonsils') - Score: 0.6110
+2026-03-01 11:36:45 - INFO:   Final Rank 3: HP:0000472 (Synonym: 'Elongated neck') - Score: 0.6109
+2026-03-01 11:36:45 - INFO:   Final Rank 4: HP:0000853 (Synonym: 'Enlarged thyroid gland in neck') - Score: 0.6078
+2026-03-01 11:36:45 - INFO:   Final Rank 5: HP:0004481 (Synonym: 'Progressively abnormally enlarging skull') - Score: 0.5938
+2026-03-01 11:36:45 - INFO:   Final Rank 6: HP:0004571 (Synonym: 'Widening of cervical spinal canal') - Score: 0.5885
+2026-03-01 11:36:45 - INFO:   Final Rank 7: HP:0025289 (Synonym: 'Swollen lymph nodes in the neck') - Score: 0.5883
+2026-03-01 11:36:45 - INFO:   Final Rank 8: HP:0000475 (Synonym: 'Increased width of neck') - Score: 0.5875
+2026-03-01 11:36:45 - INFO:   Final Rank 9: HP:0030644 (Synonym: 'blind spot enlargment') - Score: 0.5859
+2026-03-01 11:36:45 - INFO:   Final Rank 10: HP:0010313 (Synonym: 'breast enlargement') - Score: 0.5780
+2026-03-01 11:36:45 - INFO:   Final Rank 11: HP:6000176 (Synonym: 'Anterior neck swelling') - Score: 0.5770
+2026-03-01 11:36:45 - INFO:   Final Rank 12: HP:0100879 (Synonym: 'ovarian enlargement') - Score: 0.5756
+2026-03-01 11:36:45 - INFO:   Final Rank 13: HP:0006267 (Synonym: 'Placental enlargement') - Score: 0.5745
+2026-03-01 11:36:45 - INFO:   Final Rank 14: HP:0000256 (Synonym: 'Increased size of head') - Score: 0.5660
+2026-03-01 11:36:45 - INFO: For phrase 'enlarging lesion on the neck', matched context sentence: 'A 55-year-old woman presented with an 8-week history of a gradually enlarging lesion on the neck (figure 1)'
+2026-03-01 11:36:45 - INFO: --- Phrase Search Results for 'ulcerated tumour' ---
+2026-03-01 11:36:45 - INFO:   Rank 0: HP:0200042 ('skin ulcer') - Score: 0.7221
+2026-03-01 11:36:45 - INFO:   Rank 1: HP:0200042 ('Skin ulcer') - Score: 0.7221
+2026-03-01 11:36:45 - INFO:   Rank 2: HP:0200042 ('skin ulcers') - Score: 0.7180
+2026-03-01 11:36:45 - INFO:   Rank 3: HP:0200042 ('cutaneous ulcer') - Score: 0.7161
+2026-03-01 11:36:45 - INFO:   Rank 4: HP:0200042 ('skin ulceration') - Score: 0.7146
+2026-03-01 11:36:45 - INFO:   Rank 5: HP:0002592 ('gastric ulceration') - Score: 0.7113
+2026-03-01 11:36:45 - INFO:   Rank 6: HP:0000155 ('mouth ulcer') - Score: 0.7109
+2026-03-01 11:36:45 - INFO:   Rank 7: HP:0000155 ('Mouth ulcer') - Score: 0.7109
+2026-03-01 11:36:45 - INFO:   Rank 8: HP:0200042 ('skin ulcerations') - Score: 0.7077
+2026-03-01 11:36:45 - INFO:   Rank 9: HP:0000155 ('oral ulcer') - Score: 0.7069
+2026-03-01 11:36:45 - INFO:   Rank 10: HP:0000155 ('Oral ulcer') - Score: 0.7069
+2026-03-01 11:36:45 - INFO:   Rank 11: HP:0200042 ('cutaneous ulcers') - Score: 0.7056
+2026-03-01 11:36:45 - INFO:   Rank 12: HP:0002592 ('gastric ulcers') - Score: 0.7006
+2026-03-01 11:36:45 - INFO:   Rank 13: HP:0000155 ('oral ulceration') - Score: 0.6967
+2026-03-01 11:36:45 - INFO:   Rank 14: HP:0000155 ('oral ulcers') - Score: 0.6967
+2026-03-01 11:36:45 - INFO:   Rank 15: HP:0002592 ('gastric ulcer') - Score: 0.6956
+2026-03-01 11:36:45 - INFO:   Rank 16: HP:0002592 ('Gastric ulcer') - Score: 0.6956
+2026-03-01 11:36:45 - INFO:   Rank 17: HP:0002592 ('gastric ulcerations') - Score: 0.6939
+2026-03-01 11:36:45 - INFO:   Rank 18: HP:0000155 ('mouth ulcers') - Score: 0.6937
+2026-03-01 11:36:45 - INFO:   Rank 19: HP:0000155 ('Oral mucosal ulceration') - Score: 0.6930
+2026-03-01 11:36:45 - INFO:   Rank 20: HP:0002592 ('stomach ulcer') - Score: 0.6912
+2026-03-01 11:36:45 - INFO:   Rank 21: HP:0002592 ('Stomach ulcer') - Score: 0.6912
+2026-03-01 11:36:45 - INFO:   Rank 22: HP:0002592 ('stomach ulcers') - Score: 0.6882
+2026-03-01 11:36:45 - INFO:   Rank 23: HP:0000155 ('mouth ulceration') - Score: 0.6841
+2026-03-01 11:36:45 - INFO:   Rank 24: HP:0000155 ('oral ulcerations') - Score: 0.6786
+2026-03-01 11:36:45 - INFO:   Rank 25: HP:0004398 ('peptic ulceration') - Score: 0.6656
+2026-03-01 11:36:45 - INFO:   Rank 26: HP:0000155 ('ulceration of oral mucosa') - Score: 0.6650
+2026-03-01 11:36:45 - INFO:   Rank 27: HP:0004791 ('Esophageal ulceration') - Score: 0.6635
+2026-03-01 11:36:45 - INFO:   Rank 28: HP:0033361 ('Nasal ulcer') - Score: 0.6628
+2026-03-01 11:36:45 - INFO:   Rank 29: HP:0012804 ('Corneal ulcer') - Score: 0.6625
+2026-03-01 11:36:45 - INFO:   Rank 30: HP:0000155 ('mouth ulcerations') - Score: 0.6614
+2026-03-01 11:36:45 - INFO:   Rank 31: HP:0034274 ('Gastrointestinal ulcer') - Score: 0.6597
+2026-03-01 11:36:45 - INFO:   Rank 32: HP:0004791 ('esophagus ulceration') - Score: 0.6576
+2026-03-01 11:36:45 - INFO:   Rank 33: HP:0012804 ('Corneal ulceration') - Score: 0.6572
+2026-03-01 11:36:45 - INFO:   Rank 34: HP:0004791 ('Oesophagus ulceration') - Score: 0.6554
+2026-03-01 11:36:45 - INFO:   Rank 35: HP:0004791 ('oesophageal ulcer') - Score: 0.6536
+2026-03-01 11:36:45 - INFO:   Rank 36: HP:0004791 ('esophagus ulcers') - Score: 0.6535
+2026-03-01 11:36:45 - INFO:   Rank 37: HP:0004791 ('esophageal ulcers') - Score: 0.6509
+2026-03-01 11:36:45 - INFO:   Rank 38: HP:0000155 ('ulcer of mouth') - Score: 0.6495
+2026-03-01 11:36:45 - INFO:   Rank 39: HP:0004791 ('esophageal ulcerations') - Score: 0.6487
+2026-03-01 11:36:45 - INFO:   Rank 40: HP:0004791 ('ulcer esophagus') - Score: 0.6473
+2026-03-01 11:36:45 - INFO:   Rank 41: HP:0004791 ('ou - esophageal ulcer') - Score: 0.6471
+2026-03-01 11:36:45 - INFO:   Rank 42: HP:0004791 ('esophageal ulcer') - Score: 0.6469
+2026-03-01 11:36:45 - INFO:   Rank 43: HP:0004791 ('esophagus ulcer') - Score: 0.6465
+2026-03-01 11:36:45 - INFO:   Rank 44: HP:0004791 ('Esophagus ulcer') - Score: 0.6465
+2026-03-01 11:36:45 - INFO: --- Final Search Results for 'ulcerated tumour' (Top 8) ---
+2026-03-01 11:36:45 - INFO:   Final Rank 0: HP:0200042 (Synonym: 'skin ulcer') - Score: 0.7221
+2026-03-01 11:36:45 - INFO:   Final Rank 1: HP:0002592 (Synonym: 'gastric ulceration') - Score: 0.7113
+2026-03-01 11:36:45 - INFO:   Final Rank 2: HP:0000155 (Synonym: 'mouth ulcer') - Score: 0.7109
+2026-03-01 11:36:45 - INFO:   Final Rank 3: HP:0004398 (Synonym: 'peptic ulceration') - Score: 0.6656
+2026-03-01 11:36:45 - INFO:   Final Rank 4: HP:0004791 (Synonym: 'Esophageal ulceration') - Score: 0.6635
+2026-03-01 11:36:45 - INFO:   Final Rank 5: HP:0033361 (Synonym: 'Nasal ulcer') - Score: 0.6628
+2026-03-01 11:36:45 - INFO:   Final Rank 6: HP:0012804 (Synonym: 'Corneal ulcer') - Score: 0.6625
+2026-03-01 11:36:45 - INFO:   Final Rank 7: HP:0034274 (Synonym: 'Gastrointestinal ulcer') - Score: 0.6597
+2026-03-01 11:36:45 - INFO: For phrase 'ulcerated tumour', matched context sentence: 'Histology demonstrated an ulcerated, markedly inflamed tumour, composed of lobules of sebocytes without surrounding desmoplasia and prominent mitoses'
+2026-03-01 11:36:45 - INFO: --- Phrase Search Results for 'markedly inflamed tumour' ---
+2026-03-01 11:36:45 - INFO:   Rank 0: HP:6001423 ('FCR inflammation') - Score: 0.7135
+2026-03-01 11:36:45 - INFO:   Rank 1: HP:0012649 ('Increased inflammatory response') - Score: 0.7089
+2026-03-01 11:36:45 - INFO:   Rank 2: HP:0031259 ('Inflammed ovary') - Score: 0.6719
+2026-03-01 11:36:45 - INFO:   Rank 3: HP:0025198 ('Inflammatory cap polyp') - Score: 0.6707
+2026-03-01 11:36:45 - INFO:   Rank 4: HP:0002664 ('tumor') - Score: 0.6701
+2026-03-01 11:36:45 - INFO:   Rank 5: HP:0002664 ('Tumor') - Score: 0.6701
+2026-03-01 11:36:45 - INFO:   Rank 6: HP:0002664 ('tumour') - Score: 0.6678
+2026-03-01 11:36:45 - INFO:   Rank 7: HP:0002664 ('Tumour') - Score: 0.6678
+2026-03-01 11:36:45 - INFO:   Rank 8: HP:0002664 ('tumors') - Score: 0.6674
+2026-03-01 11:36:45 - INFO:   Rank 9: HP:0025636 ('Endometrial inflammation') - Score: 0.6640
+2026-03-01 11:36:45 - INFO:   Rank 10: HP:0002664 ('tumours') - Score: 0.6639
+2026-03-01 11:36:45 - INFO:   Rank 11: HP:0012089 ('arteritis') - Score: 0.6635
+2026-03-01 11:36:45 - INFO:   Rank 12: HP:0012089 ('Arteritis') - Score: 0.6635
+2026-03-01 11:36:45 - INFO:   Rank 13: HP:0100723 ('GI stroma tumour') - Score: 0.6606
+2026-03-01 11:36:45 - INFO:   Rank 14: HP:0100723 ('GI stroma tumor') - Score: 0.6582
+2026-03-01 11:36:45 - INFO:   Rank 15: HP:0012490 ('Inflammation of fat tissue') - Score: 0.6580
+2026-03-01 11:36:45 - INFO:   Rank 16: HP:0009071 ('Inflammatory myopathy') - Score: 0.6565
+2026-03-01 11:36:45 - INFO:   Rank 17: HP:0033196 ('Portal inflammation') - Score: 0.6562
+2026-03-01 11:36:45 - INFO:   Rank 18: HP:0011123 ('skin inflammation') - Score: 0.6561
+2026-03-01 11:36:45 - INFO:   Rank 19: HP:0011123 ('Skin inflammation') - Score: 0.6561
+2026-03-01 11:36:45 - INFO:   Rank 20: HP:0030989 ('Lymphoid cholangitis') - Score: 0.6556
+2026-03-01 11:36:45 - INFO:   Rank 21: HP:0100614 ('Muscle inflammation') - Score: 0.6513
+2026-03-01 11:36:45 - INFO:   Rank 22: HP:0025615 ('Abscess') - Score: 0.6511
+2026-03-01 11:36:45 - INFO:   Rank 23: HP:0005291 ('Inflammatory arteriopathy') - Score: 0.6508
+2026-03-01 11:36:45 - INFO:   Rank 24: HP:0004386 ('GI inflammation') - Score: 0.6479
+2026-03-01 11:36:45 - INFO:   Rank 25: HP:0033429 ('Neuroinflammation') - Score: 0.6470
+2026-03-01 11:36:45 - INFO:   Rank 26: HP:0004386 ('gastrointestinal inflammation') - Score: 0.6469
+2026-03-01 11:36:45 - INFO:   Rank 27: HP:0004386 ('Gastrointestinal inflammation') - Score: 0.6469
+2026-03-01 11:36:45 - INFO:   Rank 28: HP:0004386 ('Gastrointestinal inflammation') - Score: 0.6469
+2026-03-01 11:36:45 - INFO:   Rank 29: HP:0012490 ('Inflammation of adipose tissue') - Score: 0.6454
+2026-03-01 11:36:45 - INFO:   Rank 30: HP:0100796 ('inflammation testis') - Score: 0.6437
+2026-03-01 11:36:45 - INFO:   Rank 31: HP:0012647 ('Abnormal inflammatory response') - Score: 0.6422
+2026-03-01 11:36:45 - INFO:   Rank 32: HP:0012647 ('Abnormal inflammatory response') - Score: 0.6422
+2026-03-01 11:36:45 - INFO:   Rank 33: HP:0002633 ('Angiitis') - Score: 0.6413
+2026-03-01 11:36:45 - INFO:   Rank 34: HP:0001369 ('inflammatory arthritis') - Score: 0.6413
+2026-03-01 11:36:45 - INFO:   Rank 35: HP:0032252 ('Granuloma') - Score: 0.6387
+2026-03-01 11:36:45 - INFO:   Rank 36: HP:0005263 ('Stomach inflammation') - Score: 0.6378
+2026-03-01 11:36:45 - INFO:   Rank 37: HP:0012825 ('Mild') - Score: 0.6365
+2026-03-01 11:36:45 - INFO:   Rank 38: HP:0012825 ('Mild') - Score: 0.6365
+2026-03-01 11:36:45 - INFO:   Rank 39: HP:0012115 ('Liver inflammation') - Score: 0.6362
+2026-03-01 11:36:45 - INFO:   Rank 40: HP:0100796 ('inflammation testes') - Score: 0.6347
+2026-03-01 11:36:45 - INFO:   Rank 41: HP:0031190 ('Superficial perivascular inflammatory infiltrate') - Score: 0.6343
+2026-03-01 11:36:45 - INFO:   Rank 42: HP:0002664 ('neoplasia') - Score: 0.6338
+2026-03-01 11:36:45 - INFO:   Rank 43: HP:0002664 ('Neoplasia') - Score: 0.6338
+2026-03-01 11:36:45 - INFO:   Rank 44: HP:4000055 ('Intestinal inflammation') - Score: 0.6329
+2026-03-01 11:36:45 - INFO: --- Final Search Results for 'markedly inflamed tumour' (Top 15) ---
+2026-03-01 11:36:45 - INFO:   Final Rank 0: HP:6001423 (Synonym: 'FCR inflammation') - Score: 0.7135
+2026-03-01 11:36:45 - INFO:   Final Rank 1: HP:0012649 (Synonym: 'Increased inflammatory response') - Score: 0.7089
+2026-03-01 11:36:45 - INFO:   Final Rank 2: HP:0031259 (Synonym: 'Inflammed ovary') - Score: 0.6719
+2026-03-01 11:36:45 - INFO:   Final Rank 3: HP:0025198 (Synonym: 'Inflammatory cap polyp') - Score: 0.6707
+2026-03-01 11:36:45 - INFO:   Final Rank 4: HP:0002664 (Synonym: 'tumor') - Score: 0.6701
+2026-03-01 11:36:45 - INFO:   Final Rank 5: HP:0025636 (Synonym: 'Endometrial inflammation') - Score: 0.6640
+2026-03-01 11:36:45 - INFO:   Final Rank 6: HP:0012089 (Synonym: 'arteritis') - Score: 0.6635
+2026-03-01 11:36:45 - INFO:   Final Rank 7: HP:0100723 (Synonym: 'GI stroma tumour') - Score: 0.6606
+2026-03-01 11:36:45 - INFO:   Final Rank 8: HP:0012490 (Synonym: 'Inflammation of fat tissue') - Score: 0.6580
+2026-03-01 11:36:45 - INFO:   Final Rank 9: HP:0009071 (Synonym: 'Inflammatory myopathy') - Score: 0.6565
+2026-03-01 11:36:45 - INFO:   Final Rank 10: HP:0033196 (Synonym: 'Portal inflammation') - Score: 0.6562
+2026-03-01 11:36:45 - INFO:   Final Rank 11: HP:0011123 (Synonym: 'skin inflammation') - Score: 0.6561
+2026-03-01 11:36:45 - INFO:   Final Rank 12: HP:0030989 (Synonym: 'Lymphoid cholangitis') - Score: 0.6556
+2026-03-01 11:36:45 - INFO:   Final Rank 13: HP:0100614 (Synonym: 'Muscle inflammation') - Score: 0.6513
+2026-03-01 11:36:45 - INFO:   Final Rank 14: HP:0025615 (Synonym: 'Abscess') - Score: 0.6511
+2026-03-01 11:36:45 - INFO: For phrase 'markedly inflamed tumour', matched context sentence: 'Histology demonstrated an ulcerated, markedly inflamed tumour, composed of lobules of sebocytes without surrounding desmoplasia and prominent mitoses'
+2026-03-01 11:36:45 - INFO: --- Phrase Search Results for 'lobules of sebocytes without surrounding desmoplasia' ---
+2026-03-01 11:36:45 - INFO:   Rank 0: HP:0410400 ('Absence of sebaceous glands') - Score: 0.7112
+2026-03-01 11:36:45 - INFO:   Rank 1: HP:0032227 ('Sebaceous hyperplasia') - Score: 0.7084
+2026-03-01 11:36:45 - INFO:   Rank 2: HP:0410400 ('Absent sebaceous glands') - Score: 0.6994
+2026-03-01 11:36:45 - INFO:   Rank 3: HP:0032226 ('Abnormal sebaceous gland morphology') - Score: 0.6841
+2026-03-01 11:36:45 - INFO:   Rank 4: HP:0007411 ('Hypoplastic-absent sebaceous glands') - Score: 0.6663
+2026-03-01 11:36:45 - INFO:   Rank 5: HP:0009720 ('Sebaceous adenoma') - Score: 0.6630
+2026-03-01 11:36:45 - INFO:   Rank 6: HP:0009720 ('Sebaceous adenomas') - Score: 0.6621
+2026-03-01 11:36:45 - INFO:   Rank 7: HP:0009720 ('Adenoma sebaceum') - Score: 0.6556
+2026-03-01 11:36:45 - INFO:   Rank 8: HP:0009720 ('adenoma sebaceum') - Score: 0.6556
+2026-03-01 11:36:45 - INFO:   Rank 9: HP:0010815 ('Sebaceous mole') - Score: 0.6532
+2026-03-01 11:36:45 - INFO:   Rank 10: HP:0030410 ('sebaceous adenocarcinoma') - Score: 0.6464
+2026-03-01 11:36:45 - INFO:   Rank 11: HP:0030410 ('adenocarcinoma sebaceous') - Score: 0.6459
+2026-03-01 11:36:45 - INFO:   Rank 12: HP:0200040 ('Sebaceous cyst') - Score: 0.6443
+2026-03-01 11:36:45 - INFO:   Rank 13: HP:0030410 ('sebaceous carcinoma') - Score: 0.6359
+2026-03-01 11:36:45 - INFO:   Rank 14: HP:0030410 ('Sebaceous carcinoma') - Score: 0.6359
+2026-03-01 11:36:45 - INFO:   Rank 15: HP:0001051 ('Seborrhea') - Score: 0.6347
+2026-03-01 11:36:45 - INFO:   Rank 16: HP:0010815 ('Nevus sebaceous') - Score: 0.6296
+2026-03-01 11:36:45 - INFO:   Rank 17: HP:0030410 ('sebaceous gland carcinoma') - Score: 0.6287
+2026-03-01 11:36:45 - INFO:   Rank 18: HP:0030410 ('Sebaceous gland carcinoma') - Score: 0.6287
+2026-03-01 11:36:45 - INFO:   Rank 19: HP:0010815 ('Naevus sebaceous') - Score: 0.6269
+2026-03-01 11:36:45 - INFO:   Rank 20: HP:0010815 ('Sebaceous nevus') - Score: 0.6200
+2026-03-01 11:36:45 - INFO:   Rank 21: HP:0025511 ('Nevus sebaceus') - Score: 0.6134
+2026-03-01 11:36:45 - INFO:   Rank 22: HP:0010815 ('Sebaceous naevus') - Score: 0.6104
+2026-03-01 11:36:45 - INFO:   Rank 23: HP:0012035 ('steatocystoma multiplex disorder') - Score: 0.6094
+2026-03-01 11:36:45 - INFO:   Rank 24: HP:0012035 ('steatocystoma multiplex') - Score: 0.6072
+2026-03-01 11:36:45 - INFO:   Rank 25: HP:0012035 ('Steatocystoma multiplex') - Score: 0.6072
+2026-03-01 11:36:45 - INFO:   Rank 26: HP:0030410 ('carcinoma of sebaceous gland') - Score: 0.6054
+2026-03-01 11:36:45 - INFO:   Rank 27: HP:0007569 ('generalised seborrhoeic dermatitis') - Score: 0.6040
+2026-03-01 11:36:45 - INFO:   Rank 28: HP:0010817 ('Linear nevus sebaceous') - Score: 0.6011
+2026-03-01 11:36:45 - INFO:   Rank 29: HP:0031287 ('benign seborrheic keratosis growths') - Score: 0.5996
+2026-03-01 11:36:45 - INFO:   Rank 30: HP:0007485 ('Absence of subcutaneous fat') - Score: 0.5931
+2026-03-01 11:36:45 - INFO:   Rank 31: HP:0001051 ('Seborrheic dermatitis') - Score: 0.5930
+2026-03-01 11:36:45 - INFO:   Rank 32: HP:0031018 ('Syringofibroadenoma') - Score: 0.5903
+2026-03-01 11:36:45 - INFO:   Rank 33: HP:0007569 ('Generalised seborrheic dermatitis') - Score: 0.5880
+2026-03-01 11:36:45 - INFO:   Rank 34: HP:0031201 ('Granular casts') - Score: 0.5877
+2026-03-01 11:36:45 - INFO:   Rank 35: HP:0030436 ('fibrofolliculomas') - Score: 0.5871
+2026-03-01 11:36:45 - INFO:   Rank 36: HP:0030436 ('Fibrofolliculomas') - Score: 0.5871
+2026-03-01 11:36:45 - INFO:   Rank 37: HP:0007569 ('generalized seborrheic dermatitis') - Score: 0.5867
+2026-03-01 11:36:45 - INFO:   Rank 38: HP:0007569 ('Generalized seborrheic dermatitis') - Score: 0.5867
+2026-03-01 11:36:45 - INFO:   Rank 39: HP:0001031 ('subcutaneous lipoma') - Score: 0.5867
+2026-03-01 11:36:45 - INFO:   Rank 40: HP:0001031 ('Subcutaneous lipoma') - Score: 0.5867
+2026-03-01 11:36:45 - INFO:   Rank 41: HP:0025812 ('Seborrhoeic scales on scalp') - Score: 0.5842
+2026-03-01 11:36:45 - INFO:   Rank 42: HP:0031201 ('pigmented or clear granular casts') - Score: 0.5826
+2026-03-01 11:36:45 - INFO:   Rank 43: HP:0031018 ('Eccrine syringofibroadenomatous hyperplasia') - Score: 0.5804
+2026-03-01 11:36:45 - INFO:   Rank 44: HP:0025815 ('Absent stratum granulosum of epidermis') - Score: 0.5798
+2026-03-01 11:36:45 - INFO: --- Final Search Results for 'lobules of sebocytes without surrounding desmoplasia' (Top 15) ---
+2026-03-01 11:36:45 - INFO:   Final Rank 0: HP:0410400 (Synonym: 'Absence of sebaceous glands') - Score: 0.7112
+2026-03-01 11:36:45 - INFO:   Final Rank 1: HP:0032227 (Synonym: 'Sebaceous hyperplasia') - Score: 0.7084
+2026-03-01 11:36:45 - INFO:   Final Rank 2: HP:0032226 (Synonym: 'Abnormal sebaceous gland morphology') - Score: 0.6841
+2026-03-01 11:36:45 - INFO:   Final Rank 3: HP:0007411 (Synonym: 'Hypoplastic-absent sebaceous glands') - Score: 0.6663
+2026-03-01 11:36:45 - INFO:   Final Rank 4: HP:0009720 (Synonym: 'Sebaceous adenoma') - Score: 0.6630
+2026-03-01 11:36:45 - INFO:   Final Rank 5: HP:0010815 (Synonym: 'Sebaceous mole') - Score: 0.6532
+2026-03-01 11:36:45 - INFO:   Final Rank 6: HP:0030410 (Synonym: 'sebaceous adenocarcinoma') - Score: 0.6464
+2026-03-01 11:36:45 - INFO:   Final Rank 7: HP:0200040 (Synonym: 'Sebaceous cyst') - Score: 0.6443
+2026-03-01 11:36:45 - INFO:   Final Rank 8: HP:0001051 (Synonym: 'Seborrhea') - Score: 0.6347
+2026-03-01 11:36:45 - INFO:   Final Rank 9: HP:0025511 (Synonym: 'Nevus sebaceus') - Score: 0.6134
+2026-03-01 11:36:45 - INFO:   Final Rank 10: HP:0012035 (Synonym: 'steatocystoma multiplex disorder') - Score: 0.6094
+2026-03-01 11:36:45 - INFO:   Final Rank 11: HP:0007569 (Synonym: 'generalised seborrhoeic dermatitis') - Score: 0.6040
+2026-03-01 11:36:45 - INFO:   Final Rank 12: HP:0010817 (Synonym: 'Linear nevus sebaceous') - Score: 0.6011
+2026-03-01 11:36:45 - INFO:   Final Rank 13: HP:0031287 (Synonym: 'benign seborrheic keratosis growths') - Score: 0.5996
+2026-03-01 11:36:45 - INFO:   Final Rank 14: HP:0007485 (Synonym: 'Absence of subcutaneous fat') - Score: 0.5931
+2026-03-01 11:36:45 - INFO: For phrase 'lobules of sebocytes without surrounding desmoplasia', matched context sentence: 'Histology demonstrated an ulcerated, markedly inflamed tumour, composed of lobules of sebocytes without surrounding desmoplasia and prominent mitoses'
+2026-03-01 11:36:45 - INFO: --- Phrase Search Results for 'prominent mitoses' ---
+2026-03-01 11:36:45 - INFO:   Rank 0: HP:0031377 ('Abnormal cell proliferation') - Score: 0.6681
+2026-03-01 11:36:45 - INFO:   Rank 1: HP:0020273 ('High lymph node non-germinal center mitotic activity') - Score: 0.6486
+2026-03-01 11:36:45 - INFO:   Rank 2: HP:0031320 ('Cardiomyocyte mitochondrial proliferation') - Score: 0.6480
+2026-03-01 11:36:45 - INFO:   Rank 3: HP:0040014 ('Increased mitochondrial number') - Score: 0.6339
+2026-03-01 11:36:45 - INFO:   Rank 4: HP:0007394 ('Prominent superficial vasculature') - Score: 0.6315
+2026-03-01 11:36:45 - INFO:   Rank 5: HP:0033314 ('Podocyte hyperplasia') - Score: 0.6297
+2026-03-01 11:36:45 - INFO:   Rank 6: HP:0000411 ('Prominent ears') - Score: 0.6275
+2026-03-01 11:36:45 - INFO:   Rank 7: HP:0003037 ('Prominent joints') - Score: 0.6271
+2026-03-01 11:36:45 - INFO:   Rank 8: HP:0012574 ('Mesangial proliferation') - Score: 0.6263
+2026-03-01 11:36:45 - INFO:   Rank 9: HP:0005487 ('Prominent metopic ridge') - Score: 0.6236
+2026-03-01 11:36:45 - INFO:   Rank 10: HP:0000411 ('Prominent ear') - Score: 0.6234
+2026-03-01 11:36:45 - INFO:   Rank 11: HP:0001015 ('Prominent veins') - Score: 0.6230
+2026-03-01 11:36:45 - INFO:   Rank 12: HP:0020264 ('Lack of germinal center mitotic figures') - Score: 0.6224
+2026-03-01 11:36:45 - INFO:   Rank 13: HP:0003200 ('Mitochondrial proliferation in muscle tissue') - Score: 0.6215
+2026-03-01 11:36:45 - INFO:   Rank 14: HP:0000448 ('Prominent nose') - Score: 0.6191
+2026-03-01 11:36:45 - INFO:   Rank 15: HP:0000448 ('Prominent nose') - Score: 0.6191
+2026-03-01 11:36:45 - INFO:   Rank 16: HP:0000520 ('Prominent eyes') - Score: 0.6171
+2026-03-01 11:36:45 - INFO:   Rank 17: HP:0031020 ('Myeloid hyperplasia') - Score: 0.6137
+2026-03-01 11:36:45 - INFO:   Rank 18: HP:0034692 ('Elongated mitochondria') - Score: 0.6107
+2026-03-01 11:36:45 - INFO:   Rank 19: HP:0003451 ('Increased rate of premature chromosome condensation') - Score: 0.6103
+2026-03-01 11:36:45 - INFO:   Rank 20: HP:0006157 ('Prominent life line') - Score: 0.6092
+2026-03-01 11:36:45 - INFO:   Rank 21: HP:0000998 ('Excessive hair growth') - Score: 0.6074
+2026-03-01 11:36:45 - INFO:   Rank 22: HP:0025363 ('Endocapillary hypercellularity') - Score: 0.6053
+2026-03-01 11:36:45 - INFO:   Rank 23: HP:0012574 ('mesangial hyperplasia') - Score: 0.6037
+2026-03-01 11:36:45 - INFO:   Rank 24: HP:0012132 ('Erythroid hyperplasia') - Score: 0.6034
+2026-03-01 11:36:45 - INFO:   Rank 25: HP:0003712 ('Increased skeletal muscle cells') - Score: 0.6031
+2026-03-01 11:36:45 - INFO:   Rank 26: HP:0033686 ('Mitochondrial hypertrophy') - Score: 0.6031
+2026-03-01 11:36:45 - INFO:   Rank 27: HP:0200024 ('Premature chromatid separation') - Score: 0.6031
+2026-03-01 11:36:45 - INFO:   Rank 28: HP:0033265 ('Podocyte myelin figures') - Score: 0.6024
+2026-03-01 11:36:45 - INFO:   Rank 29: HP:0005487 ('Prominent metopic suture') - Score: 0.6021
+2026-03-01 11:36:45 - INFO:   Rank 30: HP:0001169 ('Broad palm') - Score: 0.6012
+2026-03-01 11:36:45 - INFO:   Rank 31: HP:0001169 ('Broad palm') - Score: 0.6012
+2026-03-01 11:36:45 - INFO:   Rank 32: HP:0000520 ('Prominent globes') - Score: 0.6007
+2026-03-01 11:36:45 - INFO:   Rank 33: HP:0041045 ('Increased neutrophil mitochondria') - Score: 0.5990
+2026-03-01 11:36:45 - INFO:   Rank 34: HP:0002708 ('Prominent medial palatal suture') - Score: 0.5987
+2026-03-01 11:36:45 - INFO:   Rank 35: HP:6001290 ('Podocytic mitochondrial proliferation') - Score: 0.5986
+2026-03-01 11:36:45 - INFO:   Rank 36: HP:0012574 ('Mesangial hypercellularity') - Score: 0.5986
+2026-03-01 11:36:45 - INFO:   Rank 37: HP:0031319 ('Myocyte cellular hypertrophy') - Score: 0.5984
+2026-03-01 11:36:45 - INFO:   Rank 38: HP:0005487 ('Prominent frontal ridge') - Score: 0.5965
+2026-03-01 11:36:45 - INFO:   Rank 39: HP:0032602 ('Prominent nucleoli of renal tubular epithelial cells') - Score: 0.5963
+2026-03-01 11:36:45 - INFO:   Rank 40: HP:0006782 ('Malignant eosinophil proliferation') - Score: 0.5963
+2026-03-01 11:36:45 - INFO:   Rank 41: HP:0004821 ('Hypersegmentation of neutrophil nuclei') - Score: 0.5953
+2026-03-01 11:36:45 - INFO:   Rank 42: HP:0003610 ('metachromasia of fibroblasts') - Score: 0.5950
+2026-03-01 11:36:45 - INFO:   Rank 43: HP:6001425 ('Hyperleukocytosis') - Score: 0.5945
+2026-03-01 11:36:45 - INFO:   Rank 44: HP:0004336 ('Excessive focal folding of myelin sheaths') - Score: 0.5935
+2026-03-01 11:36:45 - INFO: --- Final Search Results for 'prominent mitoses' (Top 15) ---
+2026-03-01 11:36:45 - INFO:   Final Rank 0: HP:0031377 (Synonym: 'Abnormal cell proliferation') - Score: 0.6681
+2026-03-01 11:36:45 - INFO:   Final Rank 1: HP:0020273 (Synonym: 'High lymph node non-germinal center mitotic activity') - Score: 0.6486
+2026-03-01 11:36:45 - INFO:   Final Rank 2: HP:0031320 (Synonym: 'Cardiomyocyte mitochondrial proliferation') - Score: 0.6480
+2026-03-01 11:36:45 - INFO:   Final Rank 3: HP:0040014 (Synonym: 'Increased mitochondrial number') - Score: 0.6339
+2026-03-01 11:36:45 - INFO:   Final Rank 4: HP:0007394 (Synonym: 'Prominent superficial vasculature') - Score: 0.6315
+2026-03-01 11:36:45 - INFO:   Final Rank 5: HP:0033314 (Synonym: 'Podocyte hyperplasia') - Score: 0.6297
+2026-03-01 11:36:45 - INFO:   Final Rank 6: HP:0000411 (Synonym: 'Prominent ears') - Score: 0.6275
+2026-03-01 11:36:45 - INFO:   Final Rank 7: HP:0003037 (Synonym: 'Prominent joints') - Score: 0.6271
+2026-03-01 11:36:45 - INFO:   Final Rank 8: HP:0012574 (Synonym: 'Mesangial proliferation') - Score: 0.6263
+2026-03-01 11:36:45 - INFO:   Final Rank 9: HP:0005487 (Synonym: 'Prominent metopic ridge') - Score: 0.6236
+2026-03-01 11:36:45 - INFO:   Final Rank 10: HP:0001015 (Synonym: 'Prominent veins') - Score: 0.6230
+2026-03-01 11:36:45 - INFO:   Final Rank 11: HP:0020264 (Synonym: 'Lack of germinal center mitotic figures') - Score: 0.6224
+2026-03-01 11:36:45 - INFO:   Final Rank 12: HP:0003200 (Synonym: 'Mitochondrial proliferation in muscle tissue') - Score: 0.6215
+2026-03-01 11:36:45 - INFO:   Final Rank 13: HP:0000448 (Synonym: 'Prominent nose') - Score: 0.6191
+2026-03-01 11:36:45 - INFO:   Final Rank 14: HP:0000520 (Synonym: 'Prominent eyes') - Score: 0.6171
+2026-03-01 11:36:45 - INFO: For phrase 'prominent mitoses', matched context sentence: 'Histology demonstrated an ulcerated, markedly inflamed tumour, composed of lobules of sebocytes without surrounding desmoplasia and prominent mitoses'
+2026-03-01 11:36:45 - INFO: --- Phrase Search Results for 'low-grade sebaceous carcinoma' ---
+2026-03-01 11:36:45 - INFO:   Rank 0: HP:0030410 ('sebaceous carcinoma') - Score: 0.8428
+2026-03-01 11:36:45 - INFO:   Rank 1: HP:0030410 ('Sebaceous carcinoma') - Score: 0.8428
+2026-03-01 11:36:45 - INFO:   Rank 2: HP:0030410 ('sebaceous gland carcinoma') - Score: 0.8296
+2026-03-01 11:36:45 - INFO:   Rank 3: HP:0030410 ('Sebaceous gland carcinoma') - Score: 0.8296
+2026-03-01 11:36:45 - INFO:   Rank 4: HP:0030410 ('carcinoma of sebaceous gland') - Score: 0.8150
+2026-03-01 11:36:45 - INFO:   Rank 5: HP:0030410 ('sebaceous adenocarcinoma') - Score: 0.7901
+2026-03-01 11:36:45 - INFO:   Rank 6: HP:0030410 ('adenocarcinoma sebaceous') - Score: 0.7812
+2026-03-01 11:36:45 - INFO:   Rank 7: HP:0009720 ('Sebaceous adenoma') - Score: 0.7388
+2026-03-01 11:36:45 - INFO:   Rank 8: HP:0009720 ('Sebaceous adenomas') - Score: 0.7385
+2026-03-01 11:36:45 - INFO:   Rank 9: HP:0010817 ('Linear nevus sebaceous') - Score: 0.6879
+2026-03-01 11:36:45 - INFO:   Rank 10: HP:0009720 ('Adenoma sebaceum') - Score: 0.6787
+2026-03-01 11:36:45 - INFO:   Rank 11: HP:0009720 ('adenoma sebaceum') - Score: 0.6787
+2026-03-01 11:36:45 - INFO:   Rank 12: HP:0200040 ('Sebaceous cyst') - Score: 0.6734
+2026-03-01 11:36:45 - INFO:   Rank 13: HP:0010815 ('Nevus sebaceous') - Score: 0.6565
+2026-03-01 11:36:45 - INFO:   Rank 14: HP:0010815 ('Sebaceous nevus') - Score: 0.6556
+2026-03-01 11:36:45 - INFO:   Rank 15: HP:0010815 ('Sebaceous naevus') - Score: 0.6529
+2026-03-01 11:36:45 - INFO:   Rank 16: HP:0010815 ('Naevus sebaceous') - Score: 0.6526
+2026-03-01 11:36:45 - INFO:   Rank 17: HP:0032227 ('Sebaceous hyperplasia') - Score: 0.6481
+2026-03-01 11:36:45 - INFO:   Rank 18: HP:0010815 ('Sebaceous mole') - Score: 0.6316
+2026-03-01 11:36:45 - INFO:   Rank 19: HP:0007411 ('Hypoplastic-absent sebaceous glands') - Score: 0.6295
+2026-03-01 11:36:45 - INFO:   Rank 20: HP:0034720 ('Self-healing squamous epithelioma') - Score: 0.6290
+2026-03-01 11:36:45 - INFO:   Rank 21: HP:0006739 ('Squamous skin carcinoma') - Score: 0.6188
+2026-03-01 11:36:45 - INFO:   Rank 22: HP:0410400 ('Absent sebaceous glands') - Score: 0.6175
+2026-03-01 11:36:45 - INFO:   Rank 23: HP:0025511 ('Nevus sebaceus') - Score: 0.6172
+2026-03-01 11:36:45 - INFO:   Rank 24: HP:0006739 ('scc - cutaneous squamous cell carcinoma') - Score: 0.6149
+2026-03-01 11:36:45 - INFO:   Rank 25: HP:0030357 ('small cell carcinoma') - Score: 0.6086
+2026-03-01 11:36:45 - INFO:   Rank 26: HP:0002860 ('squamous carcinomas') - Score: 0.6060
+2026-03-01 11:36:45 - INFO:   Rank 27: HP:0006739 ('cutaneous squamous cell carcinoma') - Score: 0.6056
+2026-03-01 11:36:45 - INFO:   Rank 28: HP:0002860 ('squamous cell epithelioma') - Score: 0.6053
+2026-03-01 11:36:45 - INFO:   Rank 29: HP:0006739 ('squamous cell carcinoma skin') - Score: 0.6049
+2026-03-01 11:36:45 - INFO:   Rank 30: HP:0002860 ('squamous carcinoma') - Score: 0.6047
+2026-03-01 11:36:45 - INFO:   Rank 31: HP:0410400 ('Absence of sebaceous glands') - Score: 0.6033
+2026-03-01 11:36:45 - INFO:   Rank 32: HP:0031287 ('benign seborrheic keratosis growths') - Score: 0.6027
+2026-03-01 11:36:45 - INFO:   Rank 33: HP:0030434 ('pilomatricoma') - Score: 0.6018
+2026-03-01 11:36:45 - INFO:   Rank 34: HP:0030434 ('pilomatricomas') - Score: 0.5996
+2026-03-01 11:36:45 - INFO:   Rank 35: HP:0002860 ('squamous cell carcinoma') - Score: 0.5994
+2026-03-01 11:36:45 - INFO:   Rank 36: HP:0002860 ('Squamous cell carcinoma') - Score: 0.5994
+2026-03-01 11:36:45 - INFO:   Rank 37: HP:0002671 ('Basal cell carcinoma') - Score: 0.5980
+2026-03-01 11:36:45 - INFO:   Rank 38: HP:0002860 ('scc - squamous cell carcinoma') - Score: 0.5979
+2026-03-01 11:36:45 - INFO:   Rank 39: HP:0012035 ('steatocystoma multiplex') - Score: 0.5966
+2026-03-01 11:36:45 - INFO:   Rank 40: HP:0012035 ('Steatocystoma multiplex') - Score: 0.5966
+2026-03-01 11:36:45 - INFO:   Rank 41: HP:0030447 ('Primary small cell carcinoma of the skin') - Score: 0.5959
+2026-03-01 11:36:45 - INFO:   Rank 42: HP:0030447 ('Anaplastic carcinoma of the skin') - Score: 0.5957
+2026-03-01 11:36:45 - INFO:   Rank 43: HP:0001051 ('Seborrhea') - Score: 0.5948
+2026-03-01 11:36:45 - INFO:   Rank 44: HP:0006739 ('skin squamous cell cancer') - Score: 0.5947
+2026-03-01 11:36:45 - INFO: --- Final Search Results for 'low-grade sebaceous carcinoma' (Top 15) ---
+2026-03-01 11:36:45 - INFO:   Final Rank 0: HP:0030410 (Synonym: 'sebaceous carcinoma') - Score: 0.8428
+2026-03-01 11:36:45 - INFO:   Final Rank 1: HP:0009720 (Synonym: 'Sebaceous adenoma') - Score: 0.7388
+2026-03-01 11:36:45 - INFO:   Final Rank 2: HP:0010817 (Synonym: 'Linear nevus sebaceous') - Score: 0.6879
+2026-03-01 11:36:45 - INFO:   Final Rank 3: HP:0200040 (Synonym: 'Sebaceous cyst') - Score: 0.6734
+2026-03-01 11:36:45 - INFO:   Final Rank 4: HP:0010815 (Synonym: 'Nevus sebaceous') - Score: 0.6565
+2026-03-01 11:36:45 - INFO:   Final Rank 5: HP:0032227 (Synonym: 'Sebaceous hyperplasia') - Score: 0.6481
+2026-03-01 11:36:45 - INFO:   Final Rank 6: HP:0007411 (Synonym: 'Hypoplastic-absent sebaceous glands') - Score: 0.6295
+2026-03-01 11:36:45 - INFO:   Final Rank 7: HP:0034720 (Synonym: 'Self-healing squamous epithelioma') - Score: 0.6290
+2026-03-01 11:36:45 - INFO:   Final Rank 8: HP:0006739 (Synonym: 'Squamous skin carcinoma') - Score: 0.6188
+2026-03-01 11:36:45 - INFO:   Final Rank 9: HP:0410400 (Synonym: 'Absent sebaceous glands') - Score: 0.6175
+2026-03-01 11:36:45 - INFO:   Final Rank 10: HP:0025511 (Synonym: 'Nevus sebaceus') - Score: 0.6172
+2026-03-01 11:36:45 - INFO:   Final Rank 11: HP:0030357 (Synonym: 'small cell carcinoma') - Score: 0.6086
+2026-03-01 11:36:45 - INFO:   Final Rank 12: HP:0002860 (Synonym: 'squamous carcinomas') - Score: 0.6060
+2026-03-01 11:36:45 - INFO:   Final Rank 13: HP:0031287 (Synonym: 'benign seborrheic keratosis growths') - Score: 0.6027
+2026-03-01 11:36:45 - INFO:   Final Rank 14: HP:0030434 (Synonym: 'pilomatricoma') - Score: 0.6018
+2026-03-01 11:36:45 - INFO: For phrase 'low-grade sebaceous carcinoma', matched context sentence: 'this raised suspicions about a diagnosis of a low-grade sebaceous carcinoma (figure 2A, B)'
+2026-03-01 11:36:45 - INFO: --- Phrase Search Results for 'postoperative wound infection' ---
+2026-03-01 11:36:45 - INFO:   Rank 0: HP:0001058 ('Poor wound healing') - Score: 0.6309
+2026-03-01 11:36:45 - INFO:   Rank 1: HP:0001058 ('Poor wound healing') - Score: 0.6309
+2026-03-01 11:36:45 - INFO:   Rank 2: HP:0100699 ('healing scar') - Score: 0.6283
+2026-03-01 11:36:45 - INFO:   Rank 3: HP:0100699 ('healing scars') - Score: 0.6099
+2026-03-01 11:36:45 - INFO:   Rank 4: HP:0004872 ('persistent incisional hernia') - Score: 0.6033
+2026-03-01 11:36:45 - INFO:   Rank 5: HP:0032674 ('Skin wound') - Score: 0.5939
+2026-03-01 11:36:45 - INFO:   Rank 6: HP:0004846 ('Prolonged bleeding after surgery') - Score: 0.5912
+2026-03-01 11:36:45 - INFO:   Rank 7: HP:0004846 ('Prolonged bleeding after surgery') - Score: 0.5912
+2026-03-01 11:36:45 - INFO:   Rank 8: HP:0000270 ('Open sutures') - Score: 0.5893
+2026-03-01 11:36:45 - INFO:   Rank 9: HP:6000956 ('Hypergranulating wound') - Score: 0.5871
+2026-03-01 11:36:45 - INFO:   Rank 10: HP:0004846 ('Protracted bleeding after surgery') - Score: 0.5806
+2026-03-01 11:36:45 - INFO:   Rank 11: HP:0100658 ('Skin infections') - Score: 0.5796
+2026-03-01 11:36:45 - INFO:   Rank 12: HP:0032444 ('Status post organ transplantation') - Score: 0.5754
+2026-03-01 11:36:45 - INFO:   Rank 13: HP:0000246 ('Sinus infection') - Score: 0.5720
+2026-03-01 11:36:45 - INFO:   Rank 14: HP:0002719 ('Recurrent infections') - Score: 0.5689
+2026-03-01 11:36:45 - INFO:   Rank 15: HP:0002719 ('Recurrent infections') - Score: 0.5689
+2026-03-01 11:36:45 - INFO:   Rank 16: HP:0100658 ('Skin infection') - Score: 0.5665
+2026-03-01 11:36:45 - INFO:   Rank 17: HP:0100699 ('Scar tissue') - Score: 0.5659
+2026-03-01 11:36:45 - INFO:   Rank 18: HP:0002719 ('recurrent infection') - Score: 0.5647
+2026-03-01 11:36:45 - INFO:   Rank 19: HP:0004872 ('incisional hernia') - Score: 0.5626
+2026-03-01 11:36:45 - INFO:   Rank 20: HP:0004872 ('Incisional hernia') - Score: 0.5626
+2026-03-01 11:36:45 - INFO:   Rank 21: HP:0004872 ('hernia incisional') - Score: 0.5602
+2026-03-01 11:36:45 - INFO:   Rank 22: HP:0006532 ('Pulmonary infections') - Score: 0.5592
+2026-03-01 11:36:45 - INFO:   Rank 23: HP:0001581 ('recurrent skin infection') - Score: 0.5585
+2026-03-01 11:36:45 - INFO:   Rank 24: HP:0025616 ('Sterile abscess') - Score: 0.5579
+2026-03-01 11:36:45 - INFO:   Rank 25: HP:0002719 ('infections, recurrent') - Score: 0.5575
+2026-03-01 11:36:45 - INFO:   Rank 26: HP:0020085 ('Infection following live vaccination') - Score: 0.5568
+2026-03-01 11:36:45 - INFO:   Rank 27: HP:0031690 ('Opportunistic infection') - Score: 0.5557
+2026-03-01 11:36:45 - INFO:   Rank 28: HP:0004872 ('incisional hernias') - Score: 0.5547
+2026-03-01 11:36:45 - INFO:   Rank 29: HP:0032674 ('Cutaneous wound') - Score: 0.5532
+2026-03-01 11:36:45 - INFO:   Rank 30: HP:0020090 ('Post-vaccination polio') - Score: 0.5521
+2026-03-01 11:36:45 - INFO:   Rank 31: HP:0001581 ('Skin infections, recurrent') - Score: 0.5517
+2026-03-01 11:36:45 - INFO:   Rank 32: HP:0006532 ('Pulmonary infection') - Score: 0.5500
+2026-03-01 11:36:45 - INFO:   Rank 33: HP:4000166 ('Post-vaccination varicella zoster virus infection') - Score: 0.5499
+2026-03-01 11:36:45 - INFO:   Rank 34: HP:0001581 ('Recurrent skin infections') - Score: 0.5486
+2026-03-01 11:36:45 - INFO:   Rank 35: HP:0001581 ('Recurrent skin infections') - Score: 0.5486
+2026-03-01 11:36:45 - INFO:   Rank 36: HP:0001058 ('chronic poor wound healing') - Score: 0.5470
+2026-03-01 11:36:45 - INFO:   Rank 37: HP:0002719 ('Frequent infections') - Score: 0.5442
+2026-03-01 11:36:45 - INFO:   Rank 38: HP:0001733 ('Pancreatic inflammation') - Score: 0.5424
+2026-03-01 11:36:45 - INFO:   Rank 39: HP:0002754 ('Bone infection') - Score: 0.5408
+2026-03-01 11:36:45 - INFO:   Rank 40: HP:0006532 ('pulmonary infections, recurrent') - Score: 0.5395
+2026-03-01 11:36:45 - INFO:   Rank 41: HP:0011947 ('respiratory tract infections') - Score: 0.5393
+2026-03-01 11:36:45 - INFO:   Rank 42: HP:0000704 ('Pyorrhea') - Score: 0.5387
+2026-03-01 11:36:45 - INFO:   Rank 43: HP:0007395 ('Postnatal-onset ichthyosis') - Score: 0.5365
+2026-03-01 11:36:45 - INFO:   Rank 44: HP:0002718 ('Recurrent pyogenic infections') - Score: 0.5360
+2026-03-01 11:36:45 - INFO: --- Final Search Results for 'postoperative wound infection' (Top 15) ---
+2026-03-01 11:36:45 - INFO:   Final Rank 0: HP:0001058 (Synonym: 'Poor wound healing') - Score: 0.6309
+2026-03-01 11:36:45 - INFO:   Final Rank 1: HP:0100699 (Synonym: 'healing scar') - Score: 0.6283
+2026-03-01 11:36:45 - INFO:   Final Rank 2: HP:0004872 (Synonym: 'persistent incisional hernia') - Score: 0.6033
+2026-03-01 11:36:45 - INFO:   Final Rank 3: HP:0032674 (Synonym: 'Skin wound') - Score: 0.5939
+2026-03-01 11:36:45 - INFO:   Final Rank 4: HP:0004846 (Synonym: 'Prolonged bleeding after surgery') - Score: 0.5912
+2026-03-01 11:36:45 - INFO:   Final Rank 5: HP:0000270 (Synonym: 'Open sutures') - Score: 0.5893
+2026-03-01 11:36:45 - INFO:   Final Rank 6: HP:6000956 (Synonym: 'Hypergranulating wound') - Score: 0.5871
+2026-03-01 11:36:45 - INFO:   Final Rank 7: HP:0100658 (Synonym: 'Skin infections') - Score: 0.5796
+2026-03-01 11:36:45 - INFO:   Final Rank 8: HP:0032444 (Synonym: 'Status post organ transplantation') - Score: 0.5754
+2026-03-01 11:36:45 - INFO:   Final Rank 9: HP:0000246 (Synonym: 'Sinus infection') - Score: 0.5720
+2026-03-01 11:36:45 - INFO:   Final Rank 10: HP:0002719 (Synonym: 'Recurrent infections') - Score: 0.5689
+2026-03-01 11:36:45 - INFO:   Final Rank 11: HP:0006532 (Synonym: 'Pulmonary infections') - Score: 0.5592
+2026-03-01 11:36:45 - INFO:   Final Rank 12: HP:0001581 (Synonym: 'recurrent skin infection') - Score: 0.5585
+2026-03-01 11:36:45 - INFO:   Final Rank 13: HP:0025616 (Synonym: 'Sterile abscess') - Score: 0.5579
+2026-03-01 11:36:45 - INFO:   Final Rank 14: HP:0020085 (Synonym: 'Infection following live vaccination') - Score: 0.5568
+2026-03-01 11:36:45 - INFO: For phrase 'postoperative wound infection', matched context sentence: 'A recent diagnosis of diabetes was revealed during serial attendances in the context of a postoperative wound infection'
+2026-03-01 11:36:45 - INFO: --- Phrase Search Results for 'diabetes' ---
+2026-03-01 11:36:45 - INFO:   Rank 0: HP:0000819 ('diabetes') - Score: 1.0000
+2026-03-01 11:36:45 - INFO:   Rank 1: HP:0000819 ('diabetes mellitus') - Score: 0.9195
+2026-03-01 11:36:45 - INFO:   Rank 2: HP:0000819 ('Diabetes mellitus') - Score: 0.9195
+2026-03-01 11:36:45 - INFO:   Rank 3: HP:0000819 ('disorder diabetes mellitus') - Score: 0.8647
+2026-03-01 11:36:45 - INFO:   Rank 4: HP:0000819 ('diabete mellitus') - Score: 0.8526
+2026-03-01 11:36:45 - INFO:   Rank 5: HP:0005978 ('diabetes type 2') - Score: 0.8243
+2026-03-01 11:36:45 - INFO:   Rank 6: HP:0000819 ('dm - diabetes mellitus') - Score: 0.8171
+2026-03-01 11:36:45 - INFO:   Rank 7: HP:0100651 ('diabetes type 1') - Score: 0.8110
+2026-03-01 11:36:45 - INFO:   Rank 8: HP:0000819 ('diabetes (dm)') - Score: 0.8065
+2026-03-01 11:36:45 - INFO:   Rank 9: HP:0005978 ('diabetes type ii') - Score: 0.8014
+2026-03-01 11:36:45 - INFO:   Rank 10: HP:0005978 ('type 2 diabetes') - Score: 0.7961
+2026-03-01 11:36:45 - INFO:   Rank 11: HP:0005978 ('Type 2 diabetes') - Score: 0.7961
+2026-03-01 11:36:45 - INFO:   Rank 12: HP:0005978 ('Type II diabetes') - Score: 0.7829
+2026-03-01 11:36:45 - INFO:   Rank 13: HP:0005978 ('type ii diabetes') - Score: 0.7829
+2026-03-01 11:36:45 - INFO:   Rank 14: HP:0100651 ('type 1 diabetes') - Score: 0.7796
+2026-03-01 11:36:45 - INFO:   Rank 15: HP:0100651 ('Type 1 diabetes') - Score: 0.7796
+2026-03-01 11:36:45 - INFO:   Rank 16: HP:0100651 ('diabetes type i') - Score: 0.7784
+2026-03-01 11:36:45 - INFO:   Rank 17: HP:0100651 ('type i diabetes') - Score: 0.7720
+2026-03-01 11:36:45 - INFO:   Rank 18: HP:0100651 ('Type I diabetes') - Score: 0.7720
+2026-03-01 11:36:45 - INFO:   Rank 19: HP:0005978 ('diabete type 2') - Score: 0.7666
+2026-03-01 11:36:45 - INFO:   Rank 20: HP:0000819 ('diabetes mellitus (dm)') - Score: 0.7661
+2026-03-01 11:36:45 - INFO:   Rank 21: HP:0005978 ('NIDDM') - Score: 0.7616
+2026-03-01 11:36:45 - INFO:   Rank 22: HP:0100651 ('Insulin-dependent diabetes mellitus') - Score: 0.7526
+2026-03-01 11:36:45 - INFO:   Rank 23: HP:0004904 ('MODY') - Score: 0.7498
+2026-03-01 11:36:45 - INFO:   Rank 24: HP:0005978 ('diabetes mellitus type 2') - Score: 0.7497
+2026-03-01 11:36:45 - INFO:   Rank 25: HP:0005978 ('Diabetes mellitus type 2') - Score: 0.7497
+2026-03-01 11:36:45 - INFO:   Rank 26: HP:0100651 ('juvenile diabetes mellitus') - Score: 0.7441
+2026-03-01 11:36:45 - INFO:   Rank 27: HP:0100651 ('Juvenile diabetes mellitus') - Score: 0.7441
+2026-03-01 11:36:45 - INFO:   Rank 28: HP:0100651 ('diabetes mellitus type 1') - Score: 0.7370
+2026-03-01 11:36:45 - INFO:   Rank 29: HP:0005978 ('diabetes mellitus type ii') - Score: 0.7364
+2026-03-01 11:36:45 - INFO:   Rank 30: HP:0005978 ('Diabetes mellitus Type II') - Score: 0.7364
+2026-03-01 11:36:45 - INFO:   Rank 31: HP:0005978 ('type 2 diabetes mellitus') - Score: 0.7364
+2026-03-01 11:36:45 - INFO:   Rank 32: HP:0002014 ('diarrhoea') - Score: 0.7283
+2026-03-01 11:36:45 - INFO:   Rank 33: HP:0002014 ('Diarrhoea') - Score: 0.7283
+2026-03-01 11:36:45 - INFO:   Rank 34: HP:0100651 ('type 1 diabetes mellitus') - Score: 0.7265
+2026-03-01 11:36:45 - INFO:   Rank 35: HP:0005978 ('Non-insulin dependent diabetes') - Score: 0.7234
+2026-03-01 11:36:45 - INFO:   Rank 36: HP:0002014 ('diarrhea') - Score: 0.7228
+2026-03-01 11:36:45 - INFO:   Rank 37: HP:0002014 ('Diarrhea') - Score: 0.7228
+2026-03-01 11:36:45 - INFO:   Rank 38: HP:0002014 ('Diarrhea') - Score: 0.7228
+2026-03-01 11:36:45 - INFO:   Rank 39: HP:0005978 ('type ii diabetes mellitus') - Score: 0.7182
+2026-03-01 11:36:45 - INFO:   Rank 40: HP:0005978 ('Type II diabetes mellitus') - Score: 0.7182
+2026-03-01 11:36:45 - INFO:   Rank 41: HP:0005978 ('Noninsulin-dependent diabetes') - Score: 0.7175
+2026-03-01 11:36:45 - INFO:   Rank 42: HP:0100651 ('type i diabetes mellitus') - Score: 0.7160
+2026-03-01 11:36:45 - INFO:   Rank 43: HP:0100651 ('Type I diabetes mellitus') - Score: 0.7160
+2026-03-01 11:36:45 - INFO:   Rank 44: HP:0003074 ('hyperglycemic disorder') - Score: 0.7155
+2026-03-01 11:36:45 - INFO: --- Final Search Results for 'diabetes' (Top 6) ---
+2026-03-01 11:36:45 - INFO:   Final Rank 0: HP:0000819 (Synonym: 'diabetes') - Score: 1.0000
+2026-03-01 11:36:45 - INFO:   Final Rank 1: HP:0005978 (Synonym: 'diabetes type 2') - Score: 0.8243
+2026-03-01 11:36:45 - INFO:   Final Rank 2: HP:0100651 (Synonym: 'diabetes type 1') - Score: 0.8110
+2026-03-01 11:36:45 - INFO:   Final Rank 3: HP:0004904 (Synonym: 'MODY') - Score: 0.7498
+2026-03-01 11:36:45 - INFO:   Final Rank 4: HP:0002014 (Synonym: 'diarrhoea') - Score: 0.7283
+2026-03-01 11:36:45 - INFO:   Final Rank 5: HP:0003074 (Synonym: 'hyperglycemic disorder') - Score: 0.7155
+2026-03-01 11:36:45 - INFO: For phrase 'diabetes', matched context sentence: 'A recent diagnosis of diabetes was revealed during serial attendances in the context of a postoperative wound infection'
+2026-03-01 11:36:45 - INFO: --- Phrase Search Results for 'uterine cancer' ---
+2026-03-01 11:36:45 - INFO:   Rank 0: HP:0010784 ('Uterine cancer') - Score: 1.0000
+2026-03-01 11:36:45 - INFO:   Rank 1: HP:0012114 ('uterine endometrial cancer') - Score: 0.8903
+2026-03-01 11:36:45 - INFO:   Rank 2: HP:0010784 ('Uterine tumor') - Score: 0.8730
+2026-03-01 11:36:45 - INFO:   Rank 3: HP:0010784 ('Uterine tumour') - Score: 0.8719
+2026-03-01 11:36:45 - INFO:   Rank 4: HP:0010784 ('uterine neoplasms') - Score: 0.8703
+2026-03-01 11:36:45 - INFO:   Rank 5: HP:0010784 ('uterine neoplasm') - Score: 0.8683
+2026-03-01 11:36:45 - INFO:   Rank 6: HP:0010784 ('Uterine neoplasm') - Score: 0.8683
+2026-03-01 11:36:45 - INFO:   Rank 7: HP:0010784 ('Uterine neoplasia') - Score: 0.8423
+2026-03-01 11:36:45 - INFO:   Rank 8: HP:0010784 ('neoplasm uterus') - Score: 0.8406
+2026-03-01 11:36:45 - INFO:   Rank 9: HP:0010784 ('tumors uterus') - Score: 0.8406
+2026-03-01 11:36:45 - INFO:   Rank 10: HP:0010784 ('neoplasms uterus') - Score: 0.8397
+2026-03-01 11:36:45 - INFO:   Rank 11: HP:0010784 ('uterus tumor') - Score: 0.8305
+2026-03-01 11:36:45 - INFO:   Rank 12: HP:0010784 ('tumour uterus') - Score: 0.8275
+2026-03-01 11:36:45 - INFO:   Rank 13: HP:0010784 ('tumor uterus') - Score: 0.8257
+2026-03-01 11:36:45 - INFO:   Rank 14: HP:0030079 ('uterine cervix cancer') - Score: 0.8151
+2026-03-01 11:36:45 - INFO:   Rank 15: HP:0010784 ('tumor of uterus') - Score: 0.8133
+2026-03-01 11:36:45 - INFO:   Rank 16: HP:0010784 ('neoplasm of uterus') - Score: 0.8128
+2026-03-01 11:36:45 - INFO:   Rank 17: HP:0010784 ('tumour of uterus') - Score: 0.8099
+2026-03-01 11:36:45 - INFO:   Rank 18: HP:0010784 ('of uterus tumor') - Score: 0.7869
+2026-03-01 11:36:45 - INFO:   Rank 19: HP:0012114 ('endometrial cancer') - Score: 0.7849
+2026-03-01 11:36:45 - INFO:   Rank 20: HP:0012114 ('endometrial cancers') - Score: 0.7720
+2026-03-01 11:36:45 - INFO:   Rank 21: HP:0012114 ('endometrial carcinoma') - Score: 0.7492
+2026-03-01 11:36:45 - INFO:   Rank 22: HP:0012114 ('Endometrial carcinoma') - Score: 0.7492
+2026-03-01 11:36:45 - INFO:   Rank 23: HP:0012114 ('endometrium cancer') - Score: 0.7366
+2026-03-01 11:36:45 - INFO:   Rank 24: HP:0012114 ('cancer of endometrium') - Score: 0.7338
+2026-03-01 11:36:45 - INFO:   Rank 25: HP:0012114 ('cancer of the endometrium') - Score: 0.7313
+2026-03-01 11:36:45 - INFO:   Rank 26: HP:0000130 ('Uterine malformations') - Score: 0.7180
+2026-03-01 11:36:45 - INFO:   Rank 27: HP:0034881 ('Uterine mass') - Score: 0.7176
+2026-03-01 11:36:45 - INFO:   Rank 28: HP:0000130 ('uterine anomalies') - Score: 0.7142
+2026-03-01 11:36:45 - INFO:   Rank 29: HP:0000130 ('abnormalities uterine') - Score: 0.7066
+2026-03-01 11:36:45 - INFO:   Rank 30: HP:0000130 ('anomalies uterine') - Score: 0.7052
+2026-03-01 11:36:45 - INFO:   Rank 31: HP:0000130 ('Uterine abnormalities') - Score: 0.7047
+2026-03-01 11:36:45 - INFO:   Rank 32: HP:0000130 ('uterine abnormality') - Score: 0.7036
+2026-03-01 11:36:45 - INFO:   Rank 33: HP:0000130 ('uterine anomaly') - Score: 0.7008
+2026-03-01 11:36:45 - INFO:   Rank 34: HP:0002664 ('Cancer') - Score: 0.6955
+2026-03-01 11:36:45 - INFO:   Rank 35: HP:0012114 ('endometrium carcinoma') - Score: 0.6921
+2026-03-01 11:36:45 - INFO:   Rank 36: HP:0030079 ('cervix cancer') - Score: 0.6917
+2026-03-01 11:36:45 - INFO:   Rank 37: HP:0030079 ('Cervix cancer') - Score: 0.6917
+2026-03-01 11:36:45 - INFO:   Rank 38: HP:0003002 ('Breast cancer') - Score: 0.6913
+2026-03-01 11:36:45 - INFO:   Rank 39: HP:0000130 ('congenital uterine abnormalities') - Score: 0.6853
+2026-03-01 11:36:45 - INFO:   Rank 40: HP:0003002 ('breast carcinoma') - Score: 0.6848
+2026-03-01 11:36:45 - INFO:   Rank 41: HP:0003002 ('Breast carcinoma') - Score: 0.6848
+2026-03-01 11:36:45 - INFO:   Rank 42: HP:0012114 ('endometrial ca') - Score: 0.6847
+2026-03-01 11:36:45 - INFO:   Rank 43: HP:0000130 ('uterus anomalies') - Score: 0.6844
+2026-03-01 11:36:45 - INFO:   Rank 44: HP:0034948 ('Uterine myxoma') - Score: 0.6832
+2026-03-01 11:36:45 - INFO: --- Final Search Results for 'uterine cancer' (Top 8) ---
+2026-03-01 11:36:45 - INFO:   Final Rank 0: HP:0010784 (Synonym: 'Uterine cancer') - Score: 1.0000
+2026-03-01 11:36:45 - INFO:   Final Rank 1: HP:0012114 (Synonym: 'uterine endometrial cancer') - Score: 0.8903
+2026-03-01 11:36:45 - INFO:   Final Rank 2: HP:0030079 (Synonym: 'uterine cervix cancer') - Score: 0.8151
+2026-03-01 11:36:45 - INFO:   Final Rank 3: HP:0000130 (Synonym: 'Uterine malformations') - Score: 0.7180
+2026-03-01 11:36:45 - INFO:   Final Rank 4: HP:0034881 (Synonym: 'Uterine mass') - Score: 0.7176
+2026-03-01 11:36:45 - INFO:   Final Rank 5: HP:0002664 (Synonym: 'Cancer') - Score: 0.6955
+2026-03-01 11:36:45 - INFO:   Final Rank 6: HP:0003002 (Synonym: 'Breast cancer') - Score: 0.6913
+2026-03-01 11:36:45 - INFO:   Final Rank 7: HP:0034948 (Synonym: 'Uterine myxoma') - Score: 0.6832
+2026-03-01 11:36:45 - INFO: For phrase 'uterine cancer', matched context sentence: 'Medical history included uterine cancer in 2007 which was treated with hysterectomy, radiotherapy and chemotherapy'
+2026-03-01 11:36:45 - INFO: --- Phrase Search Results for 'bowel mass' ---
+2026-03-01 11:36:45 - INFO:   Rank 0: HP:6000410 ('Small intestine mass') - Score: 0.8209
+2026-03-01 11:36:45 - INFO:   Rank 1: HP:0100273 ('colon mass') - Score: 0.8040
+2026-03-01 11:36:45 - INFO:   Rank 2: HP:0100273 ('colon masses') - Score: 0.7927
+2026-03-01 11:36:45 - INFO:   Rank 3: HP:0100273 ('colonic mass') - Score: 0.7876
+2026-03-01 11:36:45 - INFO:   Rank 4: HP:0031500 ('Abdominal mass') - Score: 0.7607
+2026-03-01 11:36:45 - INFO:   Rank 5: HP:0100833 ('small bowel neoplasm') - Score: 0.7270
+2026-03-01 11:36:45 - INFO:   Rank 6: HP:0034507 ('Gallbladder mass') - Score: 0.7034
+2026-03-01 11:36:45 - INFO:   Rank 7: HP:6000171 ('Abdominal wall mass') - Score: 0.6986
+2026-03-01 11:36:45 - INFO:   Rank 8: HP:0005266 ('bowel polyp') - Score: 0.6981
+2026-03-01 11:36:45 - INFO:   Rank 9: HP:0100833 ('intestines small tumors') - Score: 0.6936
+2026-03-01 11:36:45 - INFO:   Rank 10: HP:0100833 ('intestines small tumor') - Score: 0.6830
+2026-03-01 11:36:45 - INFO:   Rank 11: HP:0410267 ('Bowel hemangioma') - Score: 0.6807
+2026-03-01 11:36:45 - INFO:   Rank 12: HP:0032408 ('Breast mass') - Score: 0.6773
+2026-03-01 11:36:45 - INFO:   Rank 13: HP:6000105 ('Vaginal mass') - Score: 0.6754
+2026-03-01 11:36:45 - INFO:   Rank 14: HP:6000307 ('Jaw mass') - Score: 0.6747
+2026-03-01 11:36:45 - INFO:   Rank 15: HP:0034963 ('Ureteral mass') - Score: 0.6709
+2026-03-01 11:36:45 - INFO:   Rank 16: HP:0034971 ('Peritoneal mass') - Score: 0.6690
+2026-03-01 11:36:45 - INFO:   Rank 17: HP:0100833 ('intestine small tumors') - Score: 0.6641
+2026-03-01 11:36:45 - INFO:   Rank 18: HP:0002664 ('Abnormal tissue mass') - Score: 0.6630
+2026-03-01 11:36:45 - INFO:   Rank 19: HP:0100833 ('small intestine tumor') - Score: 0.6588
+2026-03-01 11:36:45 - INFO:   Rank 20: HP:0100833 ('Small intestine tumor') - Score: 0.6588
+2026-03-01 11:36:45 - INFO:   Rank 21: HP:0100668 ('Bowel duplication') - Score: 0.6573
+2026-03-01 11:36:45 - INFO:   Rank 22: HP:0100833 ('intestine small tumor') - Score: 0.6558
+2026-03-01 11:36:45 - INFO:   Rank 23: HP:0100834 ('Large intestine tumor') - Score: 0.6548
+2026-03-01 11:36:45 - INFO:   Rank 24: HP:0030451 ('mesenteric cysts') - Score: 0.6535
+2026-03-01 11:36:45 - INFO:   Rank 25: HP:0005214 ('bowel obstruction') - Score: 0.6532
+2026-03-01 11:36:45 - INFO:   Rank 26: HP:0005214 ('Bowel obstruction') - Score: 0.6532
+2026-03-01 11:36:45 - INFO:   Rank 27: HP:0002024 ('Intestinal malabsorption') - Score: 0.6518
+2026-03-01 11:36:45 - INFO:   Rank 28: HP:0100833 ('Small intestine tumour') - Score: 0.6514
+2026-03-01 11:36:45 - INFO:   Rank 29: HP:0100834 ('Large intestine tumour') - Score: 0.6509
+2026-03-01 11:36:45 - INFO:   Rank 30: HP:0040274 ('small bowel adenocarcinoma') - Score: 0.6475
+2026-03-01 11:36:45 - INFO:   Rank 31: HP:0034879 ('Ovarian mass') - Score: 0.6472
+2026-03-01 11:36:45 - INFO:   Rank 32: HP:0100833 ('intestine small tumour') - Score: 0.6470
+2026-03-01 11:36:45 - INFO:   Rank 33: HP:6001163 ('Finger mass') - Score: 0.6470
+2026-03-01 11:36:45 - INFO:   Rank 34: HP:0002037 ('Inflammatory bowel disease') - Score: 0.6436
+2026-03-01 11:36:45 - INFO:   Rank 35: HP:6001164 ('Foot mass') - Score: 0.6407
+2026-03-01 11:36:45 - INFO:   Rank 36: HP:0002024 ('Malabsorption') - Score: 0.6402
+2026-03-01 11:36:45 - INFO:   Rank 37: HP:0002024 ('Malabsorption') - Score: 0.6402
+2026-03-01 11:36:45 - INFO:   Rank 38: HP:0005266 ('polyp of intestine') - Score: 0.6400
+2026-03-01 11:36:45 - INFO:   Rank 39: HP:0005222 ('Bowel diverticula') - Score: 0.6397
+2026-03-01 11:36:45 - INFO:   Rank 40: HP:0002242 ('enteropathy') - Score: 0.6391
+2026-03-01 11:36:45 - INFO:   Rank 41: HP:0002242 ('Enteropathy') - Score: 0.6391
+2026-03-01 11:36:45 - INFO:   Rank 42: HP:0034881 ('Uterine mass') - Score: 0.6383
+2026-03-01 11:36:45 - INFO:   Rank 43: HP:6000142 ('Fecaloma') - Score: 0.6375
+2026-03-01 11:36:45 - INFO:   Rank 44: HP:0100273 ('tumor colon') - Score: 0.6362
+2026-03-01 11:36:45 - INFO: --- Final Search Results for 'bowel mass' (Top 15) ---
+2026-03-01 11:36:45 - INFO:   Final Rank 0: HP:6000410 (Synonym: 'Small intestine mass') - Score: 0.8209
+2026-03-01 11:36:45 - INFO:   Final Rank 1: HP:0100273 (Synonym: 'colon mass') - Score: 0.8040
+2026-03-01 11:36:45 - INFO:   Final Rank 2: HP:0031500 (Synonym: 'Abdominal mass') - Score: 0.7607
+2026-03-01 11:36:45 - INFO:   Final Rank 3: HP:0100833 (Synonym: 'small bowel neoplasm') - Score: 0.7270
+2026-03-01 11:36:45 - INFO:   Final Rank 4: HP:0034507 (Synonym: 'Gallbladder mass') - Score: 0.7034
+2026-03-01 11:36:45 - INFO:   Final Rank 5: HP:6000171 (Synonym: 'Abdominal wall mass') - Score: 0.6986
+2026-03-01 11:36:45 - INFO:   Final Rank 6: HP:0005266 (Synonym: 'bowel polyp') - Score: 0.6981
+2026-03-01 11:36:45 - INFO:   Final Rank 7: HP:0410267 (Synonym: 'Bowel hemangioma') - Score: 0.6807
+2026-03-01 11:36:45 - INFO:   Final Rank 8: HP:0032408 (Synonym: 'Breast mass') - Score: 0.6773
+2026-03-01 11:36:45 - INFO:   Final Rank 9: HP:6000105 (Synonym: 'Vaginal mass') - Score: 0.6754
+2026-03-01 11:36:45 - INFO:   Final Rank 10: HP:6000307 (Synonym: 'Jaw mass') - Score: 0.6747
+2026-03-01 11:36:45 - INFO:   Final Rank 11: HP:0034963 (Synonym: 'Ureteral mass') - Score: 0.6709
+2026-03-01 11:36:45 - INFO:   Final Rank 12: HP:0034971 (Synonym: 'Peritoneal mass') - Score: 0.6690
+2026-03-01 11:36:45 - INFO:   Final Rank 13: HP:0002664 (Synonym: 'Abnormal tissue mass') - Score: 0.6630
+2026-03-01 11:36:45 - INFO:   Final Rank 14: HP:0100668 (Synonym: 'Bowel duplication') - Score: 0.6573
+2026-03-01 11:36:45 - INFO: For phrase 'bowel mass', matched context sentence: 'At a follow-up clinic, 11 months postsurgery, it emerged that a series of reviews by other medical specialities had recently culminated in a right hemicolectomy for excision of a bowel mass'
+2026-03-01 11:36:45 - INFO: --- Phrase Search Results for 'clear cell endometrial carcinoma' ---
+2026-03-01 11:36:45 - INFO:   Rank 0: HP:0006770 ('carcinoma cell clear kidney') - Score: 0.7843
+2026-03-01 11:36:45 - INFO:   Rank 1: HP:0012114 ('endometrial carcinoma') - Score: 0.7787
+2026-03-01 11:36:45 - INFO:   Rank 2: HP:0012114 ('Endometrial carcinoma') - Score: 0.7787
+2026-03-01 11:36:45 - INFO:   Rank 3: HP:0031522 ('Clear cell carcinoma of cervix') - Score: 0.7716
+2026-03-01 11:36:45 - INFO:   Rank 4: HP:0006770 ('clear cell carcinoma of kidney') - Score: 0.7667
+2026-03-01 11:36:45 - INFO:   Rank 5: HP:0031522 ('Cervical clear cell adenocarcinoma') - Score: 0.7620
+2026-03-01 11:36:45 - INFO:   Rank 6: HP:0006770 ('clear cell renal cell carcinoma') - Score: 0.7509
+2026-03-01 11:36:45 - INFO:   Rank 7: HP:0006770 ('Clear cell renal cell carcinoma') - Score: 0.7509
+2026-03-01 11:36:45 - INFO:   Rank 8: HP:0006770 ('clear cell renal carcinoma') - Score: 0.7506
+2026-03-01 11:36:45 - INFO:   Rank 9: HP:0006770 ('renal clear cell carcinoma') - Score: 0.7393
+2026-03-01 11:36:45 - INFO:   Rank 10: HP:0006770 ('clear cell renal cell adenocarcinoma') - Score: 0.7365
+2026-03-01 11:36:45 - INFO:   Rank 11: HP:0012114 ('type 1 endometrial carcinoma') - Score: 0.7259
+2026-03-01 11:36:45 - INFO:   Rank 12: HP:0012114 ('endometrium carcinoma') - Score: 0.7203
+2026-03-01 11:36:45 - INFO:   Rank 13: HP:0012114 ('endometrial cancer') - Score: 0.7085
+2026-03-01 11:36:45 - INFO:   Rank 14: HP:0031521 ('Clear cell adenocarcinoma of the vagina') - Score: 0.7038
+2026-03-01 11:36:45 - INFO:   Rank 15: HP:0012114 ('carcinoma of the endometrium') - Score: 0.6931
+2026-03-01 11:36:45 - INFO:   Rank 16: HP:0031521 ('Vaginal clear cell adenocarcinoma') - Score: 0.6929
+2026-03-01 11:36:45 - INFO:   Rank 17: HP:0012114 ('endometrial cancers') - Score: 0.6856
+2026-03-01 11:36:45 - INFO:   Rank 18: HP:0012114 ('endometrial ca') - Score: 0.6748
+2026-03-01 11:36:45 - INFO:   Rank 19: HP:0012114 ('endometrium cancer') - Score: 0.6688
+2026-03-01 11:36:45 - INFO:   Rank 20: HP:0025318 ('epithelial ovarian carcinoma') - Score: 0.6549
+2026-03-01 11:36:45 - INFO:   Rank 21: HP:0012114 ('uterine endometrial cancer') - Score: 0.6537
+2026-03-01 11:36:45 - INFO:   Rank 22: HP:0005584 ('carcinoma cell renal') - Score: 0.6439
+2026-03-01 11:36:45 - INFO:   Rank 23: HP:0012114 ('cancer of endometrium') - Score: 0.6365
+2026-03-01 11:36:45 - INFO:   Rank 24: HP:0005584 ('renal cell carcinoma') - Score: 0.6305
+2026-03-01 11:36:45 - INFO:   Rank 25: HP:0005584 ('Renal cell carcinoma') - Score: 0.6305
+2026-03-01 11:36:45 - INFO:   Rank 26: HP:0005584 ('renal cell adenocarcinoma') - Score: 0.6249
+2026-03-01 11:36:45 - INFO:   Rank 27: HP:0012114 ('cancer of the endometrium') - Score: 0.6223
+2026-03-01 11:36:45 - INFO:   Rank 28: HP:0025318 ('Ovarian carcinoma') - Score: 0.6194
+2026-03-01 11:36:45 - INFO:   Rank 29: HP:0006770 ('ccrcc') - Score: 0.6149
+2026-03-01 11:36:45 - INFO:   Rank 30: HP:0005584 ('carcinoma cells renal') - Score: 0.6078
+2026-03-01 11:36:45 - INFO:   Rank 31: HP:0005584 ('renal cell carcinoma - morphology') - Score: 0.6065
+2026-03-01 11:36:45 - INFO:   Rank 32: HP:0030731 ('carcinoma') - Score: 0.6020
+2026-03-01 11:36:45 - INFO:   Rank 33: HP:0030731 ('Carcinoma') - Score: 0.6020
+2026-03-01 11:36:45 - INFO:   Rank 34: HP:0005584 ('adenocarcinoma cells renal') - Score: 0.5988
+2026-03-01 11:36:45 - INFO:   Rank 35: HP:0030409 ('Transitional renal cell carcinoma') - Score: 0.5987
+2026-03-01 11:36:45 - INFO:   Rank 36: HP:0025318 ('Ovarian epithelial cancer') - Score: 0.5976
+2026-03-01 11:36:45 - INFO:   Rank 37: HP:0030357 ('small cell carcinoma') - Score: 0.5966
+2026-03-01 11:36:45 - INFO:   Rank 38: HP:0005584 ('cell renal cancer') - Score: 0.5945
+2026-03-01 11:36:45 - INFO:   Rank 39: HP:0005584 ('renal carcinoma') - Score: 0.5936
+2026-03-01 11:36:45 - INFO:   Rank 40: HP:0005584 ('Renal carcinoma') - Score: 0.5936
+2026-03-01 11:36:45 - INFO:   Rank 41: HP:0030409 ('Renal transitional cell carcinoma') - Score: 0.5931
+2026-03-01 11:36:45 - INFO:   Rank 42: HP:0005584 ('carcinoma renal') - Score: 0.5910
+2026-03-01 11:36:45 - INFO:   Rank 43: HP:0002860 ('epidermoid carcinoma') - Score: 0.5900
+2026-03-01 11:36:45 - INFO:   Rank 44: HP:0030731 ('carcinomas') - Score: 0.5896
+2026-03-01 11:36:45 - INFO: --- Final Search Results for 'clear cell endometrial carcinoma' (Top 10) ---
+2026-03-01 11:36:45 - INFO:   Final Rank 0: HP:0006770 (Synonym: 'carcinoma cell clear kidney') - Score: 0.7843
+2026-03-01 11:36:45 - INFO:   Final Rank 1: HP:0012114 (Synonym: 'endometrial carcinoma') - Score: 0.7787
+2026-03-01 11:36:45 - INFO:   Final Rank 2: HP:0031522 (Synonym: 'Clear cell carcinoma of cervix') - Score: 0.7716
+2026-03-01 11:36:45 - INFO:   Final Rank 3: HP:0031521 (Synonym: 'Clear cell adenocarcinoma of the vagina') - Score: 0.7038
+2026-03-01 11:36:45 - INFO:   Final Rank 4: HP:0025318 (Synonym: 'epithelial ovarian carcinoma') - Score: 0.6549
+2026-03-01 11:36:45 - INFO:   Final Rank 5: HP:0005584 (Synonym: 'carcinoma cell renal') - Score: 0.6439
+2026-03-01 11:36:45 - INFO:   Final Rank 6: HP:0030731 (Synonym: 'carcinoma') - Score: 0.6020
+2026-03-01 11:36:45 - INFO:   Final Rank 7: HP:0030409 (Synonym: 'Transitional renal cell carcinoma') - Score: 0.5987
+2026-03-01 11:36:45 - INFO:   Final Rank 8: HP:0030357 (Synonym: 'small cell carcinoma') - Score: 0.5966
+2026-03-01 11:36:45 - INFO:   Final Rank 9: HP:0002860 (Synonym: 'epidermoid carcinoma') - Score: 0.5900
+2026-03-01 11:36:45 - INFO: For phrase 'clear cell endometrial carcinoma', matched context sentence: 'Family history revealed multiple cases positive for bowel cancer, and the non-linked digital pathology records identified a history of rare clear cell endometrial carcinoma and mucinous adenocarcinoma of the bowel'
+2026-03-01 11:36:45 - INFO: --- Phrase Search Results for 'mucinous adenocarcinoma of the bowel' ---
+2026-03-01 11:36:45 - INFO:   Rank 0: HP:0031497 ('Mucinous colorectal carcinoma') - Score: 0.8355
+2026-03-01 11:36:45 - INFO:   Rank 1: HP:0031497 ('poorly differentiated mucinous colorectal carcinoma') - Score: 0.7764
+2026-03-01 11:36:45 - INFO:   Rank 2: HP:0031498 ('Mucinous gastric carcinoma') - Score: 0.7697
+2026-03-01 11:36:45 - INFO:   Rank 3: HP:0031495 ('Mucinous neoplasm') - Score: 0.7513
+2026-03-01 11:36:45 - INFO:   Rank 4: HP:0040274 ('small bowel adenocarcinoma') - Score: 0.7243
+2026-03-01 11:36:45 - INFO:   Rank 5: HP:0040274 ('adenocarcinoma of the small bowel') - Score: 0.7213
+2026-03-01 11:36:45 - INFO:   Rank 6: HP:0040274 ('adenocarcinoma bowel small') - Score: 0.7105
+2026-03-01 11:36:45 - INFO:   Rank 7: HP:0040276 ('colon adenocarcinoma') - Score: 0.7069
+2026-03-01 11:36:45 - INFO:   Rank 8: HP:0040276 ('adenocarcinoma colon') - Score: 0.7068
+2026-03-01 11:36:45 - INFO:   Rank 9: HP:0040276 ('adenocarcinoma of colon') - Score: 0.7055
+2026-03-01 11:36:45 - INFO:   Rank 10: HP:0040276 ('adenocarcinoma of the colon') - Score: 0.7039
+2026-03-01 11:36:45 - INFO:   Rank 11: HP:0040276 ('Adenocarcinoma of the colon') - Score: 0.7039
+2026-03-01 11:36:45 - INFO:   Rank 12: HP:0031499 ('Appendiceal mucinous neoplasm') - Score: 0.7038
+2026-03-01 11:36:45 - INFO:   Rank 13: HP:0040274 ('adenocarcinoma small bowel') - Score: 0.6996
+2026-03-01 11:36:45 - INFO:   Rank 14: HP:0040273 ('Adenocarcinoma of the intestines') - Score: 0.6978
+2026-03-01 11:36:45 - INFO:   Rank 15: HP:0031494 ('Mucinous neoplasm of the ovary') - Score: 0.6977
+2026-03-01 11:36:45 - INFO:   Rank 16: HP:0040276 ('colon cancer adenocarcinoma') - Score: 0.6921
+2026-03-01 11:36:45 - INFO:   Rank 17: HP:0040276 ('adenocarcinoma colon cancer') - Score: 0.6833
+2026-03-01 11:36:45 - INFO:   Rank 18: HP:0040275 ('Adenocarcinoma of the large intestine') - Score: 0.6814
+2026-03-01 11:36:45 - INFO:   Rank 19: HP:0031494 ('Ovarian mucinous tumour') - Score: 0.6800
+2026-03-01 11:36:45 - INFO:   Rank 20: HP:0031494 ('Ovarian mucinous tumor') - Score: 0.6765
+2026-03-01 11:36:45 - INFO:   Rank 21: HP:0040275 ('adenocarcinoma of large intestine') - Score: 0.6698
+2026-03-01 11:36:45 - INFO:   Rank 22: HP:0030411 ('Jejunal adenocarcinoma') - Score: 0.6503
+2026-03-01 11:36:45 - INFO:   Rank 23: HP:0030412 ('Ileal adenocarcinoma') - Score: 0.6479
+2026-03-01 11:36:45 - INFO:   Rank 24: HP:0040274 ('adenocarcinoma of the small intestine') - Score: 0.6464
+2026-03-01 11:36:45 - INFO:   Rank 25: HP:0040274 ('Adenocarcinoma of the small intestine') - Score: 0.6464
+2026-03-01 11:36:45 - INFO:   Rank 26: HP:0040274 ('small intestine adenocarcinoma') - Score: 0.6458
+2026-03-01 11:36:45 - INFO:   Rank 27: HP:0040274 ('adenocarcinoma intestine small') - Score: 0.6423
+2026-03-01 11:36:45 - INFO:   Rank 28: HP:0040274 ('adenocarcinoma small intestine') - Score: 0.6318
+2026-03-01 11:36:45 - INFO:   Rank 29: HP:0033770 ('Gastric adenocarcinoma') - Score: 0.6272
+2026-03-01 11:36:45 - INFO:   Rank 30: HP:0040274 ('adenocarcinoma of small intestine') - Score: 0.6261
+2026-03-01 11:36:45 - INFO:   Rank 31: HP:0031496 ('Mucinous cystic neoplasm of the pancreas') - Score: 0.6232
+2026-03-01 11:36:45 - INFO:   Rank 32: HP:0033343 ('Mucoid diarrhea') - Score: 0.6019
+2026-03-01 11:36:45 - INFO:   Rank 33: HP:0003003 ('colon ca') - Score: 0.5997
+2026-03-01 11:36:45 - INFO:   Rank 34: HP:0006771 ('Duodenal adenocarcinoma') - Score: 0.5982
+2026-03-01 11:36:45 - INFO:   Rank 35: HP:0025698 ('Mucin casts') - Score: 0.5886
+2026-03-01 11:36:45 - INFO:   Rank 36: HP:0030439 ('adenocarcinoma of the anal canal') - Score: 0.5880
+2026-03-01 11:36:45 - INFO:   Rank 37: HP:0003003 ('ca colon') - Score: 0.5873
+2026-03-01 11:36:45 - INFO:   Rank 38: HP:0040138 ('Histiocytosis, mucinous') - Score: 0.5763
+2026-03-01 11:36:45 - INFO:   Rank 39: HP:0003003 ('colon cancer') - Score: 0.5744
+2026-03-01 11:36:45 - INFO:   Rank 40: HP:0003003 ('Colon cancer') - Score: 0.5744
+2026-03-01 11:36:45 - INFO:   Rank 41: HP:0003003 ('Colon cancer') - Score: 0.5744
+2026-03-01 11:36:45 - INFO:   Rank 42: HP:0030439 ('adenocarcinoma of anal canal') - Score: 0.5731
+2026-03-01 11:36:45 - INFO:   Rank 43: HP:0003003 ('colonic cancer') - Score: 0.5731
+2026-03-01 11:36:45 - INFO:   Rank 44: HP:0003003 ('cancer colonic') - Score: 0.5722
+2026-03-01 11:36:45 - INFO: --- Final Search Results for 'mucinous adenocarcinoma of the bowel' (Top 15) ---
+2026-03-01 11:36:45 - INFO:   Final Rank 0: HP:0031497 (Synonym: 'Mucinous colorectal carcinoma') - Score: 0.8355
+2026-03-01 11:36:45 - INFO:   Final Rank 1: HP:0031498 (Synonym: 'Mucinous gastric carcinoma') - Score: 0.7697
+2026-03-01 11:36:45 - INFO:   Final Rank 2: HP:0031495 (Synonym: 'Mucinous neoplasm') - Score: 0.7513
+2026-03-01 11:36:45 - INFO:   Final Rank 3: HP:0040274 (Synonym: 'small bowel adenocarcinoma') - Score: 0.7243
+2026-03-01 11:36:45 - INFO:   Final Rank 4: HP:0040276 (Synonym: 'colon adenocarcinoma') - Score: 0.7069
+2026-03-01 11:36:45 - INFO:   Final Rank 5: HP:0031499 (Synonym: 'Appendiceal mucinous neoplasm') - Score: 0.7038
+2026-03-01 11:36:45 - INFO:   Final Rank 6: HP:0040273 (Synonym: 'Adenocarcinoma of the intestines') - Score: 0.6978
+2026-03-01 11:36:45 - INFO:   Final Rank 7: HP:0031494 (Synonym: 'Mucinous neoplasm of the ovary') - Score: 0.6977
+2026-03-01 11:36:45 - INFO:   Final Rank 8: HP:0040275 (Synonym: 'Adenocarcinoma of the large intestine') - Score: 0.6814
+2026-03-01 11:36:45 - INFO:   Final Rank 9: HP:0030411 (Synonym: 'Jejunal adenocarcinoma') - Score: 0.6503
+2026-03-01 11:36:45 - INFO:   Final Rank 10: HP:0030412 (Synonym: 'Ileal adenocarcinoma') - Score: 0.6479
+2026-03-01 11:36:45 - INFO:   Final Rank 11: HP:0033770 (Synonym: 'Gastric adenocarcinoma') - Score: 0.6272
+2026-03-01 11:36:45 - INFO:   Final Rank 12: HP:0031496 (Synonym: 'Mucinous cystic neoplasm of the pancreas') - Score: 0.6232
+2026-03-01 11:36:45 - INFO:   Final Rank 13: HP:0033343 (Synonym: 'Mucoid diarrhea') - Score: 0.6019
+2026-03-01 11:36:45 - INFO:   Final Rank 14: HP:0003003 (Synonym: 'colon ca') - Score: 0.5997
+2026-03-01 11:36:45 - INFO: For phrase 'mucinous adenocarcinoma of the bowel', matched context sentence: 'Family history revealed multiple cases positive for bowel cancer, and the non-linked digital pathology records identified a history of rare clear cell endometrial carcinoma and mucinous adenocarcinoma of the bowel'
+2026-03-01 11:36:45 - INFO: --- Phrase Search Results for 'hereditary non-polyposis colorectal cancer' ---
+2026-03-01 11:36:45 - INFO:   Rank 0: HP:0006716 ('Hereditary nonpolyposis colorectal carcinoma') - Score: 0.9476
+2026-03-01 11:36:45 - INFO:   Rank 1: HP:0003003 ('familial colon cancer') - Score: 0.7527
+2026-03-01 11:36:45 - INFO:   Rank 2: HP:0012183 ('Hyperplastic colonic polyposis') - Score: 0.7127
+2026-03-01 11:36:45 - INFO:   Rank 3: HP:0200063 ('Colorectal polyposis') - Score: 0.6979
+2026-03-01 11:36:45 - INFO:   Rank 4: HP:0005227 ('Adenomatous colonic polyposis') - Score: 0.6254
+2026-03-01 11:36:45 - INFO:   Rank 5: HP:0200063 ('Colorectal polyps') - Score: 0.6252
+2026-03-01 11:36:45 - INFO:   Rank 6: HP:0032317 ('Family history of cancer') - Score: 0.6251
+2026-03-01 11:36:45 - INFO:   Rank 7: HP:0003003 ('colon cancer') - Score: 0.5975
+2026-03-01 11:36:45 - INFO:   Rank 8: HP:0003003 ('Colon cancer') - Score: 0.5975
+2026-03-01 11:36:45 - INFO:   Rank 9: HP:0003003 ('Colon cancer') - Score: 0.5975
+2026-03-01 11:36:45 - INFO:   Rank 10: HP:0003003 ('colonic cancer') - Score: 0.5974
+2026-03-01 11:36:45 - INFO:   Rank 11: HP:0003003 ('colon cancers') - Score: 0.5926
+2026-03-01 11:36:45 - INFO:   Rank 12: HP:0031497 ('Mucinous colorectal carcinoma') - Score: 0.5848
+2026-03-01 11:36:45 - INFO:   Rank 13: HP:0003003 ('cancer colonic') - Score: 0.5822
+2026-03-01 11:36:45 - INFO:   Rank 14: HP:0003003 ('colon ca') - Score: 0.5791
+2026-03-01 11:36:45 - INFO:   Rank 15: HP:0001402 ('hcc') - Score: 0.5770
+2026-03-01 11:36:45 - INFO:   Rank 16: HP:0002251 ('Enlarged colon lacking nerve cells') - Score: 0.5769
+2026-03-01 11:36:45 - INFO:   Rank 17: HP:0004390 ('Hamartomatous polyposis') - Score: 0.5746
+2026-03-01 11:36:45 - INFO:   Rank 18: HP:0012198 ('Juvenile colonic polyposis') - Score: 0.5744
+2026-03-01 11:36:45 - INFO:   Rank 19: HP:0010953 ('non-communicating hydrocephalus') - Score: 0.5725
+2026-03-01 11:36:45 - INFO:   Rank 20: HP:0030255 ('Large intestinal polyposis') - Score: 0.5712
+2026-03-01 11:36:45 - INFO:   Rank 21: HP:0011848 ('colic') - Score: 0.5674
+2026-03-01 11:36:45 - INFO:   Rank 22: HP:0003003 ('primary colon cancer') - Score: 0.5671
+2026-03-01 11:36:45 - INFO:   Rank 23: HP:0001402 ('Increased hepatocellular carcinoma risk') - Score: 0.5653
+2026-03-01 11:36:45 - INFO:   Rank 24: HP:0200008 ('Intestinal polyposis') - Score: 0.5638
+2026-03-01 11:36:45 - INFO:   Rank 25: HP:0003003 ('ca colon') - Score: 0.5631
+2026-03-01 11:36:45 - INFO:   Rank 26: HP:0100273 ('colonic neoplasms') - Score: 0.5600
+2026-03-01 11:36:45 - INFO:   Rank 27: HP:0040198 ('Non-medullary thyroid carcinoma') - Score: 0.5566
+2026-03-01 11:36:45 - INFO:   Rank 28: HP:0005227 ('Multiple adenomatous colon polyps') - Score: 0.5559
+2026-03-01 11:36:45 - INFO:   Rank 29: HP:0100896 ('Rectal polyposis') - Score: 0.5547
+2026-03-01 11:36:45 - INFO:   Rank 30: HP:0031497 ('poorly differentiated mucinous colorectal carcinoma') - Score: 0.5532
+2026-03-01 11:36:45 - INFO:   Rank 31: HP:0100273 ('colon neoplasms') - Score: 0.5518
+2026-03-01 11:36:45 - INFO:   Rank 32: HP:0003003 ('cancer colons') - Score: 0.5515
+2026-03-01 11:36:45 - INFO:   Rank 33: HP:0100273 ('colon tumours') - Score: 0.5490
+2026-03-01 11:36:45 - INFO:   Rank 34: HP:0100273 ('colon tumors') - Score: 0.5488
+2026-03-01 11:36:45 - INFO:   Rank 35: HP:0011848 ('colics') - Score: 0.5485
+2026-03-01 11:36:45 - INFO:   Rank 36: HP:0011451 ('Congenital small head circumference') - Score: 0.5481
+2026-03-01 11:36:45 - INFO:   Rank 37: HP:0001402 ('Increased incidence of hepatocellular carcinoma') - Score: 0.5476
+2026-03-01 11:36:45 - INFO:   Rank 38: HP:0002664 ('Cancer') - Score: 0.5469
+2026-03-01 11:36:45 - INFO:   Rank 39: HP:0030153 ('cca') - Score: 0.5464
+2026-03-01 11:36:45 - INFO:   Rank 40: HP:0100582 ('polyposis nasal') - Score: 0.5435
+2026-03-01 11:36:45 - INFO:   Rank 41: HP:0100273 ('Colon tumour') - Score: 0.5429
+2026-03-01 11:36:45 - INFO:   Rank 42: HP:0100273 ('colon tumor') - Score: 0.5410
+2026-03-01 11:36:45 - INFO:   Rank 43: HP:0100273 ('Colon tumor') - Score: 0.5410
+2026-03-01 11:36:45 - INFO:   Rank 44: HP:0100273 ('colonic neoplasm') - Score: 0.5405
+2026-03-01 11:36:45 - INFO: --- Final Search Results for 'hereditary non-polyposis colorectal cancer' (Top 15) ---
+2026-03-01 11:36:45 - INFO:   Final Rank 0: HP:0006716 (Synonym: 'Hereditary nonpolyposis colorectal carcinoma') - Score: 0.9476
+2026-03-01 11:36:45 - INFO:   Final Rank 1: HP:0003003 (Synonym: 'familial colon cancer') - Score: 0.7527
+2026-03-01 11:36:45 - INFO:   Final Rank 2: HP:0012183 (Synonym: 'Hyperplastic colonic polyposis') - Score: 0.7127
+2026-03-01 11:36:45 - INFO:   Final Rank 3: HP:0200063 (Synonym: 'Colorectal polyposis') - Score: 0.6979
+2026-03-01 11:36:45 - INFO:   Final Rank 4: HP:0005227 (Synonym: 'Adenomatous colonic polyposis') - Score: 0.6254
+2026-03-01 11:36:45 - INFO:   Final Rank 5: HP:0032317 (Synonym: 'Family history of cancer') - Score: 0.6251
+2026-03-01 11:36:45 - INFO:   Final Rank 6: HP:0031497 (Synonym: 'Mucinous colorectal carcinoma') - Score: 0.5848
+2026-03-01 11:36:45 - INFO:   Final Rank 7: HP:0001402 (Synonym: 'hcc') - Score: 0.5770
+2026-03-01 11:36:45 - INFO:   Final Rank 8: HP:0002251 (Synonym: 'Enlarged colon lacking nerve cells') - Score: 0.5769
+2026-03-01 11:36:45 - INFO:   Final Rank 9: HP:0004390 (Synonym: 'Hamartomatous polyposis') - Score: 0.5746
+2026-03-01 11:36:45 - INFO:   Final Rank 10: HP:0012198 (Synonym: 'Juvenile colonic polyposis') - Score: 0.5744
+2026-03-01 11:36:45 - INFO:   Final Rank 11: HP:0010953 (Synonym: 'non-communicating hydrocephalus') - Score: 0.5725
+2026-03-01 11:36:45 - INFO:   Final Rank 12: HP:0030255 (Synonym: 'Large intestinal polyposis') - Score: 0.5712
+2026-03-01 11:36:45 - INFO:   Final Rank 13: HP:0011848 (Synonym: 'colic') - Score: 0.5674
+2026-03-01 11:36:45 - INFO:   Final Rank 14: HP:0200008 (Synonym: 'Intestinal polyposis') - Score: 0.5638
+2026-03-01 11:36:45 - INFO: For phrase 'hereditary non-polyposis colorectal cancer', matched context sentence: 'This confirmed our suspicion of hereditary non-polyposis colorectal cancer (hereditary nonpolyposis colorectal cancer) and therefore, Muir-Torre syndrome (muir torre syndrome)'
+2026-03-01 11:36:45 - INFO: --- Phrase Search Results for 'Muir-Torre syndrome' ---
+2026-03-01 11:36:45 - INFO:   Rank 0: HP:0007565 ('cafe-au-lait spots, multiple') - Score: 0.5617
+2026-03-01 11:36:45 - INFO:   Rank 1: HP:0007565 ('multiple café-au-lait syndrome') - Score: 0.5595
+2026-03-01 11:36:45 - INFO:   Rank 2: HP:0007565 ('multiple isolated café-au-lait syndrome') - Score: 0.5540
+2026-03-01 11:36:45 - INFO:   Rank 3: HP:0002762 ('multiple exostosis syndrome') - Score: 0.5525
+2026-03-01 11:36:45 - INFO:   Rank 4: HP:0007565 ('multiple café-au-lait spots') - Score: 0.5501
+2026-03-01 11:36:45 - INFO:   Rank 5: HP:0007565 ('Multiple cafe-au-lait spots') - Score: 0.5501
+2026-03-01 11:36:45 - INFO:   Rank 6: HP:0005246 ('Menetrier disease') - Score: 0.5499
+2026-03-01 11:36:45 - INFO:   Rank 7: HP:0007565 ('multiple isolated café-au-lait spots') - Score: 0.5485
+2026-03-01 11:36:45 - INFO:   Rank 8: HP:0002762 ('multiple hereditary exostoses') - Score: 0.5445
+2026-03-01 11:36:45 - INFO:   Rank 9: HP:0002762 ('hereditary multiple exostoses') - Score: 0.5409
+2026-03-01 11:36:45 - INFO:   Rank 10: HP:0006775 ('Multiple myeloma') - Score: 0.5362
+2026-03-01 11:36:45 - INFO:   Rank 11: HP:0012120 ('vitamin b12-responsive methylmalonic aciduria') - Score: 0.5343
+2026-03-01 11:36:45 - INFO:   Rank 12: HP:0010497 ('sirenomelia sequence') - Score: 0.5330
+2026-03-01 11:36:45 - INFO:   Rank 13: HP:0002762 ('multiple hereditary exostosis') - Score: 0.5318
+2026-03-01 11:36:45 - INFO:   Rank 14: HP:0002762 ('hereditary multiple exostosis') - Score: 0.5301
+2026-03-01 11:36:45 - INFO:   Rank 15: HP:0005220 ('Multiple intestinal neurofibromatosis') - Score: 0.5297
+2026-03-01 11:36:45 - INFO:   Rank 16: HP:0031165 ('Multifocal seizures') - Score: 0.5289
+2026-03-01 11:36:45 - INFO:   Rank 17: HP:0002930 ('thyroid hormone resistance syndrome') - Score: 0.5287
+2026-03-01 11:36:45 - INFO:   Rank 18: HP:0002930 ('thyroid hormone resistance syndrome') - Score: 0.5287
+2026-03-01 11:36:45 - INFO:   Rank 19: HP:0001442 ('Somatic mutation') - Score: 0.5280
+2026-03-01 11:36:45 - INFO:   Rank 20: HP:0002762 ('hereditary exostosis multiple') - Score: 0.5271
+2026-03-01 11:36:45 - INFO:   Rank 21: HP:0012057 ('superficial spreading melanoma') - Score: 0.5261
+2026-03-01 11:36:45 - INFO:   Rank 22: HP:0012057 ('Superficial spreading melanoma') - Score: 0.5261
+2026-03-01 11:36:45 - INFO:   Rank 23: HP:0002762 ('multiple exostoses') - Score: 0.5250
+2026-03-01 11:36:45 - INFO:   Rank 24: HP:0002762 ('Multiple exostoses') - Score: 0.5250
+2026-03-01 11:36:45 - INFO:   Rank 25: HP:0100015 ('stahl's ear') - Score: 0.5244
+2026-03-01 11:36:45 - INFO:   Rank 26: HP:0006775 ('multiple myeloma malignancy') - Score: 0.5221
+2026-03-01 11:36:45 - INFO:   Rank 27: HP:0011252 ('Hidden ear') - Score: 0.5221
+2026-03-01 11:36:45 - INFO:   Rank 28: HP:0004057 ('Mitten deformity') - Score: 0.5216
+2026-03-01 11:36:45 - INFO:   Rank 29: HP:0006775 ('multiple myeloma disease') - Score: 0.5209
+2026-03-01 11:36:45 - INFO:   Rank 30: HP:5200425 ('Munchhausen syndrome') - Score: 0.5197
+2026-03-01 11:36:45 - INFO:   Rank 31: HP:0100015 ('Stahl ear') - Score: 0.5192
+2026-03-01 11:36:45 - INFO:   Rank 32: HP:0002076 ('migraine syndrome') - Score: 0.5171
+2026-03-01 11:36:45 - INFO:   Rank 33: HP:0012057 ('melanoma superficial spreading') - Score: 0.5171
+2026-03-01 11:36:45 - INFO:   Rank 34: HP:0000391 ('Thick helix') - Score: 0.5168
+2026-03-01 11:36:45 - INFO:   Rank 35: HP:0002762 ('multiple congenital exostosis') - Score: 0.5161
+2026-03-01 11:36:45 - INFO:   Rank 36: HP:0100661 ('microvascular trigeminal neuralgia') - Score: 0.5154
+2026-03-01 11:36:45 - INFO:   Rank 37: HP:0002762 ('multiple exostoses type i') - Score: 0.5141
+2026-03-01 11:36:45 - INFO:   Rank 38: HP:0000403 ('Susceptibility to otitis media') - Score: 0.5138
+2026-03-01 11:36:45 - INFO:   Rank 39: HP:0012035 ('steatocystoma multiplex disorder') - Score: 0.5136
+2026-03-01 11:36:45 - INFO:   Rank 40: HP:0025519 ('Von Meyenburg complexes') - Score: 0.5133
+2026-03-01 11:36:45 - INFO:   Rank 41: HP:0009901 ('Cauliflower ear') - Score: 0.5125
+2026-03-01 11:36:45 - INFO:   Rank 42: HP:0010856 ('Radermecker complexes') - Score: 0.5113
+2026-03-01 11:36:45 - INFO:   Rank 43: HP:0002762 ('multiple exostosis') - Score: 0.5107
+2026-03-01 11:36:45 - INFO:   Rank 44: HP:0033909 ('Medial hypertrophy within arcuate veins') - Score: 0.5098
+2026-03-01 11:36:45 - INFO: --- Final Search Results for 'Muir-Torre syndrome' (Top 15) ---
+2026-03-01 11:36:45 - INFO:   Final Rank 0: HP:0007565 (Synonym: 'cafe-au-lait spots, multiple') - Score: 0.5617
+2026-03-01 11:36:45 - INFO:   Final Rank 1: HP:0002762 (Synonym: 'multiple exostosis syndrome') - Score: 0.5525
+2026-03-01 11:36:45 - INFO:   Final Rank 2: HP:0005246 (Synonym: 'Menetrier disease') - Score: 0.5499
+2026-03-01 11:36:45 - INFO:   Final Rank 3: HP:0006775 (Synonym: 'Multiple myeloma') - Score: 0.5362
+2026-03-01 11:36:45 - INFO:   Final Rank 4: HP:0012120 (Synonym: 'vitamin b12-responsive methylmalonic aciduria') - Score: 0.5343
+2026-03-01 11:36:45 - INFO:   Final Rank 5: HP:0010497 (Synonym: 'sirenomelia sequence') - Score: 0.5330
+2026-03-01 11:36:45 - INFO:   Final Rank 6: HP:0005220 (Synonym: 'Multiple intestinal neurofibromatosis') - Score: 0.5297
+2026-03-01 11:36:45 - INFO:   Final Rank 7: HP:0031165 (Synonym: 'Multifocal seizures') - Score: 0.5289
+2026-03-01 11:36:45 - INFO:   Final Rank 8: HP:0002930 (Synonym: 'thyroid hormone resistance syndrome') - Score: 0.5287
+2026-03-01 11:36:45 - INFO:   Final Rank 9: HP:0001442 (Synonym: 'Somatic mutation') - Score: 0.5280
+2026-03-01 11:36:45 - INFO:   Final Rank 10: HP:0012057 (Synonym: 'superficial spreading melanoma') - Score: 0.5261
+2026-03-01 11:36:45 - INFO:   Final Rank 11: HP:0100015 (Synonym: 'stahl's ear') - Score: 0.5244
+2026-03-01 11:36:45 - INFO:   Final Rank 12: HP:0011252 (Synonym: 'Hidden ear') - Score: 0.5221
+2026-03-01 11:36:45 - INFO:   Final Rank 13: HP:0004057 (Synonym: 'Mitten deformity') - Score: 0.5216
+2026-03-01 11:36:45 - INFO:   Final Rank 14: HP:5200425 (Synonym: 'Munchhausen syndrome') - Score: 0.5197
+2026-03-01 11:36:45 - INFO: For phrase 'Muir-Torre syndrome', matched context sentence: 'This confirmed our suspicion of hereditary non-polyposis colorectal cancer (hereditary nonpolyposis colorectal cancer) and therefore, Muir-Torre syndrome (muir torre syndrome)'
+Processing Log for Patient ID: 18
+============================================================
+2026-03-01 12:56:46 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'enlarging lesion on the neck'
+2026-03-01 12:56:48 - INFO: Mapping Result: Phrase='enlarging lesion on the neck' -> HPO='HP:0025289' (Reason: ok)
+2026-03-01 12:56:48 - INFO: Generated HPO Term for index 265: HP:0025289
+Processing Log for Patient ID: 18
+============================================================
+2026-03-01 12:56:48 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'ulcerated tumour'
+2026-03-01 12:56:50 - INFO: Mapping Result: Phrase='ulcerated tumour' -> HPO='None' (Reason: no_hpo_found)
+2026-03-01 12:56:50 - INFO: Generated HPO Term for index 266: None
+Processing Log for Patient ID: 18
+============================================================
+2026-03-01 12:56:50 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'markedly inflamed tumour'
+2026-03-01 12:56:52 - INFO: Mapping Result: Phrase='markedly inflamed tumour' -> HPO='HP:0011123' (Reason: ok)
+2026-03-01 12:56:52 - INFO: Generated HPO Term for index 267: HP:0011123
+Processing Log for Patient ID: 18
+============================================================
+2026-03-01 12:56:52 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'lobules of sebocytes without surrounding desmoplasia'
+2026-03-01 12:56:56 - INFO: Mapping Result: Phrase='lobules of sebocytes without surrounding desmoplasia' -> HPO='HP:0030410' (Reason: ok)
+2026-03-01 12:56:56 - INFO: Generated HPO Term for index 268: HP:0030410
+Processing Log for Patient ID: 18
+============================================================
+2026-03-01 12:56:56 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'prominent mitoses'
+2026-03-01 12:56:59 - INFO: Mapping Result: Phrase='prominent mitoses' -> HPO='HP:0031377' (Reason: ok)
+2026-03-01 12:56:59 - INFO: Generated HPO Term for index 269: HP:0031377
+Processing Log for Patient ID: 18
+============================================================
+2026-03-01 12:56:59 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'low-grade sebaceous carcinoma'
+2026-03-01 12:57:02 - INFO: Mapping Result: Phrase='low-grade sebaceous carcinoma' -> HPO='HP:0030410' (Reason: ok)
+2026-03-01 12:57:02 - INFO: Generated HPO Term for index 270: HP:0030410
+Processing Log for Patient ID: 18
+============================================================
+2026-03-01 12:57:02 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'postoperative wound infection'
+2026-03-01 12:57:04 - INFO: Mapping Result: Phrase='postoperative wound infection' -> HPO='HP:0100658' (Reason: ok)
+2026-03-01 12:57:04 - INFO: Generated HPO Term for index 271: HP:0100658
+Processing Log for Patient ID: 18
+============================================================
+2026-03-01 12:57:04 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'diabetes'
+2026-03-01 12:57:06 - INFO: Mapping Result: Phrase='diabetes' -> HPO='HP:0000819' (Reason: ok)
+2026-03-01 12:57:06 - INFO: Generated HPO Term for index 272: HP:0000819
+Processing Log for Patient ID: 18
+============================================================
+2026-03-01 12:57:06 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'bowel mass'
+2026-03-01 12:57:09 - INFO: Mapping Result: Phrase='bowel mass' -> HPO='HP:0100273' (Reason: ok)
+2026-03-01 12:57:09 - INFO: Generated HPO Term for index 274: HP:0100273
+Processing Log for Patient ID: 18
+============================================================
+2026-03-01 12:57:09 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'clear cell endometrial carcinoma'
+2026-03-01 12:57:11 - INFO: Mapping Result: Phrase='clear cell endometrial carcinoma' -> HPO='None' (Reason: no_hpo_found)
+2026-03-01 12:57:11 - INFO: Generated HPO Term for index 275: None
+Processing Log for Patient ID: 18
+============================================================
+2026-03-01 12:57:11 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'mucinous adenocarcinoma of the bowel'
+2026-03-01 12:57:13 - INFO: Mapping Result: Phrase='mucinous adenocarcinoma of the bowel' -> HPO='HP:0031497' (Reason: ok)
+2026-03-01 12:57:13 - INFO: Generated HPO Term for index 276: HP:0031497
+Processing Log for Patient ID: 18
+============================================================
+2026-03-01 12:57:13 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'hereditary non-polyposis colorectal cancer'
+2026-03-01 12:57:16 - INFO: Mapping Result: Phrase='hereditary non-polyposis colorectal cancer' -> HPO='HP:0006716' (Reason: ok)
+2026-03-01 12:57:16 - INFO: Generated HPO Term for index 277: HP:0006716
+Processing Log for Patient ID: 18
+============================================================
+2026-03-01 12:57:16 - INFO: *** LLM Call (Refinement/Mapping) ***
+Target Phrase: 'Muir-Torre syndrome'
+2026-03-01 12:57:18 - INFO: Mapping Result: Phrase='Muir-Torre syndrome' -> HPO='None' (Reason: no_hpo_found)
+2026-03-01 12:57:18 - INFO: Generated HPO Term for index 278: None

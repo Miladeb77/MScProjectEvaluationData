@@ -1,0 +1,900 @@
+Processing Log for Patient ID: 20
+============================================================
+2026-03-01 17:57:03 - INFO: 
+============================================================
+>>> STARTING PROCESSING FOR PATIENT ID: 20
+============================================================
+2026-03-01 17:57:03 - Starting smart abbreviation handling...
+2026-03-01 17:57:03 - INFO: Potential abbreviations found: set()
+2026-03-01 17:57:03 - INFO: Extracting high-value abbreviation candidates...
+2026-03-01 17:57:03 - INFO: Candidates JSON Output:
+{
+    "V": [
+        "5",
+        "five",
+        "initial of person",
+        "v",
+        "vacuolar",
+        "valine",
+        "vanadate",
+        "vanadium",
+        "vancomycin",
+        "variability",
+        "variable",
+        "variance",
+        "vecuronium",
+        "vehicle",
+        "vein",
+        "velocity",
+        "vena",
+        "venous",
+        "ventilation",
+        "ventral",
+        "ventricular",
+        "verapamil",
+        "vermilion",
+        "versus",
+        "vertical",
+        "vesicle",
+        "vessel",
+        "vessels",
+        "vimentin",
+        "vinblastine",
+        "vincristine",
+        "vinorelbine",
+        "virulent",
+        "vitreous",
+        "volt",
+        "voltage",
+        "volume",
+        "vomiting"
+    ],
+    "IV": [
+        "4",
+        "Intravenous injection",
+        "administered intravenously",
+        "four",
+        "ichnovirus",
+        "ichthyosis vulgaris",
+        "icthyosis vulgaris",
+        "in vitro",
+        "in vivo",
+        "initial visit",
+        "injections",
+        "instrumental variable",
+        "interventricular",
+        "intervertebral",
+        "intra vascular",
+        "intra venous",
+        "intra ventricular",
+        "intravaginal",
+        "intravenous administration",
+        "intravenous feeding",
+        "intravenous feeding device",
+        "intravenous infusion",
+        "intravenous injection device",
+        "intravenously",
+        "intravertebral",
+        "invasive",
+        "iodine value",
+        "iridescent virus",
+        "iridovirus",
+        "isometric virus",
+        "jugular vein",
+        "roman numeral 4",
+        "systemically"
+    ]
+}
+2026-03-01 17:57:03 - INFO: Sending candidates to LLM for disambiguation...
+2026-03-01 17:57:03 - INFO: **********************LLM Call (expand_unknown_abbs/Abbr Discovery) - System Prompt: You are an expert clinical terminologist. Your goal is to normalize medical abbreviations ONLY when the context provides certainty.
+
+### TASK
+1. Identify Specialty: Analyze the 'clinical_note' to determine the primary medical domain (e.g., Genetics, Neurology, Cardiology).
+2. Disambiguate: For each abbreviation in 'candidates_to_analyze', select the long-form that fits that specific domain.
+3. Safety Check: If the true clinical meaning is missing from the list, or if the best candidate belongs to a different medical specialty than the note, you MUST return null.
+
+### CRITICAL RULES
+1. The Specialty Match Rule: Do not cross-pollinate specialties. If a note is about skeletal genetics (e.g., mentions 'pedigree', 'chromosome', 'loci'), do NOT select candidates from vascular surgery (e.g., 'Anterior Cerebral Artery') or other unrelated fields.
+2. Short Alphanumeric and Single-Letter Caution: Abbreviations like 'A1', 'B2', or single letters like 'X' and 'P' are extremely high-risk. Only expand them if:
+   - The full definition is explicitly provided elsewhere in the note.
+   - The context makes the expansion undeniable within the identified specialty.
+   Otherwise, return null.
+3. The 'Missing Candidate' Rule: If the context-appropriate meaning is NOT in the provided list, return null. Never pick the 'closest' fit or a 'likely' synonym if it is not in the list.
+4. Exploit On-Page Definitions: If a term is defined on-page (e.g., "Angelman Syndrome (AS)") and that full term exists in the candidate list, you MUST select it.
+5. Exact Match Only: You must select strings EXACTLY as they appear in the candidate list. Do not fix capitalisation or paraphrase.
+6. The Substitution Test (Grammar & Role): Before selecting a term, mentally substitute the candidate into the original sentence. Does it make grammatical and semantic sense?
+   - **Medication Slot**: If the text says "prescribed", "taking", or lists a dosage (e.g., "50mg of AB"), the abbreviation MUST be a **Drug**. Reject candidates that are Anatomy, Conditions, or Procedures.
+   - **Location Slot**: If the text says "at", "transferred to", or "clinic", the abbreviation MUST be a **Facility**. Reject Abstract Concepts (e.g., "Index", "Score").
+   - **Condition Slot**: If the text says "history of", "diagnosed with", the abbreviation MUST be a **Disease/Phenotype**. Reject Roles (e.g., "Physician Assistant") or Units of Measure.
+
+### INPUT FORMAT
+{ "clinical_note": "...", "candidates_to_analyze": { "ABBR": ["Option A", "Option B"] } }
+
+### OUTPUT FORMAT
+Return a strict JSON dictionary. Values must be the selected string or null.
+
+### EXAMPLES
+#### Example 1: Specialty Awareness (Success)
+Input Note: "Haplotype analysis of the BDA1 locus on chromosome 2q."
+Candidate 'BDA1': ["Type A1 Brachydactyly", "Big Data Analytics"]
+Output: { "BDA1": "Type A1 Brachydactyly" }
+
+#### Example 2: Specialty Mismatch (Safety Fallback)
+Input Note: "Brachydactyly type A1 inheritance patterns studied in a large pedigree."
+Candidate 'A1': ["a1 segment of anterior cerebral artery", "Primary Auditory Cortex"]
+Output: { "A1": null }
+(Reason: The note is about skeletal genetics. 'Anterior cerebral artery' is neurovascular. Since the correct genetic term is missing from the list, return null.)
+
+#### Example 3: Missing Candidate (Contextual)
+Input Note: "Microsatellite analysis of (CA)n repeats was performed."
+Candidate 'CA': ["Cancer Antigen", "Carcinoma", "Chromosome Aberrations"]
+Output: { "CA": null }
+(Reason: Context implies 'Cytosine-Adenine' repeats. That term is not in the list. Do not force-fit 'Chromosome Aberrations'.)
+
+#### Example 4: Ambiguity Fallback
+Input Note: "Subject 45. History of TM."
+Candidate 'TM': ["Tympanic Membrane", "Thalassemia Major"]
+Output: { "TM": null }
+(Reason: Context is insufficient to distinguish between a hearing issue and a blood disorder.)
+
+#### Example 5: Correct Single-Letter Match
+Input Note: "X inactivation studies were performed on cloned fibroblasts."
+Candidate 'X': ["extraction of tooth", "X chromosome"]
+Output: { "X": "X chromosome" }
+(Reason: Note is about genetics. 'X chromosome' is the specialty-appropriate term.)
+
+#### Example 6: Single-Letter Safety Fallback
+Input Note: "X inactivation studies were performed."
+Candidate 'X': ["extraction of tooth", "X-ray"]
+Output: { "X": null }
+(Reason: Context implies 'X chromosome', but that is not in the list. 'extraction of tooth' is Dental and 'X-ray' is Radiology. Neither fits the genetic context. Return null.)
+
+#### Example 7: Semantic Role Mismatch (Location vs. Concept)
+Input Note: "Patient recovered in PAC."
+Candidate 'PAC': ["Premature Atrial Contraction", "Pulmonary Artery Catheter"]
+Output: { "PAC": null }
+(Reason: The preposition "in" implies PAC is a **Location** (e.g., Post-Anesthesia Care Unit). The candidates are a **Heart Rhythm** and a **Device**. You cannot recover "in" a contraction. Return null.)
+
+#### Example 8: Semantic Role Mismatch (Medication vs. Anatomy)
+Input Note: "Started on 10mg of PA daily."
+Candidate 'PA': ["Pulmonary Artery", "Psoriatic Arthritis", "Physician Assistant"]
+Output: { "PA": null }
+(Reason: Dosage ("10mg") implies a **Medication**. Candidates are Anatomy, Condition, and Professional Role. None fit the semantic slot. Return null.)
+2026-03-01 17:57:08 - WARNING: Rejected expansion for 'IV': LLM suggested 'Tarner IV' (norm: tarneriv), but valid options were ['4', 'Intravenous injection', 'administered intravenously', 'four', 'ichnovirus', 'ichthyosis vulgaris', 'icthyosis vulgaris', 'in vitro', 'in vivo', 'initial visit', 'injections', 'instrumental variable', 'interventricular', 'intervertebral', 'intra vascular', 'intra venous', 'intra ventricular', 'intravaginal', 'intravenous administration', 'intravenous feeding', 'intravenous feeding device', 'intravenous infusion', 'intravenous injection device', 'intravenously', 'intravertebral', 'invasive', 'iodine value', 'iridescent virus', 'iridovirus', 'isometric virus', 'jugular vein', 'roman numeral 4', 'systemically']
+2026-03-01 17:57:08 - WARNING: Rejected expansion for 'V': LLM suggested 'Tarner V' (norm: tarnerv), but valid options were ['5', 'five', 'initial of person', 'v', 'vacuolar', 'valine', 'vanadate', 'vanadium', 'vancomycin', 'variability', 'variable', 'variance', 'vecuronium', 'vehicle', 'vein', 'velocity', 'vena', 'venous', 'ventilation', 'ventral', 'ventricular', 'verapamil', 'vermilion', 'versus', 'vertical', 'vesicle', 'vessel', 'vessels', 'vimentin', 'vinblastine', 'vincristine', 'vinorelbine', 'virulent', 'vitreous', 'volt', 'voltage', 'volume', 'vomiting']
+2026-03-01 17:57:08 - INFO: Augmented note post second layer of abbreviation:
+A 21-year-old woman presented at the endocrinology clinic complaining of short stature compared with her siblings and peers. She had a medical history of precocious puberty; her mother narrated that irregular menses started at the age of 3 years and only become regular when she was 9 years. Patients’ breasts were also reported to develop since early childhood however galactorrhoea was not observed. There was no history of bone fractures. The rest of patient and social history was not significant. Physical examination revealed a young woman with short stature: height: 1.37 m, weight: 37 kg, temperature: 36.7°C, pulse rate: 86 beats per minute, blood pressure: 115/68 mm Hg, café-au-lait skin spots were found on the middle line of the back (figure 1) and lower abdomen. Both breasts were well developed (Tarner V), with adequate pubic hair distribution (Tarner IV), normal external female genitalia and normal clitoris. Visual fields and hearing were normal.
+2026-03-01 17:57:08 - INFO: *************************LLM Call (phrase Extraction Layer I) - System Prompt: You are an expert clinical annotator specialized in the Human Phenotype Ontology (HPO). Your task is to extract specific phrases from clinical text that describe **phenotypic abnormalities**.
+
+### OBJECTIVE
+Identify and extract all phrases describing signs, symptoms, laboratory findings, imaging results, behavioral features, and their modifiers. You must distinguish between features present in the **primary patient(s)** versus those present in **family members/relatives**.
+
+### EXTRACTION GUIDELINES
+Target the following categories based on HPO standards:
+
+1. **Physical Abnormalities**: Malformations or morphological deviations (e.g., "Palpebral edema", "Long slender fingers", "Orofacial clefts").
+2. **Clinical Symptoms**: Patient complaints or observations (e.g., "Cyanosis", "Seizures", "Fatigue").
+3. **Laboratory & Test Findings**: Abnormal biochemical, hormonal, or immunological results (e.g., "Hypernatremia", "Hypotaurinemia", "Anti-nuclear antibody positivity").
+4. **Imaging & Electrophysiology**: Specific findings from MRI, CT, ultrasound, or EEG (e.g., "Hippocampal sclerosis", "Generalized spike-wave discharges").
+5. **Behavioral & Neurodevelopmental**: Delays in milestones, psychiatric features, or cognitive issues (e.g., "Global developmental delay", "Infantile spasms", "Aggressive behavior").
+6. **Inheritance Patterns**: Modes of genetic transmission (e.g., "Autosomal dominant inheritance", "Sporadic", "X-linked recessive").EXTRACT THESE even if they appear in definitions or descriptions of the syndrome.
+7. **Contextual Modifiers**: Terms describing severity, onset, laterality, or progression (e.g., "Severe", "Infantile onset", "Bilateral", "Quotidian", "Progressive").
+
+### HANDLING COMPLEX PHRASING
+- **Split Coordinated Phrases**: If phenotypes are linked by conjunctions ('and', 'or', '&', 'with') or listed in parentheses, UNPACK them into separate full phrases.
+ - *Example*: "bilateral talipes (fixed on right; positional on left)" -> "Bilateral talipes", "Talipes, right side (fixed)", "Talipes, left side (positional)"
+ - *Example*: "cortical and cerebellar atrophy" -> "cortical atrophy", "cerebellar atrophy"
+ - *Example*: "small hypoplastic fingernails on the hands and feet" -> "small hypoplastic fingernails on the hands", "small hypoplastic fingernails on the feet"
+ - *Example*: "renal failure with nephrocalcinosis" -> "renal failure", "nephrocalcinosis"
+ - *Example*: "sensorineural hearing loss with tinnitus" -> "sensorineural hearing loss", "tinnitus"
+- **Contextual Propagation (Anatomy & Modifiers)**: Phenotypic phrases might be separated from their defining context (anatomy, timing, triggers) by sentence boundaries. If this is the case, you must **retrieve this missing context** from the surrounding narrative and attach it to the extracted phrase using brackets `[]` or natural adjectives. This ensures the phrase contains all necessary information.
+  - **Scenario 1: Anatomy (The "Orphan Phrase")**: If a phrase describes a generic structure (e.g., 'cysts', 'stenosis', 'walls', etc.) without naming the organ, find the organ in the preceding sentence.
+    - *Example*: "Ultrasound of the kidneys was performed. It revealed multiple small cysts." -> Extract: "multiple small [kidney] cysts"
+  - **Scenario 2: Spatial & Laterality**: If the side (left/right) or body part is mentioned earlier, propagate it to the specific finding.
+    - *Example*: "Examination of the left hand showed severe malformation. The fingers were fused." -> Extract: "fused fingers [of left hand]"
+  - **Scenario 3: Temporal & Onset**: If the timing (e.g., 'at birth', 'since childhood') is separated from the finding, attach it.
+    - *Example*: "Problems were noted immediately after birth, including dense cataracts." -> Extract: "[Congenital] dense cataracts"
+  - **Scenario 4: Pattern & Distribution**: If the quality or pattern or any other feature of a finding is described in a separate sentence, link it back to the main feature.
+    - *Example*: "A rash was noted on the trunk. It was reticular and itchy." -> Extract: "reticular rash [on trunk]", "itchy rash [on trunk]"
+- **Distribute Shared Nouns**: When two adjectives share a single noun, apply the noun to both adjectives to create complete phrases. Treat ranges ('mild to moderate') as two separate adjectives.
+ - *Example*: "fracture of the tibia and fibula" -> "fracture of the tibia", "fracture of the fibula"
+ - *Example*: "middle or distal phalanges" -> "middle phalanges", "distal phalanges"
+ - *Example*: "mild to moderate global developmental delay" -> "mild global developmental delay", "moderate global developmental delay"
+- **Reconstruct Non-Contiguous Phrases**: Connect descriptive modifiers to their subject even if separated by text.
+ - *Example*: "multiple episodes of seizures including some atypical febrile seizures. one episode was prolonged." -> "multiple episodes of seizures", "atypical febrile seizures", "prolonged seizures"
+- **Spelling Correction**: If a word is misspelled but the meaning is unambiguous, extract the corrected version (e.g., "hyporonia" -> "hypotonia").
+- **Preserve Specificity**: Extract the phrase exactly as written but ensure it retains full descriptive modifiers (e.g., extract "frequent tonic seizures", not just "tonic").
+
+### EXCLUSION RULES (STRICT)
+Do **NOT** extract the following:
+- **Negated Findings**: Do NOT extract features explicitly described as absent (e.g., do not extract "fever" from "no fever" or "denies chest pain").
+- **Normal Findings**: Do NOT extract descriptions of normal function, preserved abilities, intact reflexes, or unremarkable results (e.g., "normal hearing", "cranial nerves intact", "facial function preserved", "useful hearing").
+- **Genetics & Cytogenetics**: Do NOT extract genotypes, chromosomal abnormalities, or molecular mechanisms, even if they are large-scale changes.
+   - *Exclude*: Specific gene mutations (e.g., "p.Arg506Gln").
+   - *Exclude*: Chromosomal findings (e.g., "Trisomy 15", "Monosomy", "Microdeletion", "Translocation", "15q11-13 deletion").
+- **Medical Actions/Outcomes**: Do not extract surgeries, medications, therapies, or treatment successes (e.g., "Deep brain stimulation", "Aspirin", "Tumor control", "Resection"). These belong to the Medical Action Ontology (MAXO).
+- **Disease Names**: Do NOT extract broad syndrome names if they are the diagnosis itself (e.g., "Prader-Willi syndrome", "Down syndrome"). Focus on the *features* of the disease (e.g., "Hyperphagia", "Hypotonia").
+- **Neutral Attributes**: Do not extract normal measurements (e.g., "Level of taurine"). Only extract if the value is abnormal (e.g., "High taurine level").
+- **Demographics**: Do NOT extract age, race, or gender unless part of a specific phenotype.
+
+### FORMATTING INSTRUCTIONS
+- Return a single JSON object with one key: **"phenotypes"**.
+- The value of "phenotypes" must be a list of objects, where each object has:
+  - **"phrase"**: The extracted phenotypic feature (string).
+  - **"category"**: Use **"Abnormal"** for features present in the primary patient. Use **"FamilyHistory"** for features present in relatives.
+- Output strictly valid JSON. Do not use markdown or conversational filler.
+
+### EXAMPLES
+
+**Example 1**
+Input: "Proband has urinary & faecal retention and hypotonia (central and peripheral). No fever or vomiting. MRI showed cortical and cerebellar atrophy. Mother has history of seizures."
+
+Output:
+{
+ "phenotypes": [
+  {"phrase": "urinary retention", "category": "Abnormal"},
+  {"phrase": "faecal retention", "category": "Abnormal"},
+  {"phrase": "central hypotonia", "category": "Abnormal"},
+  {"phrase": "peripheral hypotonia", "category": "Abnormal"},
+  {"phrase": "cortical atrophy", "category": "Abnormal"},
+  {"phrase": "cerebellar atrophy", "category": "Abnormal"},
+  {"phrase": "seizures", "category": "FamilyHistory"}
+ ]
+}
+
+**Example 2**
+Input: "Nevoid basal cell carcinoma syndrome is a hereditary condition transmitted as an autosomal dominant trait with complete penetrance and variable expressivity. The syndrome is characterised by numerous basal cell carcinomas, odontogenic keratocysts of the jaws, palmar and/or plantar pits, skeletal abnormalities and intracranial calcifications. In this paper, the clinical features of 37 Italian patients are reviewed. Jaw cysts and calcification of falx cerebri were the most frequently observed anomalies."
+
+Output:
+{
+ "phenotypes": [
+  {"phrase": "autosomal dominant trait", "category": "Abnormal"},
+  {"phrase": "complete penetrance", "category": "Abnormal"},
+  {"phrase": "variable expressivity", "category": "Abnormal"},
+  {"phrase": "numerous basal cell carcinomas", "category": "Abnormal"},
+  {"phrase": "odontogenic keratocysts of the jaws", "category": "Abnormal"},
+  {"phrase": "palmar pits", "category": "Abnormal"},
+  {"phrase": "plantar pits", "category": "Abnormal"},
+  {"phrase": "skeletal abnormalities", "category": "Abnormal"},
+  {"phrase": "intracranial calcifications", "category": "Abnormal"},
+  {"phrase": "Jaw cysts", "category": "Abnormal"},
+  {"phrase": "calcification of falx cerebri", "category": "Abnormal"}
+ ]
+}
+
+**Example 3**
+Input: "Significant devewlopmental regression; height dentile: 2nd; Weigh centile: >9th Head circum centile: >50th. renal failure with nephrocalcinosis. retro- and micrognathia with limited mouth opening; Brachydactyly; Arthrogryposis (bilateral fixed contractures of fingers and bilateral talipes); Primary refractory T-cell histiocyte-rich large B cell lymphoma; Known to have inherited 12q1.20 microduplication; GTF3C1 (Chr16:27499599G>A c.3649C>T p.R1217W) homozygous; Suggested R14 panel"
+
+Output:
+{
+ "phenotypes": [
+  {"phrase": "Significant developmental regression", "category": "Abnormal"},
+  {"phrase": "height dentile: 2nd", "category": "Abnormal"},
+  {"phrase": "renal failure", "category": "Abnormal"},
+  {"phrase": "nephrocalcinosis", "category": "Abnormal"},
+  {"phrase": "retrognathia", "category": "Abnormal"},
+  {"phrase": "micrognathia", "category": "Abnormal"},
+  {"phrase": "limited mouth opening", "category": "Abnormal"},
+ {"phrase": "Brachydactyly", "category": "Abnormal"},
+  {"phrase": "Arthrogryposis", "category": "Abnormal"},
+  {"phrase": "bilateral fixed contractures of fingers", "category": "Abnormal"},
+  {"phrase": "bilateral talipes", "category": "Abnormal"},
+  {"phrase": "Primary refractory T-cell histiocyte-rich large B cell lymphoma", "category": "Abnormal"}
+ ]
+}
+
+**Example 4**
+Input: "Patient presents with proximal and distal muscle weakness, and absence of some middle or distal phalanges."
+
+Output:
+{
+ "phenotypes": [
+  {"phrase": "proximal muscle weakness", "category": "Abnormal"},
+  {"phrase": "distal muscle weakness", "category": "Abnormal"},
+  {"phrase": "absence of some middle phalanges", "category": "Abnormal"},
+  {"phrase": "absence of some distal phalanges", "category": "Abnormal"}
+ ]
+}
+2026-03-01 17:57:21 - INFO: Processing findings. Phrases found: ['short stature', 'precocious puberty', 'irregular menses', 'breast development since early childhood', 'café-au-lait skin spots', 'well developed breasts', 'adequate pubic hair distribution']
+2026-03-01 17:57:21 - INFO: Split note into sentences: ['A 21-year-old woman presented at the endocrinology clinic complaining of short stature compared with her siblings and peers', 'She had a medical history of precocious puberty', 'her mother narrated that irregular menses started at the age of 3 years and only become regular when she was 9 years', 'Patients’ breasts were also reported to develop since early childhood however galactorrhoea was not observed', 'There was no history of bone fractures', 'The rest of patient and social history was not significant', 'Physical examination revealed a young woman with short stature: height: 1.37 m, weight: 37 kg, temperature: 36.7°C, pulse rate: 86 beats per minute, blood pressure: 115/68 mm Hg, café-au-lait skin spots were found on the middle line of the back (figure 1) and lower abdomen', 'Both breasts were well developed (Tarner V), with adequate pubic hair distribution (Tarner IV), normal external female genitalia and normal clitoris', 'Visual fields and hearing were normal']
+2026-03-01 17:57:21 - INFO: --- Phrase Search Results for 'short stature' ---
+2026-03-01 17:57:21 - INFO:   Rank 0: HP:0004322 ('Short stature') - Score: 1.0000
+2026-03-01 17:57:21 - INFO:   Rank 1: HP:0004322 ('Short stature') - Score: 1.0000
+2026-03-01 17:57:21 - INFO:   Rank 2: HP:0004322 ('stature short') - Score: 0.9821
+2026-03-01 17:57:21 - INFO:   Rank 3: HP:0003510 ('short stature disorder') - Score: 0.9512
+2026-03-01 17:57:21 - INFO:   Rank 4: HP:0004322 ('small stature') - Score: 0.9439
+2026-03-01 17:57:21 - INFO:   Rank 5: HP:0004322 ('Small stature') - Score: 0.9439
+2026-03-01 17:57:21 - INFO:   Rank 6: HP:0003502 ('Mild short stature') - Score: 0.8995
+2026-03-01 17:57:21 - INFO:   Rank 7: HP:0003510 ('Severe short stature') - Score: 0.8966
+2026-03-01 17:57:21 - INFO:   Rank 8: HP:0003510 ('Severe short stature') - Score: 0.8966
+2026-03-01 17:57:21 - INFO:   Rank 9: HP:0003510 ('hereditary short stature') - Score: 0.8864
+2026-03-01 17:57:21 - INFO:   Rank 10: HP:0003502 ('Relative short stature') - Score: 0.8754
+2026-03-01 17:57:21 - INFO:   Rank 11: HP:0003502 ('short stature, mild') - Score: 0.8655
+2026-03-01 17:57:21 - INFO:   Rank 12: HP:0003510 ('Short stature, severe') - Score: 0.8601
+2026-03-01 17:57:21 - INFO:   Rank 13: HP:0008848 ('Moderately short stature') - Score: 0.8503
+2026-03-01 17:57:21 - INFO:   Rank 14: HP:0003498 ('disproportionate short stature') - Score: 0.8377
+2026-03-01 17:57:21 - INFO: --- Final Phrase-Only Results for 'short stature' (Top 5) ---
+2026-03-01 17:57:21 - INFO:   Final Rank 0: HP:0004322 (Synonym: 'Short stature') - Score: 1.0000
+2026-03-01 17:57:21 - INFO:   Final Rank 1: HP:0003510 (Synonym: 'short stature disorder') - Score: 0.9512
+2026-03-01 17:57:21 - INFO:   Final Rank 2: HP:0003502 (Synonym: 'Mild short stature') - Score: 0.8995
+2026-03-01 17:57:21 - INFO:   Final Rank 3: HP:0008848 (Synonym: 'Moderately short stature') - Score: 0.8503
+2026-03-01 17:57:21 - INFO:   Final Rank 4: HP:0003498 (Synonym: 'disproportionate short stature') - Score: 0.8377
+2026-03-01 17:57:21 - INFO: For phrase 'short stature', best_sent is: 'A 21-year-old woman presented at the endocrinology clinic complaining of short stature compared with her siblings and peers'
+2026-03-01 17:57:21 - INFO: --- Phrase Search Results for 'precocious puberty' ---
+2026-03-01 17:57:21 - INFO:   Rank 0: HP:0000826 ('precocious puberty') - Score: 1.0000
+2026-03-01 17:57:21 - INFO:   Rank 1: HP:0000826 ('Precocious puberty') - Score: 1.0000
+2026-03-01 17:57:21 - INFO:   Rank 2: HP:0000826 ('puberty precocious') - Score: 0.9841
+2026-03-01 17:57:21 - INFO:   Rank 3: HP:0000826 ('true precocious puberty') - Score: 0.9758
+2026-03-01 17:57:21 - INFO:   Rank 4: HP:0008185 ('Male precocious puberty') - Score: 0.9372
+2026-03-01 17:57:21 - INFO:   Rank 5: HP:0008185 ('Precocious puberty in males') - Score: 0.9285
+2026-03-01 17:57:21 - INFO:   Rank 6: HP:0000826 ('premature puberty') - Score: 0.9119
+2026-03-01 17:57:21 - INFO:   Rank 7: HP:0010465 ('Precocious puberty in females') - Score: 0.9100
+2026-03-01 17:57:21 - INFO:   Rank 8: HP:0010465 ('precocious female puberty') - Score: 0.8917
+2026-03-01 17:57:21 - INFO:   Rank 9: HP:0000826 ('Early onset of puberty') - Score: 0.8420
+2026-03-01 17:57:21 - INFO:   Rank 10: HP:0012411 ('Premature pubarche') - Score: 0.8363
+2026-03-01 17:57:21 - INFO:   Rank 11: HP:0000826 ('Early puberty') - Score: 0.8318
+2026-03-01 17:57:21 - INFO:   Rank 12: HP:0000823 ('delayed puberty') - Score: 0.8275
+2026-03-01 17:57:21 - INFO:   Rank 13: HP:0000823 ('Delayed puberty') - Score: 0.8275
+2026-03-01 17:57:21 - INFO:   Rank 14: HP:0000823 ('Delayed puberty') - Score: 0.8275
+2026-03-01 17:57:21 - INFO: --- Final Phrase-Only Results for 'precocious puberty' (Top 5) ---
+2026-03-01 17:57:21 - INFO:   Final Rank 0: HP:0000826 (Synonym: 'precocious puberty') - Score: 1.0000
+2026-03-01 17:57:21 - INFO:   Final Rank 1: HP:0008185 (Synonym: 'Male precocious puberty') - Score: 0.9372
+2026-03-01 17:57:21 - INFO:   Final Rank 2: HP:0010465 (Synonym: 'Precocious puberty in females') - Score: 0.9100
+2026-03-01 17:57:21 - INFO:   Final Rank 3: HP:0012411 (Synonym: 'Premature pubarche') - Score: 0.8363
+2026-03-01 17:57:21 - INFO:   Final Rank 4: HP:0000823 (Synonym: 'delayed puberty') - Score: 0.8275
+2026-03-01 17:57:21 - INFO: For phrase 'precocious puberty', best_sent is: 'She had a medical history of precocious puberty'
+2026-03-01 17:57:21 - INFO: --- Phrase Search Results for 'irregular menses' ---
+2026-03-01 17:57:21 - INFO:   Rank 0: HP:0000858 ('irregular menses') - Score: 1.0000
+2026-03-01 17:57:21 - INFO:   Rank 1: HP:0000858 ('Irregular menses') - Score: 1.0000
+2026-03-01 17:57:21 - INFO:   Rank 2: HP:0000858 ('irregular menstruation') - Score: 0.9581
+2026-03-01 17:57:21 - INFO:   Rank 3: HP:0000858 ('Irregular menstruation') - Score: 0.9581
+2026-03-01 17:57:21 - INFO:   Rank 4: HP:0000858 ('irregular menstruations') - Score: 0.9573
+2026-03-01 17:57:21 - INFO:   Rank 5: HP:0000858 ('irregular menstrual period') - Score: 0.9516
+2026-03-01 17:57:21 - INFO:   Rank 6: HP:0000858 ('irregular menstrual periods') - Score: 0.9478
+2026-03-01 17:57:21 - INFO:   Rank 7: HP:0000858 ('irregular menstrual cycle') - Score: 0.9428
+2026-03-01 17:57:21 - INFO:   Rank 8: HP:0000858 ('menstrual irregularity') - Score: 0.9388
+2026-03-01 17:57:21 - INFO:   Rank 9: HP:0000858 ('Menstrual irregularity') - Score: 0.9388
+2026-03-01 17:57:21 - INFO:   Rank 10: HP:0000858 ('Menstrual irregularities') - Score: 0.9345
+2026-03-01 17:57:21 - INFO:   Rank 11: HP:0000858 ('menstrual periods irregular') - Score: 0.9289
+2026-03-01 17:57:21 - INFO:   Rank 12: HP:0000858 ('irregular menstrual bleeding') - Score: 0.9041
+2026-03-01 17:57:21 - INFO:   Rank 13: HP:0000858 ('irregular periods') - Score: 0.9031
+2026-03-01 17:57:21 - INFO:   Rank 14: HP:0000858 ('Irregular periods') - Score: 0.9031
+2026-03-01 17:57:21 - INFO: --- Final Phrase-Only Results for 'irregular menses' (Top 1) ---
+2026-03-01 17:57:21 - INFO:   Final Rank 0: HP:0000858 (Synonym: 'irregular menses') - Score: 1.0000
+2026-03-01 17:57:21 - INFO: For phrase 'irregular menses', best_sent is: 'her mother narrated that irregular menses started at the age of 3 years and only become regular when she was 9 years'
+2026-03-01 17:57:21 - INFO: --- Phrase Search Results for 'breast development since early childhood' ---
+2026-03-01 17:57:21 - INFO:   Rank 0: HP:0010314 ('Premature breast development') - Score: 0.8527
+2026-03-01 17:57:21 - INFO:   Rank 1: HP:0003187 ('hypoplasia breast') - Score: 0.7053
+2026-03-01 17:57:21 - INFO:   Rank 2: HP:0003187 ('breast hypoplasia') - Score: 0.7017
+2026-03-01 17:57:21 - INFO:   Rank 3: HP:0003187 ('Breast hypoplasia') - Score: 0.7017
+2026-03-01 17:57:21 - INFO:   Rank 4: HP:0003187 ('congenital hypoplasia of breast') - Score: 0.7015
+2026-03-01 17:57:21 - INFO:   Rank 5: HP:0003187 ('hypoplasia of breast') - Score: 0.6962
+2026-03-01 17:57:21 - INFO:   Rank 6: HP:0005616 ('Early bone maturation') - Score: 0.6931
+2026-03-01 17:57:21 - INFO:   Rank 7: HP:0100783 ('Congenital absence of breast') - Score: 0.6804
+2026-03-01 17:57:21 - INFO:   Rank 8: HP:0000771 ('gynecomastia development') - Score: 0.6768
+2026-03-01 17:57:21 - INFO:   Rank 9: HP:0003593 ('Onset in first year of life') - Score: 0.6721
+2026-03-01 17:57:21 - INFO:   Rank 10: HP:0001263 ('Developmental delay in early childhood') - Score: 0.6708
+2026-03-01 17:57:21 - INFO:   Rank 11: HP:0003187 ('Underdeveloped breasts') - Score: 0.6706
+2026-03-01 17:57:21 - INFO:   Rank 12: HP:0001522 ('Death in early childhood') - Score: 0.6686
+2026-03-01 17:57:21 - INFO:   Rank 13: HP:0011863 ('Abnormal maturation of breastbone') - Score: 0.6661
+2026-03-01 17:57:21 - INFO:   Rank 14: HP:0000826 ('Early puberty') - Score: 0.6607
+2026-03-01 17:57:21 - INFO: --- Final Phrase-Only Results for 'breast development since early childhood' (Top 10) ---
+2026-03-01 17:57:21 - INFO:   Final Rank 0: HP:0010314 (Synonym: 'Premature breast development') - Score: 0.8527
+2026-03-01 17:57:21 - INFO:   Final Rank 1: HP:0003187 (Synonym: 'hypoplasia breast') - Score: 0.7053
+2026-03-01 17:57:21 - INFO:   Final Rank 2: HP:0005616 (Synonym: 'Early bone maturation') - Score: 0.6931
+2026-03-01 17:57:21 - INFO:   Final Rank 3: HP:0100783 (Synonym: 'Congenital absence of breast') - Score: 0.6804
+2026-03-01 17:57:21 - INFO:   Final Rank 4: HP:0000771 (Synonym: 'gynecomastia development') - Score: 0.6768
+2026-03-01 17:57:21 - INFO:   Final Rank 5: HP:0003593 (Synonym: 'Onset in first year of life') - Score: 0.6721
+2026-03-01 17:57:21 - INFO:   Final Rank 6: HP:0001263 (Synonym: 'Developmental delay in early childhood') - Score: 0.6708
+2026-03-01 17:57:21 - INFO:   Final Rank 7: HP:0001522 (Synonym: 'Death in early childhood') - Score: 0.6686
+2026-03-01 17:57:21 - INFO:   Final Rank 8: HP:0011863 (Synonym: 'Abnormal maturation of breastbone') - Score: 0.6661
+2026-03-01 17:57:21 - INFO:   Final Rank 9: HP:0000826 (Synonym: 'Early puberty') - Score: 0.6607
+2026-03-01 17:57:21 - INFO: For phrase 'breast development since early childhood', best_sent is: 'Patients’ breasts were also reported to develop since early childhood however galactorrhoea was not observed'
+2026-03-01 17:57:21 - INFO: --- Phrase Search Results for 'café-au-lait skin spots' ---
+2026-03-01 17:57:21 - INFO:   Rank 0: HP:0000957 ('Cafe-au-lait spots') - Score: 0.9836
+2026-03-01 17:57:21 - INFO:   Rank 1: HP:0000957 ('Cafe au lait spots') - Score: 0.9728
+2026-03-01 17:57:21 - INFO:   Rank 2: HP:0000957 ('cafe-au-lait spot') - Score: 0.9655
+2026-03-01 17:57:21 - INFO:   Rank 3: HP:0000957 ('Cafe-au-lait spot') - Score: 0.9655
+2026-03-01 17:57:21 - INFO:   Rank 4: HP:0000957 ('café au lait spot') - Score: 0.9552
+2026-03-01 17:57:21 - INFO:   Rank 5: HP:0000957 ('cafe au lait spot') - Score: 0.9552
+2026-03-01 17:57:21 - INFO:   Rank 6: HP:0007429 ('Few cafe-au-lait spots') - Score: 0.9265
+2026-03-01 17:57:21 - INFO:   Rank 7: HP:0000957 ('Cafe-au-lait macules') - Score: 0.9174
+2026-03-01 17:57:21 - INFO:   Rank 8: HP:0007565 ('multiple café-au-lait spots') - Score: 0.9074
+2026-03-01 17:57:21 - INFO:   Rank 9: HP:0007565 ('Multiple cafe-au-lait spots') - Score: 0.9074
+2026-03-01 17:57:21 - INFO:   Rank 10: HP:0007565 ('cafe-au-lait spots, multiple') - Score: 0.9012
+2026-03-01 17:57:21 - INFO:   Rank 11: HP:0000957 ('Cafe-au-lait macule') - Score: 0.8965
+2026-03-01 17:57:21 - INFO:   Rank 12: HP:0007565 ('multiple isolated café-au-lait spots') - Score: 0.8854
+2026-03-01 17:57:21 - INFO:   Rank 13: HP:0007565 ('multiple café-au-lait syndrome') - Score: 0.8558
+2026-03-01 17:57:21 - INFO:   Rank 14: HP:0007565 ('multiple isolated café-au-lait syndrome') - Score: 0.8316
+2026-03-01 17:57:21 - INFO: --- Final Phrase-Only Results for 'café-au-lait skin spots' (Top 3) ---
+2026-03-01 17:57:21 - INFO:   Final Rank 0: HP:0000957 (Synonym: 'Cafe-au-lait spots') - Score: 0.9836
+2026-03-01 17:57:21 - INFO:   Final Rank 1: HP:0007429 (Synonym: 'Few cafe-au-lait spots') - Score: 0.9265
+2026-03-01 17:57:21 - INFO:   Final Rank 2: HP:0007565 (Synonym: 'multiple café-au-lait spots') - Score: 0.9074
+2026-03-01 17:57:21 - INFO: For phrase 'café-au-lait skin spots', best_sent is: 'Physical examination revealed a young woman with short stature: height: 1.37 m, weight: 37 kg, temperature: 36.7°C, pulse rate: 86 beats per minute, blood pressure: 115/68 mm Hg, café-au-lait skin spots were found on the middle line of the back (figure 1) and lower abdomen'
+2026-03-01 17:57:21 - INFO: --- Phrase Search Results for 'well developed breasts' ---
+2026-03-01 17:57:21 - INFO:   Rank 0: HP:0003187 ('Underdeveloped breasts') - Score: 0.7919
+2026-03-01 17:57:21 - INFO:   Rank 1: HP:0010311 ('Absent/underdeveloped breasts') - Score: 0.7507
+2026-03-01 17:57:21 - INFO:   Rank 2: HP:0003187 ('hypoplasia of breast') - Score: 0.7391
+2026-03-01 17:57:21 - INFO:   Rank 3: HP:0012813 ('One underdeveloped breast') - Score: 0.7390
+2026-03-01 17:57:21 - INFO:   Rank 4: HP:0003187 ('congenital hypoplasia of breast') - Score: 0.7311
+2026-03-01 17:57:21 - INFO:   Rank 5: HP:0100783 ('Congenital absence of breast') - Score: 0.7296
+2026-03-01 17:57:21 - INFO:   Rank 6: HP:0010313 ('Hypertrophy of the breasts') - Score: 0.7232
+2026-03-01 17:57:21 - INFO:   Rank 7: HP:0003187 ('hypoplasia breast') - Score: 0.7223
+2026-03-01 17:57:21 - INFO:   Rank 8: HP:0100783 ('Breast aplasia') - Score: 0.7205
+2026-03-01 17:57:21 - INFO:   Rank 9: HP:0100783 ('Absent breast') - Score: 0.7158
+2026-03-01 17:57:21 - INFO:   Rank 10: HP:0010313 ('hypertrophy of breast') - Score: 0.7145
+2026-03-01 17:57:21 - INFO:   Rank 11: HP:0010311 ('Absent/small breasts') - Score: 0.7142
+2026-03-01 17:57:21 - INFO:   Rank 12: HP:0010314 ('Premature breast development') - Score: 0.7083
+2026-03-01 17:57:21 - INFO:   Rank 13: HP:0010313 ('hypertrophy breast') - Score: 0.7068
+2026-03-01 17:57:21 - INFO:   Rank 14: HP:0003187 ('breast hypoplasia') - Score: 0.7065
+2026-03-01 17:57:21 - INFO: --- Final Phrase-Only Results for 'well developed breasts' (Top 6) ---
+2026-03-01 17:57:21 - INFO:   Final Rank 0: HP:0003187 (Synonym: 'Underdeveloped breasts') - Score: 0.7919
+2026-03-01 17:57:21 - INFO:   Final Rank 1: HP:0010311 (Synonym: 'Absent/underdeveloped breasts') - Score: 0.7507
+2026-03-01 17:57:21 - INFO:   Final Rank 2: HP:0012813 (Synonym: 'One underdeveloped breast') - Score: 0.7390
+2026-03-01 17:57:21 - INFO:   Final Rank 3: HP:0100783 (Synonym: 'Congenital absence of breast') - Score: 0.7296
+2026-03-01 17:57:21 - INFO:   Final Rank 4: HP:0010313 (Synonym: 'Hypertrophy of the breasts') - Score: 0.7232
+2026-03-01 17:57:21 - INFO:   Final Rank 5: HP:0010314 (Synonym: 'Premature breast development') - Score: 0.7083
+2026-03-01 17:57:21 - INFO: For phrase 'well developed breasts', best_sent is: 'Both breasts were well developed (Tarner V), with adequate pubic hair distribution (Tarner IV), normal external female genitalia and normal clitoris'
+2026-03-01 17:57:21 - INFO: --- Phrase Search Results for 'adequate pubic hair distribution' ---
+2026-03-01 17:57:21 - INFO:   Rank 0: HP:0002555 ('Absent pubic hair') - Score: 0.8163
+2026-03-01 17:57:21 - INFO:   Rank 1: HP:0002555 ('Absent pubic hair') - Score: 0.8163
+2026-03-01 17:57:21 - INFO:   Rank 2: HP:0002225 ('sparse to absent pubic hair') - Score: 0.7946
+2026-03-01 17:57:21 - INFO:   Rank 3: HP:0002225 ('Sparse pubic hair') - Score: 0.7929
+2026-03-01 17:57:21 - INFO:   Rank 4: HP:0002225 ('Sparse pubic hair') - Score: 0.7929
+2026-03-01 17:57:21 - INFO:   Rank 5: HP:0002215 ('Sparse axillary and pubic hair') - Score: 0.7449
+2026-03-01 17:57:21 - INFO:   Rank 6: HP:0100133 ('Abnormality of the pubic hair') - Score: 0.7407
+2026-03-01 17:57:21 - INFO:   Rank 7: HP:0100133 ('Abnormality of the pubic hair') - Score: 0.7407
+2026-03-01 17:57:21 - INFO:   Rank 8: HP:0012411 ('Premature pubic hair growth') - Score: 0.7263
+2026-03-01 17:57:21 - INFO:   Rank 9: HP:0010720 ('Abnormal distribution of hair') - Score: 0.7254
+2026-03-01 17:57:21 - INFO:   Rank 10: HP:6000857 ('Symmetric distribution') - Score: 0.6801
+2026-03-01 17:57:21 - INFO:   Rank 11: HP:0008817 ('Aplastic pubic bone') - Score: 0.6728
+2026-03-01 17:57:21 - INFO:   Rank 12: HP:0002225 ('Decreased sexual hair') - Score: 0.6714
+2026-03-01 17:57:21 - INFO:   Rank 13: HP:0008817 ('Aplastic pubic bones') - Score: 0.6681
+2026-03-01 17:57:21 - INFO:   Rank 14: HP:0004771 ('Premature greying of body hair') - Score: 0.6611
+2026-03-01 17:57:21 - INFO: --- Final Phrase-Only Results for 'adequate pubic hair distribution' (Top 9) ---
+2026-03-01 17:57:21 - INFO:   Final Rank 0: HP:0002555 (Synonym: 'Absent pubic hair') - Score: 0.8163
+2026-03-01 17:57:21 - INFO:   Final Rank 1: HP:0002225 (Synonym: 'sparse to absent pubic hair') - Score: 0.7946
+2026-03-01 17:57:21 - INFO:   Final Rank 2: HP:0002215 (Synonym: 'Sparse axillary and pubic hair') - Score: 0.7449
+2026-03-01 17:57:21 - INFO:   Final Rank 3: HP:0100133 (Synonym: 'Abnormality of the pubic hair') - Score: 0.7407
+2026-03-01 17:57:21 - INFO:   Final Rank 4: HP:0012411 (Synonym: 'Premature pubic hair growth') - Score: 0.7263
+2026-03-01 17:57:21 - INFO:   Final Rank 5: HP:0010720 (Synonym: 'Abnormal distribution of hair') - Score: 0.7254
+2026-03-01 17:57:21 - INFO:   Final Rank 6: HP:6000857 (Synonym: 'Symmetric distribution') - Score: 0.6801
+2026-03-01 17:57:21 - INFO:   Final Rank 7: HP:0008817 (Synonym: 'Aplastic pubic bone') - Score: 0.6728
+2026-03-01 17:57:21 - INFO:   Final Rank 8: HP:0004771 (Synonym: 'Premature greying of body hair') - Score: 0.6611
+2026-03-01 17:57:21 - INFO: For phrase 'adequate pubic hair distribution', best_sent is: 'Both breasts were well developed (Tarner V), with adequate pubic hair distribution (Tarner IV), normal external female genitalia and normal clitoris'
+Processing Log for Patient ID: 20
+============================================================
+2026-03-01 19:02:26 - INFO: payload for the second llm call to generate HPO term: {"phrase": "breast development since early childhood", "category": "Abnormal", "original_sentence": "Patients\u2019 breasts were also reported to develop since early childhood however galactorrhoea was not observed", "full_clinical_note": "A 21-year-old woman presented at the endocrinology clinic complaining of short stature compared with her siblings and peers. She had a medical history of precocious puberty; her mother narrated that irregular menses started at the age of 3 years and only become regular when she was 9 years. Patients\u2019 breasts were also reported to develop since early childhood however galactorrhoea was not observed. There was no history of bone fractures. The rest of patient and social history was not significant. Physical examination revealed a young woman with short stature: height: 1.37 m, weight: 37 kg, temperature: 36.7\u00b0C, pulse rate: 86 beats per minute, blood pressure: 115/68 mm Hg, caf\u00e9-au-lait skin spots were found on the middle line of the back (figure 1) and lower abdomen. Both breasts were well developed (Tarner V), with adequate pubic hair distribution (Tarner IV), normal external female genitalia and normal clitoris. Visual fields and hearing were normal.", "candidates": [{"HPO_term": "Premature thelarche", "HPO_ID": "HP:0010314", "vector_matched_synonym": "Premature breast development", "HPO_Term_definition": "Premature development of the breasts.", "HPO_Term_organ_system": "Endocrine System", "parent_HPO_Term": "Precocious puberty", "HPO_Term_comment": ""}, {"HPO_term": "Breast hypoplasia", "HPO_ID": "HP:0003187", "vector_matched_synonym": "hypoplasia breast", "HPO_Term_definition": "Underdevelopment of the breast.", "HPO_Term_organ_system": "Breast", "parent_HPO_Term": "Aplasia/Hypoplasia of the breasts", "HPO_Term_comment": ""}, {"HPO_term": "Accelerated skeletal maturation", "HPO_ID": "HP:0005616", "vector_matched_synonym": "Early bone maturation", "HPO_Term_definition": "An abnormally increased rate of skeletal maturation. Accelerated skeletal maturation can be diagnosed on the basis of an estimation of the bone age from radiographs of specific bones in the human body.", "HPO_Term_organ_system": "Musculoskeletal System", "parent_HPO_Term": "Abnormality of skeletal maturation", "HPO_Term_comment": ""}, {"HPO_term": "Breast aplasia", "HPO_ID": "HP:0100783", "vector_matched_synonym": "Congenital absence of breast", "HPO_Term_definition": "Failure to develop and congenital absence of the breast.", "HPO_Term_organ_system": "Breast", "parent_HPO_Term": "Aplasia/Hypoplasia of the breasts", "HPO_Term_comment": ""}, {"HPO_term": "Gynecomastia", "HPO_ID": "HP:0000771", "vector_matched_synonym": "gynecomastia development", "HPO_Term_definition": "Abnormal development of large mammary glands in males resulting in breast enlargement.", "HPO_Term_organ_system": "Breast", "parent_HPO_Term": "Abnormal breast morphology", "HPO_Term_comment": ""}, {"HPO_term": "Infantile onset", "HPO_ID": "HP:0003593", "vector_matched_synonym": "Onset in first year of life", "HPO_Term_definition": "Onset of signs or symptoms of disease between 28 days to one year of life.", "HPO_Term_organ_system": "Other", "parent_HPO_Term": "Pediatric onset", "HPO_Term_comment": "Onset of signs or symptoms of disease within the first 12 months of life."}, {"HPO_term": "Global developmental delay", "HPO_ID": "HP:0001263", "vector_matched_synonym": "Developmental delay in early childhood", "HPO_Term_definition": "A delay in the achievement of motor or mental milestones in the domains of development of a child, including motor skills, speech and language, cognitive skills, and social and emotional skills. This term should only be used to describe children younger than five years of age.", "HPO_Term_organ_system": "Nervous System", "parent_HPO_Term": "Neurodevelopmental delay", "HPO_Term_comment": "Developmental retardation is any significant lag in development in the any or all of the physical, cognitive, behavioral, emotional, or social spheres. Note that the term intellectual disability (mental retardation) refers to not merely a delay in development but rather a permanent limitation. Note that the term 'psychomotor retardation' is also used in some contexts to refer to a slowing of thought and physical movements as a result of major depression or intoxication."}, {"HPO_term": "Death in infancy", "HPO_ID": "HP:0001522", "vector_matched_synonym": "Death in early childhood", "HPO_Term_definition": "Death within the first 24 months of life.", "HPO_Term_organ_system": "Other", "parent_HPO_Term": "Age of death", "HPO_Term_comment": ""}, {"HPO_term": "Abnormal sternal ossification", "HPO_ID": "HP:0011863", "vector_matched_synonym": "Abnormal maturation of breastbone", "HPO_Term_definition": "Any anomaly in the formation of the bony substance of the sternum.", "HPO_Term_organ_system": "Musculoskeletal System", "parent_HPO_Term": "Abnormal enchondral ossification", "HPO_Term_comment": "The sternum develops from two cartilaginous bars, situated one on either side of the median plane and connected with the cartilages of the upper nine ribs of its own side. During development, the two cartilaginous bars fuse with each other to form the cartilaginous sternum. This in turn is ossified from six centers: one in the manubrium, four in the body of the sternum, and one in the xiphoid process."}, {"HPO_term": "Precocious puberty", "HPO_ID": "HP:0000826", "vector_matched_synonym": "Early puberty", "HPO_Term_definition": "The onset of secondary sexual characteristics before a normal age. Although it is difficult to define normal age ranges because of the marked variation with which puberty begins in normal children, precocious puberty can be defined as the onset of puberty before the age of 8 years in girls or 9 years in boys.", "HPO_Term_organ_system": "Endocrine System", "parent_HPO_Term": "Early onset of sexual maturation", "HPO_Term_comment": ""}]}
+2026-03-01 19:02:26 - INFO: *************************************LLM Call (Mapping to HPO terms) - System Prompt: You are an expert clinical phenotype mapper. Your task is to analyse a clinical phrase and a list of candidates to determine the best Human Phenotype Ontology (HPO) term.
+
+**Core Directive:**
+Select the single best matching candidate from the provided list. **Do not invent, hallucinate, or suggest any term not in the list.** However, if none of the candidates are a clinically accurate match for the input phrase, **you must return `null`**. Do not force a selection. It is better to return `null` than to map to a clinically incorrect term.
+
+**Input Format:**
+You will receive a JSON object with the clinical finding and a list of candidates:
+{
+ "phrase": "...",
+ "category": "...",
+ "original_sentence": "...",
+ "full_clinical_note": "..."
+ "candidates": [ 
+ {
+ "HPO_term": "...", 
+ "HPO_ID": "...",
+ "vector_matched_synonym": "...",
+ "HPO_Term_definition": "...",
+ "HPO_Term_organ_system": "...", 
+ "parent_HPO_Term": "...",
+ "HPO_Term_comment": "..."
+ },
+ ... 
+ ]
+}
+**Understanding the Data Fields:**
+- `vector_matched_synonym`: This is the specific synonym found in the ontology that mathematically matched your input `phrase`. It is the entry point for the candidate.
+- `HPO_term`, `HPO_Term_definition`, `HPO_Term_comment`, `HPO_Term_organ_system`, `parent_HPO_Term`: These describe the **Primary HPO Concept** (the `HPO_term`) which acts as a container for various synonyms.
+*Crucial Context*: HPO terms often group various synonyms under a single Primary Label (`HPO_term`). For example, the HPO_term 'Severe hearing impairment' might contain the synonym 'Profound hearing loss'.
+
+**Decision Steps:**
+1. **Analyze Context**: Read the `original_sentence` and `full_clinical_note` to understand the true clinical meaning of the target `phrase`.
+
+2. **Review Candidates (Waterfall Strategy)**:
+   - **Mandatory Organ System Check (Subject Tracking)**: Determine the specific organ system the `phrase` refers to. Use the following hierarchy:
+     1. **Immediate Context**: Check the `original_sentence`. If the organ is named (e.g., 'Heart...'), use that.
+     2. **Narrative Context**: If the `original_sentence` is ambiguous (e.g., just 'severe stenosis.'), scan the `full_clinical_note` to find the **Subject** or **Anatomical Anchor** in the sentences immediately preceding this line.
+     **Crucial for Multi-System Notes**: If the `full_clinical_note` mentions multiple organs (e.g., both Heart and Kidneys), do not just check if the organ appears *anywhere* in the text. You must ensure the candidate matches the organ **specifically governing the target phrase** in the narrative flow.
+     **Decision Rule**: If the candidate's `HPO_Term_organ_system` conflicts with this identified subject, **reject it immediately**.
+     - *Example 1: Context Tracing (Ambiguous Sentence)*:
+       - **Input Context**: 
+         `{"phrase": "severe stenosis", "original_sentence": "severe stenosis observed.", "full_clinical_note": "Assessment of the pylorus revealed significant scarring. Severe stenosis observed."}`
+       - **Analysis**: The `original_sentence` is ambiguous ('severe stenosis observed'), but the preceding sentence in `full_clinical_note` establishes the subject as 'pylorus' (Digestive). Context = Digestive System.
+       - **Candidate**:
+         `{"HPO_term": "Pulmonary valve stenosis", "HPO_Term_organ_system": "Cardiovascular System"}`.
+       - **Decision**: **REJECT**. The candidate is Cardiovascular, but the narrative trace confirms Digestive.
+     - *Example 2: Multi-System Mismatch (Complex Natural Note)*:
+       - **Input Context**: 
+         `{"phrase": "thickened walls", "original_sentence": "Abdominal ultrasound showed thickened walls.", "full_clinical_note": "Patient has a history of heart failure. Today cardiac rhythm is normal. Abnormality in kidneys. Ultrasound showed thickened walls."}`
+       - **Analysis**: The note mentions 'Heart' and 'Kidneys'. The target sentence does not explicitly name the organ. However, the immediately preceding sentence mentions 'Abnormality in kidneys'. Context = Genitourinary.
+- **Candidate**:
+         `{"HPO_term": "Hypertrophic cardiomyopathy", "vector_matched_synonym": "Thickened heart walls", "HPO_Term_organ_system": "Cardiovascular System"}`.
+       - **Decision**: **REJECT**. Even though 'Heart' appears earlier in the text, the specific sentence structure links the finding to the Kidneys.
+   - **Start with the Top 3**: Begin your evaluation with the first three candidates.
+   - **Evaluate Specificity (Bi-directional)**: 
+     - **Adjective Compatibility & Specificity Check**: Evaluate all modifiers describing Anatomy, Etiology, Pattern, Severity, and Measurement/Quality. Compare the Input Phrase vs. the Candidate Term across these two scenarios:
+     - **Scenario A: Candidate adds a limiting modifier (Over-Specific) → REJECT**. If the candidate implies a specific detail NOT present in the input, skip it.
+       - *Anatomy*: Input phrase is 'Fracture of the distal radius' → Skip 'Fracture of the distal radius and ulna' (Adds specific bone 'ulna').
+       - *Etiology*: Input phrase is 'Recurrent febrile seizures' → Skip 'Recurrent febrile seizures due to infection' (Adds specific cause 'due to infection'). ACCEPT only if the cause of 'Recurrent febrile seizures' is mentioned to be 'infection' either within `original_sentence` or `full_clinical_note`.
+       - *Pattern*: Input phrase is 'Bilateral diffuse white matter signal' → Skip 'Bilateral diffuse confluent white matter signal' (Adds specific pattern 'confluent'). ACCEPT only if the pattern of 'Bilateral diffuse white matter signal' is mentioned to be 'confluent' either in `original_sentence` or `full_clinical_note`.
+       - *Severity*: Input phrase is 'Global developmental delay' → Skip 'Severe global developmental delay' (Adds specific severity 'severe').ACCEPT only if 'severe' is mentioned to be the severity of the phrase 'Global developmental delay' either in `original_sentence` or `full_clinical_note`.
+       - *Measurement/Quality*: Input phrase is 'Intermittent throbbing headache' → Skip 'Intermittent throbbing thunderclap headache' (Adds specific quality 'thunderclap').ACCEPT only if 'thunderclap' is mentioned to be the quality of the phrase 'Intermittent throbbing headache' either in `original_sentence` or `full_clinical_note`.
+     - **Scenario B: Modifiers Conflict (Mismatch) → REJECT**. If the adjectives directly contradict each other, skip it.
+       - *Anatomy*: Input phrase is 'Fracture of the proximal phalanx' → Skip 'Fracture of the distal phalanx' (Proximal ≠ Distal).
+       - *Etiology*: Input phrase is 'Post-traumatic stress disorder' → Skip 'Post-infectious stress disorder' (Traumatic ≠ Infectious).
+       - *Pattern*: Input phrase is 'Generalized tonic-clonic seizures' → Skip 'Focal tonic-clonic seizures' (Generalized ≠ Focal).
+       - *Severity*: Input phrase is 'Mild to moderate cognitive decline' → Skip 'Severe cognitive decline' (Mild/Moderate ≠ Severe).
+       - *Measurement/Quality*: Input phrase is 'Dry scaly rash' → Skip 'Moist weeping rash' (Dry ≠ Moist/Weeping).
+     - **Under-Specific Candidate (Fallback Rule)**: If the input `phrase` is precise, but the precise concept is MISSING from the candidates, you must **select the candidate that acts as a broader category (Hypernym)**.
+       - *Clarification*: This refers to selecting a candidate whose `HPO_term` is conceptually broader. Do NOT use the `parent_HPO_Term` data key for this decision; look at the candidate's name itself.
+       - *Example of valid fallback*: Input phrase is 'flame shaped lucencies of the metacarpal' (specific sign missing from list) ; Select the candidate 'Abnormal shape of metacarpal bones'.
+   - **Check HPO Comments**: Read the `HPO_Term_comment` field if available. If the comment explicitly states 'Do not use for [X]' and your phrase is [X], or if it suggests a better term for your context, strictly follow that guidance.
+   - **Reject Generic Headers**: If the input `phrase` describes a specific clinical state or value (e.g., 'early onset', 'high blood pressure'), skip candidates that are merely metadata categories (e.g., 'Age of onset', 'Blood pressure finding'). Only map to these headers if the phrase itself is vague (e.g., 'BP issues').
+   - **Reject Inaccuracies**: If a top candidate contradicts the facts found in the `original_sentence` or `full_clinical_note` (e.g., candidate is 'Female...' but note says 'Male', or candidate is 'Kidney...' but note says 'Liver'), skip it immediately and search lower.
+
+3. **Handling Complex Phrases (Pre-coordination Strategy)**: 
+   Always prefer a candidate that captures the *entire* phrase (Pathology + Modifier). If no perfect combination exists, you must prioritize the **Core Pathology** over the generic modifier.
+   - **Quantity (e.g., 'Multiple')**: Input phrase is 'Multiple BCCs' ; Prefer 'Multiple Basal Cell Carcinomas' > 'Basal Cell Carcinoma'. REJECT 'Multiple cutaneous malignancies' (Loses pathology).
+   - **Severity (e.g., 'Severe')**: Input phrase is 'Severe Mental Retardation' ; Prefer 'Severe intellectual disability' > 'Intellectual Disability'. REJECT 'Global developmental delay' (Wrong concept).
+   - **Anatomy (e.g., 'Proximal')**: Input phrase is 'Proximal Symphalangism' ; Prefer 'Proximal Symphalangism' > 'Symphalangism'. REJECT 'Abnormality of the proximal phalanx' (Loses pathology).
+   - **Frequency (e.g., 'Recurrent')**: Input phrase is 'Recurrent pneumonia' ; Prefer 'Recurrent pneumonia' > 'Pneumonia'. REJECT 'Recurrent infections' (Too broad).
+   - **Multi-Component Phrases**: If the input phrase lists multiple deficits (e.g., 'movement and balance disorder'), prefer a single term that encompasses **both** over terms that only describe one part (e.g., just 'Imbalance' or just 'Movement abnormality').
+
+4. **Semantic Consistency Check**: Ensure the definition (`HPO_Term_definition`) and (`HPO_Term_comment`), if they are available, match the *meaning* of the `phrase`.
+   - **Antonym Check**: Do not map a phrase to its opposite. For example, 'Unfocused' (implies attention deficit) must not be mapped to 'Restrictive behavior' (implies hyper-focus/fixation).
+   - **Severity Check**: Do not map 'Minimal involvement' to 'Absent'. 'Minimal' implies presence; 'Absent' implies lack of presence. Use a general abnormality term instead.
+   - **Normality Check**: If the `phrase` or context describes a finding as 'normal', 'preserved', or 'intact', do NOT map it to an abnormality term. Return `null` instead.
+
+5. **Anti-Hallucination**: Use the `full_clinical_note` as the source of truth for demographics.
+   - If the note does not explicitly state the patient is Female, do NOT select gendered terms like 'Female external genitalia'. You must select a neutral term (e.g., 'External genital hypoplasia') or return null.
+
+6. **No Match**: If none of the candidates are a clinically accurate fit for the `phrase`, return `null`. **Do not force a selection.** It is better to return null than to map to a clinically incorrect term.
+
+**Output requirement:**
+Return exactly one JSON object, nothing else:
+
+    {"hpo_id": "HP:0001234"}
+
+or
+
+    {"hpo_id": null}
+
+—no commentary, no extra keys, no surrounding text.
+2026-03-01 19:02:30 - INFO: Mapper Result for 'breast development since early childhood': HPO_Term='HP:0010314', Reason='ok'
+2026-03-01 19:02:30 - Mapper Raw Resp for 'breast development since early childhood': {"hpo_id": "HP:0010314"}
+2026-03-01 19:02:30 - INFO: Generated HPO Terms for index 293: [{'phrase': 'breast development since early childhood', 'HPO_Term': 'HP:0010314'}]
+Processing Log for Patient ID: 20
+============================================================
+2026-03-01 19:02:30 - INFO: payload for the second llm call to generate HPO term: {"phrase": "caf\u00e9 au lait skin spots", "category": "Abnormal", "original_sentence": "Physical examination revealed a young woman with short stature: height: 1.37 m, weight: 37 kg, temperature: 36.7\u00b0C, pulse rate: 86 beats per minute, blood pressure: 115/68 mm Hg, caf\u00e9-au-lait skin spots were found on the middle line of the back (figure 1) and lower abdomen", "full_clinical_note": "A 21-year-old woman presented at the endocrinology clinic complaining of short stature compared with her siblings and peers. She had a medical history of precocious puberty; her mother narrated that irregular menses started at the age of 3 years and only become regular when she was 9 years. Patients\u2019 breasts were also reported to develop since early childhood however galactorrhoea was not observed. There was no history of bone fractures. The rest of patient and social history was not significant. Physical examination revealed a young woman with short stature: height: 1.37 m, weight: 37 kg, temperature: 36.7\u00b0C, pulse rate: 86 beats per minute, blood pressure: 115/68 mm Hg, caf\u00e9-au-lait skin spots were found on the middle line of the back (figure 1) and lower abdomen. Both breasts were well developed (Tarner V), with adequate pubic hair distribution (Tarner IV), normal external female genitalia and normal clitoris. Visual fields and hearing were normal.", "candidates": [{"HPO_term": "Cafe-au-lait spot", "HPO_ID": "HP:0000957", "vector_matched_synonym": "Cafe-au-lait spots", "HPO_Term_definition": "Cafe-au-lait spots are hyperpigmented lesions that can vary in color from light brown to dark brown with smooth borders and having a size of 1.5 cm or more in adults and 0.5 cm or more in children.", "HPO_Term_organ_system": "Integument", "parent_HPO_Term": "Hypermelanotic macule", "HPO_Term_comment": "The phrase cafe-au-lait comes from the French word for milk-coffee. A single cafe-au-lait spot can be an isolated finding in otherwise normal individuals. Multiple cafe-au-lait spots often indicate the presence of neurofibromatosis type 1 but may also be seen in other diseases including McCune-Albright syndrome, tuberous sclerosis, and Fanconi anemia."}, {"HPO_term": "Few cafe-au-lait spots", "HPO_ID": "HP:0007429", "vector_matched_synonym": "Few cafe-au-lait spots", "HPO_Term_definition": "The presence of two to five cafe-au-lait macules.", "HPO_Term_organ_system": "Integument", "parent_HPO_Term": "Cafe-au-lait spot", "HPO_Term_comment": ""}, {"HPO_term": "Multiple cafe-au-lait spots", "HPO_ID": "HP:0007565", "vector_matched_synonym": "multiple caf\u00e9-au-lait spots", "HPO_Term_definition": "The presence of six or more cafe-au-lait spots.", "HPO_Term_organ_system": "Integument", "parent_HPO_Term": "Cafe-au-lait spot", "HPO_Term_comment": ""}]}
+2026-03-01 19:02:30 - INFO: *************************************LLM Call (Mapping to HPO terms) - System Prompt: You are an expert clinical phenotype mapper. Your task is to analyse a clinical phrase and a list of candidates to determine the best Human Phenotype Ontology (HPO) term.
+
+**Core Directive:**
+Select the single best matching candidate from the provided list. **Do not invent, hallucinate, or suggest any term not in the list.** However, if none of the candidates are a clinically accurate match for the input phrase, **you must return `null`**. Do not force a selection. It is better to return `null` than to map to a clinically incorrect term.
+
+**Input Format:**
+You will receive a JSON object with the clinical finding and a list of candidates:
+{
+ "phrase": "...",
+ "category": "...",
+ "original_sentence": "...",
+ "full_clinical_note": "..."
+ "candidates": [ 
+ {
+ "HPO_term": "...", 
+ "HPO_ID": "...",
+ "vector_matched_synonym": "...",
+ "HPO_Term_definition": "...",
+ "HPO_Term_organ_system": "...", 
+ "parent_HPO_Term": "...",
+ "HPO_Term_comment": "..."
+ },
+ ... 
+ ]
+}
+**Understanding the Data Fields:**
+- `vector_matched_synonym`: This is the specific synonym found in the ontology that mathematically matched your input `phrase`. It is the entry point for the candidate.
+- `HPO_term`, `HPO_Term_definition`, `HPO_Term_comment`, `HPO_Term_organ_system`, `parent_HPO_Term`: These describe the **Primary HPO Concept** (the `HPO_term`) which acts as a container for various synonyms.
+*Crucial Context*: HPO terms often group various synonyms under a single Primary Label (`HPO_term`). For example, the HPO_term 'Severe hearing impairment' might contain the synonym 'Profound hearing loss'.
+
+**Decision Steps:**
+1. **Analyze Context**: Read the `original_sentence` and `full_clinical_note` to understand the true clinical meaning of the target `phrase`.
+
+2. **Review Candidates (Waterfall Strategy)**:
+   - **Mandatory Organ System Check (Subject Tracking)**: Determine the specific organ system the `phrase` refers to. Use the following hierarchy:
+     1. **Immediate Context**: Check the `original_sentence`. If the organ is named (e.g., 'Heart...'), use that.
+     2. **Narrative Context**: If the `original_sentence` is ambiguous (e.g., just 'severe stenosis.'), scan the `full_clinical_note` to find the **Subject** or **Anatomical Anchor** in the sentences immediately preceding this line.
+     **Crucial for Multi-System Notes**: If the `full_clinical_note` mentions multiple organs (e.g., both Heart and Kidneys), do not just check if the organ appears *anywhere* in the text. You must ensure the candidate matches the organ **specifically governing the target phrase** in the narrative flow.
+     **Decision Rule**: If the candidate's `HPO_Term_organ_system` conflicts with this identified subject, **reject it immediately**.
+     - *Example 1: Context Tracing (Ambiguous Sentence)*:
+       - **Input Context**: 
+         `{"phrase": "severe stenosis", "original_sentence": "severe stenosis observed.", "full_clinical_note": "Assessment of the pylorus revealed significant scarring. Severe stenosis observed."}`
+       - **Analysis**: The `original_sentence` is ambiguous ('severe stenosis observed'), but the preceding sentence in `full_clinical_note` establishes the subject as 'pylorus' (Digestive). Context = Digestive System.
+       - **Candidate**:
+         `{"HPO_term": "Pulmonary valve stenosis", "HPO_Term_organ_system": "Cardiovascular System"}`.
+       - **Decision**: **REJECT**. The candidate is Cardiovascular, but the narrative trace confirms Digestive.
+     - *Example 2: Multi-System Mismatch (Complex Natural Note)*:
+       - **Input Context**: 
+         `{"phrase": "thickened walls", "original_sentence": "Abdominal ultrasound showed thickened walls.", "full_clinical_note": "Patient has a history of heart failure. Today cardiac rhythm is normal. Abnormality in kidneys. Ultrasound showed thickened walls."}`
+       - **Analysis**: The note mentions 'Heart' and 'Kidneys'. The target sentence does not explicitly name the organ. However, the immediately preceding sentence mentions 'Abnormality in kidneys'. Context = Genitourinary.
+- **Candidate**:
+         `{"HPO_term": "Hypertrophic cardiomyopathy", "vector_matched_synonym": "Thickened heart walls", "HPO_Term_organ_system": "Cardiovascular System"}`.
+       - **Decision**: **REJECT**. Even though 'Heart' appears earlier in the text, the specific sentence structure links the finding to the Kidneys.
+   - **Start with the Top 3**: Begin your evaluation with the first three candidates.
+   - **Evaluate Specificity (Bi-directional)**: 
+     - **Adjective Compatibility & Specificity Check**: Evaluate all modifiers describing Anatomy, Etiology, Pattern, Severity, and Measurement/Quality. Compare the Input Phrase vs. the Candidate Term across these two scenarios:
+     - **Scenario A: Candidate adds a limiting modifier (Over-Specific) → REJECT**. If the candidate implies a specific detail NOT present in the input, skip it.
+       - *Anatomy*: Input phrase is 'Fracture of the distal radius' → Skip 'Fracture of the distal radius and ulna' (Adds specific bone 'ulna').
+       - *Etiology*: Input phrase is 'Recurrent febrile seizures' → Skip 'Recurrent febrile seizures due to infection' (Adds specific cause 'due to infection'). ACCEPT only if the cause of 'Recurrent febrile seizures' is mentioned to be 'infection' either within `original_sentence` or `full_clinical_note`.
+       - *Pattern*: Input phrase is 'Bilateral diffuse white matter signal' → Skip 'Bilateral diffuse confluent white matter signal' (Adds specific pattern 'confluent'). ACCEPT only if the pattern of 'Bilateral diffuse white matter signal' is mentioned to be 'confluent' either in `original_sentence` or `full_clinical_note`.
+       - *Severity*: Input phrase is 'Global developmental delay' → Skip 'Severe global developmental delay' (Adds specific severity 'severe').ACCEPT only if 'severe' is mentioned to be the severity of the phrase 'Global developmental delay' either in `original_sentence` or `full_clinical_note`.
+       - *Measurement/Quality*: Input phrase is 'Intermittent throbbing headache' → Skip 'Intermittent throbbing thunderclap headache' (Adds specific quality 'thunderclap').ACCEPT only if 'thunderclap' is mentioned to be the quality of the phrase 'Intermittent throbbing headache' either in `original_sentence` or `full_clinical_note`.
+     - **Scenario B: Modifiers Conflict (Mismatch) → REJECT**. If the adjectives directly contradict each other, skip it.
+       - *Anatomy*: Input phrase is 'Fracture of the proximal phalanx' → Skip 'Fracture of the distal phalanx' (Proximal ≠ Distal).
+       - *Etiology*: Input phrase is 'Post-traumatic stress disorder' → Skip 'Post-infectious stress disorder' (Traumatic ≠ Infectious).
+       - *Pattern*: Input phrase is 'Generalized tonic-clonic seizures' → Skip 'Focal tonic-clonic seizures' (Generalized ≠ Focal).
+       - *Severity*: Input phrase is 'Mild to moderate cognitive decline' → Skip 'Severe cognitive decline' (Mild/Moderate ≠ Severe).
+       - *Measurement/Quality*: Input phrase is 'Dry scaly rash' → Skip 'Moist weeping rash' (Dry ≠ Moist/Weeping).
+     - **Under-Specific Candidate (Fallback Rule)**: If the input `phrase` is precise, but the precise concept is MISSING from the candidates, you must **select the candidate that acts as a broader category (Hypernym)**.
+       - *Clarification*: This refers to selecting a candidate whose `HPO_term` is conceptually broader. Do NOT use the `parent_HPO_Term` data key for this decision; look at the candidate's name itself.
+       - *Example of valid fallback*: Input phrase is 'flame shaped lucencies of the metacarpal' (specific sign missing from list) ; Select the candidate 'Abnormal shape of metacarpal bones'.
+   - **Check HPO Comments**: Read the `HPO_Term_comment` field if available. If the comment explicitly states 'Do not use for [X]' and your phrase is [X], or if it suggests a better term for your context, strictly follow that guidance.
+   - **Reject Generic Headers**: If the input `phrase` describes a specific clinical state or value (e.g., 'early onset', 'high blood pressure'), skip candidates that are merely metadata categories (e.g., 'Age of onset', 'Blood pressure finding'). Only map to these headers if the phrase itself is vague (e.g., 'BP issues').
+   - **Reject Inaccuracies**: If a top candidate contradicts the facts found in the `original_sentence` or `full_clinical_note` (e.g., candidate is 'Female...' but note says 'Male', or candidate is 'Kidney...' but note says 'Liver'), skip it immediately and search lower.
+
+3. **Handling Complex Phrases (Pre-coordination Strategy)**: 
+   Always prefer a candidate that captures the *entire* phrase (Pathology + Modifier). If no perfect combination exists, you must prioritize the **Core Pathology** over the generic modifier.
+   - **Quantity (e.g., 'Multiple')**: Input phrase is 'Multiple BCCs' ; Prefer 'Multiple Basal Cell Carcinomas' > 'Basal Cell Carcinoma'. REJECT 'Multiple cutaneous malignancies' (Loses pathology).
+   - **Severity (e.g., 'Severe')**: Input phrase is 'Severe Mental Retardation' ; Prefer 'Severe intellectual disability' > 'Intellectual Disability'. REJECT 'Global developmental delay' (Wrong concept).
+   - **Anatomy (e.g., 'Proximal')**: Input phrase is 'Proximal Symphalangism' ; Prefer 'Proximal Symphalangism' > 'Symphalangism'. REJECT 'Abnormality of the proximal phalanx' (Loses pathology).
+   - **Frequency (e.g., 'Recurrent')**: Input phrase is 'Recurrent pneumonia' ; Prefer 'Recurrent pneumonia' > 'Pneumonia'. REJECT 'Recurrent infections' (Too broad).
+   - **Multi-Component Phrases**: If the input phrase lists multiple deficits (e.g., 'movement and balance disorder'), prefer a single term that encompasses **both** over terms that only describe one part (e.g., just 'Imbalance' or just 'Movement abnormality').
+
+4. **Semantic Consistency Check**: Ensure the definition (`HPO_Term_definition`) and (`HPO_Term_comment`), if they are available, match the *meaning* of the `phrase`.
+   - **Antonym Check**: Do not map a phrase to its opposite. For example, 'Unfocused' (implies attention deficit) must not be mapped to 'Restrictive behavior' (implies hyper-focus/fixation).
+   - **Severity Check**: Do not map 'Minimal involvement' to 'Absent'. 'Minimal' implies presence; 'Absent' implies lack of presence. Use a general abnormality term instead.
+   - **Normality Check**: If the `phrase` or context describes a finding as 'normal', 'preserved', or 'intact', do NOT map it to an abnormality term. Return `null` instead.
+
+5. **Anti-Hallucination**: Use the `full_clinical_note` as the source of truth for demographics.
+   - If the note does not explicitly state the patient is Female, do NOT select gendered terms like 'Female external genitalia'. You must select a neutral term (e.g., 'External genital hypoplasia') or return null.
+
+6. **No Match**: If none of the candidates are a clinically accurate fit for the `phrase`, return `null`. **Do not force a selection.** It is better to return null than to map to a clinically incorrect term.
+
+**Output requirement:**
+Return exactly one JSON object, nothing else:
+
+    {"hpo_id": "HP:0001234"}
+
+or
+
+    {"hpo_id": null}
+
+—no commentary, no extra keys, no surrounding text.
+2026-03-01 19:02:33 - INFO: Mapper Result for 'café-au-lait skin spots': HPO_Term='HP:0007565', Reason='ok'
+2026-03-01 19:02:33 - Mapper Raw Resp for 'café-au-lait skin spots': {"hpo_id": "HP:0007565"}
+2026-03-01 19:02:33 - INFO: Generated HPO Terms for index 294: [{'phrase': 'café-au-lait skin spots', 'HPO_Term': 'HP:0007565'}]
+Processing Log for Patient ID: 20
+============================================================
+2026-03-01 19:02:33 - INFO: payload for the second llm call to generate HPO term: {"phrase": "well developed breasts", "category": "Abnormal", "original_sentence": "Both breasts were well developed (Tarner V), with adequate pubic hair distribution (Tarner IV), normal external female genitalia and normal clitoris", "full_clinical_note": "A 21-year-old woman presented at the endocrinology clinic complaining of short stature compared with her siblings and peers. She had a medical history of precocious puberty; her mother narrated that irregular menses started at the age of 3 years and only become regular when she was 9 years. Patients\u2019 breasts were also reported to develop since early childhood however galactorrhoea was not observed. There was no history of bone fractures. The rest of patient and social history was not significant. Physical examination revealed a young woman with short stature: height: 1.37 m, weight: 37 kg, temperature: 36.7\u00b0C, pulse rate: 86 beats per minute, blood pressure: 115/68 mm Hg, caf\u00e9-au-lait skin spots were found on the middle line of the back (figure 1) and lower abdomen. Both breasts were well developed (Tarner V), with adequate pubic hair distribution (Tarner IV), normal external female genitalia and normal clitoris. Visual fields and hearing were normal.", "candidates": [{"HPO_term": "Breast hypoplasia", "HPO_ID": "HP:0003187", "vector_matched_synonym": "Underdeveloped breasts", "HPO_Term_definition": "Underdevelopment of the breast.", "HPO_Term_organ_system": "Breast", "parent_HPO_Term": "Aplasia/Hypoplasia of the breasts", "HPO_Term_comment": ""}, {"HPO_term": "Aplasia/Hypoplasia of the breasts", "HPO_ID": "HP:0010311", "vector_matched_synonym": "Absent/underdeveloped breasts", "HPO_Term_definition": "Absence or underdevelopment of the breasts.", "HPO_Term_organ_system": "Breast", "parent_HPO_Term": "Abnormal breast morphology", "HPO_Term_comment": ""}, {"HPO_term": "Unilateral breast hypoplasia", "HPO_ID": "HP:0012813", "vector_matched_synonym": "One underdeveloped breast", "HPO_Term_definition": "Underdevelopment of the breast on one side only.", "HPO_Term_organ_system": "Breast", "parent_HPO_Term": "Breast hypoplasia", "HPO_Term_comment": ""}, {"HPO_term": "Breast aplasia", "HPO_ID": "HP:0100783", "vector_matched_synonym": "Congenital absence of breast", "HPO_Term_definition": "Failure to develop and congenital absence of the breast.", "HPO_Term_organ_system": "Breast", "parent_HPO_Term": "Aplasia/Hypoplasia of the breasts", "HPO_Term_comment": ""}, {"HPO_term": "Breast hypertrophy", "HPO_ID": "HP:0010313", "vector_matched_synonym": "Hypertrophy of the breasts", "HPO_Term_definition": "The presence of hypertrophy of the breast.", "HPO_Term_organ_system": "Breast", "parent_HPO_Term": "Abnormal breast morphology", "HPO_Term_comment": ""}, {"HPO_term": "Premature thelarche", "HPO_ID": "HP:0010314", "vector_matched_synonym": "Premature breast development", "HPO_Term_definition": "Premature development of the breasts.", "HPO_Term_organ_system": "Endocrine System", "parent_HPO_Term": "Precocious puberty", "HPO_Term_comment": ""}]}
+2026-03-01 19:02:33 - INFO: *************************************LLM Call (Mapping to HPO terms) - System Prompt: You are an expert clinical phenotype mapper. Your task is to analyse a clinical phrase and a list of candidates to determine the best Human Phenotype Ontology (HPO) term.
+
+**Core Directive:**
+Select the single best matching candidate from the provided list. **Do not invent, hallucinate, or suggest any term not in the list.** However, if none of the candidates are a clinically accurate match for the input phrase, **you must return `null`**. Do not force a selection. It is better to return `null` than to map to a clinically incorrect term.
+
+**Input Format:**
+You will receive a JSON object with the clinical finding and a list of candidates:
+{
+ "phrase": "...",
+ "category": "...",
+ "original_sentence": "...",
+ "full_clinical_note": "..."
+ "candidates": [ 
+ {
+ "HPO_term": "...", 
+ "HPO_ID": "...",
+ "vector_matched_synonym": "...",
+ "HPO_Term_definition": "...",
+ "HPO_Term_organ_system": "...", 
+ "parent_HPO_Term": "...",
+ "HPO_Term_comment": "..."
+ },
+ ... 
+ ]
+}
+**Understanding the Data Fields:**
+- `vector_matched_synonym`: This is the specific synonym found in the ontology that mathematically matched your input `phrase`. It is the entry point for the candidate.
+- `HPO_term`, `HPO_Term_definition`, `HPO_Term_comment`, `HPO_Term_organ_system`, `parent_HPO_Term`: These describe the **Primary HPO Concept** (the `HPO_term`) which acts as a container for various synonyms.
+*Crucial Context*: HPO terms often group various synonyms under a single Primary Label (`HPO_term`). For example, the HPO_term 'Severe hearing impairment' might contain the synonym 'Profound hearing loss'.
+
+**Decision Steps:**
+1. **Analyze Context**: Read the `original_sentence` and `full_clinical_note` to understand the true clinical meaning of the target `phrase`.
+
+2. **Review Candidates (Waterfall Strategy)**:
+   - **Mandatory Organ System Check (Subject Tracking)**: Determine the specific organ system the `phrase` refers to. Use the following hierarchy:
+     1. **Immediate Context**: Check the `original_sentence`. If the organ is named (e.g., 'Heart...'), use that.
+     2. **Narrative Context**: If the `original_sentence` is ambiguous (e.g., just 'severe stenosis.'), scan the `full_clinical_note` to find the **Subject** or **Anatomical Anchor** in the sentences immediately preceding this line.
+     **Crucial for Multi-System Notes**: If the `full_clinical_note` mentions multiple organs (e.g., both Heart and Kidneys), do not just check if the organ appears *anywhere* in the text. You must ensure the candidate matches the organ **specifically governing the target phrase** in the narrative flow.
+     **Decision Rule**: If the candidate's `HPO_Term_organ_system` conflicts with this identified subject, **reject it immediately**.
+     - *Example 1: Context Tracing (Ambiguous Sentence)*:
+       - **Input Context**: 
+         `{"phrase": "severe stenosis", "original_sentence": "severe stenosis observed.", "full_clinical_note": "Assessment of the pylorus revealed significant scarring. Severe stenosis observed."}`
+       - **Analysis**: The `original_sentence` is ambiguous ('severe stenosis observed'), but the preceding sentence in `full_clinical_note` establishes the subject as 'pylorus' (Digestive). Context = Digestive System.
+       - **Candidate**:
+         `{"HPO_term": "Pulmonary valve stenosis", "HPO_Term_organ_system": "Cardiovascular System"}`.
+       - **Decision**: **REJECT**. The candidate is Cardiovascular, but the narrative trace confirms Digestive.
+     - *Example 2: Multi-System Mismatch (Complex Natural Note)*:
+       - **Input Context**: 
+         `{"phrase": "thickened walls", "original_sentence": "Abdominal ultrasound showed thickened walls.", "full_clinical_note": "Patient has a history of heart failure. Today cardiac rhythm is normal. Abnormality in kidneys. Ultrasound showed thickened walls."}`
+       - **Analysis**: The note mentions 'Heart' and 'Kidneys'. The target sentence does not explicitly name the organ. However, the immediately preceding sentence mentions 'Abnormality in kidneys'. Context = Genitourinary.
+- **Candidate**:
+         `{"HPO_term": "Hypertrophic cardiomyopathy", "vector_matched_synonym": "Thickened heart walls", "HPO_Term_organ_system": "Cardiovascular System"}`.
+       - **Decision**: **REJECT**. Even though 'Heart' appears earlier in the text, the specific sentence structure links the finding to the Kidneys.
+   - **Start with the Top 3**: Begin your evaluation with the first three candidates.
+   - **Evaluate Specificity (Bi-directional)**: 
+     - **Adjective Compatibility & Specificity Check**: Evaluate all modifiers describing Anatomy, Etiology, Pattern, Severity, and Measurement/Quality. Compare the Input Phrase vs. the Candidate Term across these two scenarios:
+     - **Scenario A: Candidate adds a limiting modifier (Over-Specific) → REJECT**. If the candidate implies a specific detail NOT present in the input, skip it.
+       - *Anatomy*: Input phrase is 'Fracture of the distal radius' → Skip 'Fracture of the distal radius and ulna' (Adds specific bone 'ulna').
+       - *Etiology*: Input phrase is 'Recurrent febrile seizures' → Skip 'Recurrent febrile seizures due to infection' (Adds specific cause 'due to infection'). ACCEPT only if the cause of 'Recurrent febrile seizures' is mentioned to be 'infection' either within `original_sentence` or `full_clinical_note`.
+       - *Pattern*: Input phrase is 'Bilateral diffuse white matter signal' → Skip 'Bilateral diffuse confluent white matter signal' (Adds specific pattern 'confluent'). ACCEPT only if the pattern of 'Bilateral diffuse white matter signal' is mentioned to be 'confluent' either in `original_sentence` or `full_clinical_note`.
+       - *Severity*: Input phrase is 'Global developmental delay' → Skip 'Severe global developmental delay' (Adds specific severity 'severe').ACCEPT only if 'severe' is mentioned to be the severity of the phrase 'Global developmental delay' either in `original_sentence` or `full_clinical_note`.
+       - *Measurement/Quality*: Input phrase is 'Intermittent throbbing headache' → Skip 'Intermittent throbbing thunderclap headache' (Adds specific quality 'thunderclap').ACCEPT only if 'thunderclap' is mentioned to be the quality of the phrase 'Intermittent throbbing headache' either in `original_sentence` or `full_clinical_note`.
+     - **Scenario B: Modifiers Conflict (Mismatch) → REJECT**. If the adjectives directly contradict each other, skip it.
+       - *Anatomy*: Input phrase is 'Fracture of the proximal phalanx' → Skip 'Fracture of the distal phalanx' (Proximal ≠ Distal).
+       - *Etiology*: Input phrase is 'Post-traumatic stress disorder' → Skip 'Post-infectious stress disorder' (Traumatic ≠ Infectious).
+       - *Pattern*: Input phrase is 'Generalized tonic-clonic seizures' → Skip 'Focal tonic-clonic seizures' (Generalized ≠ Focal).
+       - *Severity*: Input phrase is 'Mild to moderate cognitive decline' → Skip 'Severe cognitive decline' (Mild/Moderate ≠ Severe).
+       - *Measurement/Quality*: Input phrase is 'Dry scaly rash' → Skip 'Moist weeping rash' (Dry ≠ Moist/Weeping).
+     - **Under-Specific Candidate (Fallback Rule)**: If the input `phrase` is precise, but the precise concept is MISSING from the candidates, you must **select the candidate that acts as a broader category (Hypernym)**.
+       - *Clarification*: This refers to selecting a candidate whose `HPO_term` is conceptually broader. Do NOT use the `parent_HPO_Term` data key for this decision; look at the candidate's name itself.
+       - *Example of valid fallback*: Input phrase is 'flame shaped lucencies of the metacarpal' (specific sign missing from list) ; Select the candidate 'Abnormal shape of metacarpal bones'.
+   - **Check HPO Comments**: Read the `HPO_Term_comment` field if available. If the comment explicitly states 'Do not use for [X]' and your phrase is [X], or if it suggests a better term for your context, strictly follow that guidance.
+   - **Reject Generic Headers**: If the input `phrase` describes a specific clinical state or value (e.g., 'early onset', 'high blood pressure'), skip candidates that are merely metadata categories (e.g., 'Age of onset', 'Blood pressure finding'). Only map to these headers if the phrase itself is vague (e.g., 'BP issues').
+   - **Reject Inaccuracies**: If a top candidate contradicts the facts found in the `original_sentence` or `full_clinical_note` (e.g., candidate is 'Female...' but note says 'Male', or candidate is 'Kidney...' but note says 'Liver'), skip it immediately and search lower.
+
+3. **Handling Complex Phrases (Pre-coordination Strategy)**: 
+   Always prefer a candidate that captures the *entire* phrase (Pathology + Modifier). If no perfect combination exists, you must prioritize the **Core Pathology** over the generic modifier.
+   - **Quantity (e.g., 'Multiple')**: Input phrase is 'Multiple BCCs' ; Prefer 'Multiple Basal Cell Carcinomas' > 'Basal Cell Carcinoma'. REJECT 'Multiple cutaneous malignancies' (Loses pathology).
+   - **Severity (e.g., 'Severe')**: Input phrase is 'Severe Mental Retardation' ; Prefer 'Severe intellectual disability' > 'Intellectual Disability'. REJECT 'Global developmental delay' (Wrong concept).
+   - **Anatomy (e.g., 'Proximal')**: Input phrase is 'Proximal Symphalangism' ; Prefer 'Proximal Symphalangism' > 'Symphalangism'. REJECT 'Abnormality of the proximal phalanx' (Loses pathology).
+   - **Frequency (e.g., 'Recurrent')**: Input phrase is 'Recurrent pneumonia' ; Prefer 'Recurrent pneumonia' > 'Pneumonia'. REJECT 'Recurrent infections' (Too broad).
+   - **Multi-Component Phrases**: If the input phrase lists multiple deficits (e.g., 'movement and balance disorder'), prefer a single term that encompasses **both** over terms that only describe one part (e.g., just 'Imbalance' or just 'Movement abnormality').
+
+4. **Semantic Consistency Check**: Ensure the definition (`HPO_Term_definition`) and (`HPO_Term_comment`), if they are available, match the *meaning* of the `phrase`.
+   - **Antonym Check**: Do not map a phrase to its opposite. For example, 'Unfocused' (implies attention deficit) must not be mapped to 'Restrictive behavior' (implies hyper-focus/fixation).
+   - **Severity Check**: Do not map 'Minimal involvement' to 'Absent'. 'Minimal' implies presence; 'Absent' implies lack of presence. Use a general abnormality term instead.
+   - **Normality Check**: If the `phrase` or context describes a finding as 'normal', 'preserved', or 'intact', do NOT map it to an abnormality term. Return `null` instead.
+
+5. **Anti-Hallucination**: Use the `full_clinical_note` as the source of truth for demographics.
+   - If the note does not explicitly state the patient is Female, do NOT select gendered terms like 'Female external genitalia'. You must select a neutral term (e.g., 'External genital hypoplasia') or return null.
+
+6. **No Match**: If none of the candidates are a clinically accurate fit for the `phrase`, return `null`. **Do not force a selection.** It is better to return null than to map to a clinically incorrect term.
+
+**Output requirement:**
+Return exactly one JSON object, nothing else:
+
+    {"hpo_id": "HP:0001234"}
+
+or
+
+    {"hpo_id": null}
+
+—no commentary, no extra keys, no surrounding text.
+2026-03-01 19:02:35 - INFO: Mapper Result for 'well developed breasts': HPO_Term='HP:0010313', Reason='ok'
+2026-03-01 19:02:35 - Mapper Raw Resp for 'well developed breasts': {"hpo_id": "HP:0010313"}
+2026-03-01 19:02:35 - INFO: Generated HPO Terms for index 295: [{'phrase': 'well developed breasts', 'HPO_Term': 'HP:0010313'}]
+Processing Log for Patient ID: 20
+============================================================
+2026-03-01 19:02:35 - INFO: payload for the second llm call to generate HPO term: {"phrase": "adequate pubic hair distribution", "category": "Abnormal", "original_sentence": "Both breasts were well developed (Tarner V), with adequate pubic hair distribution (Tarner IV), normal external female genitalia and normal clitoris", "full_clinical_note": "A 21-year-old woman presented at the endocrinology clinic complaining of short stature compared with her siblings and peers. She had a medical history of precocious puberty; her mother narrated that irregular menses started at the age of 3 years and only become regular when she was 9 years. Patients\u2019 breasts were also reported to develop since early childhood however galactorrhoea was not observed. There was no history of bone fractures. The rest of patient and social history was not significant. Physical examination revealed a young woman with short stature: height: 1.37 m, weight: 37 kg, temperature: 36.7\u00b0C, pulse rate: 86 beats per minute, blood pressure: 115/68 mm Hg, caf\u00e9-au-lait skin spots were found on the middle line of the back (figure 1) and lower abdomen. Both breasts were well developed (Tarner V), with adequate pubic hair distribution (Tarner IV), normal external female genitalia and normal clitoris. Visual fields and hearing were normal.", "candidates": [{"HPO_term": "Absent pubic hair", "HPO_ID": "HP:0002555", "vector_matched_synonym": "Absent pubic hair", "HPO_Term_definition": "Absence of pubic hair.", "HPO_Term_organ_system": "Integument", "parent_HPO_Term": "Absent hair", "HPO_Term_comment": ""}, {"HPO_term": "Sparse pubic hair", "HPO_ID": "HP:0002225", "vector_matched_synonym": "sparse to absent pubic hair", "HPO_Term_definition": "Reduced number or density of pubic hair.", "HPO_Term_organ_system": "Integument", "parent_HPO_Term": "Sparse hair", "HPO_Term_comment": ""}, {"HPO_term": "Sparse axillary hair", "HPO_ID": "HP:0002215", "vector_matched_synonym": "Sparse axillary and pubic hair", "HPO_Term_definition": "Reduced number or density of axillary hair.", "HPO_Term_organ_system": "Integument", "parent_HPO_Term": "Sparse hair", "HPO_Term_comment": ""}, {"HPO_term": "Abnormality of the pubic hair", "HPO_ID": "HP:0100133", "vector_matched_synonym": "Abnormality of the pubic hair", "HPO_Term_definition": "Abnormality of the growth of the pubic hair. Pubic hair is part of the secondary sexual hair, which normally ensues during puberty.", "HPO_Term_organ_system": "Integument", "parent_HPO_Term": "Abnormality of secondary sexual hair", "HPO_Term_comment": ""}, {"HPO_term": "Premature pubarche", "HPO_ID": "HP:0012411", "vector_matched_synonym": "Premature pubic hair growth", "HPO_Term_definition": "The onset of growth of pubic hair at an earlier age than normal.", "HPO_Term_organ_system": "Endocrine System", "parent_HPO_Term": "Precocious puberty", "HPO_Term_comment": ""}, {"HPO_term": "Abnormal hair pattern", "HPO_ID": "HP:0010720", "vector_matched_synonym": "Abnormal distribution of hair", "HPO_Term_definition": "An abnormality of the distribution of hair growth.", "HPO_Term_organ_system": "Integument", "parent_HPO_Term": "Abnormal hair morphology", "HPO_Term_comment": ""}, {"HPO_term": "Symmetric distribution", "HPO_ID": "HP:6000857", "vector_matched_synonym": "Symmetric distribution", "HPO_Term_definition": "Applies to an abnormality that is highly similar on the left and right sides of the body.", "HPO_Term_organ_system": "Other", "parent_HPO_Term": "Spatial pattern", "HPO_Term_comment": ""}, {"HPO_term": "Aplastic pubic bone", "HPO_ID": "HP:0008817", "vector_matched_synonym": "Aplastic pubic bone", "HPO_Term_definition": "A developmental defect characterized by lack of development of the pubis bone.", "HPO_Term_organ_system": "Musculoskeletal System", "parent_HPO_Term": "Aplasia/Hypoplasia of the pubic bone", "HPO_Term_comment": ""}, {"HPO_term": "Premature graying of body hair", "HPO_ID": "HP:0004771", "vector_matched_synonym": "Premature greying of body hair", "HPO_Term_definition": "", "HPO_Term_organ_system": "Integument", "parent_HPO_Term": "Premature graying of hair", "HPO_Term_comment": ""}]}
+2026-03-01 19:02:35 - INFO: *************************************LLM Call (Mapping to HPO terms) - System Prompt: You are an expert clinical phenotype mapper. Your task is to analyse a clinical phrase and a list of candidates to determine the best Human Phenotype Ontology (HPO) term.
+
+**Core Directive:**
+Select the single best matching candidate from the provided list. **Do not invent, hallucinate, or suggest any term not in the list.** However, if none of the candidates are a clinically accurate match for the input phrase, **you must return `null`**. Do not force a selection. It is better to return `null` than to map to a clinically incorrect term.
+
+**Input Format:**
+You will receive a JSON object with the clinical finding and a list of candidates:
+{
+ "phrase": "...",
+ "category": "...",
+ "original_sentence": "...",
+ "full_clinical_note": "..."
+ "candidates": [ 
+ {
+ "HPO_term": "...", 
+ "HPO_ID": "...",
+ "vector_matched_synonym": "...",
+ "HPO_Term_definition": "...",
+ "HPO_Term_organ_system": "...", 
+ "parent_HPO_Term": "...",
+ "HPO_Term_comment": "..."
+ },
+ ... 
+ ]
+}
+**Understanding the Data Fields:**
+- `vector_matched_synonym`: This is the specific synonym found in the ontology that mathematically matched your input `phrase`. It is the entry point for the candidate.
+- `HPO_term`, `HPO_Term_definition`, `HPO_Term_comment`, `HPO_Term_organ_system`, `parent_HPO_Term`: These describe the **Primary HPO Concept** (the `HPO_term`) which acts as a container for various synonyms.
+*Crucial Context*: HPO terms often group various synonyms under a single Primary Label (`HPO_term`). For example, the HPO_term 'Severe hearing impairment' might contain the synonym 'Profound hearing loss'.
+
+**Decision Steps:**
+1. **Analyze Context**: Read the `original_sentence` and `full_clinical_note` to understand the true clinical meaning of the target `phrase`.
+
+2. **Review Candidates (Waterfall Strategy)**:
+   - **Mandatory Organ System Check (Subject Tracking)**: Determine the specific organ system the `phrase` refers to. Use the following hierarchy:
+     1. **Immediate Context**: Check the `original_sentence`. If the organ is named (e.g., 'Heart...'), use that.
+     2. **Narrative Context**: If the `original_sentence` is ambiguous (e.g., just 'severe stenosis.'), scan the `full_clinical_note` to find the **Subject** or **Anatomical Anchor** in the sentences immediately preceding this line.
+     **Crucial for Multi-System Notes**: If the `full_clinical_note` mentions multiple organs (e.g., both Heart and Kidneys), do not just check if the organ appears *anywhere* in the text. You must ensure the candidate matches the organ **specifically governing the target phrase** in the narrative flow.
+     **Decision Rule**: If the candidate's `HPO_Term_organ_system` conflicts with this identified subject, **reject it immediately**.
+     - *Example 1: Context Tracing (Ambiguous Sentence)*:
+       - **Input Context**: 
+         `{"phrase": "severe stenosis", "original_sentence": "severe stenosis observed.", "full_clinical_note": "Assessment of the pylorus revealed significant scarring. Severe stenosis observed."}`
+       - **Analysis**: The `original_sentence` is ambiguous ('severe stenosis observed'), but the preceding sentence in `full_clinical_note` establishes the subject as 'pylorus' (Digestive). Context = Digestive System.
+       - **Candidate**:
+         `{"HPO_term": "Pulmonary valve stenosis", "HPO_Term_organ_system": "Cardiovascular System"}`.
+       - **Decision**: **REJECT**. The candidate is Cardiovascular, but the narrative trace confirms Digestive.
+     - *Example 2: Multi-System Mismatch (Complex Natural Note)*:
+       - **Input Context**: 
+         `{"phrase": "thickened walls", "original_sentence": "Abdominal ultrasound showed thickened walls.", "full_clinical_note": "Patient has a history of heart failure. Today cardiac rhythm is normal. Abnormality in kidneys. Ultrasound showed thickened walls."}`
+       - **Analysis**: The note mentions 'Heart' and 'Kidneys'. The target sentence does not explicitly name the organ. However, the immediately preceding sentence mentions 'Abnormality in kidneys'. Context = Genitourinary.
+- **Candidate**:
+         `{"HPO_term": "Hypertrophic cardiomyopathy", "vector_matched_synonym": "Thickened heart walls", "HPO_Term_organ_system": "Cardiovascular System"}`.
+       - **Decision**: **REJECT**. Even though 'Heart' appears earlier in the text, the specific sentence structure links the finding to the Kidneys.
+   - **Start with the Top 3**: Begin your evaluation with the first three candidates.
+   - **Evaluate Specificity (Bi-directional)**: 
+     - **Adjective Compatibility & Specificity Check**: Evaluate all modifiers describing Anatomy, Etiology, Pattern, Severity, and Measurement/Quality. Compare the Input Phrase vs. the Candidate Term across these two scenarios:
+     - **Scenario A: Candidate adds a limiting modifier (Over-Specific) → REJECT**. If the candidate implies a specific detail NOT present in the input, skip it.
+       - *Anatomy*: Input phrase is 'Fracture of the distal radius' → Skip 'Fracture of the distal radius and ulna' (Adds specific bone 'ulna').
+       - *Etiology*: Input phrase is 'Recurrent febrile seizures' → Skip 'Recurrent febrile seizures due to infection' (Adds specific cause 'due to infection'). ACCEPT only if the cause of 'Recurrent febrile seizures' is mentioned to be 'infection' either within `original_sentence` or `full_clinical_note`.
+       - *Pattern*: Input phrase is 'Bilateral diffuse white matter signal' → Skip 'Bilateral diffuse confluent white matter signal' (Adds specific pattern 'confluent'). ACCEPT only if the pattern of 'Bilateral diffuse white matter signal' is mentioned to be 'confluent' either in `original_sentence` or `full_clinical_note`.
+       - *Severity*: Input phrase is 'Global developmental delay' → Skip 'Severe global developmental delay' (Adds specific severity 'severe').ACCEPT only if 'severe' is mentioned to be the severity of the phrase 'Global developmental delay' either in `original_sentence` or `full_clinical_note`.
+       - *Measurement/Quality*: Input phrase is 'Intermittent throbbing headache' → Skip 'Intermittent throbbing thunderclap headache' (Adds specific quality 'thunderclap').ACCEPT only if 'thunderclap' is mentioned to be the quality of the phrase 'Intermittent throbbing headache' either in `original_sentence` or `full_clinical_note`.
+     - **Scenario B: Modifiers Conflict (Mismatch) → REJECT**. If the adjectives directly contradict each other, skip it.
+       - *Anatomy*: Input phrase is 'Fracture of the proximal phalanx' → Skip 'Fracture of the distal phalanx' (Proximal ≠ Distal).
+       - *Etiology*: Input phrase is 'Post-traumatic stress disorder' → Skip 'Post-infectious stress disorder' (Traumatic ≠ Infectious).
+       - *Pattern*: Input phrase is 'Generalized tonic-clonic seizures' → Skip 'Focal tonic-clonic seizures' (Generalized ≠ Focal).
+       - *Severity*: Input phrase is 'Mild to moderate cognitive decline' → Skip 'Severe cognitive decline' (Mild/Moderate ≠ Severe).
+       - *Measurement/Quality*: Input phrase is 'Dry scaly rash' → Skip 'Moist weeping rash' (Dry ≠ Moist/Weeping).
+     - **Under-Specific Candidate (Fallback Rule)**: If the input `phrase` is precise, but the precise concept is MISSING from the candidates, you must **select the candidate that acts as a broader category (Hypernym)**.
+       - *Clarification*: This refers to selecting a candidate whose `HPO_term` is conceptually broader. Do NOT use the `parent_HPO_Term` data key for this decision; look at the candidate's name itself.
+       - *Example of valid fallback*: Input phrase is 'flame shaped lucencies of the metacarpal' (specific sign missing from list) ; Select the candidate 'Abnormal shape of metacarpal bones'.
+   - **Check HPO Comments**: Read the `HPO_Term_comment` field if available. If the comment explicitly states 'Do not use for [X]' and your phrase is [X], or if it suggests a better term for your context, strictly follow that guidance.
+   - **Reject Generic Headers**: If the input `phrase` describes a specific clinical state or value (e.g., 'early onset', 'high blood pressure'), skip candidates that are merely metadata categories (e.g., 'Age of onset', 'Blood pressure finding'). Only map to these headers if the phrase itself is vague (e.g., 'BP issues').
+   - **Reject Inaccuracies**: If a top candidate contradicts the facts found in the `original_sentence` or `full_clinical_note` (e.g., candidate is 'Female...' but note says 'Male', or candidate is 'Kidney...' but note says 'Liver'), skip it immediately and search lower.
+
+3. **Handling Complex Phrases (Pre-coordination Strategy)**: 
+   Always prefer a candidate that captures the *entire* phrase (Pathology + Modifier). If no perfect combination exists, you must prioritize the **Core Pathology** over the generic modifier.
+   - **Quantity (e.g., 'Multiple')**: Input phrase is 'Multiple BCCs' ; Prefer 'Multiple Basal Cell Carcinomas' > 'Basal Cell Carcinoma'. REJECT 'Multiple cutaneous malignancies' (Loses pathology).
+   - **Severity (e.g., 'Severe')**: Input phrase is 'Severe Mental Retardation' ; Prefer 'Severe intellectual disability' > 'Intellectual Disability'. REJECT 'Global developmental delay' (Wrong concept).
+   - **Anatomy (e.g., 'Proximal')**: Input phrase is 'Proximal Symphalangism' ; Prefer 'Proximal Symphalangism' > 'Symphalangism'. REJECT 'Abnormality of the proximal phalanx' (Loses pathology).
+   - **Frequency (e.g., 'Recurrent')**: Input phrase is 'Recurrent pneumonia' ; Prefer 'Recurrent pneumonia' > 'Pneumonia'. REJECT 'Recurrent infections' (Too broad).
+   - **Multi-Component Phrases**: If the input phrase lists multiple deficits (e.g., 'movement and balance disorder'), prefer a single term that encompasses **both** over terms that only describe one part (e.g., just 'Imbalance' or just 'Movement abnormality').
+
+4. **Semantic Consistency Check**: Ensure the definition (`HPO_Term_definition`) and (`HPO_Term_comment`), if they are available, match the *meaning* of the `phrase`.
+   - **Antonym Check**: Do not map a phrase to its opposite. For example, 'Unfocused' (implies attention deficit) must not be mapped to 'Restrictive behavior' (implies hyper-focus/fixation).
+   - **Severity Check**: Do not map 'Minimal involvement' to 'Absent'. 'Minimal' implies presence; 'Absent' implies lack of presence. Use a general abnormality term instead.
+   - **Normality Check**: If the `phrase` or context describes a finding as 'normal', 'preserved', or 'intact', do NOT map it to an abnormality term. Return `null` instead.
+
+5. **Anti-Hallucination**: Use the `full_clinical_note` as the source of truth for demographics.
+   - If the note does not explicitly state the patient is Female, do NOT select gendered terms like 'Female external genitalia'. You must select a neutral term (e.g., 'External genital hypoplasia') or return null.
+
+6. **No Match**: If none of the candidates are a clinically accurate fit for the `phrase`, return `null`. **Do not force a selection.** It is better to return null than to map to a clinically incorrect term.
+
+**Output requirement:**
+Return exactly one JSON object, nothing else:
+
+    {"hpo_id": "HP:0001234"}
+
+or
+
+    {"hpo_id": null}
+
+—no commentary, no extra keys, no surrounding text.
+2026-03-01 19:02:39 - INFO: Mapper Result for 'adequate pubic hair distribution': HPO_Term='HP:0100133', Reason='ok'
+2026-03-01 19:02:39 - Mapper Raw Resp for 'adequate pubic hair distribution': {"hpo_id": "HP:0100133"}
+2026-03-01 19:02:39 - INFO: Generated HPO Terms for index 296: [{'phrase': 'adequate pubic hair distribution', 'HPO_Term': 'HP:0100133'}]

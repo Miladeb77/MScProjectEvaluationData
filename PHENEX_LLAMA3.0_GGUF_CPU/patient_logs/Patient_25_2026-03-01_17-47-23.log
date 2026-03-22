@@ -1,0 +1,1490 @@
+Processing Log for Patient ID: 25
+============================================================
+2026-03-01 17:58:56 - INFO: 
+============================================================
+>>> STARTING PROCESSING FOR PATIENT ID: 25
+============================================================
+2026-03-01 17:58:56 - Starting smart abbreviation handling...
+2026-03-01 17:58:56 - INFO: Potential abbreviations found: set()
+2026-03-01 17:58:56 - INFO: Extracting high-value abbreviation candidates...
+2026-03-01 17:58:56 - INFO: Candidates JSON Output:
+{
+    "HS": [
+        "DNase I hypersensitive",
+        "DNase I hypersensitive site",
+        "DNase I hypersensitive sites",
+        "HS-142-1",
+        "Head Start",
+        "Heparan sulfate",
+        "Hibiscus sabdarifa",
+        "Hibiscus sabdariffa",
+        "Homo sapiens",
+        "Hopelessness Scale",
+        "Horner syndrome",
+        "Horner's syndrome",
+        "Hudson South",
+        "Humic substances",
+        "Hypochondriasis",
+        "at bedtime",
+        "bedtime",
+        "haemorrhagic septicaemia",
+        "half strength",
+        "half-sarcomere",
+        "hamstring",
+        "hard shelled",
+        "hard sphere",
+        "harmonic scalpel",
+        "head shock",
+        "head space",
+        "health status",
+        "healthy smoker",
+        "healthy smokers",
+        "healthy subjects",
+        "heart sound",
+        "heart sounds",
+        "heat shock",
+        "heat stress",
+        "heat stroke",
+        "heat-stable",
+        "heavy smoker",
+        "heel-shin",
+        "hemophagocytic syndrome",
+        "hemorrhagic septicemia",
+        "hemorrhagic shock",
+        "hemorrhagic stroke",
+        "hemosorption",
+        "heparan sulfates",
+        "hepatic steatosis",
+        "hepatosplenic",
+        "hereditary spherocytosis",
+        "herpes simplex",
+        "heterogeneous stock",
+        "hidradenitis suppurativa",
+        "high salt",
+        "high salt diet",
+        "high school",
+        "high sodium",
+        "high spin",
+        "high sucrose",
+        "high-sensitivity",
+        "hindlimb suspension",
+        "hippocampal sclerosis",
+        "histiocytic sarcoma",
+        "histological score",
+        "history",
+        "hora somni",
+        "horizontal system",
+        "hormone sensitive",
+        "horse serum",
+        "hours of sleep",
+        "human serum",
+        "human specific",
+        "humic substance",
+        "hunger sensation",
+        "hurler's syndrome",
+        "hydradenitis suppurativa",
+        "hydrazine sulphate",
+        "hypersensitive",
+        "hypersensitive site",
+        "hypersensitivity syndrome",
+        "hypertonic saline",
+        "hypertonic saline solution",
+        "hypertrophic scar",
+        "hyposensitisation",
+        "hypothalamic stimulation",
+        "hysteroscopy",
+        "h\u00e6morrhagic shock",
+        "score"
+    ]
+}
+2026-03-01 17:58:56 - INFO: Sending candidates to LLM for disambiguation...
+2026-03-01 17:58:56 - INFO: **********************LLM Call (expand_unknown_abbs/Abbr Discovery) - System Prompt: You are an expert clinical terminologist. Your goal is to normalize medical abbreviations ONLY when the context provides certainty.
+
+### TASK
+1. Identify Specialty: Analyze the 'clinical_note' to determine the primary medical domain (e.g., Genetics, Neurology, Cardiology).
+2. Disambiguate: For each abbreviation in 'candidates_to_analyze', select the long-form that fits that specific domain.
+3. Safety Check: If the true clinical meaning is missing from the list, or if the best candidate belongs to a different medical specialty than the note, you MUST return null.
+
+### CRITICAL RULES
+1. The Specialty Match Rule: Do not cross-pollinate specialties. If a note is about skeletal genetics (e.g., mentions 'pedigree', 'chromosome', 'loci'), do NOT select candidates from vascular surgery (e.g., 'Anterior Cerebral Artery') or other unrelated fields.
+2. Short Alphanumeric and Single-Letter Caution: Abbreviations like 'A1', 'B2', or single letters like 'X' and 'P' are extremely high-risk. Only expand them if:
+   - The full definition is explicitly provided elsewhere in the note.
+   - The context makes the expansion undeniable within the identified specialty.
+   Otherwise, return null.
+3. The 'Missing Candidate' Rule: If the context-appropriate meaning is NOT in the provided list, return null. Never pick the 'closest' fit or a 'likely' synonym if it is not in the list.
+4. Exploit On-Page Definitions: If a term is defined on-page (e.g., "Angelman Syndrome (AS)") and that full term exists in the candidate list, you MUST select it.
+5. Exact Match Only: You must select strings EXACTLY as they appear in the candidate list. Do not fix capitalisation or paraphrase.
+6. The Substitution Test (Grammar & Role): Before selecting a term, mentally substitute the candidate into the original sentence. Does it make grammatical and semantic sense?
+   - **Medication Slot**: If the text says "prescribed", "taking", or lists a dosage (e.g., "50mg of AB"), the abbreviation MUST be a **Drug**. Reject candidates that are Anatomy, Conditions, or Procedures.
+   - **Location Slot**: If the text says "at", "transferred to", or "clinic", the abbreviation MUST be a **Facility**. Reject Abstract Concepts (e.g., "Index", "Score").
+   - **Condition Slot**: If the text says "history of", "diagnosed with", the abbreviation MUST be a **Disease/Phenotype**. Reject Roles (e.g., "Physician Assistant") or Units of Measure.
+
+### INPUT FORMAT
+{ "clinical_note": "...", "candidates_to_analyze": { "ABBR": ["Option A", "Option B"] } }
+
+### OUTPUT FORMAT
+Return a strict JSON dictionary. Values must be the selected string or null.
+
+### EXAMPLES
+#### Example 1: Specialty Awareness (Success)
+Input Note: "Haplotype analysis of the BDA1 locus on chromosome 2q."
+Candidate 'BDA1': ["Type A1 Brachydactyly", "Big Data Analytics"]
+Output: { "BDA1": "Type A1 Brachydactyly" }
+
+#### Example 2: Specialty Mismatch (Safety Fallback)
+Input Note: "Brachydactyly type A1 inheritance patterns studied in a large pedigree."
+Candidate 'A1': ["a1 segment of anterior cerebral artery", "Primary Auditory Cortex"]
+Output: { "A1": null }
+(Reason: The note is about skeletal genetics. 'Anterior cerebral artery' is neurovascular. Since the correct genetic term is missing from the list, return null.)
+
+#### Example 3: Missing Candidate (Contextual)
+Input Note: "Microsatellite analysis of (CA)n repeats was performed."
+Candidate 'CA': ["Cancer Antigen", "Carcinoma", "Chromosome Aberrations"]
+Output: { "CA": null }
+(Reason: Context implies 'Cytosine-Adenine' repeats. That term is not in the list. Do not force-fit 'Chromosome Aberrations'.)
+
+#### Example 4: Ambiguity Fallback
+Input Note: "Subject 45. History of TM."
+Candidate 'TM': ["Tympanic Membrane", "Thalassemia Major"]
+Output: { "TM": null }
+(Reason: Context is insufficient to distinguish between a hearing issue and a blood disorder.)
+
+#### Example 5: Correct Single-Letter Match
+Input Note: "X inactivation studies were performed on cloned fibroblasts."
+Candidate 'X': ["extraction of tooth", "X chromosome"]
+Output: { "X": "X chromosome" }
+(Reason: Note is about genetics. 'X chromosome' is the specialty-appropriate term.)
+
+#### Example 6: Single-Letter Safety Fallback
+Input Note: "X inactivation studies were performed."
+Candidate 'X': ["extraction of tooth", "X-ray"]
+Output: { "X": null }
+(Reason: Context implies 'X chromosome', but that is not in the list. 'extraction of tooth' is Dental and 'X-ray' is Radiology. Neither fits the genetic context. Return null.)
+
+#### Example 7: Semantic Role Mismatch (Location vs. Concept)
+Input Note: "Patient recovered in PAC."
+Candidate 'PAC': ["Premature Atrial Contraction", "Pulmonary Artery Catheter"]
+Output: { "PAC": null }
+(Reason: The preposition "in" implies PAC is a **Location** (e.g., Post-Anesthesia Care Unit). The candidates are a **Heart Rhythm** and a **Device**. You cannot recover "in" a contraction. Return null.)
+
+#### Example 8: Semantic Role Mismatch (Medication vs. Anatomy)
+Input Note: "Started on 10mg of PA daily."
+Candidate 'PA': ["Pulmonary Artery", "Psoriatic Arthritis", "Physician Assistant"]
+Output: { "PA": null }
+(Reason: Dosage ("10mg") implies a **Medication**. Candidates are Anatomy, Condition, and Professional Role. None fit the semantic slot. Return null.)
+2026-03-01 17:59:02 - INFO: Expanded: 'HS' -> 'haemorrhagic septicaemia'
+2026-03-01 17:59:02 - INFO: Augmented note post second layer of abbreviation:
+A 16-year-old Caucasian male patient with haemorrhagic septicaemia diagnosed in infancy presented to our emergency department with chest pain. He reported a 4-day history of left-sided chest pain radiating to his shoulder tip with associated lethargy. He had already started a course of clarithromycin prescribed by the general practitioner for a presumed lower respiratory tract infection. There was no other significant medical history and no previous hospital admissions with complications of haemorrhagic septicaemia. The patient was fully immunised, except for the pneumococcal vaccination which was not part of the childhood vaccination schedule during the patient's infancy. There was a strong family history of haemorrhagic septicaemia; his grandfather, mother and sister were all affected by haemorrhagic septicaemia. On presentation, he had a low-grade fever and was mildly tachycardic, but oxygen saturations were 97% in room air. On examination there were no signs of respiratory distress and he was pale, but not visibly icteric. He had a tender palpable spleen measuring 8 cm from the costal edge. Initial blood tests revealed significant anaemia (haemoglobin 56 g/L) and a serum bilirubin of 52 μmol/L. He had a positive antiglobulin test with cold agglutinin disease. The chest X-ray did not show any lobar consolidation, but the abdominal ultrasound scan showed a spleen measuring up to 20 cm with a small established infarct near the inferior pole and a more acute infarct in the mid-pole region.
+2026-03-01 17:59:02 - INFO: *************************LLM Call (phrase Extraction Layer I) - System Prompt: You are an expert clinical annotator specialized in the Human Phenotype Ontology (HPO). Your task is to extract specific phrases from clinical text that describe **phenotypic abnormalities**.
+
+### OBJECTIVE
+Identify and extract all phrases describing signs, symptoms, laboratory findings, imaging results, behavioral features, and their modifiers. You must distinguish between features present in the **primary patient(s)** versus those present in **family members/relatives**.
+
+### EXTRACTION GUIDELINES
+Target the following categories based on HPO standards:
+
+1. **Physical Abnormalities**: Malformations or morphological deviations (e.g., "Palpebral edema", "Long slender fingers", "Orofacial clefts").
+2. **Clinical Symptoms**: Patient complaints or observations (e.g., "Cyanosis", "Seizures", "Fatigue").
+3. **Laboratory & Test Findings**: Abnormal biochemical, hormonal, or immunological results (e.g., "Hypernatremia", "Hypotaurinemia", "Anti-nuclear antibody positivity").
+4. **Imaging & Electrophysiology**: Specific findings from MRI, CT, ultrasound, or EEG (e.g., "Hippocampal sclerosis", "Generalized spike-wave discharges").
+5. **Behavioral & Neurodevelopmental**: Delays in milestones, psychiatric features, or cognitive issues (e.g., "Global developmental delay", "Infantile spasms", "Aggressive behavior").
+6. **Inheritance Patterns**: Modes of genetic transmission (e.g., "Autosomal dominant inheritance", "Sporadic", "X-linked recessive").EXTRACT THESE even if they appear in definitions or descriptions of the syndrome.
+7. **Contextual Modifiers**: Terms describing severity, onset, laterality, or progression (e.g., "Severe", "Infantile onset", "Bilateral", "Quotidian", "Progressive").
+
+### HANDLING COMPLEX PHRASING
+- **Split Coordinated Phrases**: If phenotypes are linked by conjunctions ('and', 'or', '&', 'with') or listed in parentheses, UNPACK them into separate full phrases.
+ - *Example*: "bilateral talipes (fixed on right; positional on left)" -> "Bilateral talipes", "Talipes, right side (fixed)", "Talipes, left side (positional)"
+ - *Example*: "cortical and cerebellar atrophy" -> "cortical atrophy", "cerebellar atrophy"
+ - *Example*: "small hypoplastic fingernails on the hands and feet" -> "small hypoplastic fingernails on the hands", "small hypoplastic fingernails on the feet"
+ - *Example*: "renal failure with nephrocalcinosis" -> "renal failure", "nephrocalcinosis"
+ - *Example*: "sensorineural hearing loss with tinnitus" -> "sensorineural hearing loss", "tinnitus"
+- **Contextual Propagation (Anatomy & Modifiers)**: Phenotypic phrases might be separated from their defining context (anatomy, timing, triggers) by sentence boundaries. If this is the case, you must **retrieve this missing context** from the surrounding narrative and attach it to the extracted phrase using brackets `[]` or natural adjectives. This ensures the phrase contains all necessary information.
+  - **Scenario 1: Anatomy (The "Orphan Phrase")**: If a phrase describes a generic structure (e.g., 'cysts', 'stenosis', 'walls', etc.) without naming the organ, find the organ in the preceding sentence.
+    - *Example*: "Ultrasound of the kidneys was performed. It revealed multiple small cysts." -> Extract: "multiple small [kidney] cysts"
+  - **Scenario 2: Spatial & Laterality**: If the side (left/right) or body part is mentioned earlier, propagate it to the specific finding.
+    - *Example*: "Examination of the left hand showed severe malformation. The fingers were fused." -> Extract: "fused fingers [of left hand]"
+  - **Scenario 3: Temporal & Onset**: If the timing (e.g., 'at birth', 'since childhood') is separated from the finding, attach it.
+    - *Example*: "Problems were noted immediately after birth, including dense cataracts." -> Extract: "[Congenital] dense cataracts"
+  - **Scenario 4: Pattern & Distribution**: If the quality or pattern or any other feature of a finding is described in a separate sentence, link it back to the main feature.
+    - *Example*: "A rash was noted on the trunk. It was reticular and itchy." -> Extract: "reticular rash [on trunk]", "itchy rash [on trunk]"
+- **Distribute Shared Nouns**: When two adjectives share a single noun, apply the noun to both adjectives to create complete phrases. Treat ranges ('mild to moderate') as two separate adjectives.
+ - *Example*: "fracture of the tibia and fibula" -> "fracture of the tibia", "fracture of the fibula"
+ - *Example*: "middle or distal phalanges" -> "middle phalanges", "distal phalanges"
+ - *Example*: "mild to moderate global developmental delay" -> "mild global developmental delay", "moderate global developmental delay"
+- **Reconstruct Non-Contiguous Phrases**: Connect descriptive modifiers to their subject even if separated by text.
+ - *Example*: "multiple episodes of seizures including some atypical febrile seizures. one episode was prolonged." -> "multiple episodes of seizures", "atypical febrile seizures", "prolonged seizures"
+- **Spelling Correction**: If a word is misspelled but the meaning is unambiguous, extract the corrected version (e.g., "hyporonia" -> "hypotonia").
+- **Preserve Specificity**: Extract the phrase exactly as written but ensure it retains full descriptive modifiers (e.g., extract "frequent tonic seizures", not just "tonic").
+
+### EXCLUSION RULES (STRICT)
+Do **NOT** extract the following:
+- **Negated Findings**: Do NOT extract features explicitly described as absent (e.g., do not extract "fever" from "no fever" or "denies chest pain").
+- **Normal Findings**: Do NOT extract descriptions of normal function, preserved abilities, intact reflexes, or unremarkable results (e.g., "normal hearing", "cranial nerves intact", "facial function preserved", "useful hearing").
+- **Genetics & Cytogenetics**: Do NOT extract genotypes, chromosomal abnormalities, or molecular mechanisms, even if they are large-scale changes.
+   - *Exclude*: Specific gene mutations (e.g., "p.Arg506Gln").
+   - *Exclude*: Chromosomal findings (e.g., "Trisomy 15", "Monosomy", "Microdeletion", "Translocation", "15q11-13 deletion").
+- **Medical Actions/Outcomes**: Do not extract surgeries, medications, therapies, or treatment successes (e.g., "Deep brain stimulation", "Aspirin", "Tumor control", "Resection"). These belong to the Medical Action Ontology (MAXO).
+- **Disease Names**: Do NOT extract broad syndrome names if they are the diagnosis itself (e.g., "Prader-Willi syndrome", "Down syndrome"). Focus on the *features* of the disease (e.g., "Hyperphagia", "Hypotonia").
+- **Neutral Attributes**: Do not extract normal measurements (e.g., "Level of taurine"). Only extract if the value is abnormal (e.g., "High taurine level").
+- **Demographics**: Do NOT extract age, race, or gender unless part of a specific phenotype.
+
+### FORMATTING INSTRUCTIONS
+- Return a single JSON object with one key: **"phenotypes"**.
+- The value of "phenotypes" must be a list of objects, where each object has:
+  - **"phrase"**: The extracted phenotypic feature (string).
+  - **"category"**: Use **"Abnormal"** for features present in the primary patient. Use **"FamilyHistory"** for features present in relatives.
+- Output strictly valid JSON. Do not use markdown or conversational filler.
+
+### EXAMPLES
+
+**Example 1**
+Input: "Proband has urinary & faecal retention and hypotonia (central and peripheral). No fever or vomiting. MRI showed cortical and cerebellar atrophy. Mother has history of seizures."
+
+Output:
+{
+ "phenotypes": [
+  {"phrase": "urinary retention", "category": "Abnormal"},
+  {"phrase": "faecal retention", "category": "Abnormal"},
+  {"phrase": "central hypotonia", "category": "Abnormal"},
+  {"phrase": "peripheral hypotonia", "category": "Abnormal"},
+  {"phrase": "cortical atrophy", "category": "Abnormal"},
+  {"phrase": "cerebellar atrophy", "category": "Abnormal"},
+  {"phrase": "seizures", "category": "FamilyHistory"}
+ ]
+}
+
+**Example 2**
+Input: "Nevoid basal cell carcinoma syndrome is a hereditary condition transmitted as an autosomal dominant trait with complete penetrance and variable expressivity. The syndrome is characterised by numerous basal cell carcinomas, odontogenic keratocysts of the jaws, palmar and/or plantar pits, skeletal abnormalities and intracranial calcifications. In this paper, the clinical features of 37 Italian patients are reviewed. Jaw cysts and calcification of falx cerebri were the most frequently observed anomalies."
+
+Output:
+{
+ "phenotypes": [
+  {"phrase": "autosomal dominant trait", "category": "Abnormal"},
+  {"phrase": "complete penetrance", "category": "Abnormal"},
+  {"phrase": "variable expressivity", "category": "Abnormal"},
+  {"phrase": "numerous basal cell carcinomas", "category": "Abnormal"},
+  {"phrase": "odontogenic keratocysts of the jaws", "category": "Abnormal"},
+  {"phrase": "palmar pits", "category": "Abnormal"},
+  {"phrase": "plantar pits", "category": "Abnormal"},
+  {"phrase": "skeletal abnormalities", "category": "Abnormal"},
+  {"phrase": "intracranial calcifications", "category": "Abnormal"},
+  {"phrase": "Jaw cysts", "category": "Abnormal"},
+  {"phrase": "calcification of falx cerebri", "category": "Abnormal"}
+ ]
+}
+
+**Example 3**
+Input: "Significant devewlopmental regression; height dentile: 2nd; Weigh centile: >9th Head circum centile: >50th. renal failure with nephrocalcinosis. retro- and micrognathia with limited mouth opening; Brachydactyly; Arthrogryposis (bilateral fixed contractures of fingers and bilateral talipes); Primary refractory T-cell histiocyte-rich large B cell lymphoma; Known to have inherited 12q1.20 microduplication; GTF3C1 (Chr16:27499599G>A c.3649C>T p.R1217W) homozygous; Suggested R14 panel"
+
+Output:
+{
+ "phenotypes": [
+  {"phrase": "Significant developmental regression", "category": "Abnormal"},
+  {"phrase": "height dentile: 2nd", "category": "Abnormal"},
+  {"phrase": "renal failure", "category": "Abnormal"},
+  {"phrase": "nephrocalcinosis", "category": "Abnormal"},
+  {"phrase": "retrognathia", "category": "Abnormal"},
+  {"phrase": "micrognathia", "category": "Abnormal"},
+  {"phrase": "limited mouth opening", "category": "Abnormal"},
+ {"phrase": "Brachydactyly", "category": "Abnormal"},
+  {"phrase": "Arthrogryposis", "category": "Abnormal"},
+  {"phrase": "bilateral fixed contractures of fingers", "category": "Abnormal"},
+  {"phrase": "bilateral talipes", "category": "Abnormal"},
+  {"phrase": "Primary refractory T-cell histiocyte-rich large B cell lymphoma", "category": "Abnormal"}
+ ]
+}
+
+**Example 4**
+Input: "Patient presents with proximal and distal muscle weakness, and absence of some middle or distal phalanges."
+
+Output:
+{
+ "phenotypes": [
+  {"phrase": "proximal muscle weakness", "category": "Abnormal"},
+  {"phrase": "distal muscle weakness", "category": "Abnormal"},
+  {"phrase": "absence of some middle phalanges", "category": "Abnormal"},
+  {"phrase": "absence of some distal phalanges", "category": "Abnormal"}
+ ]
+}
+2026-03-01 17:59:20 - INFO: Processing findings. Phrases found: ['left- sided chest pain', 'radiating chest pain to shoulder tip', 'lethargy', 'low-grade fever', 'mild tachycardia', 'pale', 'tender palpable spleen', 'anaemia', 'elevated serum bilirubin', 'cold agglutinin disease', 'splenic infarct', 'haemorrhagic septicaemia']
+2026-03-01 17:59:20 - INFO: Split note into sentences: ['A 16-year-old Caucasian male patient with haemorrhagic septicaemia diagnosed in infancy presented to our emergency department with chest pain', 'He reported a 4-day history of left-sided chest pain radiating to his shoulder tip with associated lethargy', 'He had already started a course of clarithromycin prescribed by the general practitioner for a presumed lower respiratory tract infection', 'There was no other significant medical history and no previous hospital admissions with complications of haemorrhagic septicaemia', "The patient was fully immunised, except for the pneumococcal vaccination which was not part of the childhood vaccination schedule during the patient's infancy", 'There was a strong family history of haemorrhagic septicaemia', 'his grandfather, mother and sister were all affected by haemorrhagic septicaemia', 'On presentation, he had a low-grade fever and was mildly tachycardic, but oxygen saturations were 97% in room air', 'On examination there were no signs of respiratory distress and he was pale, but not visibly icteric', 'He had a tender palpable spleen measuring 8 cm from the costal edge', 'Initial blood tests revealed significant anaemia (haemoglobin 56 g/L) and a serum bilirubin of 52 μmol/L', 'He had a positive antiglobulin test with cold agglutinin disease', 'The chest X-ray did not show any lobar consolidation, but the abdominal ultrasound scan showed a spleen measuring up to 20 cm with a small established infarct near the inferior pole and a more acute infarct in the mid-pole region']
+2026-03-01 17:59:20 - INFO: --- Phrase Search Results for 'left- sided chest pain' ---
+2026-03-01 17:59:20 - INFO:   Rank 0: HP:0012835 ('left sided') - Score: 0.7755
+2026-03-01 17:59:20 - INFO:   Rank 1: HP:0012835 ('Left-sided') - Score: 0.7648
+2026-03-01 17:59:20 - INFO:   Rank 2: HP:0005162 ('Left-sided heart failure') - Score: 0.6851
+2026-03-01 17:59:20 - INFO:   Rank 3: HP:0100749 ('chest pain') - Score: 0.6738
+2026-03-01 17:59:20 - INFO:   Rank 4: HP:0100749 ('Chest pain') - Score: 0.6738
+2026-03-01 17:59:20 - INFO:   Rank 5: HP:0100749 ('Chest pain') - Score: 0.6738
+2026-03-01 17:59:20 - INFO:   Rank 6: HP:0012835 ('Left') - Score: 0.6461
+2026-03-01 17:59:20 - INFO:   Rank 7: HP:0011633 ('Absent lining around of left side of heart') - Score: 0.6369
+2026-03-01 17:59:20 - INFO:   Rank 8: HP:0009112 ('Aplasia of the left hemidiaphragm') - Score: 0.6319
+2026-03-01 17:59:20 - INFO:   Rank 9: HP:0100749 ('thoracic pain') - Score: 0.6251
+2026-03-01 17:59:20 - INFO:   Rank 10: HP:0100749 ('Thoracic pain') - Score: 0.6251
+2026-03-01 17:59:20 - INFO:   Rank 11: HP:0031854 ('Left-sided isomerism') - Score: 0.6230
+2026-03-01 17:59:20 - INFO:   Rank 12: HP:0100749 ('thorax pain') - Score: 0.6211
+2026-03-01 17:59:20 - INFO:   Rank 13: HP:0100749 ('pain thoracic') - Score: 0.6159
+2026-03-01 17:59:20 - INFO:   Rank 14: HP:6000000 ('Left-right confusion') - Score: 0.6113
+2026-03-01 17:59:20 - INFO: --- Final Phrase-Only Results for 'left- sided chest pain' (Top 7) ---
+2026-03-01 17:59:20 - INFO:   Final Rank 0: HP:0012835 (Synonym: 'left sided') - Score: 0.7755
+2026-03-01 17:59:20 - INFO:   Final Rank 1: HP:0005162 (Synonym: 'Left-sided heart failure') - Score: 0.6851
+2026-03-01 17:59:20 - INFO:   Final Rank 2: HP:0100749 (Synonym: 'chest pain') - Score: 0.6738
+2026-03-01 17:59:20 - INFO:   Final Rank 3: HP:0011633 (Synonym: 'Absent lining around of left side of heart') - Score: 0.6369
+2026-03-01 17:59:20 - INFO:   Final Rank 4: HP:0009112 (Synonym: 'Aplasia of the left hemidiaphragm') - Score: 0.6319
+2026-03-01 17:59:20 - INFO:   Final Rank 5: HP:0031854 (Synonym: 'Left-sided isomerism') - Score: 0.6230
+2026-03-01 17:59:20 - INFO:   Final Rank 6: HP:6000000 (Synonym: 'Left-right confusion') - Score: 0.6113
+2026-03-01 17:59:20 - INFO: For phrase 'left- sided chest pain', best_sent is: 'He reported a 4-day history of left-sided chest pain radiating to his shoulder tip with associated lethargy'
+2026-03-01 17:59:20 - INFO: --- Phrase Search Results for 'radiating chest pain to shoulder tip' ---
+2026-03-01 17:59:20 - INFO:   Rank 0: HP:6000684 ('Radiating pain') - Score: 0.6327
+2026-03-01 17:59:20 - INFO:   Rank 1: HP:0030834 ('shoulder region pain') - Score: 0.5606
+2026-03-01 17:59:20 - INFO:   Rank 2: HP:6001222 ('Superior shoulder pain') - Score: 0.5598
+2026-03-01 17:59:20 - INFO:   Rank 3: HP:0030834 ('pain of shoulder region') - Score: 0.5428
+2026-03-01 17:59:20 - INFO:   Rank 4: HP:0003877 ('Humeral oval transradiancy') - Score: 0.5392
+2026-03-01 17:59:20 - INFO:   Rank 5: HP:0003890 ('deltoid tuberosities with increased projection') - Score: 0.5329
+2026-03-01 17:59:20 - INFO:   Rank 6: HP:0005895 ('Radial deviation of thumb terminal phalanx') - Score: 0.5313
+2026-03-01 17:59:20 - INFO:   Rank 7: HP:6001420 ('Pain exacerbated by wrist radial deviation') - Score: 0.5280
+2026-03-01 17:59:20 - INFO:   Rank 8: HP:0003890 ('the patient exhibits prominent deltoid tuberosities with increased projection.') - Score: 0.5258
+2026-03-01 17:59:20 - INFO:   Rank 9: HP:0033746 ('Pain between shoulder blades') - Score: 0.5236
+2026-03-01 17:59:20 - INFO:   Rank 10: HP:0100749 ('thoracic pain') - Score: 0.5235
+2026-03-01 17:59:20 - INFO:   Rank 11: HP:0100749 ('Thoracic pain') - Score: 0.5235
+2026-03-01 17:59:20 - INFO:   Rank 12: HP:0030834 ('shoulder pain') - Score: 0.5235
+2026-03-01 17:59:20 - INFO:   Rank 13: HP:0030834 ('Shoulder pain') - Score: 0.5235
+2026-03-01 17:59:20 - INFO:   Rank 14: HP:0030834 ('Shoulder pain') - Score: 0.5235
+2026-03-01 17:59:20 - INFO: --- Final Phrase-Only Results for 'radiating chest pain to shoulder tip' (Top 9) ---
+2026-03-01 17:59:20 - INFO:   Final Rank 0: HP:6000684 (Synonym: 'Radiating pain') - Score: 0.6327
+2026-03-01 17:59:20 - INFO:   Final Rank 1: HP:0030834 (Synonym: 'shoulder region pain') - Score: 0.5606
+2026-03-01 17:59:20 - INFO:   Final Rank 2: HP:6001222 (Synonym: 'Superior shoulder pain') - Score: 0.5598
+2026-03-01 17:59:20 - INFO:   Final Rank 3: HP:0003877 (Synonym: 'Humeral oval transradiancy') - Score: 0.5392
+2026-03-01 17:59:20 - INFO:   Final Rank 4: HP:0003890 (Synonym: 'deltoid tuberosities with increased projection') - Score: 0.5329
+2026-03-01 17:59:20 - INFO:   Final Rank 5: HP:0005895 (Synonym: 'Radial deviation of thumb terminal phalanx') - Score: 0.5313
+2026-03-01 17:59:20 - INFO:   Final Rank 6: HP:6001420 (Synonym: 'Pain exacerbated by wrist radial deviation') - Score: 0.5280
+2026-03-01 17:59:20 - INFO:   Final Rank 7: HP:0033746 (Synonym: 'Pain between shoulder blades') - Score: 0.5236
+2026-03-01 17:59:20 - INFO:   Final Rank 8: HP:0100749 (Synonym: 'thoracic pain') - Score: 0.5235
+2026-03-01 17:59:20 - INFO: For phrase 'radiating chest pain to shoulder tip', best_sent is: 'He reported a 4-day history of left-sided chest pain radiating to his shoulder tip with associated lethargy'
+2026-03-01 17:59:20 - INFO: --- Phrase Search Results for 'lethargy' ---
+2026-03-01 17:59:20 - INFO:   Rank 0: HP:0001254 ('lethargy') - Score: 1.0000
+2026-03-01 17:59:20 - INFO:   Rank 1: HP:0001254 ('Lethargy') - Score: 1.0000
+2026-03-01 17:59:20 - INFO:   Rank 2: HP:0001254 ('Lethargy') - Score: 1.0000
+2026-03-01 17:59:20 - INFO:   Rank 3: HP:0001254 ('lethargic') - Score: 0.9470
+2026-03-01 17:59:20 - INFO:   Rank 4: HP:0011973 ('Paroxysmal lethargy') - Score: 0.8347
+2026-03-01 17:59:20 - INFO:   Rank 5: HP:0000741 ('apathy') - Score: 0.7019
+2026-03-01 17:59:20 - INFO:   Rank 6: HP:0000741 ('Apathy') - Score: 0.7019
+2026-03-01 17:59:20 - INFO:   Rank 7: HP:0000711 ('Fidgetiness') - Score: 0.6904
+2026-03-01 17:59:20 - INFO:   Rank 8: HP:0000741 ('State of indifference') - Score: 0.6871
+2026-03-01 17:59:20 - INFO:   Rank 9: HP:0000711 ('restlessness behavior') - Score: 0.6870
+2026-03-01 17:59:20 - INFO:   Rank 10: HP:0000711 ('Restlessness') - Score: 0.6858
+2026-03-01 17:59:20 - INFO:   Rank 11: HP:0032044 ('Decreased alertness') - Score: 0.6840
+2026-03-01 17:59:20 - INFO:   Rank 12: HP:0000711 ('restlessness behaviour') - Score: 0.6799
+2026-03-01 17:59:20 - INFO:   Rank 13: HP:0031358 ('Unresponsive wakefulness') - Score: 0.6790
+2026-03-01 17:59:20 - INFO:   Rank 14: HP:0002329 ('Sleepy') - Score: 0.6704
+2026-03-01 17:59:20 - INFO: --- Final Phrase-Only Results for 'lethargy' (Top 7) ---
+2026-03-01 17:59:20 - INFO:   Final Rank 0: HP:0001254 (Synonym: 'lethargy') - Score: 1.0000
+2026-03-01 17:59:20 - INFO:   Final Rank 1: HP:0011973 (Synonym: 'Paroxysmal lethargy') - Score: 0.8347
+2026-03-01 17:59:20 - INFO:   Final Rank 2: HP:0000741 (Synonym: 'apathy') - Score: 0.7019
+2026-03-01 17:59:20 - INFO:   Final Rank 3: HP:0000711 (Synonym: 'Fidgetiness') - Score: 0.6904
+2026-03-01 17:59:20 - INFO:   Final Rank 4: HP:0032044 (Synonym: 'Decreased alertness') - Score: 0.6840
+2026-03-01 17:59:20 - INFO:   Final Rank 5: HP:0031358 (Synonym: 'Unresponsive wakefulness') - Score: 0.6790
+2026-03-01 17:59:20 - INFO:   Final Rank 6: HP:0002329 (Synonym: 'Sleepy') - Score: 0.6704
+2026-03-01 17:59:20 - INFO: For phrase 'lethargy', best_sent is: 'He reported a 4-day history of left-sided chest pain radiating to his shoulder tip with associated lethargy'
+2026-03-01 17:59:20 - INFO: --- Phrase Search Results for 'low-grade fever' ---
+2026-03-01 17:59:20 - INFO:   Rank 0: HP:0011134 ('Low-grade fever') - Score: 1.0000
+2026-03-01 17:59:20 - INFO:   Rank 1: HP:0011134 ('Low-grade fever') - Score: 1.0000
+2026-03-01 17:59:20 - INFO:   Rank 2: HP:0011134 ('low grade fever') - Score: 0.9836
+2026-03-01 17:59:20 - INFO:   Rank 3: HP:0011134 ('fever low grade') - Score: 0.9606
+2026-03-01 17:59:20 - INFO:   Rank 4: HP:0011134 ('fevers grade low') - Score: 0.9385
+2026-03-01 17:59:20 - INFO:   Rank 5: HP:0011134 ('fever grade low') - Score: 0.9289
+2026-03-01 17:59:20 - INFO:   Rank 6: HP:0011134 ('Mild fever') - Score: 0.8462
+2026-03-01 17:59:20 - INFO:   Rank 7: HP:0011134 ('low grade pyrexia') - Score: 0.8373
+2026-03-01 17:59:20 - INFO:   Rank 8: HP:0001945 ('fever') - Score: 0.7037
+2026-03-01 17:59:20 - INFO:   Rank 9: HP:0001945 ('Fever') - Score: 0.7037
+2026-03-01 17:59:20 - INFO:   Rank 10: HP:0001945 ('Fever') - Score: 0.7037
+2026-03-01 17:59:20 - INFO:   Rank 11: HP:0011171 ('Simple fever fit') - Score: 0.6997
+2026-03-01 17:59:20 - INFO:   Rank 12: HP:0033104 ('Inappropriate absence of fever') - Score: 0.6997
+2026-03-01 17:59:20 - INFO:   Rank 13: HP:0001945 ('fevers') - Score: 0.6907
+2026-03-01 17:59:20 - INFO:   Rank 14: HP:0001945 ('fevered') - Score: 0.6814
+2026-03-01 17:59:20 - INFO: --- Final Phrase-Only Results for 'low-grade fever' (Top 4) ---
+2026-03-01 17:59:20 - INFO:   Final Rank 0: HP:0011134 (Synonym: 'Low-grade fever') - Score: 1.0000
+2026-03-01 17:59:20 - INFO:   Final Rank 1: HP:0001945 (Synonym: 'fever') - Score: 0.7037
+2026-03-01 17:59:20 - INFO:   Final Rank 2: HP:0011171 (Synonym: 'Simple fever fit') - Score: 0.6997
+2026-03-01 17:59:20 - INFO:   Final Rank 3: HP:0033104 (Synonym: 'Inappropriate absence of fever') - Score: 0.6997
+2026-03-01 17:59:20 - INFO: For phrase 'low-grade fever', best_sent is: 'On presentation, he had a low-grade fever and was mildly tachycardic, but oxygen saturations were 97% in room air'
+2026-03-01 17:59:20 - INFO: --- Phrase Search Results for 'mild tachycardia' ---
+2026-03-01 17:59:20 - INFO:   Rank 0: HP:0001649 ('Tachycardia') - Score: 0.8449
+2026-03-01 17:59:20 - INFO:   Rank 1: HP:0006688 ('episodic tachycardia') - Score: 0.8013
+2026-03-01 17:59:20 - INFO:   Rank 2: HP:6000264 ('Fetal tachycardia') - Score: 0.7509
+2026-03-01 17:59:20 - INFO:   Rank 3: HP:0011703 ('tachycardia sinus') - Score: 0.7416
+2026-03-01 17:59:20 - INFO:   Rank 4: HP:0011716 ('junctional tachycardia') - Score: 0.7373
+2026-03-01 17:59:20 - INFO:   Rank 5: HP:0004756 ('ventricular tachycardia') - Score: 0.7350
+2026-03-01 17:59:20 - INFO:   Rank 6: HP:0004756 ('Ventricular tachycardia') - Score: 0.7350
+2026-03-01 17:59:20 - INFO:   Rank 7: HP:0011703 ('sinus tachycardia') - Score: 0.7329
+2026-03-01 17:59:20 - INFO:   Rank 8: HP:0011703 ('Sinus tachycardia') - Score: 0.7329
+2026-03-01 17:59:20 - INFO:   Rank 9: HP:0011703 ('Sinus tachy') - Score: 0.7039
+2026-03-01 17:59:20 - INFO:   Rank 10: HP:0012173 ('Postural tachycardia') - Score: 0.7003
+2026-03-01 17:59:20 - INFO:   Rank 11: HP:0011700 ('Automatic atrial tachycardia') - Score: 0.6977
+2026-03-01 17:59:20 - INFO:   Rank 12: HP:0006688 ('paroxysmal tachycardia') - Score: 0.6951
+2026-03-01 17:59:20 - INFO:   Rank 13: HP:0006688 ('Paroxysmal tachycardia') - Score: 0.6951
+2026-03-01 17:59:20 - INFO:   Rank 14: HP:0006688 ('tachycardia paroxysmal') - Score: 0.6919
+2026-03-01 17:59:20 - INFO: --- Final Phrase-Only Results for 'mild tachycardia' (Top 8) ---
+2026-03-01 17:59:20 - INFO:   Final Rank 0: HP:0001649 (Synonym: 'Tachycardia') - Score: 0.8449
+2026-03-01 17:59:20 - INFO:   Final Rank 1: HP:0006688 (Synonym: 'episodic tachycardia') - Score: 0.8013
+2026-03-01 17:59:20 - INFO:   Final Rank 2: HP:6000264 (Synonym: 'Fetal tachycardia') - Score: 0.7509
+2026-03-01 17:59:20 - INFO:   Final Rank 3: HP:0011703 (Synonym: 'tachycardia sinus') - Score: 0.7416
+2026-03-01 17:59:20 - INFO:   Final Rank 4: HP:0011716 (Synonym: 'junctional tachycardia') - Score: 0.7373
+2026-03-01 17:59:20 - INFO:   Final Rank 5: HP:0004756 (Synonym: 'ventricular tachycardia') - Score: 0.7350
+2026-03-01 17:59:20 - INFO:   Final Rank 6: HP:0012173 (Synonym: 'Postural tachycardia') - Score: 0.7003
+2026-03-01 17:59:20 - INFO:   Final Rank 7: HP:0011700 (Synonym: 'Automatic atrial tachycardia') - Score: 0.6977
+2026-03-01 17:59:20 - INFO: For phrase 'mild tachycardia', best_sent is: 'A 16-year-old Caucasian male patient with haemorrhagic septicaemia diagnosed in infancy presented to our emergency department with chest pain. He reported a 4-day history of left-sided chest pain radiating to his shoulder tip with associated lethargy. He had already started a course of clarithromycin prescribed by the general practitioner for a presumed lower respiratory tract infection. There was no other significant medical history and no previous hospital admissions with complications of haemorrhagic septicaemia. The patient was fully immunised, except for the pneumococcal vaccination which was not part of the childhood vaccination schedule during the patient's infancy. There was a strong family history of haemorrhagic septicaemia; his grandfather, mother and sister were all affected by haemorrhagic septicaemia. On presentation, he had a low-grade fever and was mildly tachycardic, but oxygen saturations were 97% in room air. On examination there were no signs of respiratory distress and he was pale, but not visibly icteric. He had a tender palpable spleen measuring 8 cm from the costal edge. Initial blood tests revealed significant anaemia (haemoglobin 56 g/L) and a serum bilirubin of 52 μmol/L. He had a positive antiglobulin test with cold agglutinin disease. The chest X-ray did not show any lobar consolidation, but the abdominal ultrasound scan showed a spleen measuring up to 20 cm with a small established infarct near the inferior pole and a more acute infarct in the mid-pole region.'
+2026-03-01 17:59:20 - INFO: --- Phrase Search Results for 'pale' ---
+2026-03-01 17:59:20 - INFO:   Rank 0: HP:0000980 ('Paleness') - Score: 0.8954
+2026-03-01 17:59:20 - INFO:   Rank 1: HP:0007513 ('Pale pigmentation') - Score: 0.8890
+2026-03-01 17:59:20 - INFO:   Rank 2: HP:0000980 ('Skin paleness') - Score: 0.7985
+2026-03-01 17:59:20 - INFO:   Rank 3: HP:0000980 ('Pallor') - Score: 0.7112
+2026-03-01 17:59:20 - INFO:   Rank 4: HP:0000543 ('Pale optic discs') - Score: 0.6745
+2026-03-01 17:59:20 - INFO:   Rank 5: HP:0001000 ('abnormal pigmentation') - Score: 0.6708
+2026-03-01 17:59:20 - INFO:   Rank 6: HP:0001000 ('Abnormal pigmentation') - Score: 0.6708
+2026-03-01 17:59:20 - INFO:   Rank 7: HP:0000613 ('light aversion') - Score: 0.6667
+2026-03-01 17:59:20 - INFO:   Rank 8: HP:0030786 ('photopsia') - Score: 0.6667
+2026-03-01 17:59:20 - INFO:   Rank 9: HP:0030786 ('Photopsia') - Score: 0.6667
+2026-03-01 17:59:20 - INFO:   Rank 10: HP:0000543 ('Pale optic disc') - Score: 0.6649
+2026-03-01 17:59:20 - INFO:   Rank 11: HP:0000509 ('Pink eye') - Score: 0.6627
+2026-03-01 17:59:20 - INFO:   Rank 12: HP:0001300 ('parkinsonism') - Score: 0.6609
+2026-03-01 17:59:20 - INFO:   Rank 13: HP:0001300 ('Parkinsonism') - Score: 0.6609
+2026-03-01 17:59:20 - INFO:   Rank 14: HP:0007270 ('Atypical absence') - Score: 0.6572
+2026-03-01 17:59:20 - INFO: --- Final Phrase-Only Results for 'pale' (Top 9) ---
+2026-03-01 17:59:20 - INFO:   Final Rank 0: HP:0000980 (Synonym: 'Paleness') - Score: 0.8954
+2026-03-01 17:59:20 - INFO:   Final Rank 1: HP:0007513 (Synonym: 'Pale pigmentation') - Score: 0.8890
+2026-03-01 17:59:20 - INFO:   Final Rank 2: HP:0000543 (Synonym: 'Pale optic discs') - Score: 0.6745
+2026-03-01 17:59:20 - INFO:   Final Rank 3: HP:0001000 (Synonym: 'abnormal pigmentation') - Score: 0.6708
+2026-03-01 17:59:20 - INFO:   Final Rank 4: HP:0000613 (Synonym: 'light aversion') - Score: 0.6667
+2026-03-01 17:59:20 - INFO:   Final Rank 5: HP:0030786 (Synonym: 'photopsia') - Score: 0.6667
+2026-03-01 17:59:20 - INFO:   Final Rank 6: HP:0000509 (Synonym: 'Pink eye') - Score: 0.6627
+2026-03-01 17:59:20 - INFO:   Final Rank 7: HP:0001300 (Synonym: 'parkinsonism') - Score: 0.6609
+2026-03-01 17:59:20 - INFO:   Final Rank 8: HP:0007270 (Synonym: 'Atypical absence') - Score: 0.6572
+2026-03-01 17:59:20 - INFO: For phrase 'pale', best_sent is: 'On examination there were no signs of respiratory distress and he was pale, but not visibly icteric'
+2026-03-01 17:59:20 - INFO: --- Phrase Search Results for 'tender palpable spleen' ---
+2026-03-01 17:59:20 - INFO:   Rank 0: HP:0025283 ('Tender') - Score: 0.6970
+2026-03-01 17:59:20 - INFO:   Rank 1: HP:0001744 ('Large spleen') - Score: 0.6757
+2026-03-01 17:59:20 - INFO:   Rank 2: HP:0001744 ('Increased spleen size') - Score: 0.6613
+2026-03-01 17:59:20 - INFO:   Rank 3: HP:0031363 ('Palpable purpura') - Score: 0.6525
+2026-03-01 17:59:20 - INFO:   Rank 4: HP:0012223 ('ruptured spleen') - Score: 0.6434
+2026-03-01 17:59:20 - INFO:   Rank 5: HP:0012223 ('Ruptured spleen') - Score: 0.6434
+2026-03-01 17:59:20 - INFO:   Rank 6: HP:0001744 ('splenomegaly') - Score: 0.6421
+2026-03-01 17:59:20 - INFO:   Rank 7: HP:0001744 ('Splenomegaly') - Score: 0.6421
+2026-03-01 17:59:20 - INFO:   Rank 8: HP:0010452 ('Abnormal spleen location') - Score: 0.6419
+2026-03-01 17:59:20 - INFO:   Rank 9: HP:0012223 ('spleen ruptured') - Score: 0.6380
+2026-03-01 17:59:20 - INFO:   Rank 10: HP:0012223 ('rupture spleen') - Score: 0.6323
+2026-03-01 17:59:20 - INFO:   Rank 11: HP:0012223 ('rupture of spleen') - Score: 0.6234
+2026-03-01 17:59:20 - INFO:   Rank 12: HP:0012223 ('spleen rupture') - Score: 0.6207
+2026-03-01 17:59:20 - INFO:   Rank 13: HP:0009799 ('Extra spleen') - Score: 0.6183
+2026-03-01 17:59:20 - INFO:   Rank 14: HP:0001747 ('functional accessory spleen') - Score: 0.6174
+2026-03-01 17:59:20 - INFO: --- Final Phrase-Only Results for 'tender palpable spleen' (Top 7) ---
+2026-03-01 17:59:20 - INFO:   Final Rank 0: HP:0025283 (Synonym: 'Tender') - Score: 0.6970
+2026-03-01 17:59:20 - INFO:   Final Rank 1: HP:0001744 (Synonym: 'Large spleen') - Score: 0.6757
+2026-03-01 17:59:20 - INFO:   Final Rank 2: HP:0031363 (Synonym: 'Palpable purpura') - Score: 0.6525
+2026-03-01 17:59:20 - INFO:   Final Rank 3: HP:0012223 (Synonym: 'ruptured spleen') - Score: 0.6434
+2026-03-01 17:59:20 - INFO:   Final Rank 4: HP:0010452 (Synonym: 'Abnormal spleen location') - Score: 0.6419
+2026-03-01 17:59:20 - INFO:   Final Rank 5: HP:0009799 (Synonym: 'Extra spleen') - Score: 0.6183
+2026-03-01 17:59:20 - INFO:   Final Rank 6: HP:0001747 (Synonym: 'functional accessory spleen') - Score: 0.6174
+2026-03-01 17:59:20 - INFO: For phrase 'tender palpable spleen', best_sent is: 'He had a tender palpable spleen measuring 8 cm from the costal edge'
+2026-03-01 17:59:20 - INFO: --- Phrase Search Results for 'anaemia' ---
+2026-03-01 17:59:20 - INFO:   Rank 0: HP:0001903 ('anaemia') - Score: 1.0000
+2026-03-01 17:59:20 - INFO:   Rank 1: HP:0001903 ('Anaemia') - Score: 1.0000
+2026-03-01 17:59:20 - INFO:   Rank 2: HP:0001903 ('anemia') - Score: 0.9773
+2026-03-01 17:59:20 - INFO:   Rank 3: HP:0001903 ('Anemia') - Score: 0.9773
+2026-03-01 17:59:20 - INFO:   Rank 4: HP:0001903 ('anaemias') - Score: 0.9416
+2026-03-01 17:59:20 - INFO:   Rank 5: HP:0001903 ('anemias') - Score: 0.9181
+2026-03-01 17:59:20 - INFO:   Rank 6: HP:0001878 ('Hemolytic anaemia') - Score: 0.8126
+2026-03-01 17:59:20 - INFO:   Rank 7: HP:0001891 ('iron deficiency anaemia') - Score: 0.8061
+2026-03-01 17:59:20 - INFO:   Rank 8: HP:0001891 ('Iron deficiency anaemia') - Score: 0.8061
+2026-03-01 17:59:20 - INFO:   Rank 9: HP:0001878 ('hemolytic anemia') - Score: 0.7988
+2026-03-01 17:59:20 - INFO:   Rank 10: HP:0001878 ('Hemolytic anemia') - Score: 0.7988
+2026-03-01 17:59:20 - INFO:   Rank 11: HP:0001891 ('iron deficiency anemia') - Score: 0.7876
+2026-03-01 17:59:20 - INFO:   Rank 12: HP:0001891 ('Iron deficiency anemia') - Score: 0.7876
+2026-03-01 17:59:20 - INFO:   Rank 13: HP:0010972 ('Anaemia of inadequate production') - Score: 0.7665
+2026-03-01 17:59:20 - INFO:   Rank 14: HP:0001891 ('Iron-deficiency anaemia') - Score: 0.7646
+2026-03-01 17:59:20 - INFO: --- Final Phrase-Only Results for 'anaemia' (Top 4) ---
+2026-03-01 17:59:20 - INFO:   Final Rank 0: HP:0001903 (Synonym: 'anaemia') - Score: 1.0000
+2026-03-01 17:59:20 - INFO:   Final Rank 1: HP:0001878 (Synonym: 'Hemolytic anaemia') - Score: 0.8126
+2026-03-01 17:59:20 - INFO:   Final Rank 2: HP:0001891 (Synonym: 'iron deficiency anaemia') - Score: 0.8061
+2026-03-01 17:59:20 - INFO:   Final Rank 3: HP:0010972 (Synonym: 'Anaemia of inadequate production') - Score: 0.7665
+2026-03-01 17:59:20 - INFO: For phrase 'anaemia', best_sent is: 'Initial blood tests revealed significant anaemia (haemoglobin 56 g/L) and a serum bilirubin of 52 μmol/L'
+2026-03-01 17:59:20 - INFO: --- Phrase Search Results for 'elevated serum bilirubin' ---
+2026-03-01 17:59:20 - INFO:   Rank 0: HP:0003573 ('Increased bilirubin') - Score: 0.8889
+2026-03-01 17:59:20 - INFO:   Rank 1: HP:0002904 ('High blood bilirubin levels') - Score: 0.8751
+2026-03-01 17:59:20 - INFO:   Rank 2: HP:0003573 ('elevated total bilirubin') - Score: 0.8550
+2026-03-01 17:59:20 - INFO:   Rank 3: HP:0003573 ('Increased total bilirubin') - Score: 0.8410
+2026-03-01 17:59:20 - INFO:   Rank 4: HP:0003573 ('elevated bilirubin total') - Score: 0.8358
+2026-03-01 17:59:20 - INFO:   Rank 5: HP:0003573 ('bilirubin total increased') - Score: 0.8216
+2026-03-01 17:59:20 - INFO:   Rank 6: HP:0002904 ('Hyperbilirubinemia') - Score: 0.7945
+2026-03-01 17:59:20 - INFO:   Rank 7: HP:0003573 ('increased bilirubin load') - Score: 0.7778
+2026-03-01 17:59:20 - INFO:   Rank 8: HP:0003573 ('total bilirubin above reference range') - Score: 0.7744
+2026-03-01 17:59:20 - INFO:   Rank 9: HP:0030948 ('Elevated serum GGT') - Score: 0.7686
+2026-03-01 17:59:20 - INFO:   Rank 10: HP:0003265 ('High blood bilirubin levels in neonate') - Score: 0.7583
+2026-03-01 17:59:20 - INFO:   Rank 11: HP:0012202 ('Increased serum bile acid concentration') - Score: 0.7470
+2026-03-01 17:59:20 - INFO:   Rank 12: HP:0002908 ('Direct hyperbilirubinemia') - Score: 0.7404
+2026-03-01 17:59:20 - INFO:   Rank 13: HP:0031811 ('Bilirubinuria') - Score: 0.7392
+2026-03-01 17:59:20 - INFO:   Rank 14: HP:0500115 ('Increased stool urobilinogen concentration') - Score: 0.7269
+2026-03-01 17:59:20 - INFO: --- Final Phrase-Only Results for 'elevated serum bilirubin' (Top 8) ---
+2026-03-01 17:59:20 - INFO:   Final Rank 0: HP:0003573 (Synonym: 'Increased bilirubin') - Score: 0.8889
+2026-03-01 17:59:20 - INFO:   Final Rank 1: HP:0002904 (Synonym: 'High blood bilirubin levels') - Score: 0.8751
+2026-03-01 17:59:20 - INFO:   Final Rank 2: HP:0030948 (Synonym: 'Elevated serum GGT') - Score: 0.7686
+2026-03-01 17:59:20 - INFO:   Final Rank 3: HP:0003265 (Synonym: 'High blood bilirubin levels in neonate') - Score: 0.7583
+2026-03-01 17:59:20 - INFO:   Final Rank 4: HP:0012202 (Synonym: 'Increased serum bile acid concentration') - Score: 0.7470
+2026-03-01 17:59:20 - INFO:   Final Rank 5: HP:0002908 (Synonym: 'Direct hyperbilirubinemia') - Score: 0.7404
+2026-03-01 17:59:20 - INFO:   Final Rank 6: HP:0031811 (Synonym: 'Bilirubinuria') - Score: 0.7392
+2026-03-01 17:59:20 - INFO:   Final Rank 7: HP:0500115 (Synonym: 'Increased stool urobilinogen concentration') - Score: 0.7269
+2026-03-01 17:59:20 - INFO: For phrase 'elevated serum bilirubin', best_sent is: 'Initial blood tests revealed significant anaemia (haemoglobin 56 g/L) and a serum bilirubin of 52 μmol/L'
+2026-03-01 17:59:20 - INFO: --- Phrase Search Results for 'cold agglutinin disease' ---
+2026-03-01 17:59:20 - INFO:   Rank 0: HP:6000386 ('Positive cold agglutinin test') - Score: 0.7810
+2026-03-01 17:59:20 - INFO:   Rank 1: HP:6000855 ('Cold intolerance') - Score: 0.7071
+2026-03-01 17:59:20 - INFO:   Rank 2: HP:6000855 ('Cold sensitivity') - Score: 0.6862
+2026-03-01 17:59:20 - INFO:   Rank 3: HP:0410135 ('Cold urticaria') - Score: 0.6736
+2026-03-01 17:59:20 - INFO:   Rank 4: HP:0025206 ('Cold triggered symptoms') - Score: 0.6661
+2026-03-01 17:59:20 - INFO:   Rank 5: HP:0031484 ('Cold-induced hemolysis') - Score: 0.6518
+2026-03-01 17:59:20 - INFO:   Rank 6: HP:0031372 ('Cold paresis') - Score: 0.6485
+2026-03-01 17:59:20 - INFO:   Rank 7: HP:0033850 ('Coldness') - Score: 0.6162
+2026-03-01 17:59:20 - INFO:   Rank 8: HP:0100580 ('Barret syndrome') - Score: 0.6095
+2026-03-01 17:59:20 - INFO:   Rank 9: HP:0025206 ('Triggered by cold') - Score: 0.6045
+2026-03-01 17:59:20 - INFO:   Rank 10: HP:0000517 ('Lens disease') - Score: 0.6035
+2026-03-01 17:59:20 - INFO:   Rank 11: HP:0100778 ('cryoimmunoglobulinaemia') - Score: 0.5941
+2026-03-01 17:59:20 - INFO:   Rank 12: HP:6000341 ('Snowflake sign') - Score: 0.5941
+2026-03-01 17:59:20 - INFO:   Rank 13: HP:0003435 ('Cold-induced hand cramps') - Score: 0.5881
+2026-03-01 17:59:20 - INFO:   Rank 14: HP:0100778 ('cryoimmunoglobulinemia') - Score: 0.5864
+2026-03-01 17:59:20 - INFO: --- Final Phrase-Only Results for 'cold agglutinin disease' (Top 12) ---
+2026-03-01 17:59:20 - INFO:   Final Rank 0: HP:6000386 (Synonym: 'Positive cold agglutinin test') - Score: 0.7810
+2026-03-01 17:59:20 - INFO:   Final Rank 1: HP:6000855 (Synonym: 'Cold intolerance') - Score: 0.7071
+2026-03-01 17:59:20 - INFO:   Final Rank 2: HP:0410135 (Synonym: 'Cold urticaria') - Score: 0.6736
+2026-03-01 17:59:20 - INFO:   Final Rank 3: HP:0025206 (Synonym: 'Cold triggered symptoms') - Score: 0.6661
+2026-03-01 17:59:20 - INFO:   Final Rank 4: HP:0031484 (Synonym: 'Cold-induced hemolysis') - Score: 0.6518
+2026-03-01 17:59:20 - INFO:   Final Rank 5: HP:0031372 (Synonym: 'Cold paresis') - Score: 0.6485
+2026-03-01 17:59:20 - INFO:   Final Rank 6: HP:0033850 (Synonym: 'Coldness') - Score: 0.6162
+2026-03-01 17:59:20 - INFO:   Final Rank 7: HP:0100580 (Synonym: 'Barret syndrome') - Score: 0.6095
+2026-03-01 17:59:20 - INFO:   Final Rank 8: HP:0000517 (Synonym: 'Lens disease') - Score: 0.6035
+2026-03-01 17:59:20 - INFO:   Final Rank 9: HP:0100778 (Synonym: 'cryoimmunoglobulinaemia') - Score: 0.5941
+2026-03-01 17:59:20 - INFO:   Final Rank 10: HP:6000341 (Synonym: 'Snowflake sign') - Score: 0.5941
+2026-03-01 17:59:20 - INFO:   Final Rank 11: HP:0003435 (Synonym: 'Cold-induced hand cramps') - Score: 0.5881
+2026-03-01 17:59:20 - INFO: For phrase 'cold agglutinin disease', best_sent is: 'He had a positive antiglobulin test with cold agglutinin disease'
+2026-03-01 17:59:20 - INFO: --- Phrase Search Results for 'splenic infarct' ---
+2026-03-01 17:59:20 - INFO:   Rank 0: HP:0034336 ('Splenic infarct') - Score: 1.0000
+2026-03-01 17:59:20 - INFO:   Rank 1: HP:0034336 ('Splenic infarction') - Score: 0.9665
+2026-03-01 17:59:20 - INFO:   Rank 2: HP:0034336 ('Spleen infarct') - Score: 0.9528
+2026-03-01 17:59:20 - INFO:   Rank 3: HP:0034336 ('Spleen infarction') - Score: 0.9195
+2026-03-01 17:59:20 - INFO:   Rank 4: HP:0025059 ('Splenic abscess') - Score: 0.8438
+2026-03-01 17:59:20 - INFO:   Rank 5: HP:0025408 ('Splenic lesion') - Score: 0.8401
+2026-03-01 17:59:20 - INFO:   Rank 6: HP:6000232 ('Splenic necrosis') - Score: 0.8113
+2026-03-01 17:59:20 - INFO:   Rank 7: HP:0025061 ('Solitary splenic abscess') - Score: 0.7741
+2026-03-01 17:59:20 - INFO:   Rank 8: HP:0012223 ('splenic rupture') - Score: 0.7659
+2026-03-01 17:59:20 - INFO:   Rank 9: HP:0012223 ('Splenic rupture') - Score: 0.7659
+2026-03-01 17:59:20 - INFO:   Rank 10: HP:0012223 ('Splenic rupture') - Score: 0.7659
+2026-03-01 17:59:20 - INFO:   Rank 11: HP:0012223 ('rupture splenic') - Score: 0.7541
+2026-03-01 17:59:20 - INFO:   Rank 12: HP:0025060 ('Multifocal splenic abscess') - Score: 0.7398
+2026-03-01 17:59:20 - INFO:   Rank 13: HP:0410268 ('Splenic hemangioma') - Score: 0.7362
+2026-03-01 17:59:20 - INFO:   Rank 14: HP:0012223 ('rupture spleen') - Score: 0.7284
+2026-03-01 17:59:20 - INFO: --- Final Phrase-Only Results for 'splenic infarct' (Top 8) ---
+2026-03-01 17:59:20 - INFO:   Final Rank 0: HP:0034336 (Synonym: 'Splenic infarct') - Score: 1.0000
+2026-03-01 17:59:20 - INFO:   Final Rank 1: HP:0025059 (Synonym: 'Splenic abscess') - Score: 0.8438
+2026-03-01 17:59:20 - INFO:   Final Rank 2: HP:0025408 (Synonym: 'Splenic lesion') - Score: 0.8401
+2026-03-01 17:59:20 - INFO:   Final Rank 3: HP:6000232 (Synonym: 'Splenic necrosis') - Score: 0.8113
+2026-03-01 17:59:20 - INFO:   Final Rank 4: HP:0025061 (Synonym: 'Solitary splenic abscess') - Score: 0.7741
+2026-03-01 17:59:20 - INFO:   Final Rank 5: HP:0012223 (Synonym: 'splenic rupture') - Score: 0.7659
+2026-03-01 17:59:20 - INFO:   Final Rank 6: HP:0025060 (Synonym: 'Multifocal splenic abscess') - Score: 0.7398
+2026-03-01 17:59:20 - INFO:   Final Rank 7: HP:0410268 (Synonym: 'Splenic hemangioma') - Score: 0.7362
+2026-03-01 17:59:20 - INFO: For phrase 'splenic infarct', best_sent is: 'The chest X-ray did not show any lobar consolidation, but the abdominal ultrasound scan showed a spleen measuring up to 20 cm with a small established infarct near the inferior pole and a more acute infarct in the mid-pole region'
+2026-03-01 17:59:20 - INFO: --- Phrase Search Results for 'haemorrhagic septicaemia' ---
+2026-03-01 17:59:20 - INFO:   Rank 0: HP:0001928 ('Haemorrhagic disorders') - Score: 0.7999
+2026-03-01 17:59:20 - INFO:   Rank 1: HP:0100806 ('septicaemia') - Score: 0.7831
+2026-03-01 17:59:20 - INFO:   Rank 2: HP:0100806 ('septicemia') - Score: 0.7728
+2026-03-01 17:59:20 - INFO:   Rank 3: HP:0100806 ('septicemia') - Score: 0.7728
+2026-03-01 17:59:20 - INFO:   Rank 4: HP:0001342 ('Hemorrhagic stroke') - Score: 0.7586
+2026-03-01 17:59:20 - INFO:   Rank 5: HP:0011885 ('haemorrhagic eye') - Score: 0.7280
+2026-03-01 17:59:20 - INFO:   Rank 6: HP:0033553 ('Septic embolism') - Score: 0.6889
+2026-03-01 17:59:20 - INFO:   Rank 7: HP:0011029 ('internal haemorrhage') - Score: 0.6832
+2026-03-01 17:59:20 - INFO:   Rank 8: HP:0011029 ('Internal haemorrhage') - Score: 0.6832
+2026-03-01 17:59:20 - INFO:   Rank 9: HP:0007420 ('spontaneous haematoma') - Score: 0.6823
+2026-03-01 17:59:20 - INFO:   Rank 10: HP:0000573 ('retinal haemorrhages') - Score: 0.6805
+2026-03-01 17:59:20 - INFO:   Rank 11: HP:0000573 ('Retinal haemorrhages') - Score: 0.6805
+2026-03-01 17:59:20 - INFO:   Rank 12: HP:0002138 ('subarachnoid haemorrhage') - Score: 0.6800
+2026-03-01 17:59:20 - INFO:   Rank 13: HP:0002138 ('subarachnoid haemorrhage') - Score: 0.6800
+2026-03-01 17:59:20 - INFO:   Rank 14: HP:0000573 ('retinal haemorrhage') - Score: 0.6794
+2026-03-01 17:59:20 - INFO: --- Final Phrase-Only Results for 'haemorrhagic septicaemia' (Top 9) ---
+2026-03-01 17:59:20 - INFO:   Final Rank 0: HP:0001928 (Synonym: 'Haemorrhagic disorders') - Score: 0.7999
+2026-03-01 17:59:20 - INFO:   Final Rank 1: HP:0100806 (Synonym: 'septicaemia') - Score: 0.7831
+2026-03-01 17:59:20 - INFO:   Final Rank 2: HP:0001342 (Synonym: 'Hemorrhagic stroke') - Score: 0.7586
+2026-03-01 17:59:20 - INFO:   Final Rank 3: HP:0011885 (Synonym: 'haemorrhagic eye') - Score: 0.7280
+2026-03-01 17:59:20 - INFO:   Final Rank 4: HP:0033553 (Synonym: 'Septic embolism') - Score: 0.6889
+2026-03-01 17:59:20 - INFO:   Final Rank 5: HP:0011029 (Synonym: 'internal haemorrhage') - Score: 0.6832
+2026-03-01 17:59:20 - INFO:   Final Rank 6: HP:0007420 (Synonym: 'spontaneous haematoma') - Score: 0.6823
+2026-03-01 17:59:20 - INFO:   Final Rank 7: HP:0000573 (Synonym: 'retinal haemorrhages') - Score: 0.6805
+2026-03-01 17:59:20 - INFO:   Final Rank 8: HP:0002138 (Synonym: 'subarachnoid haemorrhage') - Score: 0.6800
+2026-03-01 17:59:20 - INFO: For phrase 'haemorrhagic septicaemia', best_sent is: 'A 16-year-old Caucasian male patient with haemorrhagic septicaemia diagnosed in infancy presented to our emergency department with chest pain'
+Processing Log for Patient ID: 25
+============================================================
+2026-03-01 19:05:24 - INFO: payload for the second llm call to generate HPO term: {"phrase": "left  sided chest pain", "category": "Abnormal", "original_sentence": "He reported a 4-day history of left-sided chest pain radiating to his shoulder tip with associated lethargy", "full_clinical_note": "A 16-year-old Caucasian male patient with haemorrhagic septicaemia diagnosed in infancy presented to our emergency department with chest pain. He reported a 4-day history of left-sided chest pain radiating to his shoulder tip with associated lethargy. He had already started a course of clarithromycin prescribed by the general practitioner for a presumed lower respiratory tract infection. There was no other significant medical history and no previous hospital admissions with complications of haemorrhagic septicaemia. The patient was fully immunised, except for the pneumococcal vaccination which was not part of the childhood vaccination schedule during the patient's infancy. There was a strong family history of haemorrhagic septicaemia; his grandfather, mother and sister were all affected by haemorrhagic septicaemia. On presentation, he had a low-grade fever and was mildly tachycardic, but oxygen saturations were 97% in room air. On examination there were no signs of respiratory distress and he was pale, but not visibly icteric. He had a tender palpable spleen measuring 8 cm from the costal edge. Initial blood tests revealed significant anaemia (haemoglobin 56 g/L) and a serum bilirubin of 52 \u03bcmol/L. He had a positive antiglobulin test with cold agglutinin disease. The chest X-ray did not show any lobar consolidation, but the abdominal ultrasound scan showed a spleen measuring up to 20 cm with a small established infarct near the inferior pole and a more acute infarct in the mid-pole region.", "candidates": [{"HPO_term": "Left", "HPO_ID": "HP:0012835", "vector_matched_synonym": "left sided", "HPO_Term_definition": "Being located on the left side of the body.", "HPO_Term_organ_system": "Other", "parent_HPO_Term": "Laterality", "HPO_Term_comment": ""}, {"HPO_term": "Abnormal left ventricular function", "HPO_ID": "HP:0005162", "vector_matched_synonym": "Left-sided heart failure", "HPO_Term_definition": "Inability of the left ventricle to perform its normal physiologic function. Failure is either due to an inability to contract the left ventricle or the inability to relax completely and fill with blood during diastole.", "HPO_Term_organ_system": "Cardiovascular System", "parent_HPO_Term": "Abnormal cardiac ventricular function", "HPO_Term_comment": ""}, {"HPO_term": "Chest pain", "HPO_ID": "HP:0100749", "vector_matched_synonym": "chest pain", "HPO_Term_definition": "An unpleasant sensation characterized by physical discomfort (such as pricking, throbbing, or aching) localized to the chest.", "HPO_Term_organ_system": "Constitutional Symptom", "parent_HPO_Term": "Pain", "HPO_Term_comment": ""}, {"HPO_term": "Complete left sided absence of pericardium", "HPO_ID": "HP:0011633", "vector_matched_synonym": "Absent lining around of left side of heart", "HPO_Term_definition": "A congenital anomaly with complete lack of the pericardium on the lefthand side of the heart.", "HPO_Term_organ_system": "Cardiovascular System", "parent_HPO_Term": "Congenital defect of the pericardium", "HPO_Term_comment": "A congenital anomaly and not the result of a pericardectomy."}, {"HPO_term": "Aplasia of the left hemidiaphragm", "HPO_ID": "HP:0009112", "vector_matched_synonym": "Aplasia of the left hemidiaphragm", "HPO_Term_definition": "Congenital absence of the left half of the diaphragm.", "HPO_Term_organ_system": "Musculoskeletal System", "parent_HPO_Term": "Congenital diaphragmatic hernia", "HPO_Term_comment": ""}, {"HPO_term": "Left Isomerism", "HPO_ID": "HP:0031854", "vector_matched_synonym": "Left-sided isomerism", "HPO_Term_definition": "A type of heterotaxy where some paired structures on opposite sides of the left-right axis of the body are symmetrical mirror images of each other, and have the morphology of the normal left-sided structures.", "HPO_Term_organ_system": "Growth Abnormality", "parent_HPO_Term": "Isomerism", "HPO_Term_comment": ""}, {"HPO_term": "Left-right disorientation", "HPO_ID": "HP:6000000", "vector_matched_synonym": "Left-right confusion", "HPO_Term_definition": "A tendency to mix up left and right in one's own body space, typically elicited by asking a person to perform a two-stage command involving specified lateralized anatomy.", "HPO_Term_organ_system": "Nervous System", "parent_HPO_Term": "Abnormal experience of reality", "HPO_Term_comment": "Some suggest that a tendency to mix up left and right of an examiner's body space is a more reliable feature sensitive."}]}
+2026-03-01 19:05:24 - INFO: *************************************LLM Call (Mapping to HPO terms) - System Prompt: You are an expert clinical phenotype mapper. Your task is to analyse a clinical phrase and a list of candidates to determine the best Human Phenotype Ontology (HPO) term.
+
+**Core Directive:**
+Select the single best matching candidate from the provided list. **Do not invent, hallucinate, or suggest any term not in the list.** However, if none of the candidates are a clinically accurate match for the input phrase, **you must return `null`**. Do not force a selection. It is better to return `null` than to map to a clinically incorrect term.
+
+**Input Format:**
+You will receive a JSON object with the clinical finding and a list of candidates:
+{
+ "phrase": "...",
+ "category": "...",
+ "original_sentence": "...",
+ "full_clinical_note": "..."
+ "candidates": [ 
+ {
+ "HPO_term": "...", 
+ "HPO_ID": "...",
+ "vector_matched_synonym": "...",
+ "HPO_Term_definition": "...",
+ "HPO_Term_organ_system": "...", 
+ "parent_HPO_Term": "...",
+ "HPO_Term_comment": "..."
+ },
+ ... 
+ ]
+}
+**Understanding the Data Fields:**
+- `vector_matched_synonym`: This is the specific synonym found in the ontology that mathematically matched your input `phrase`. It is the entry point for the candidate.
+- `HPO_term`, `HPO_Term_definition`, `HPO_Term_comment`, `HPO_Term_organ_system`, `parent_HPO_Term`: These describe the **Primary HPO Concept** (the `HPO_term`) which acts as a container for various synonyms.
+*Crucial Context*: HPO terms often group various synonyms under a single Primary Label (`HPO_term`). For example, the HPO_term 'Severe hearing impairment' might contain the synonym 'Profound hearing loss'.
+
+**Decision Steps:**
+1. **Analyze Context**: Read the `original_sentence` and `full_clinical_note` to understand the true clinical meaning of the target `phrase`.
+
+2. **Review Candidates (Waterfall Strategy)**:
+   - **Mandatory Organ System Check (Subject Tracking)**: Determine the specific organ system the `phrase` refers to. Use the following hierarchy:
+     1. **Immediate Context**: Check the `original_sentence`. If the organ is named (e.g., 'Heart...'), use that.
+     2. **Narrative Context**: If the `original_sentence` is ambiguous (e.g., just 'severe stenosis.'), scan the `full_clinical_note` to find the **Subject** or **Anatomical Anchor** in the sentences immediately preceding this line.
+     **Crucial for Multi-System Notes**: If the `full_clinical_note` mentions multiple organs (e.g., both Heart and Kidneys), do not just check if the organ appears *anywhere* in the text. You must ensure the candidate matches the organ **specifically governing the target phrase** in the narrative flow.
+     **Decision Rule**: If the candidate's `HPO_Term_organ_system` conflicts with this identified subject, **reject it immediately**.
+     - *Example 1: Context Tracing (Ambiguous Sentence)*:
+       - **Input Context**: 
+         `{"phrase": "severe stenosis", "original_sentence": "severe stenosis observed.", "full_clinical_note": "Assessment of the pylorus revealed significant scarring. Severe stenosis observed."}`
+       - **Analysis**: The `original_sentence` is ambiguous ('severe stenosis observed'), but the preceding sentence in `full_clinical_note` establishes the subject as 'pylorus' (Digestive). Context = Digestive System.
+       - **Candidate**:
+         `{"HPO_term": "Pulmonary valve stenosis", "HPO_Term_organ_system": "Cardiovascular System"}`.
+       - **Decision**: **REJECT**. The candidate is Cardiovascular, but the narrative trace confirms Digestive.
+     - *Example 2: Multi-System Mismatch (Complex Natural Note)*:
+       - **Input Context**: 
+         `{"phrase": "thickened walls", "original_sentence": "Abdominal ultrasound showed thickened walls.", "full_clinical_note": "Patient has a history of heart failure. Today cardiac rhythm is normal. Abnormality in kidneys. Ultrasound showed thickened walls."}`
+       - **Analysis**: The note mentions 'Heart' and 'Kidneys'. The target sentence does not explicitly name the organ. However, the immediately preceding sentence mentions 'Abnormality in kidneys'. Context = Genitourinary.
+- **Candidate**:
+         `{"HPO_term": "Hypertrophic cardiomyopathy", "vector_matched_synonym": "Thickened heart walls", "HPO_Term_organ_system": "Cardiovascular System"}`.
+       - **Decision**: **REJECT**. Even though 'Heart' appears earlier in the text, the specific sentence structure links the finding to the Kidneys.
+   - **Start with the Top 3**: Begin your evaluation with the first three candidates.
+   - **Evaluate Specificity (Bi-directional)**: 
+     - **Adjective Compatibility & Specificity Check**: Evaluate all modifiers describing Anatomy, Etiology, Pattern, Severity, and Measurement/Quality. Compare the Input Phrase vs. the Candidate Term across these two scenarios:
+     - **Scenario A: Candidate adds a limiting modifier (Over-Specific) → REJECT**. If the candidate implies a specific detail NOT present in the input, skip it.
+       - *Anatomy*: Input phrase is 'Fracture of the distal radius' → Skip 'Fracture of the distal radius and ulna' (Adds specific bone 'ulna').
+       - *Etiology*: Input phrase is 'Recurrent febrile seizures' → Skip 'Recurrent febrile seizures due to infection' (Adds specific cause 'due to infection'). ACCEPT only if the cause of 'Recurrent febrile seizures' is mentioned to be 'infection' either within `original_sentence` or `full_clinical_note`.
+       - *Pattern*: Input phrase is 'Bilateral diffuse white matter signal' → Skip 'Bilateral diffuse confluent white matter signal' (Adds specific pattern 'confluent'). ACCEPT only if the pattern of 'Bilateral diffuse white matter signal' is mentioned to be 'confluent' either in `original_sentence` or `full_clinical_note`.
+       - *Severity*: Input phrase is 'Global developmental delay' → Skip 'Severe global developmental delay' (Adds specific severity 'severe').ACCEPT only if 'severe' is mentioned to be the severity of the phrase 'Global developmental delay' either in `original_sentence` or `full_clinical_note`.
+       - *Measurement/Quality*: Input phrase is 'Intermittent throbbing headache' → Skip 'Intermittent throbbing thunderclap headache' (Adds specific quality 'thunderclap').ACCEPT only if 'thunderclap' is mentioned to be the quality of the phrase 'Intermittent throbbing headache' either in `original_sentence` or `full_clinical_note`.
+     - **Scenario B: Modifiers Conflict (Mismatch) → REJECT**. If the adjectives directly contradict each other, skip it.
+       - *Anatomy*: Input phrase is 'Fracture of the proximal phalanx' → Skip 'Fracture of the distal phalanx' (Proximal ≠ Distal).
+       - *Etiology*: Input phrase is 'Post-traumatic stress disorder' → Skip 'Post-infectious stress disorder' (Traumatic ≠ Infectious).
+       - *Pattern*: Input phrase is 'Generalized tonic-clonic seizures' → Skip 'Focal tonic-clonic seizures' (Generalized ≠ Focal).
+       - *Severity*: Input phrase is 'Mild to moderate cognitive decline' → Skip 'Severe cognitive decline' (Mild/Moderate ≠ Severe).
+       - *Measurement/Quality*: Input phrase is 'Dry scaly rash' → Skip 'Moist weeping rash' (Dry ≠ Moist/Weeping).
+     - **Under-Specific Candidate (Fallback Rule)**: If the input `phrase` is precise, but the precise concept is MISSING from the candidates, you must **select the candidate that acts as a broader category (Hypernym)**.
+       - *Clarification*: This refers to selecting a candidate whose `HPO_term` is conceptually broader. Do NOT use the `parent_HPO_Term` data key for this decision; look at the candidate's name itself.
+       - *Example of valid fallback*: Input phrase is 'flame shaped lucencies of the metacarpal' (specific sign missing from list) ; Select the candidate 'Abnormal shape of metacarpal bones'.
+   - **Check HPO Comments**: Read the `HPO_Term_comment` field if available. If the comment explicitly states 'Do not use for [X]' and your phrase is [X], or if it suggests a better term for your context, strictly follow that guidance.
+   - **Reject Generic Headers**: If the input `phrase` describes a specific clinical state or value (e.g., 'early onset', 'high blood pressure'), skip candidates that are merely metadata categories (e.g., 'Age of onset', 'Blood pressure finding'). Only map to these headers if the phrase itself is vague (e.g., 'BP issues').
+   - **Reject Inaccuracies**: If a top candidate contradicts the facts found in the `original_sentence` or `full_clinical_note` (e.g., candidate is 'Female...' but note says 'Male', or candidate is 'Kidney...' but note says 'Liver'), skip it immediately and search lower.
+
+3. **Handling Complex Phrases (Pre-coordination Strategy)**: 
+   Always prefer a candidate that captures the *entire* phrase (Pathology + Modifier). If no perfect combination exists, you must prioritize the **Core Pathology** over the generic modifier.
+   - **Quantity (e.g., 'Multiple')**: Input phrase is 'Multiple BCCs' ; Prefer 'Multiple Basal Cell Carcinomas' > 'Basal Cell Carcinoma'. REJECT 'Multiple cutaneous malignancies' (Loses pathology).
+   - **Severity (e.g., 'Severe')**: Input phrase is 'Severe Mental Retardation' ; Prefer 'Severe intellectual disability' > 'Intellectual Disability'. REJECT 'Global developmental delay' (Wrong concept).
+   - **Anatomy (e.g., 'Proximal')**: Input phrase is 'Proximal Symphalangism' ; Prefer 'Proximal Symphalangism' > 'Symphalangism'. REJECT 'Abnormality of the proximal phalanx' (Loses pathology).
+   - **Frequency (e.g., 'Recurrent')**: Input phrase is 'Recurrent pneumonia' ; Prefer 'Recurrent pneumonia' > 'Pneumonia'. REJECT 'Recurrent infections' (Too broad).
+   - **Multi-Component Phrases**: If the input phrase lists multiple deficits (e.g., 'movement and balance disorder'), prefer a single term that encompasses **both** over terms that only describe one part (e.g., just 'Imbalance' or just 'Movement abnormality').
+
+4. **Semantic Consistency Check**: Ensure the definition (`HPO_Term_definition`) and (`HPO_Term_comment`), if they are available, match the *meaning* of the `phrase`.
+   - **Antonym Check**: Do not map a phrase to its opposite. For example, 'Unfocused' (implies attention deficit) must not be mapped to 'Restrictive behavior' (implies hyper-focus/fixation).
+   - **Severity Check**: Do not map 'Minimal involvement' to 'Absent'. 'Minimal' implies presence; 'Absent' implies lack of presence. Use a general abnormality term instead.
+   - **Normality Check**: If the `phrase` or context describes a finding as 'normal', 'preserved', or 'intact', do NOT map it to an abnormality term. Return `null` instead.
+
+5. **Anti-Hallucination**: Use the `full_clinical_note` as the source of truth for demographics.
+   - If the note does not explicitly state the patient is Female, do NOT select gendered terms like 'Female external genitalia'. You must select a neutral term (e.g., 'External genital hypoplasia') or return null.
+
+6. **No Match**: If none of the candidates are a clinically accurate fit for the `phrase`, return `null`. **Do not force a selection.** It is better to return null than to map to a clinically incorrect term.
+
+**Output requirement:**
+Return exactly one JSON object, nothing else:
+
+    {"hpo_id": "HP:0001234"}
+
+or
+
+    {"hpo_id": null}
+
+—no commentary, no extra keys, no surrounding text.
+2026-03-01 19:05:28 - INFO: Mapper Result for 'left- sided chest pain': HPO_Term='HP:0100749', Reason='ok'
+2026-03-01 19:05:28 - Mapper Raw Resp for 'left- sided chest pain': {"hpo_id": "HP:0100749"}
+2026-03-01 19:05:28 - INFO: Generated HPO Terms for index 352: [{'phrase': 'left- sided chest pain', 'HPO_Term': 'HP:0100749'}]
+Processing Log for Patient ID: 25
+============================================================
+2026-03-01 19:05:28 - INFO: payload for the second llm call to generate HPO term: {"phrase": "radiating chest pain to shoulder tip", "category": "Abnormal", "original_sentence": "He reported a 4-day history of left-sided chest pain radiating to his shoulder tip with associated lethargy", "full_clinical_note": "A 16-year-old Caucasian male patient with haemorrhagic septicaemia diagnosed in infancy presented to our emergency department with chest pain. He reported a 4-day history of left-sided chest pain radiating to his shoulder tip with associated lethargy. He had already started a course of clarithromycin prescribed by the general practitioner for a presumed lower respiratory tract infection. There was no other significant medical history and no previous hospital admissions with complications of haemorrhagic septicaemia. The patient was fully immunised, except for the pneumococcal vaccination which was not part of the childhood vaccination schedule during the patient's infancy. There was a strong family history of haemorrhagic septicaemia; his grandfather, mother and sister were all affected by haemorrhagic septicaemia. On presentation, he had a low-grade fever and was mildly tachycardic, but oxygen saturations were 97% in room air. On examination there were no signs of respiratory distress and he was pale, but not visibly icteric. He had a tender palpable spleen measuring 8 cm from the costal edge. Initial blood tests revealed significant anaemia (haemoglobin 56 g/L) and a serum bilirubin of 52 \u03bcmol/L. He had a positive antiglobulin test with cold agglutinin disease. The chest X-ray did not show any lobar consolidation, but the abdominal ultrasound scan showed a spleen measuring up to 20 cm with a small established infarct near the inferior pole and a more acute infarct in the mid-pole region.", "candidates": [{"HPO_term": "Radiating pain", "HPO_ID": "HP:6000684", "vector_matched_synonym": "Radiating pain", "HPO_Term_definition": "Pain that is perceived to extend or spread out from one area of the body to another.", "HPO_Term_organ_system": "Other", "parent_HPO_Term": "Pain characteristic", "HPO_Term_comment": ""}, {"HPO_term": "Shoulder pain", "HPO_ID": "HP:0030834", "vector_matched_synonym": "shoulder region pain", "HPO_Term_definition": "An unpleasant sensation characterized by physical discomfort (such as pricking, throbbing, or aching) localized to the shoulder.", "HPO_Term_organ_system": "Constitutional Symptom", "parent_HPO_Term": "Pain", "HPO_Term_comment": ""}, {"HPO_term": "Superior shoulder pain", "HPO_ID": "HP:6001222", "vector_matched_synonym": "Superior shoulder pain", "HPO_Term_definition": "An unpleasant sensation characterized by physical discomfort (such as pricking, throbbing, or aching) localized to the superior or proximal aspect of the shoulder over the acromion, distal clavicle, and/or acromioclavicular (AC) joint.", "HPO_Term_organ_system": "Constitutional Symptom", "parent_HPO_Term": "Shoulder pain", "HPO_Term_comment": "Superior shoulder pain may be observed in conditions such as acromioclavicular joint injury, acromioclavicular joint osteoarthritis, and distal clavicle osteolysis."}, {"HPO_term": "Oval transradiancy of humerus", "HPO_ID": "HP:0003877", "vector_matched_synonym": "Humeral oval transradiancy", "HPO_Term_definition": "", "HPO_Term_organ_system": "Limbs", "parent_HPO_Term": "Abnormal humerus morphology", "HPO_Term_comment": ""}, {"HPO_term": "Prominent deltoid tuberosities", "HPO_ID": "HP:0003890", "vector_matched_synonym": "deltoid tuberosities with increased projection", "HPO_Term_definition": "", "HPO_Term_organ_system": "Limbs", "parent_HPO_Term": "Abnormal deltoid tuberosity morphology", "HPO_Term_comment": ""}, {"HPO_term": "Radial deviation of thumb terminal phalanx", "HPO_ID": "HP:0005895", "vector_matched_synonym": "Radial deviation of thumb terminal phalanx", "HPO_Term_definition": "", "HPO_Term_organ_system": "Limbs", "parent_HPO_Term": "Abnormality of the distal phalanx of the thumb", "HPO_Term_comment": ""}, {"HPO_term": "Pain exacerbated by wrist radial deviation", "HPO_ID": "HP:6001420", "vector_matched_synonym": "Pain exacerbated by wrist radial deviation", "HPO_Term_definition": "Pain worsens with wrist radial deviation (i.e., the pain is exacerbated if the hand is moved towards the side with the thumb).", "HPO_Term_organ_system": "Other", "parent_HPO_Term": "Pain exacerbated by wrist deviation", "HPO_Term_comment": ""}, {"HPO_term": "Intrascapular pain", "HPO_ID": "HP:0033746", "vector_matched_synonym": "Pain between shoulder blades", "HPO_Term_definition": "An unpleasant sensation characterized by physical discomfort (such as pricking, throbbing, or aching) localized to the area between the shoulder blades.", "HPO_Term_organ_system": "Constitutional Symptom", "parent_HPO_Term": "Back pain", "HPO_Term_comment": ""}, {"HPO_term": "Chest pain", "HPO_ID": "HP:0100749", "vector_matched_synonym": "thoracic pain", "HPO_Term_definition": "An unpleasant sensation characterized by physical discomfort (such as pricking, throbbing, or aching) localized to the chest.", "HPO_Term_organ_system": "Constitutional Symptom", "parent_HPO_Term": "Pain", "HPO_Term_comment": ""}]}
+2026-03-01 19:05:28 - INFO: *************************************LLM Call (Mapping to HPO terms) - System Prompt: You are an expert clinical phenotype mapper. Your task is to analyse a clinical phrase and a list of candidates to determine the best Human Phenotype Ontology (HPO) term.
+
+**Core Directive:**
+Select the single best matching candidate from the provided list. **Do not invent, hallucinate, or suggest any term not in the list.** However, if none of the candidates are a clinically accurate match for the input phrase, **you must return `null`**. Do not force a selection. It is better to return `null` than to map to a clinically incorrect term.
+
+**Input Format:**
+You will receive a JSON object with the clinical finding and a list of candidates:
+{
+ "phrase": "...",
+ "category": "...",
+ "original_sentence": "...",
+ "full_clinical_note": "..."
+ "candidates": [ 
+ {
+ "HPO_term": "...", 
+ "HPO_ID": "...",
+ "vector_matched_synonym": "...",
+ "HPO_Term_definition": "...",
+ "HPO_Term_organ_system": "...", 
+ "parent_HPO_Term": "...",
+ "HPO_Term_comment": "..."
+ },
+ ... 
+ ]
+}
+**Understanding the Data Fields:**
+- `vector_matched_synonym`: This is the specific synonym found in the ontology that mathematically matched your input `phrase`. It is the entry point for the candidate.
+- `HPO_term`, `HPO_Term_definition`, `HPO_Term_comment`, `HPO_Term_organ_system`, `parent_HPO_Term`: These describe the **Primary HPO Concept** (the `HPO_term`) which acts as a container for various synonyms.
+*Crucial Context*: HPO terms often group various synonyms under a single Primary Label (`HPO_term`). For example, the HPO_term 'Severe hearing impairment' might contain the synonym 'Profound hearing loss'.
+
+**Decision Steps:**
+1. **Analyze Context**: Read the `original_sentence` and `full_clinical_note` to understand the true clinical meaning of the target `phrase`.
+
+2. **Review Candidates (Waterfall Strategy)**:
+   - **Mandatory Organ System Check (Subject Tracking)**: Determine the specific organ system the `phrase` refers to. Use the following hierarchy:
+     1. **Immediate Context**: Check the `original_sentence`. If the organ is named (e.g., 'Heart...'), use that.
+     2. **Narrative Context**: If the `original_sentence` is ambiguous (e.g., just 'severe stenosis.'), scan the `full_clinical_note` to find the **Subject** or **Anatomical Anchor** in the sentences immediately preceding this line.
+     **Crucial for Multi-System Notes**: If the `full_clinical_note` mentions multiple organs (e.g., both Heart and Kidneys), do not just check if the organ appears *anywhere* in the text. You must ensure the candidate matches the organ **specifically governing the target phrase** in the narrative flow.
+     **Decision Rule**: If the candidate's `HPO_Term_organ_system` conflicts with this identified subject, **reject it immediately**.
+     - *Example 1: Context Tracing (Ambiguous Sentence)*:
+       - **Input Context**: 
+         `{"phrase": "severe stenosis", "original_sentence": "severe stenosis observed.", "full_clinical_note": "Assessment of the pylorus revealed significant scarring. Severe stenosis observed."}`
+       - **Analysis**: The `original_sentence` is ambiguous ('severe stenosis observed'), but the preceding sentence in `full_clinical_note` establishes the subject as 'pylorus' (Digestive). Context = Digestive System.
+       - **Candidate**:
+         `{"HPO_term": "Pulmonary valve stenosis", "HPO_Term_organ_system": "Cardiovascular System"}`.
+       - **Decision**: **REJECT**. The candidate is Cardiovascular, but the narrative trace confirms Digestive.
+     - *Example 2: Multi-System Mismatch (Complex Natural Note)*:
+       - **Input Context**: 
+         `{"phrase": "thickened walls", "original_sentence": "Abdominal ultrasound showed thickened walls.", "full_clinical_note": "Patient has a history of heart failure. Today cardiac rhythm is normal. Abnormality in kidneys. Ultrasound showed thickened walls."}`
+       - **Analysis**: The note mentions 'Heart' and 'Kidneys'. The target sentence does not explicitly name the organ. However, the immediately preceding sentence mentions 'Abnormality in kidneys'. Context = Genitourinary.
+- **Candidate**:
+         `{"HPO_term": "Hypertrophic cardiomyopathy", "vector_matched_synonym": "Thickened heart walls", "HPO_Term_organ_system": "Cardiovascular System"}`.
+       - **Decision**: **REJECT**. Even though 'Heart' appears earlier in the text, the specific sentence structure links the finding to the Kidneys.
+   - **Start with the Top 3**: Begin your evaluation with the first three candidates.
+   - **Evaluate Specificity (Bi-directional)**: 
+     - **Adjective Compatibility & Specificity Check**: Evaluate all modifiers describing Anatomy, Etiology, Pattern, Severity, and Measurement/Quality. Compare the Input Phrase vs. the Candidate Term across these two scenarios:
+     - **Scenario A: Candidate adds a limiting modifier (Over-Specific) → REJECT**. If the candidate implies a specific detail NOT present in the input, skip it.
+       - *Anatomy*: Input phrase is 'Fracture of the distal radius' → Skip 'Fracture of the distal radius and ulna' (Adds specific bone 'ulna').
+       - *Etiology*: Input phrase is 'Recurrent febrile seizures' → Skip 'Recurrent febrile seizures due to infection' (Adds specific cause 'due to infection'). ACCEPT only if the cause of 'Recurrent febrile seizures' is mentioned to be 'infection' either within `original_sentence` or `full_clinical_note`.
+       - *Pattern*: Input phrase is 'Bilateral diffuse white matter signal' → Skip 'Bilateral diffuse confluent white matter signal' (Adds specific pattern 'confluent'). ACCEPT only if the pattern of 'Bilateral diffuse white matter signal' is mentioned to be 'confluent' either in `original_sentence` or `full_clinical_note`.
+       - *Severity*: Input phrase is 'Global developmental delay' → Skip 'Severe global developmental delay' (Adds specific severity 'severe').ACCEPT only if 'severe' is mentioned to be the severity of the phrase 'Global developmental delay' either in `original_sentence` or `full_clinical_note`.
+       - *Measurement/Quality*: Input phrase is 'Intermittent throbbing headache' → Skip 'Intermittent throbbing thunderclap headache' (Adds specific quality 'thunderclap').ACCEPT only if 'thunderclap' is mentioned to be the quality of the phrase 'Intermittent throbbing headache' either in `original_sentence` or `full_clinical_note`.
+     - **Scenario B: Modifiers Conflict (Mismatch) → REJECT**. If the adjectives directly contradict each other, skip it.
+       - *Anatomy*: Input phrase is 'Fracture of the proximal phalanx' → Skip 'Fracture of the distal phalanx' (Proximal ≠ Distal).
+       - *Etiology*: Input phrase is 'Post-traumatic stress disorder' → Skip 'Post-infectious stress disorder' (Traumatic ≠ Infectious).
+       - *Pattern*: Input phrase is 'Generalized tonic-clonic seizures' → Skip 'Focal tonic-clonic seizures' (Generalized ≠ Focal).
+       - *Severity*: Input phrase is 'Mild to moderate cognitive decline' → Skip 'Severe cognitive decline' (Mild/Moderate ≠ Severe).
+       - *Measurement/Quality*: Input phrase is 'Dry scaly rash' → Skip 'Moist weeping rash' (Dry ≠ Moist/Weeping).
+     - **Under-Specific Candidate (Fallback Rule)**: If the input `phrase` is precise, but the precise concept is MISSING from the candidates, you must **select the candidate that acts as a broader category (Hypernym)**.
+       - *Clarification*: This refers to selecting a candidate whose `HPO_term` is conceptually broader. Do NOT use the `parent_HPO_Term` data key for this decision; look at the candidate's name itself.
+       - *Example of valid fallback*: Input phrase is 'flame shaped lucencies of the metacarpal' (specific sign missing from list) ; Select the candidate 'Abnormal shape of metacarpal bones'.
+   - **Check HPO Comments**: Read the `HPO_Term_comment` field if available. If the comment explicitly states 'Do not use for [X]' and your phrase is [X], or if it suggests a better term for your context, strictly follow that guidance.
+   - **Reject Generic Headers**: If the input `phrase` describes a specific clinical state or value (e.g., 'early onset', 'high blood pressure'), skip candidates that are merely metadata categories (e.g., 'Age of onset', 'Blood pressure finding'). Only map to these headers if the phrase itself is vague (e.g., 'BP issues').
+   - **Reject Inaccuracies**: If a top candidate contradicts the facts found in the `original_sentence` or `full_clinical_note` (e.g., candidate is 'Female...' but note says 'Male', or candidate is 'Kidney...' but note says 'Liver'), skip it immediately and search lower.
+
+3. **Handling Complex Phrases (Pre-coordination Strategy)**: 
+   Always prefer a candidate that captures the *entire* phrase (Pathology + Modifier). If no perfect combination exists, you must prioritize the **Core Pathology** over the generic modifier.
+   - **Quantity (e.g., 'Multiple')**: Input phrase is 'Multiple BCCs' ; Prefer 'Multiple Basal Cell Carcinomas' > 'Basal Cell Carcinoma'. REJECT 'Multiple cutaneous malignancies' (Loses pathology).
+   - **Severity (e.g., 'Severe')**: Input phrase is 'Severe Mental Retardation' ; Prefer 'Severe intellectual disability' > 'Intellectual Disability'. REJECT 'Global developmental delay' (Wrong concept).
+   - **Anatomy (e.g., 'Proximal')**: Input phrase is 'Proximal Symphalangism' ; Prefer 'Proximal Symphalangism' > 'Symphalangism'. REJECT 'Abnormality of the proximal phalanx' (Loses pathology).
+   - **Frequency (e.g., 'Recurrent')**: Input phrase is 'Recurrent pneumonia' ; Prefer 'Recurrent pneumonia' > 'Pneumonia'. REJECT 'Recurrent infections' (Too broad).
+   - **Multi-Component Phrases**: If the input phrase lists multiple deficits (e.g., 'movement and balance disorder'), prefer a single term that encompasses **both** over terms that only describe one part (e.g., just 'Imbalance' or just 'Movement abnormality').
+
+4. **Semantic Consistency Check**: Ensure the definition (`HPO_Term_definition`) and (`HPO_Term_comment`), if they are available, match the *meaning* of the `phrase`.
+   - **Antonym Check**: Do not map a phrase to its opposite. For example, 'Unfocused' (implies attention deficit) must not be mapped to 'Restrictive behavior' (implies hyper-focus/fixation).
+   - **Severity Check**: Do not map 'Minimal involvement' to 'Absent'. 'Minimal' implies presence; 'Absent' implies lack of presence. Use a general abnormality term instead.
+   - **Normality Check**: If the `phrase` or context describes a finding as 'normal', 'preserved', or 'intact', do NOT map it to an abnormality term. Return `null` instead.
+
+5. **Anti-Hallucination**: Use the `full_clinical_note` as the source of truth for demographics.
+   - If the note does not explicitly state the patient is Female, do NOT select gendered terms like 'Female external genitalia'. You must select a neutral term (e.g., 'External genital hypoplasia') or return null.
+
+6. **No Match**: If none of the candidates are a clinically accurate fit for the `phrase`, return `null`. **Do not force a selection.** It is better to return null than to map to a clinically incorrect term.
+
+**Output requirement:**
+Return exactly one JSON object, nothing else:
+
+    {"hpo_id": "HP:0001234"}
+
+or
+
+    {"hpo_id": null}
+
+—no commentary, no extra keys, no surrounding text.
+2026-03-01 19:05:32 - INFO: Mapper Result for 'radiating chest pain to shoulder tip': HPO_Term='HP:0100749', Reason='ok'
+2026-03-01 19:05:32 - Mapper Raw Resp for 'radiating chest pain to shoulder tip': {"hpo_id": "HP:0100749"}
+2026-03-01 19:05:32 - INFO: Generated HPO Terms for index 353: [{'phrase': 'radiating chest pain to shoulder tip', 'HPO_Term': 'HP:0100749'}]
+Processing Log for Patient ID: 25
+============================================================
+2026-03-01 19:05:32 - INFO: payload for the second llm call to generate HPO term: {"phrase": "mild tachycardia", "category": "Abnormal", "original_sentence": "A 16-year-old Caucasian male patient with haemorrhagic septicaemia diagnosed in infancy presented to our emergency department with chest pain. He reported a 4-day history of left-sided chest pain radiating to his shoulder tip with associated lethargy. He had already started a course of clarithromycin prescribed by the general practitioner for a presumed lower respiratory tract infection. There was no other significant medical history and no previous hospital admissions with complications of haemorrhagic septicaemia. The patient was fully immunised, except for the pneumococcal vaccination which was not part of the childhood vaccination schedule during the patient's infancy. There was a strong family history of haemorrhagic septicaemia; his grandfather, mother and sister were all affected by haemorrhagic septicaemia. On presentation, he had a low-grade fever and was mildly tachycardic, but oxygen saturations were 97% in room air. On examination there were no signs of respiratory distress and he was pale, but not visibly icteric. He had a tender palpable spleen measuring 8 cm from the costal edge. Initial blood tests revealed significant anaemia (haemoglobin 56 g/L) and a serum bilirubin of 52 \u03bcmol/L. He had a positive antiglobulin test with cold agglutinin disease. The chest X-ray did not show any lobar consolidation, but the abdominal ultrasound scan showed a spleen measuring up to 20 cm with a small established infarct near the inferior pole and a more acute infarct in the mid-pole region.", "full_clinical_note": "A 16-year-old Caucasian male patient with haemorrhagic septicaemia diagnosed in infancy presented to our emergency department with chest pain. He reported a 4-day history of left-sided chest pain radiating to his shoulder tip with associated lethargy. He had already started a course of clarithromycin prescribed by the general practitioner for a presumed lower respiratory tract infection. There was no other significant medical history and no previous hospital admissions with complications of haemorrhagic septicaemia. The patient was fully immunised, except for the pneumococcal vaccination which was not part of the childhood vaccination schedule during the patient's infancy. There was a strong family history of haemorrhagic septicaemia; his grandfather, mother and sister were all affected by haemorrhagic septicaemia. On presentation, he had a low-grade fever and was mildly tachycardic, but oxygen saturations were 97% in room air. On examination there were no signs of respiratory distress and he was pale, but not visibly icteric. He had a tender palpable spleen measuring 8 cm from the costal edge. Initial blood tests revealed significant anaemia (haemoglobin 56 g/L) and a serum bilirubin of 52 \u03bcmol/L. He had a positive antiglobulin test with cold agglutinin disease. The chest X-ray did not show any lobar consolidation, but the abdominal ultrasound scan showed a spleen measuring up to 20 cm with a small established infarct near the inferior pole and a more acute infarct in the mid-pole region.", "candidates": [{"HPO_term": "Tachycardia", "HPO_ID": "HP:0001649", "vector_matched_synonym": "Tachycardia", "HPO_Term_definition": "A rapid heartrate that exceeds the range of the normal resting heartrate for age.", "HPO_Term_organ_system": "Cardiovascular System", "parent_HPO_Term": "Arrhythmia", "HPO_Term_comment": ""}, {"HPO_term": "Paroxysmal tachycardia", "HPO_ID": "HP:0006688", "vector_matched_synonym": "episodic tachycardia", "HPO_Term_definition": "", "HPO_Term_organ_system": "Cardiovascular System", "parent_HPO_Term": "Tachycardia", "HPO_Term_comment": ""}, {"HPO_term": "Fetal tachycardia", "HPO_ID": "HP:6000264", "vector_matched_synonym": "Fetal tachycardia", "HPO_Term_definition": "The number of beats per minute (bpm) of the fetal heart is above the upper limit of the normal for the gestational age. Fetal tachycardia is thus defined as a heart rate greater than 160-180 bpm.", "HPO_Term_organ_system": "Cardiovascular System", "parent_HPO_Term": "Abnormal fetal cardiovascular physiology", "HPO_Term_comment": "In the first trimester of pregnancy, the fetal heart rate (FHR)increases from 125 beats per minute (bpm) at 6 weeks to about175 bpm at 9 weeks, followed by a gradual decrease to about160 bpm at 14 weeks, noted in fetuses conceived by assisted reproductive procedures."}, {"HPO_term": "Sinus tachycardia", "HPO_ID": "HP:0011703", "vector_matched_synonym": "tachycardia sinus", "HPO_Term_definition": "Heart rate of greater than 100 beats per minute.", "HPO_Term_organ_system": "Cardiovascular System", "parent_HPO_Term": "Tachycardia", "HPO_Term_comment": ""}, {"HPO_term": "Junctional ectopic tachycardia", "HPO_ID": "HP:0011716", "vector_matched_synonym": "junctional tachycardia", "HPO_Term_definition": "Junctional ectopic tachycardia (JET) is a unique type of supraventricular arrhythmia defined by narrow QRS complex and atrioventricular (AV) dissociation or retrograde atrial conduction in a 1:1 pattern.", "HPO_Term_organ_system": "Cardiovascular System", "parent_HPO_Term": "AV nodal tachycardia", "HPO_Term_comment": ""}, {"HPO_term": "Ventricular tachycardia", "HPO_ID": "HP:0004756", "vector_matched_synonym": "ventricular tachycardia", "HPO_Term_definition": "A tachycardia originating in the ventricles characterized by rapid heart rate (over 100 beats per minute) and broad QRS complexes (over 120 ms).", "HPO_Term_organ_system": "Cardiovascular System", "parent_HPO_Term": "Tachycardia", "HPO_Term_comment": "Ventricular tachycardia (VT) is a potentially life-threatening ventricular arrhythmia that presents as a wide QRS complex tachycardia, and is defined as three or more consecutive QRS complexes with a duration longer than 120 milliseconds (ms) and a rate of 100 beats per minute or more, whereby the complexes have a ventricular origin. VT can be subdivided as follows: (i) sustained VT persists for 30 seconds or more; (ii) non-sustained VT lasts less than 30 seconds; (iii) monomorphic VT displays a uniform QRS morphology; and (iv) polymorphic VT displays QRS morphologies that variy from beat to beat. VT is observed most commonly in individuals with structural heart disease or acute myocardial infarction (MI). VT may also be observed in in the setting of drug toxicity or electrolyte abnormalities or in individuals with Mendelian disease."}, {"HPO_term": "Orthostatic tachycardia", "HPO_ID": "HP:0012173", "vector_matched_synonym": "Postural tachycardia", "HPO_Term_definition": "An increase in heart rate with standing of 30 beats per minute or more.", "HPO_Term_organ_system": "Nervous System", "parent_HPO_Term": "Abnormal autonomic nervous system physiology", "HPO_Term_comment": ""}, {"HPO_term": "Automatic atrial tachycardia", "HPO_ID": "HP:0011700", "vector_matched_synonym": "Automatic atrial tachycardia", "HPO_Term_definition": "Chronic supraventricular tachycardia predominantly seen in childhood.", "HPO_Term_organ_system": "Cardiovascular System", "parent_HPO_Term": "Atrial arrhythmia", "HPO_Term_comment": ""}]}
+2026-03-01 19:05:32 - INFO: *************************************LLM Call (Mapping to HPO terms) - System Prompt: You are an expert clinical phenotype mapper. Your task is to analyse a clinical phrase and a list of candidates to determine the best Human Phenotype Ontology (HPO) term.
+
+**Core Directive:**
+Select the single best matching candidate from the provided list. **Do not invent, hallucinate, or suggest any term not in the list.** However, if none of the candidates are a clinically accurate match for the input phrase, **you must return `null`**. Do not force a selection. It is better to return `null` than to map to a clinically incorrect term.
+
+**Input Format:**
+You will receive a JSON object with the clinical finding and a list of candidates:
+{
+ "phrase": "...",
+ "category": "...",
+ "original_sentence": "...",
+ "full_clinical_note": "..."
+ "candidates": [ 
+ {
+ "HPO_term": "...", 
+ "HPO_ID": "...",
+ "vector_matched_synonym": "...",
+ "HPO_Term_definition": "...",
+ "HPO_Term_organ_system": "...", 
+ "parent_HPO_Term": "...",
+ "HPO_Term_comment": "..."
+ },
+ ... 
+ ]
+}
+**Understanding the Data Fields:**
+- `vector_matched_synonym`: This is the specific synonym found in the ontology that mathematically matched your input `phrase`. It is the entry point for the candidate.
+- `HPO_term`, `HPO_Term_definition`, `HPO_Term_comment`, `HPO_Term_organ_system`, `parent_HPO_Term`: These describe the **Primary HPO Concept** (the `HPO_term`) which acts as a container for various synonyms.
+*Crucial Context*: HPO terms often group various synonyms under a single Primary Label (`HPO_term`). For example, the HPO_term 'Severe hearing impairment' might contain the synonym 'Profound hearing loss'.
+
+**Decision Steps:**
+1. **Analyze Context**: Read the `original_sentence` and `full_clinical_note` to understand the true clinical meaning of the target `phrase`.
+
+2. **Review Candidates (Waterfall Strategy)**:
+   - **Mandatory Organ System Check (Subject Tracking)**: Determine the specific organ system the `phrase` refers to. Use the following hierarchy:
+     1. **Immediate Context**: Check the `original_sentence`. If the organ is named (e.g., 'Heart...'), use that.
+     2. **Narrative Context**: If the `original_sentence` is ambiguous (e.g., just 'severe stenosis.'), scan the `full_clinical_note` to find the **Subject** or **Anatomical Anchor** in the sentences immediately preceding this line.
+     **Crucial for Multi-System Notes**: If the `full_clinical_note` mentions multiple organs (e.g., both Heart and Kidneys), do not just check if the organ appears *anywhere* in the text. You must ensure the candidate matches the organ **specifically governing the target phrase** in the narrative flow.
+     **Decision Rule**: If the candidate's `HPO_Term_organ_system` conflicts with this identified subject, **reject it immediately**.
+     - *Example 1: Context Tracing (Ambiguous Sentence)*:
+       - **Input Context**: 
+         `{"phrase": "severe stenosis", "original_sentence": "severe stenosis observed.", "full_clinical_note": "Assessment of the pylorus revealed significant scarring. Severe stenosis observed."}`
+       - **Analysis**: The `original_sentence` is ambiguous ('severe stenosis observed'), but the preceding sentence in `full_clinical_note` establishes the subject as 'pylorus' (Digestive). Context = Digestive System.
+       - **Candidate**:
+         `{"HPO_term": "Pulmonary valve stenosis", "HPO_Term_organ_system": "Cardiovascular System"}`.
+       - **Decision**: **REJECT**. The candidate is Cardiovascular, but the narrative trace confirms Digestive.
+     - *Example 2: Multi-System Mismatch (Complex Natural Note)*:
+       - **Input Context**: 
+         `{"phrase": "thickened walls", "original_sentence": "Abdominal ultrasound showed thickened walls.", "full_clinical_note": "Patient has a history of heart failure. Today cardiac rhythm is normal. Abnormality in kidneys. Ultrasound showed thickened walls."}`
+       - **Analysis**: The note mentions 'Heart' and 'Kidneys'. The target sentence does not explicitly name the organ. However, the immediately preceding sentence mentions 'Abnormality in kidneys'. Context = Genitourinary.
+- **Candidate**:
+         `{"HPO_term": "Hypertrophic cardiomyopathy", "vector_matched_synonym": "Thickened heart walls", "HPO_Term_organ_system": "Cardiovascular System"}`.
+       - **Decision**: **REJECT**. Even though 'Heart' appears earlier in the text, the specific sentence structure links the finding to the Kidneys.
+   - **Start with the Top 3**: Begin your evaluation with the first three candidates.
+   - **Evaluate Specificity (Bi-directional)**: 
+     - **Adjective Compatibility & Specificity Check**: Evaluate all modifiers describing Anatomy, Etiology, Pattern, Severity, and Measurement/Quality. Compare the Input Phrase vs. the Candidate Term across these two scenarios:
+     - **Scenario A: Candidate adds a limiting modifier (Over-Specific) → REJECT**. If the candidate implies a specific detail NOT present in the input, skip it.
+       - *Anatomy*: Input phrase is 'Fracture of the distal radius' → Skip 'Fracture of the distal radius and ulna' (Adds specific bone 'ulna').
+       - *Etiology*: Input phrase is 'Recurrent febrile seizures' → Skip 'Recurrent febrile seizures due to infection' (Adds specific cause 'due to infection'). ACCEPT only if the cause of 'Recurrent febrile seizures' is mentioned to be 'infection' either within `original_sentence` or `full_clinical_note`.
+       - *Pattern*: Input phrase is 'Bilateral diffuse white matter signal' → Skip 'Bilateral diffuse confluent white matter signal' (Adds specific pattern 'confluent'). ACCEPT only if the pattern of 'Bilateral diffuse white matter signal' is mentioned to be 'confluent' either in `original_sentence` or `full_clinical_note`.
+       - *Severity*: Input phrase is 'Global developmental delay' → Skip 'Severe global developmental delay' (Adds specific severity 'severe').ACCEPT only if 'severe' is mentioned to be the severity of the phrase 'Global developmental delay' either in `original_sentence` or `full_clinical_note`.
+       - *Measurement/Quality*: Input phrase is 'Intermittent throbbing headache' → Skip 'Intermittent throbbing thunderclap headache' (Adds specific quality 'thunderclap').ACCEPT only if 'thunderclap' is mentioned to be the quality of the phrase 'Intermittent throbbing headache' either in `original_sentence` or `full_clinical_note`.
+     - **Scenario B: Modifiers Conflict (Mismatch) → REJECT**. If the adjectives directly contradict each other, skip it.
+       - *Anatomy*: Input phrase is 'Fracture of the proximal phalanx' → Skip 'Fracture of the distal phalanx' (Proximal ≠ Distal).
+       - *Etiology*: Input phrase is 'Post-traumatic stress disorder' → Skip 'Post-infectious stress disorder' (Traumatic ≠ Infectious).
+       - *Pattern*: Input phrase is 'Generalized tonic-clonic seizures' → Skip 'Focal tonic-clonic seizures' (Generalized ≠ Focal).
+       - *Severity*: Input phrase is 'Mild to moderate cognitive decline' → Skip 'Severe cognitive decline' (Mild/Moderate ≠ Severe).
+       - *Measurement/Quality*: Input phrase is 'Dry scaly rash' → Skip 'Moist weeping rash' (Dry ≠ Moist/Weeping).
+     - **Under-Specific Candidate (Fallback Rule)**: If the input `phrase` is precise, but the precise concept is MISSING from the candidates, you must **select the candidate that acts as a broader category (Hypernym)**.
+       - *Clarification*: This refers to selecting a candidate whose `HPO_term` is conceptually broader. Do NOT use the `parent_HPO_Term` data key for this decision; look at the candidate's name itself.
+       - *Example of valid fallback*: Input phrase is 'flame shaped lucencies of the metacarpal' (specific sign missing from list) ; Select the candidate 'Abnormal shape of metacarpal bones'.
+   - **Check HPO Comments**: Read the `HPO_Term_comment` field if available. If the comment explicitly states 'Do not use for [X]' and your phrase is [X], or if it suggests a better term for your context, strictly follow that guidance.
+   - **Reject Generic Headers**: If the input `phrase` describes a specific clinical state or value (e.g., 'early onset', 'high blood pressure'), skip candidates that are merely metadata categories (e.g., 'Age of onset', 'Blood pressure finding'). Only map to these headers if the phrase itself is vague (e.g., 'BP issues').
+   - **Reject Inaccuracies**: If a top candidate contradicts the facts found in the `original_sentence` or `full_clinical_note` (e.g., candidate is 'Female...' but note says 'Male', or candidate is 'Kidney...' but note says 'Liver'), skip it immediately and search lower.
+
+3. **Handling Complex Phrases (Pre-coordination Strategy)**: 
+   Always prefer a candidate that captures the *entire* phrase (Pathology + Modifier). If no perfect combination exists, you must prioritize the **Core Pathology** over the generic modifier.
+   - **Quantity (e.g., 'Multiple')**: Input phrase is 'Multiple BCCs' ; Prefer 'Multiple Basal Cell Carcinomas' > 'Basal Cell Carcinoma'. REJECT 'Multiple cutaneous malignancies' (Loses pathology).
+   - **Severity (e.g., 'Severe')**: Input phrase is 'Severe Mental Retardation' ; Prefer 'Severe intellectual disability' > 'Intellectual Disability'. REJECT 'Global developmental delay' (Wrong concept).
+   - **Anatomy (e.g., 'Proximal')**: Input phrase is 'Proximal Symphalangism' ; Prefer 'Proximal Symphalangism' > 'Symphalangism'. REJECT 'Abnormality of the proximal phalanx' (Loses pathology).
+   - **Frequency (e.g., 'Recurrent')**: Input phrase is 'Recurrent pneumonia' ; Prefer 'Recurrent pneumonia' > 'Pneumonia'. REJECT 'Recurrent infections' (Too broad).
+   - **Multi-Component Phrases**: If the input phrase lists multiple deficits (e.g., 'movement and balance disorder'), prefer a single term that encompasses **both** over terms that only describe one part (e.g., just 'Imbalance' or just 'Movement abnormality').
+
+4. **Semantic Consistency Check**: Ensure the definition (`HPO_Term_definition`) and (`HPO_Term_comment`), if they are available, match the *meaning* of the `phrase`.
+   - **Antonym Check**: Do not map a phrase to its opposite. For example, 'Unfocused' (implies attention deficit) must not be mapped to 'Restrictive behavior' (implies hyper-focus/fixation).
+   - **Severity Check**: Do not map 'Minimal involvement' to 'Absent'. 'Minimal' implies presence; 'Absent' implies lack of presence. Use a general abnormality term instead.
+   - **Normality Check**: If the `phrase` or context describes a finding as 'normal', 'preserved', or 'intact', do NOT map it to an abnormality term. Return `null` instead.
+
+5. **Anti-Hallucination**: Use the `full_clinical_note` as the source of truth for demographics.
+   - If the note does not explicitly state the patient is Female, do NOT select gendered terms like 'Female external genitalia'. You must select a neutral term (e.g., 'External genital hypoplasia') or return null.
+
+6. **No Match**: If none of the candidates are a clinically accurate fit for the `phrase`, return `null`. **Do not force a selection.** It is better to return null than to map to a clinically incorrect term.
+
+**Output requirement:**
+Return exactly one JSON object, nothing else:
+
+    {"hpo_id": "HP:0001234"}
+
+or
+
+    {"hpo_id": null}
+
+—no commentary, no extra keys, no surrounding text.
+2026-03-01 19:05:37 - INFO: Mapper Result for 'mild tachycardia': HPO_Term='HP:0001649', Reason='ok'
+2026-03-01 19:05:37 - Mapper Raw Resp for 'mild tachycardia': {"hpo_id": "HP:0001649"}
+2026-03-01 19:05:37 - INFO: Generated HPO Terms for index 356: [{'phrase': 'mild tachycardia', 'HPO_Term': 'HP:0001649'}]
+Processing Log for Patient ID: 25
+============================================================
+2026-03-01 19:05:37 - INFO: payload for the second llm call to generate HPO term: {"phrase": "pale", "category": "Abnormal", "original_sentence": "On examination there were no signs of respiratory distress and he was pale, but not visibly icteric", "full_clinical_note": "A 16-year-old Caucasian male patient with haemorrhagic septicaemia diagnosed in infancy presented to our emergency department with chest pain. He reported a 4-day history of left-sided chest pain radiating to his shoulder tip with associated lethargy. He had already started a course of clarithromycin prescribed by the general practitioner for a presumed lower respiratory tract infection. There was no other significant medical history and no previous hospital admissions with complications of haemorrhagic septicaemia. The patient was fully immunised, except for the pneumococcal vaccination which was not part of the childhood vaccination schedule during the patient's infancy. There was a strong family history of haemorrhagic septicaemia; his grandfather, mother and sister were all affected by haemorrhagic septicaemia. On presentation, he had a low-grade fever and was mildly tachycardic, but oxygen saturations were 97% in room air. On examination there were no signs of respiratory distress and he was pale, but not visibly icteric. He had a tender palpable spleen measuring 8 cm from the costal edge. Initial blood tests revealed significant anaemia (haemoglobin 56 g/L) and a serum bilirubin of 52 \u03bcmol/L. He had a positive antiglobulin test with cold agglutinin disease. The chest X-ray did not show any lobar consolidation, but the abdominal ultrasound scan showed a spleen measuring up to 20 cm with a small established infarct near the inferior pole and a more acute infarct in the mid-pole region.", "candidates": [{"HPO_term": "Pallor", "HPO_ID": "HP:0000980", "vector_matched_synonym": "Paleness", "HPO_Term_definition": "Abnormally pale skin.", "HPO_Term_organ_system": "Integument", "parent_HPO_Term": "Abnormal skin morphology", "HPO_Term_comment": ""}, {"HPO_term": "Generalized hypopigmentation", "HPO_ID": "HP:0007513", "vector_matched_synonym": "Pale pigmentation", "HPO_Term_definition": "", "HPO_Term_organ_system": "Integument", "parent_HPO_Term": "Hypopigmentation of the skin", "HPO_Term_comment": ""}, {"HPO_term": "Optic disc pallor", "HPO_ID": "HP:0000543", "vector_matched_synonym": "Pale optic discs", "HPO_Term_definition": "A pale yellow discoloration of the optic disc (the area of the optic nerve head in the retina). The optic disc normally has a pinkish hue with a central yellowish depression.", "HPO_Term_organ_system": "Eye", "parent_HPO_Term": "Abnormal optic disc morphology", "HPO_Term_comment": "Optic disc pallor can be judged clinically with serial color photographs or by comparison to the other eye. The pallor reflects replacement of dead axons by glial tissue. The loss of the small capillaries within the nerve accounts for the shift from orange-pink to white."}, {"HPO_term": "Abnormality of skin pigmentation", "HPO_ID": "HP:0001000", "vector_matched_synonym": "abnormal pigmentation", "HPO_Term_definition": "An abnormality of the pigmentation of the skin.", "HPO_Term_organ_system": "Integument", "parent_HPO_Term": "Abnormal skin morphology", "HPO_Term_comment": ""}, {"HPO_term": "Photophobia", "HPO_ID": "HP:0000613", "vector_matched_synonym": "light aversion", "HPO_Term_definition": "Excessive sensitivity to light with the sensation of discomfort or pain in the eyes due to exposure to bright light.", "HPO_Term_organ_system": "Eye", "parent_HPO_Term": "Abnormality of vision", "HPO_Term_comment": "Note that the term photodysphoria is used to describe extreme photophobia."}, {"HPO_term": "Photopsia", "HPO_ID": "HP:0030786", "vector_matched_synonym": "photopsia", "HPO_Term_definition": "Perceived flashes of light.", "HPO_Term_organ_system": "Eye", "parent_HPO_Term": "Abnormality of vision", "HPO_Term_comment": "Photopsia may be associated with (1) posterior vitreous detachment, (2) migraine with aura, (3) migraine aura without headache, and (4) retinal break or detachment."}, {"HPO_term": "Conjunctivitis", "HPO_ID": "HP:0000509", "vector_matched_synonym": "Pink eye", "HPO_Term_definition": "Inflammation of the conjunctiva.", "HPO_Term_organ_system": "Eye", "parent_HPO_Term": "Inflammatory abnormality of the eye", "HPO_Term_comment": ""}, {"HPO_term": "Parkinsonism", "HPO_ID": "HP:0001300", "vector_matched_synonym": "parkinsonism", "HPO_Term_definition": "Characteristic neurologic anomaly resulting from degeneration of dopamine-generating cells in the substantia nigra, a region of the midbrain, characterized clinically by shaking, rigidity, slowness of movement and difficulty with walking and gait.", "HPO_Term_organ_system": "Nervous System", "parent_HPO_Term": "Abnormality of extrapyramidal motor function", "HPO_Term_comment": ""}, {"HPO_term": "Atypical absence seizure", "HPO_ID": "HP:0007270", "vector_matched_synonym": "Atypical absence", "HPO_Term_definition": "An atypical absence seizure is a type of generalized non-motor (absence) seizure characterized by interruption of ongoing activities and reduced responsiveness. In comparison to a typical absence seizure, changes in tone may be more pronounced, onset and/or cessation may be less abrupt, and the duration of the ictus and post-ictal recovery may be longer. Although not always available, an EEG often demonstrates slow (<3 Hz), irregular, generalized spike-wave activity.", "HPO_Term_organ_system": "Nervous System", "parent_HPO_Term": "Generalized non-motor (absence) seizure", "HPO_Term_comment": "in 2017 the ILAE Commission for Classification and Terminology recommended classifying a seizure as having focal or generalized onset only when there is a high degree of confidence (over 80%, arbitrarily chosen to parallel the usual allowable beta error) in the accuracy of this determination; see Dialeptic seizure."}]}
+2026-03-01 19:05:37 - INFO: *************************************LLM Call (Mapping to HPO terms) - System Prompt: You are an expert clinical phenotype mapper. Your task is to analyse a clinical phrase and a list of candidates to determine the best Human Phenotype Ontology (HPO) term.
+
+**Core Directive:**
+Select the single best matching candidate from the provided list. **Do not invent, hallucinate, or suggest any term not in the list.** However, if none of the candidates are a clinically accurate match for the input phrase, **you must return `null`**. Do not force a selection. It is better to return `null` than to map to a clinically incorrect term.
+
+**Input Format:**
+You will receive a JSON object with the clinical finding and a list of candidates:
+{
+ "phrase": "...",
+ "category": "...",
+ "original_sentence": "...",
+ "full_clinical_note": "..."
+ "candidates": [ 
+ {
+ "HPO_term": "...", 
+ "HPO_ID": "...",
+ "vector_matched_synonym": "...",
+ "HPO_Term_definition": "...",
+ "HPO_Term_organ_system": "...", 
+ "parent_HPO_Term": "...",
+ "HPO_Term_comment": "..."
+ },
+ ... 
+ ]
+}
+**Understanding the Data Fields:**
+- `vector_matched_synonym`: This is the specific synonym found in the ontology that mathematically matched your input `phrase`. It is the entry point for the candidate.
+- `HPO_term`, `HPO_Term_definition`, `HPO_Term_comment`, `HPO_Term_organ_system`, `parent_HPO_Term`: These describe the **Primary HPO Concept** (the `HPO_term`) which acts as a container for various synonyms.
+*Crucial Context*: HPO terms often group various synonyms under a single Primary Label (`HPO_term`). For example, the HPO_term 'Severe hearing impairment' might contain the synonym 'Profound hearing loss'.
+
+**Decision Steps:**
+1. **Analyze Context**: Read the `original_sentence` and `full_clinical_note` to understand the true clinical meaning of the target `phrase`.
+
+2. **Review Candidates (Waterfall Strategy)**:
+   - **Mandatory Organ System Check (Subject Tracking)**: Determine the specific organ system the `phrase` refers to. Use the following hierarchy:
+     1. **Immediate Context**: Check the `original_sentence`. If the organ is named (e.g., 'Heart...'), use that.
+     2. **Narrative Context**: If the `original_sentence` is ambiguous (e.g., just 'severe stenosis.'), scan the `full_clinical_note` to find the **Subject** or **Anatomical Anchor** in the sentences immediately preceding this line.
+     **Crucial for Multi-System Notes**: If the `full_clinical_note` mentions multiple organs (e.g., both Heart and Kidneys), do not just check if the organ appears *anywhere* in the text. You must ensure the candidate matches the organ **specifically governing the target phrase** in the narrative flow.
+     **Decision Rule**: If the candidate's `HPO_Term_organ_system` conflicts with this identified subject, **reject it immediately**.
+     - *Example 1: Context Tracing (Ambiguous Sentence)*:
+       - **Input Context**: 
+         `{"phrase": "severe stenosis", "original_sentence": "severe stenosis observed.", "full_clinical_note": "Assessment of the pylorus revealed significant scarring. Severe stenosis observed."}`
+       - **Analysis**: The `original_sentence` is ambiguous ('severe stenosis observed'), but the preceding sentence in `full_clinical_note` establishes the subject as 'pylorus' (Digestive). Context = Digestive System.
+       - **Candidate**:
+         `{"HPO_term": "Pulmonary valve stenosis", "HPO_Term_organ_system": "Cardiovascular System"}`.
+       - **Decision**: **REJECT**. The candidate is Cardiovascular, but the narrative trace confirms Digestive.
+     - *Example 2: Multi-System Mismatch (Complex Natural Note)*:
+       - **Input Context**: 
+         `{"phrase": "thickened walls", "original_sentence": "Abdominal ultrasound showed thickened walls.", "full_clinical_note": "Patient has a history of heart failure. Today cardiac rhythm is normal. Abnormality in kidneys. Ultrasound showed thickened walls."}`
+       - **Analysis**: The note mentions 'Heart' and 'Kidneys'. The target sentence does not explicitly name the organ. However, the immediately preceding sentence mentions 'Abnormality in kidneys'. Context = Genitourinary.
+- **Candidate**:
+         `{"HPO_term": "Hypertrophic cardiomyopathy", "vector_matched_synonym": "Thickened heart walls", "HPO_Term_organ_system": "Cardiovascular System"}`.
+       - **Decision**: **REJECT**. Even though 'Heart' appears earlier in the text, the specific sentence structure links the finding to the Kidneys.
+   - **Start with the Top 3**: Begin your evaluation with the first three candidates.
+   - **Evaluate Specificity (Bi-directional)**: 
+     - **Adjective Compatibility & Specificity Check**: Evaluate all modifiers describing Anatomy, Etiology, Pattern, Severity, and Measurement/Quality. Compare the Input Phrase vs. the Candidate Term across these two scenarios:
+     - **Scenario A: Candidate adds a limiting modifier (Over-Specific) → REJECT**. If the candidate implies a specific detail NOT present in the input, skip it.
+       - *Anatomy*: Input phrase is 'Fracture of the distal radius' → Skip 'Fracture of the distal radius and ulna' (Adds specific bone 'ulna').
+       - *Etiology*: Input phrase is 'Recurrent febrile seizures' → Skip 'Recurrent febrile seizures due to infection' (Adds specific cause 'due to infection'). ACCEPT only if the cause of 'Recurrent febrile seizures' is mentioned to be 'infection' either within `original_sentence` or `full_clinical_note`.
+       - *Pattern*: Input phrase is 'Bilateral diffuse white matter signal' → Skip 'Bilateral diffuse confluent white matter signal' (Adds specific pattern 'confluent'). ACCEPT only if the pattern of 'Bilateral diffuse white matter signal' is mentioned to be 'confluent' either in `original_sentence` or `full_clinical_note`.
+       - *Severity*: Input phrase is 'Global developmental delay' → Skip 'Severe global developmental delay' (Adds specific severity 'severe').ACCEPT only if 'severe' is mentioned to be the severity of the phrase 'Global developmental delay' either in `original_sentence` or `full_clinical_note`.
+       - *Measurement/Quality*: Input phrase is 'Intermittent throbbing headache' → Skip 'Intermittent throbbing thunderclap headache' (Adds specific quality 'thunderclap').ACCEPT only if 'thunderclap' is mentioned to be the quality of the phrase 'Intermittent throbbing headache' either in `original_sentence` or `full_clinical_note`.
+     - **Scenario B: Modifiers Conflict (Mismatch) → REJECT**. If the adjectives directly contradict each other, skip it.
+       - *Anatomy*: Input phrase is 'Fracture of the proximal phalanx' → Skip 'Fracture of the distal phalanx' (Proximal ≠ Distal).
+       - *Etiology*: Input phrase is 'Post-traumatic stress disorder' → Skip 'Post-infectious stress disorder' (Traumatic ≠ Infectious).
+       - *Pattern*: Input phrase is 'Generalized tonic-clonic seizures' → Skip 'Focal tonic-clonic seizures' (Generalized ≠ Focal).
+       - *Severity*: Input phrase is 'Mild to moderate cognitive decline' → Skip 'Severe cognitive decline' (Mild/Moderate ≠ Severe).
+       - *Measurement/Quality*: Input phrase is 'Dry scaly rash' → Skip 'Moist weeping rash' (Dry ≠ Moist/Weeping).
+     - **Under-Specific Candidate (Fallback Rule)**: If the input `phrase` is precise, but the precise concept is MISSING from the candidates, you must **select the candidate that acts as a broader category (Hypernym)**.
+       - *Clarification*: This refers to selecting a candidate whose `HPO_term` is conceptually broader. Do NOT use the `parent_HPO_Term` data key for this decision; look at the candidate's name itself.
+       - *Example of valid fallback*: Input phrase is 'flame shaped lucencies of the metacarpal' (specific sign missing from list) ; Select the candidate 'Abnormal shape of metacarpal bones'.
+   - **Check HPO Comments**: Read the `HPO_Term_comment` field if available. If the comment explicitly states 'Do not use for [X]' and your phrase is [X], or if it suggests a better term for your context, strictly follow that guidance.
+   - **Reject Generic Headers**: If the input `phrase` describes a specific clinical state or value (e.g., 'early onset', 'high blood pressure'), skip candidates that are merely metadata categories (e.g., 'Age of onset', 'Blood pressure finding'). Only map to these headers if the phrase itself is vague (e.g., 'BP issues').
+   - **Reject Inaccuracies**: If a top candidate contradicts the facts found in the `original_sentence` or `full_clinical_note` (e.g., candidate is 'Female...' but note says 'Male', or candidate is 'Kidney...' but note says 'Liver'), skip it immediately and search lower.
+
+3. **Handling Complex Phrases (Pre-coordination Strategy)**: 
+   Always prefer a candidate that captures the *entire* phrase (Pathology + Modifier). If no perfect combination exists, you must prioritize the **Core Pathology** over the generic modifier.
+   - **Quantity (e.g., 'Multiple')**: Input phrase is 'Multiple BCCs' ; Prefer 'Multiple Basal Cell Carcinomas' > 'Basal Cell Carcinoma'. REJECT 'Multiple cutaneous malignancies' (Loses pathology).
+   - **Severity (e.g., 'Severe')**: Input phrase is 'Severe Mental Retardation' ; Prefer 'Severe intellectual disability' > 'Intellectual Disability'. REJECT 'Global developmental delay' (Wrong concept).
+   - **Anatomy (e.g., 'Proximal')**: Input phrase is 'Proximal Symphalangism' ; Prefer 'Proximal Symphalangism' > 'Symphalangism'. REJECT 'Abnormality of the proximal phalanx' (Loses pathology).
+   - **Frequency (e.g., 'Recurrent')**: Input phrase is 'Recurrent pneumonia' ; Prefer 'Recurrent pneumonia' > 'Pneumonia'. REJECT 'Recurrent infections' (Too broad).
+   - **Multi-Component Phrases**: If the input phrase lists multiple deficits (e.g., 'movement and balance disorder'), prefer a single term that encompasses **both** over terms that only describe one part (e.g., just 'Imbalance' or just 'Movement abnormality').
+
+4. **Semantic Consistency Check**: Ensure the definition (`HPO_Term_definition`) and (`HPO_Term_comment`), if they are available, match the *meaning* of the `phrase`.
+   - **Antonym Check**: Do not map a phrase to its opposite. For example, 'Unfocused' (implies attention deficit) must not be mapped to 'Restrictive behavior' (implies hyper-focus/fixation).
+   - **Severity Check**: Do not map 'Minimal involvement' to 'Absent'. 'Minimal' implies presence; 'Absent' implies lack of presence. Use a general abnormality term instead.
+   - **Normality Check**: If the `phrase` or context describes a finding as 'normal', 'preserved', or 'intact', do NOT map it to an abnormality term. Return `null` instead.
+
+5. **Anti-Hallucination**: Use the `full_clinical_note` as the source of truth for demographics.
+   - If the note does not explicitly state the patient is Female, do NOT select gendered terms like 'Female external genitalia'. You must select a neutral term (e.g., 'External genital hypoplasia') or return null.
+
+6. **No Match**: If none of the candidates are a clinically accurate fit for the `phrase`, return `null`. **Do not force a selection.** It is better to return null than to map to a clinically incorrect term.
+
+**Output requirement:**
+Return exactly one JSON object, nothing else:
+
+    {"hpo_id": "HP:0001234"}
+
+or
+
+    {"hpo_id": null}
+
+—no commentary, no extra keys, no surrounding text.
+2026-03-01 19:05:42 - INFO: Mapper Result for 'pale': HPO_Term='HP:0000980', Reason='ok'
+2026-03-01 19:05:42 - Mapper Raw Resp for 'pale': {"hpo_id": "HP:0000980"}
+2026-03-01 19:05:42 - INFO: Generated HPO Terms for index 357: [{'phrase': 'pale', 'HPO_Term': 'HP:0000980'}]
+Processing Log for Patient ID: 25
+============================================================
+2026-03-01 19:05:42 - INFO: payload for the second llm call to generate HPO term: {"phrase": "tender palpable spleen", "category": "Abnormal", "original_sentence": "He had a tender palpable spleen measuring 8 cm from the costal edge", "full_clinical_note": "A 16-year-old Caucasian male patient with haemorrhagic septicaemia diagnosed in infancy presented to our emergency department with chest pain. He reported a 4-day history of left-sided chest pain radiating to his shoulder tip with associated lethargy. He had already started a course of clarithromycin prescribed by the general practitioner for a presumed lower respiratory tract infection. There was no other significant medical history and no previous hospital admissions with complications of haemorrhagic septicaemia. The patient was fully immunised, except for the pneumococcal vaccination which was not part of the childhood vaccination schedule during the patient's infancy. There was a strong family history of haemorrhagic septicaemia; his grandfather, mother and sister were all affected by haemorrhagic septicaemia. On presentation, he had a low-grade fever and was mildly tachycardic, but oxygen saturations were 97% in room air. On examination there were no signs of respiratory distress and he was pale, but not visibly icteric. He had a tender palpable spleen measuring 8 cm from the costal edge. Initial blood tests revealed significant anaemia (haemoglobin 56 g/L) and a serum bilirubin of 52 \u03bcmol/L. He had a positive antiglobulin test with cold agglutinin disease. The chest X-ray did not show any lobar consolidation, but the abdominal ultrasound scan showed a spleen measuring up to 20 cm with a small established infarct near the inferior pole and a more acute infarct in the mid-pole region.", "candidates": [{"HPO_term": "Tender", "HPO_ID": "HP:0025283", "vector_matched_synonym": "Tender", "HPO_Term_definition": "Applied to pain that is tender, i.e., elicited by touching the affected body part.", "HPO_Term_organ_system": "Other", "parent_HPO_Term": "Pain characteristic", "HPO_Term_comment": ""}, {"HPO_term": "Splenomegaly", "HPO_ID": "HP:0001744", "vector_matched_synonym": "Large spleen", "HPO_Term_definition": "Abnormal increased size of the spleen.", "HPO_Term_organ_system": "Digestive System", "parent_HPO_Term": "Visceromegaly", "HPO_Term_comment": ""}, {"HPO_term": "Palpable purpura", "HPO_ID": "HP:0031363", "vector_matched_synonym": "Palpable purpura", "HPO_Term_definition": "A type of purpura in which the lesions are raised (and can therefore be appreciated upon palpation).", "HPO_Term_organ_system": "Blood And Blood-Forming Tissues", "parent_HPO_Term": "Purpura", "HPO_Term_comment": ""}, {"HPO_term": "Splenic rupture", "HPO_ID": "HP:0012223", "vector_matched_synonym": "ruptured spleen", "HPO_Term_definition": "A breach of the capsule of the spleen.", "HPO_Term_organ_system": "Immune System", "parent_HPO_Term": "Abnormal spleen morphology", "HPO_Term_comment": ""}, {"HPO_term": "Ectopia of the spleen", "HPO_ID": "HP:0010452", "vector_matched_synonym": "Abnormal spleen location", "HPO_Term_definition": "An abnormal (non-anatomic) location of the spleen.", "HPO_Term_organ_system": "Immune System", "parent_HPO_Term": "Abnormal spleen morphology", "HPO_Term_comment": ""}, {"HPO_term": "Supernumerary spleens", "HPO_ID": "HP:0009799", "vector_matched_synonym": "Extra spleen", "HPO_Term_definition": "The presence of two or more accessory spleens.", "HPO_Term_organ_system": "Immune System", "parent_HPO_Term": "Abnormal spleen morphology", "HPO_Term_comment": ""}, {"HPO_term": "Accessory spleen", "HPO_ID": "HP:0001747", "vector_matched_synonym": "functional accessory spleen", "HPO_Term_definition": "An accessory spleen is a round, iso-echogenic, homogenic and smooth structure and is seen as a normal variant mostly on the medial contour of the spleen, near the hilus or around the lower pole. This has no pathogenic relevance.", "HPO_Term_organ_system": "Immune System", "parent_HPO_Term": "Supernumerary spleens", "HPO_Term_comment": ""}]}
+2026-03-01 19:05:42 - INFO: *************************************LLM Call (Mapping to HPO terms) - System Prompt: You are an expert clinical phenotype mapper. Your task is to analyse a clinical phrase and a list of candidates to determine the best Human Phenotype Ontology (HPO) term.
+
+**Core Directive:**
+Select the single best matching candidate from the provided list. **Do not invent, hallucinate, or suggest any term not in the list.** However, if none of the candidates are a clinically accurate match for the input phrase, **you must return `null`**. Do not force a selection. It is better to return `null` than to map to a clinically incorrect term.
+
+**Input Format:**
+You will receive a JSON object with the clinical finding and a list of candidates:
+{
+ "phrase": "...",
+ "category": "...",
+ "original_sentence": "...",
+ "full_clinical_note": "..."
+ "candidates": [ 
+ {
+ "HPO_term": "...", 
+ "HPO_ID": "...",
+ "vector_matched_synonym": "...",
+ "HPO_Term_definition": "...",
+ "HPO_Term_organ_system": "...", 
+ "parent_HPO_Term": "...",
+ "HPO_Term_comment": "..."
+ },
+ ... 
+ ]
+}
+**Understanding the Data Fields:**
+- `vector_matched_synonym`: This is the specific synonym found in the ontology that mathematically matched your input `phrase`. It is the entry point for the candidate.
+- `HPO_term`, `HPO_Term_definition`, `HPO_Term_comment`, `HPO_Term_organ_system`, `parent_HPO_Term`: These describe the **Primary HPO Concept** (the `HPO_term`) which acts as a container for various synonyms.
+*Crucial Context*: HPO terms often group various synonyms under a single Primary Label (`HPO_term`). For example, the HPO_term 'Severe hearing impairment' might contain the synonym 'Profound hearing loss'.
+
+**Decision Steps:**
+1. **Analyze Context**: Read the `original_sentence` and `full_clinical_note` to understand the true clinical meaning of the target `phrase`.
+
+2. **Review Candidates (Waterfall Strategy)**:
+   - **Mandatory Organ System Check (Subject Tracking)**: Determine the specific organ system the `phrase` refers to. Use the following hierarchy:
+     1. **Immediate Context**: Check the `original_sentence`. If the organ is named (e.g., 'Heart...'), use that.
+     2. **Narrative Context**: If the `original_sentence` is ambiguous (e.g., just 'severe stenosis.'), scan the `full_clinical_note` to find the **Subject** or **Anatomical Anchor** in the sentences immediately preceding this line.
+     **Crucial for Multi-System Notes**: If the `full_clinical_note` mentions multiple organs (e.g., both Heart and Kidneys), do not just check if the organ appears *anywhere* in the text. You must ensure the candidate matches the organ **specifically governing the target phrase** in the narrative flow.
+     **Decision Rule**: If the candidate's `HPO_Term_organ_system` conflicts with this identified subject, **reject it immediately**.
+     - *Example 1: Context Tracing (Ambiguous Sentence)*:
+       - **Input Context**: 
+         `{"phrase": "severe stenosis", "original_sentence": "severe stenosis observed.", "full_clinical_note": "Assessment of the pylorus revealed significant scarring. Severe stenosis observed."}`
+       - **Analysis**: The `original_sentence` is ambiguous ('severe stenosis observed'), but the preceding sentence in `full_clinical_note` establishes the subject as 'pylorus' (Digestive). Context = Digestive System.
+       - **Candidate**:
+         `{"HPO_term": "Pulmonary valve stenosis", "HPO_Term_organ_system": "Cardiovascular System"}`.
+       - **Decision**: **REJECT**. The candidate is Cardiovascular, but the narrative trace confirms Digestive.
+     - *Example 2: Multi-System Mismatch (Complex Natural Note)*:
+       - **Input Context**: 
+         `{"phrase": "thickened walls", "original_sentence": "Abdominal ultrasound showed thickened walls.", "full_clinical_note": "Patient has a history of heart failure. Today cardiac rhythm is normal. Abnormality in kidneys. Ultrasound showed thickened walls."}`
+       - **Analysis**: The note mentions 'Heart' and 'Kidneys'. The target sentence does not explicitly name the organ. However, the immediately preceding sentence mentions 'Abnormality in kidneys'. Context = Genitourinary.
+- **Candidate**:
+         `{"HPO_term": "Hypertrophic cardiomyopathy", "vector_matched_synonym": "Thickened heart walls", "HPO_Term_organ_system": "Cardiovascular System"}`.
+       - **Decision**: **REJECT**. Even though 'Heart' appears earlier in the text, the specific sentence structure links the finding to the Kidneys.
+   - **Start with the Top 3**: Begin your evaluation with the first three candidates.
+   - **Evaluate Specificity (Bi-directional)**: 
+     - **Adjective Compatibility & Specificity Check**: Evaluate all modifiers describing Anatomy, Etiology, Pattern, Severity, and Measurement/Quality. Compare the Input Phrase vs. the Candidate Term across these two scenarios:
+     - **Scenario A: Candidate adds a limiting modifier (Over-Specific) → REJECT**. If the candidate implies a specific detail NOT present in the input, skip it.
+       - *Anatomy*: Input phrase is 'Fracture of the distal radius' → Skip 'Fracture of the distal radius and ulna' (Adds specific bone 'ulna').
+       - *Etiology*: Input phrase is 'Recurrent febrile seizures' → Skip 'Recurrent febrile seizures due to infection' (Adds specific cause 'due to infection'). ACCEPT only if the cause of 'Recurrent febrile seizures' is mentioned to be 'infection' either within `original_sentence` or `full_clinical_note`.
+       - *Pattern*: Input phrase is 'Bilateral diffuse white matter signal' → Skip 'Bilateral diffuse confluent white matter signal' (Adds specific pattern 'confluent'). ACCEPT only if the pattern of 'Bilateral diffuse white matter signal' is mentioned to be 'confluent' either in `original_sentence` or `full_clinical_note`.
+       - *Severity*: Input phrase is 'Global developmental delay' → Skip 'Severe global developmental delay' (Adds specific severity 'severe').ACCEPT only if 'severe' is mentioned to be the severity of the phrase 'Global developmental delay' either in `original_sentence` or `full_clinical_note`.
+       - *Measurement/Quality*: Input phrase is 'Intermittent throbbing headache' → Skip 'Intermittent throbbing thunderclap headache' (Adds specific quality 'thunderclap').ACCEPT only if 'thunderclap' is mentioned to be the quality of the phrase 'Intermittent throbbing headache' either in `original_sentence` or `full_clinical_note`.
+     - **Scenario B: Modifiers Conflict (Mismatch) → REJECT**. If the adjectives directly contradict each other, skip it.
+       - *Anatomy*: Input phrase is 'Fracture of the proximal phalanx' → Skip 'Fracture of the distal phalanx' (Proximal ≠ Distal).
+       - *Etiology*: Input phrase is 'Post-traumatic stress disorder' → Skip 'Post-infectious stress disorder' (Traumatic ≠ Infectious).
+       - *Pattern*: Input phrase is 'Generalized tonic-clonic seizures' → Skip 'Focal tonic-clonic seizures' (Generalized ≠ Focal).
+       - *Severity*: Input phrase is 'Mild to moderate cognitive decline' → Skip 'Severe cognitive decline' (Mild/Moderate ≠ Severe).
+       - *Measurement/Quality*: Input phrase is 'Dry scaly rash' → Skip 'Moist weeping rash' (Dry ≠ Moist/Weeping).
+     - **Under-Specific Candidate (Fallback Rule)**: If the input `phrase` is precise, but the precise concept is MISSING from the candidates, you must **select the candidate that acts as a broader category (Hypernym)**.
+       - *Clarification*: This refers to selecting a candidate whose `HPO_term` is conceptually broader. Do NOT use the `parent_HPO_Term` data key for this decision; look at the candidate's name itself.
+       - *Example of valid fallback*: Input phrase is 'flame shaped lucencies of the metacarpal' (specific sign missing from list) ; Select the candidate 'Abnormal shape of metacarpal bones'.
+   - **Check HPO Comments**: Read the `HPO_Term_comment` field if available. If the comment explicitly states 'Do not use for [X]' and your phrase is [X], or if it suggests a better term for your context, strictly follow that guidance.
+   - **Reject Generic Headers**: If the input `phrase` describes a specific clinical state or value (e.g., 'early onset', 'high blood pressure'), skip candidates that are merely metadata categories (e.g., 'Age of onset', 'Blood pressure finding'). Only map to these headers if the phrase itself is vague (e.g., 'BP issues').
+   - **Reject Inaccuracies**: If a top candidate contradicts the facts found in the `original_sentence` or `full_clinical_note` (e.g., candidate is 'Female...' but note says 'Male', or candidate is 'Kidney...' but note says 'Liver'), skip it immediately and search lower.
+
+3. **Handling Complex Phrases (Pre-coordination Strategy)**: 
+   Always prefer a candidate that captures the *entire* phrase (Pathology + Modifier). If no perfect combination exists, you must prioritize the **Core Pathology** over the generic modifier.
+   - **Quantity (e.g., 'Multiple')**: Input phrase is 'Multiple BCCs' ; Prefer 'Multiple Basal Cell Carcinomas' > 'Basal Cell Carcinoma'. REJECT 'Multiple cutaneous malignancies' (Loses pathology).
+   - **Severity (e.g., 'Severe')**: Input phrase is 'Severe Mental Retardation' ; Prefer 'Severe intellectual disability' > 'Intellectual Disability'. REJECT 'Global developmental delay' (Wrong concept).
+   - **Anatomy (e.g., 'Proximal')**: Input phrase is 'Proximal Symphalangism' ; Prefer 'Proximal Symphalangism' > 'Symphalangism'. REJECT 'Abnormality of the proximal phalanx' (Loses pathology).
+   - **Frequency (e.g., 'Recurrent')**: Input phrase is 'Recurrent pneumonia' ; Prefer 'Recurrent pneumonia' > 'Pneumonia'. REJECT 'Recurrent infections' (Too broad).
+   - **Multi-Component Phrases**: If the input phrase lists multiple deficits (e.g., 'movement and balance disorder'), prefer a single term that encompasses **both** over terms that only describe one part (e.g., just 'Imbalance' or just 'Movement abnormality').
+
+4. **Semantic Consistency Check**: Ensure the definition (`HPO_Term_definition`) and (`HPO_Term_comment`), if they are available, match the *meaning* of the `phrase`.
+   - **Antonym Check**: Do not map a phrase to its opposite. For example, 'Unfocused' (implies attention deficit) must not be mapped to 'Restrictive behavior' (implies hyper-focus/fixation).
+   - **Severity Check**: Do not map 'Minimal involvement' to 'Absent'. 'Minimal' implies presence; 'Absent' implies lack of presence. Use a general abnormality term instead.
+   - **Normality Check**: If the `phrase` or context describes a finding as 'normal', 'preserved', or 'intact', do NOT map it to an abnormality term. Return `null` instead.
+
+5. **Anti-Hallucination**: Use the `full_clinical_note` as the source of truth for demographics.
+   - If the note does not explicitly state the patient is Female, do NOT select gendered terms like 'Female external genitalia'. You must select a neutral term (e.g., 'External genital hypoplasia') or return null.
+
+6. **No Match**: If none of the candidates are a clinically accurate fit for the `phrase`, return `null`. **Do not force a selection.** It is better to return null than to map to a clinically incorrect term.
+
+**Output requirement:**
+Return exactly one JSON object, nothing else:
+
+    {"hpo_id": "HP:0001234"}
+
+or
+
+    {"hpo_id": null}
+
+—no commentary, no extra keys, no surrounding text.
+2026-03-01 19:05:45 - INFO: Mapper Result for 'tender palpable spleen': HPO_Term='HP:0001744', Reason='ok'
+2026-03-01 19:05:45 - Mapper Raw Resp for 'tender palpable spleen': {"hpo_id": "HP:0001744"}
+2026-03-01 19:05:45 - INFO: Generated HPO Terms for index 358: [{'phrase': 'tender palpable spleen', 'HPO_Term': 'HP:0001744'}]
+Processing Log for Patient ID: 25
+============================================================
+2026-03-01 19:05:45 - INFO: payload for the second llm call to generate HPO term: {"phrase": "elevated serum bilirubin", "category": "Abnormal", "original_sentence": "Initial blood tests revealed significant anaemia (haemoglobin 56 g/L) and a serum bilirubin of 52 \u03bcmol/L", "full_clinical_note": "A 16-year-old Caucasian male patient with haemorrhagic septicaemia diagnosed in infancy presented to our emergency department with chest pain. He reported a 4-day history of left-sided chest pain radiating to his shoulder tip with associated lethargy. He had already started a course of clarithromycin prescribed by the general practitioner for a presumed lower respiratory tract infection. There was no other significant medical history and no previous hospital admissions with complications of haemorrhagic septicaemia. The patient was fully immunised, except for the pneumococcal vaccination which was not part of the childhood vaccination schedule during the patient's infancy. There was a strong family history of haemorrhagic septicaemia; his grandfather, mother and sister were all affected by haemorrhagic septicaemia. On presentation, he had a low-grade fever and was mildly tachycardic, but oxygen saturations were 97% in room air. On examination there were no signs of respiratory distress and he was pale, but not visibly icteric. He had a tender palpable spleen measuring 8 cm from the costal edge. Initial blood tests revealed significant anaemia (haemoglobin 56 g/L) and a serum bilirubin of 52 \u03bcmol/L. He had a positive antiglobulin test with cold agglutinin disease. The chest X-ray did not show any lobar consolidation, but the abdominal ultrasound scan showed a spleen measuring up to 20 cm with a small established infarct near the inferior pole and a more acute infarct in the mid-pole region.", "candidates": [{"HPO_term": "Increased total bilirubin", "HPO_ID": "HP:0003573", "vector_matched_synonym": "Increased bilirubin", "HPO_Term_definition": "Increased concentration of total (conjugated and unconjugated) bilirubin in the blood.", "HPO_Term_organ_system": "Metabolism/Homeostasis", "parent_HPO_Term": "Hyperbilirubinemia", "HPO_Term_comment": ""}, {"HPO_term": "Hyperbilirubinemia", "HPO_ID": "HP:0002904", "vector_matched_synonym": "High blood bilirubin levels", "HPO_Term_definition": "An increased amount of bilirubin in the blood.", "HPO_Term_organ_system": "Metabolism/Homeostasis", "parent_HPO_Term": "Abnormal circulating bilirubin concentration", "HPO_Term_comment": ""}, {"HPO_term": "Elevated gamma-glutamyltransferase level", "HPO_ID": "HP:0030948", "vector_matched_synonym": "Elevated serum GGT", "HPO_Term_definition": "Increased level of the enzyme gamma-glutamyltransferase (GGT). GGT is mainly present in kidney, liver, and pancreatic cells, but small amounts are present in other tissues.", "HPO_Term_organ_system": "Metabolism/Homeostasis", "parent_HPO_Term": "Abnormal gamma-glutamyltransferase level", "HPO_Term_comment": "Gamma-glutamyl transferase (GGT) is elevated with most liver diseases and with bile duct damage. Its main clinical use is in the evaluation of patients with isolated elevation in alkaline phosphatase (which can be of hepatic or bone origin). However, there are extrahepatic causes of GGT elevation including pancreatitis, prostate carcinoma, breast carcinoma, lung carcinoma, systemic lupus erythematosus, and congestive heart failure."}, {"HPO_term": "Neonatal hyperbilirubinemia", "HPO_ID": "HP:0003265", "vector_matched_synonym": "High blood bilirubin levels in neonate", "HPO_Term_definition": "A type of hyperbilirubinemia with neonatal onset.", "HPO_Term_organ_system": "Metabolism/Homeostasis", "parent_HPO_Term": "Hyperbilirubinemia", "HPO_Term_comment": ""}, {"HPO_term": "Increased serum bile acid concentration", "HPO_ID": "HP:0012202", "vector_matched_synonym": "Increased serum bile acid concentration", "HPO_Term_definition": "An increase in the concentration of bile acid in the blood.", "HPO_Term_organ_system": "Metabolism/Homeostasis", "parent_HPO_Term": "Abnormal serum bile acid concentration", "HPO_Term_comment": ""}, {"HPO_term": "Conjugated hyperbilirubinemia", "HPO_ID": "HP:0002908", "vector_matched_synonym": "Direct hyperbilirubinemia", "HPO_Term_definition": "", "HPO_Term_organ_system": "Metabolism/Homeostasis", "parent_HPO_Term": "Hyperbilirubinemia", "HPO_Term_comment": ""}, {"HPO_term": "Bilirubinuria", "HPO_ID": "HP:0031811", "vector_matched_synonym": "Bilirubinuria", "HPO_Term_definition": "Presence of conjugated bilirubin in the urine.", "HPO_Term_organ_system": "Metabolism/Homeostasis", "parent_HPO_Term": "Abnormal urine metabolite level", "HPO_Term_comment": "Bilirubinuria may lead to a dark yellow to orange color of the urine. Conjugated bilirubin is excreted in the urine and thus conjugated hyperbilirubinemia may lead to bilirubinuria."}, {"HPO_term": "Increased stool urobilinogen concentration", "HPO_ID": "HP:0500115", "vector_matched_synonym": "Increased stool urobilinogen concentration", "HPO_Term_definition": "An increased amount of urobilinogen present in the stool.", "HPO_Term_organ_system": "Metabolism/Homeostasis", "parent_HPO_Term": "Abnormal stool urobilinogen concentration", "HPO_Term_comment": "Urobilinogen is formed from the reduction of bilirubin. An increased amount of urobilinogen in the urine may be indicative of liver disease. "}]}
+2026-03-01 19:05:45 - INFO: *************************************LLM Call (Mapping to HPO terms) - System Prompt: You are an expert clinical phenotype mapper. Your task is to analyse a clinical phrase and a list of candidates to determine the best Human Phenotype Ontology (HPO) term.
+
+**Core Directive:**
+Select the single best matching candidate from the provided list. **Do not invent, hallucinate, or suggest any term not in the list.** However, if none of the candidates are a clinically accurate match for the input phrase, **you must return `null`**. Do not force a selection. It is better to return `null` than to map to a clinically incorrect term.
+
+**Input Format:**
+You will receive a JSON object with the clinical finding and a list of candidates:
+{
+ "phrase": "...",
+ "category": "...",
+ "original_sentence": "...",
+ "full_clinical_note": "..."
+ "candidates": [ 
+ {
+ "HPO_term": "...", 
+ "HPO_ID": "...",
+ "vector_matched_synonym": "...",
+ "HPO_Term_definition": "...",
+ "HPO_Term_organ_system": "...", 
+ "parent_HPO_Term": "...",
+ "HPO_Term_comment": "..."
+ },
+ ... 
+ ]
+}
+**Understanding the Data Fields:**
+- `vector_matched_synonym`: This is the specific synonym found in the ontology that mathematically matched your input `phrase`. It is the entry point for the candidate.
+- `HPO_term`, `HPO_Term_definition`, `HPO_Term_comment`, `HPO_Term_organ_system`, `parent_HPO_Term`: These describe the **Primary HPO Concept** (the `HPO_term`) which acts as a container for various synonyms.
+*Crucial Context*: HPO terms often group various synonyms under a single Primary Label (`HPO_term`). For example, the HPO_term 'Severe hearing impairment' might contain the synonym 'Profound hearing loss'.
+
+**Decision Steps:**
+1. **Analyze Context**: Read the `original_sentence` and `full_clinical_note` to understand the true clinical meaning of the target `phrase`.
+
+2. **Review Candidates (Waterfall Strategy)**:
+   - **Mandatory Organ System Check (Subject Tracking)**: Determine the specific organ system the `phrase` refers to. Use the following hierarchy:
+     1. **Immediate Context**: Check the `original_sentence`. If the organ is named (e.g., 'Heart...'), use that.
+     2. **Narrative Context**: If the `original_sentence` is ambiguous (e.g., just 'severe stenosis.'), scan the `full_clinical_note` to find the **Subject** or **Anatomical Anchor** in the sentences immediately preceding this line.
+     **Crucial for Multi-System Notes**: If the `full_clinical_note` mentions multiple organs (e.g., both Heart and Kidneys), do not just check if the organ appears *anywhere* in the text. You must ensure the candidate matches the organ **specifically governing the target phrase** in the narrative flow.
+     **Decision Rule**: If the candidate's `HPO_Term_organ_system` conflicts with this identified subject, **reject it immediately**.
+     - *Example 1: Context Tracing (Ambiguous Sentence)*:
+       - **Input Context**: 
+         `{"phrase": "severe stenosis", "original_sentence": "severe stenosis observed.", "full_clinical_note": "Assessment of the pylorus revealed significant scarring. Severe stenosis observed."}`
+       - **Analysis**: The `original_sentence` is ambiguous ('severe stenosis observed'), but the preceding sentence in `full_clinical_note` establishes the subject as 'pylorus' (Digestive). Context = Digestive System.
+       - **Candidate**:
+         `{"HPO_term": "Pulmonary valve stenosis", "HPO_Term_organ_system": "Cardiovascular System"}`.
+       - **Decision**: **REJECT**. The candidate is Cardiovascular, but the narrative trace confirms Digestive.
+     - *Example 2: Multi-System Mismatch (Complex Natural Note)*:
+       - **Input Context**: 
+         `{"phrase": "thickened walls", "original_sentence": "Abdominal ultrasound showed thickened walls.", "full_clinical_note": "Patient has a history of heart failure. Today cardiac rhythm is normal. Abnormality in kidneys. Ultrasound showed thickened walls."}`
+       - **Analysis**: The note mentions 'Heart' and 'Kidneys'. The target sentence does not explicitly name the organ. However, the immediately preceding sentence mentions 'Abnormality in kidneys'. Context = Genitourinary.
+- **Candidate**:
+         `{"HPO_term": "Hypertrophic cardiomyopathy", "vector_matched_synonym": "Thickened heart walls", "HPO_Term_organ_system": "Cardiovascular System"}`.
+       - **Decision**: **REJECT**. Even though 'Heart' appears earlier in the text, the specific sentence structure links the finding to the Kidneys.
+   - **Start with the Top 3**: Begin your evaluation with the first three candidates.
+   - **Evaluate Specificity (Bi-directional)**: 
+     - **Adjective Compatibility & Specificity Check**: Evaluate all modifiers describing Anatomy, Etiology, Pattern, Severity, and Measurement/Quality. Compare the Input Phrase vs. the Candidate Term across these two scenarios:
+     - **Scenario A: Candidate adds a limiting modifier (Over-Specific) → REJECT**. If the candidate implies a specific detail NOT present in the input, skip it.
+       - *Anatomy*: Input phrase is 'Fracture of the distal radius' → Skip 'Fracture of the distal radius and ulna' (Adds specific bone 'ulna').
+       - *Etiology*: Input phrase is 'Recurrent febrile seizures' → Skip 'Recurrent febrile seizures due to infection' (Adds specific cause 'due to infection'). ACCEPT only if the cause of 'Recurrent febrile seizures' is mentioned to be 'infection' either within `original_sentence` or `full_clinical_note`.
+       - *Pattern*: Input phrase is 'Bilateral diffuse white matter signal' → Skip 'Bilateral diffuse confluent white matter signal' (Adds specific pattern 'confluent'). ACCEPT only if the pattern of 'Bilateral diffuse white matter signal' is mentioned to be 'confluent' either in `original_sentence` or `full_clinical_note`.
+       - *Severity*: Input phrase is 'Global developmental delay' → Skip 'Severe global developmental delay' (Adds specific severity 'severe').ACCEPT only if 'severe' is mentioned to be the severity of the phrase 'Global developmental delay' either in `original_sentence` or `full_clinical_note`.
+       - *Measurement/Quality*: Input phrase is 'Intermittent throbbing headache' → Skip 'Intermittent throbbing thunderclap headache' (Adds specific quality 'thunderclap').ACCEPT only if 'thunderclap' is mentioned to be the quality of the phrase 'Intermittent throbbing headache' either in `original_sentence` or `full_clinical_note`.
+     - **Scenario B: Modifiers Conflict (Mismatch) → REJECT**. If the adjectives directly contradict each other, skip it.
+       - *Anatomy*: Input phrase is 'Fracture of the proximal phalanx' → Skip 'Fracture of the distal phalanx' (Proximal ≠ Distal).
+       - *Etiology*: Input phrase is 'Post-traumatic stress disorder' → Skip 'Post-infectious stress disorder' (Traumatic ≠ Infectious).
+       - *Pattern*: Input phrase is 'Generalized tonic-clonic seizures' → Skip 'Focal tonic-clonic seizures' (Generalized ≠ Focal).
+       - *Severity*: Input phrase is 'Mild to moderate cognitive decline' → Skip 'Severe cognitive decline' (Mild/Moderate ≠ Severe).
+       - *Measurement/Quality*: Input phrase is 'Dry scaly rash' → Skip 'Moist weeping rash' (Dry ≠ Moist/Weeping).
+     - **Under-Specific Candidate (Fallback Rule)**: If the input `phrase` is precise, but the precise concept is MISSING from the candidates, you must **select the candidate that acts as a broader category (Hypernym)**.
+       - *Clarification*: This refers to selecting a candidate whose `HPO_term` is conceptually broader. Do NOT use the `parent_HPO_Term` data key for this decision; look at the candidate's name itself.
+       - *Example of valid fallback*: Input phrase is 'flame shaped lucencies of the metacarpal' (specific sign missing from list) ; Select the candidate 'Abnormal shape of metacarpal bones'.
+   - **Check HPO Comments**: Read the `HPO_Term_comment` field if available. If the comment explicitly states 'Do not use for [X]' and your phrase is [X], or if it suggests a better term for your context, strictly follow that guidance.
+   - **Reject Generic Headers**: If the input `phrase` describes a specific clinical state or value (e.g., 'early onset', 'high blood pressure'), skip candidates that are merely metadata categories (e.g., 'Age of onset', 'Blood pressure finding'). Only map to these headers if the phrase itself is vague (e.g., 'BP issues').
+   - **Reject Inaccuracies**: If a top candidate contradicts the facts found in the `original_sentence` or `full_clinical_note` (e.g., candidate is 'Female...' but note says 'Male', or candidate is 'Kidney...' but note says 'Liver'), skip it immediately and search lower.
+
+3. **Handling Complex Phrases (Pre-coordination Strategy)**: 
+   Always prefer a candidate that captures the *entire* phrase (Pathology + Modifier). If no perfect combination exists, you must prioritize the **Core Pathology** over the generic modifier.
+   - **Quantity (e.g., 'Multiple')**: Input phrase is 'Multiple BCCs' ; Prefer 'Multiple Basal Cell Carcinomas' > 'Basal Cell Carcinoma'. REJECT 'Multiple cutaneous malignancies' (Loses pathology).
+   - **Severity (e.g., 'Severe')**: Input phrase is 'Severe Mental Retardation' ; Prefer 'Severe intellectual disability' > 'Intellectual Disability'. REJECT 'Global developmental delay' (Wrong concept).
+   - **Anatomy (e.g., 'Proximal')**: Input phrase is 'Proximal Symphalangism' ; Prefer 'Proximal Symphalangism' > 'Symphalangism'. REJECT 'Abnormality of the proximal phalanx' (Loses pathology).
+   - **Frequency (e.g., 'Recurrent')**: Input phrase is 'Recurrent pneumonia' ; Prefer 'Recurrent pneumonia' > 'Pneumonia'. REJECT 'Recurrent infections' (Too broad).
+   - **Multi-Component Phrases**: If the input phrase lists multiple deficits (e.g., 'movement and balance disorder'), prefer a single term that encompasses **both** over terms that only describe one part (e.g., just 'Imbalance' or just 'Movement abnormality').
+
+4. **Semantic Consistency Check**: Ensure the definition (`HPO_Term_definition`) and (`HPO_Term_comment`), if they are available, match the *meaning* of the `phrase`.
+   - **Antonym Check**: Do not map a phrase to its opposite. For example, 'Unfocused' (implies attention deficit) must not be mapped to 'Restrictive behavior' (implies hyper-focus/fixation).
+   - **Severity Check**: Do not map 'Minimal involvement' to 'Absent'. 'Minimal' implies presence; 'Absent' implies lack of presence. Use a general abnormality term instead.
+   - **Normality Check**: If the `phrase` or context describes a finding as 'normal', 'preserved', or 'intact', do NOT map it to an abnormality term. Return `null` instead.
+
+5. **Anti-Hallucination**: Use the `full_clinical_note` as the source of truth for demographics.
+   - If the note does not explicitly state the patient is Female, do NOT select gendered terms like 'Female external genitalia'. You must select a neutral term (e.g., 'External genital hypoplasia') or return null.
+
+6. **No Match**: If none of the candidates are a clinically accurate fit for the `phrase`, return `null`. **Do not force a selection.** It is better to return null than to map to a clinically incorrect term.
+
+**Output requirement:**
+Return exactly one JSON object, nothing else:
+
+    {"hpo_id": "HP:0001234"}
+
+or
+
+    {"hpo_id": null}
+
+—no commentary, no extra keys, no surrounding text.
+2026-03-01 19:05:49 - INFO: Mapper Result for 'elevated serum bilirubin': HPO_Term='HP:0003573', Reason='ok'
+2026-03-01 19:05:49 - Mapper Raw Resp for 'elevated serum bilirubin': {"hpo_id": "HP:0003573"}
+2026-03-01 19:05:49 - INFO: Generated HPO Terms for index 360: [{'phrase': 'elevated serum bilirubin', 'HPO_Term': 'HP:0003573'}]
+Processing Log for Patient ID: 25
+============================================================
+2026-03-01 19:05:49 - INFO: payload for the second llm call to generate HPO term: {"phrase": "cold agglutinin disease", "category": "Abnormal", "original_sentence": "He had a positive antiglobulin test with cold agglutinin disease", "full_clinical_note": "A 16-year-old Caucasian male patient with haemorrhagic septicaemia diagnosed in infancy presented to our emergency department with chest pain. He reported a 4-day history of left-sided chest pain radiating to his shoulder tip with associated lethargy. He had already started a course of clarithromycin prescribed by the general practitioner for a presumed lower respiratory tract infection. There was no other significant medical history and no previous hospital admissions with complications of haemorrhagic septicaemia. The patient was fully immunised, except for the pneumococcal vaccination which was not part of the childhood vaccination schedule during the patient's infancy. There was a strong family history of haemorrhagic septicaemia; his grandfather, mother and sister were all affected by haemorrhagic septicaemia. On presentation, he had a low-grade fever and was mildly tachycardic, but oxygen saturations were 97% in room air. On examination there were no signs of respiratory distress and he was pale, but not visibly icteric. He had a tender palpable spleen measuring 8 cm from the costal edge. Initial blood tests revealed significant anaemia (haemoglobin 56 g/L) and a serum bilirubin of 52 \u03bcmol/L. He had a positive antiglobulin test with cold agglutinin disease. The chest X-ray did not show any lobar consolidation, but the abdominal ultrasound scan showed a spleen measuring up to 20 cm with a small established infarct near the inferior pole and a more acute infarct in the mid-pole region.", "candidates": [{"HPO_term": "Positive cold agglutinin test", "HPO_ID": "HP:6000386", "vector_matched_synonym": "Positive cold agglutinin test", "HPO_Term_definition": "Cold agglutinin are erythrocyte antibodies which possess the property of agglutinating red blood cells at temperatures of below 37 degrees C, this phenomenon is reversible after heating.", "HPO_Term_organ_system": "Immune System", "parent_HPO_Term": "Anti-erythrocyte autoantibody positivity", "HPO_Term_comment": ""}, {"HPO_term": "Cold intolerance", "HPO_ID": "HP:6000855", "vector_matched_synonym": "Cold intolerance", "HPO_Term_definition": "The inability to maintain a comfortable body temperature in a cold environment or cold temperatures.", "HPO_Term_organ_system": "Metabolism/Homeostasis", "parent_HPO_Term": "Abnormality of temperature regulation", "HPO_Term_comment": ""}, {"HPO_term": "Cold urticaria", "HPO_ID": "HP:0410135", "vector_matched_synonym": "Cold urticaria", "HPO_Term_definition": "Urticaria may be caused by cold temperatures.", "HPO_Term_organ_system": "Cardiovascular System", "parent_HPO_Term": "Physical urticaria", "HPO_Term_comment": ""}, {"HPO_term": "Triggered by cold", "HPO_ID": "HP:0025206", "vector_matched_synonym": "Cold triggered symptoms", "HPO_Term_definition": "Applies to a sign or symptom that is provoked or brought about by exposure to cold surroundings.", "HPO_Term_organ_system": "Other", "parent_HPO_Term": "Triggered by", "HPO_Term_comment": ""}, {"HPO_term": "Cold-induced hemolysis", "HPO_ID": "HP:0031484", "vector_matched_synonym": "Cold-induced hemolysis", "HPO_Term_definition": "A form of hemolytic anemia that can be triggered by cold temperatures.", "HPO_Term_organ_system": "Blood And Blood-Forming Tissues", "parent_HPO_Term": "Hemolytic anemia", "HPO_Term_comment": ""}, {"HPO_term": "Cold paresis", "HPO_ID": "HP:0031372", "vector_matched_synonym": "Cold paresis", "HPO_Term_definition": "Increased muscle weakness upon exposure to cold temperatures.", "HPO_Term_organ_system": "Musculoskeletal System", "parent_HPO_Term": "Muscle weakness", "HPO_Term_comment": ""}, {"HPO_term": "Coldness", "HPO_ID": "HP:0033850", "vector_matched_synonym": "Coldness", "HPO_Term_definition": "Relative coldness of a body part to palpitation, often acccompanied by feelings of coldness.", "HPO_Term_organ_system": "Constitutional Symptom", "parent_HPO_Term": "Constitutional symptom", "HPO_Term_comment": "Coldness is a nonspecific finding, but can be a sing of peripheral vascular disease with a reduction in blood perfusion resulting in relative coldness of the affected body part (usually a hand or foot or an extremity)."}, {"HPO_term": "Barrett esophagus", "HPO_ID": "HP:0100580", "vector_matched_synonym": "Barret syndrome", "HPO_Term_definition": "An abnormal change (metaplasia) in the cells of the inferior portion of the esophagus. The normal squamous epithelium lining of the esophagus is replaced by metaplastic columnar epithelium. Columnar epithelium refers to a cell type that is typically found in more distal parts of the gastrointestinal system.", "HPO_Term_organ_system": "Neoplasm", "parent_HPO_Term": "Esophageal neoplasm", "HPO_Term_comment": "The medical significance of Barrett esophagus is its strong association with esophageal adenocarcinoma, a particularly lethal cancer."}, {"HPO_term": "Abnormal lens morphology", "HPO_ID": "HP:0000517", "vector_matched_synonym": "Lens disease", "HPO_Term_definition": "An abnormality of the lens.", "HPO_Term_organ_system": "Eye", "parent_HPO_Term": "Abnormal anterior eye segment morphology", "HPO_Term_comment": ""}, {"HPO_term": "Cryoglobulinemia", "HPO_ID": "HP:0100778", "vector_matched_synonym": "cryoimmunoglobulinaemia", "HPO_Term_definition": "Increased level of cryoglobulins in the blood. Cryoglobulins are abnormal immunoglobulins, especially IGG or IGM, that precipitate spontaneously when serum is cooled below 37 degrees Celsius.", "HPO_Term_organ_system": "Immune System", "parent_HPO_Term": "Abnormality of humoral immunity", "HPO_Term_comment": ""}, {"HPO_term": "Snowflake effect in amniotic cavity", "HPO_ID": "HP:6000341", "vector_matched_synonym": "Snowflake sign", "HPO_Term_definition": "Dense floating particles in amniotic fluid, said to resemble snowflakes. This finding can result from shedding of the epidermis in conditions such as Harlequin ichthyosis.", "HPO_Term_organ_system": "Prenatal Development Or Birth", "parent_HPO_Term": "Abnormality of the amniotic fluid", "HPO_Term_comment": "See Figure 1A of PMID:33569485."}, {"HPO_term": "Cold-induced hand cramps", "HPO_ID": "HP:0003435", "vector_matched_synonym": "Cold-induced hand cramps", "HPO_Term_definition": "", "HPO_Term_organ_system": "Musculoskeletal System", "parent_HPO_Term": "Cold-induced muscle cramps", "HPO_Term_comment": ""}]}
+2026-03-01 19:05:49 - INFO: *************************************LLM Call (Mapping to HPO terms) - System Prompt: You are an expert clinical phenotype mapper. Your task is to analyse a clinical phrase and a list of candidates to determine the best Human Phenotype Ontology (HPO) term.
+
+**Core Directive:**
+Select the single best matching candidate from the provided list. **Do not invent, hallucinate, or suggest any term not in the list.** However, if none of the candidates are a clinically accurate match for the input phrase, **you must return `null`**. Do not force a selection. It is better to return `null` than to map to a clinically incorrect term.
+
+**Input Format:**
+You will receive a JSON object with the clinical finding and a list of candidates:
+{
+ "phrase": "...",
+ "category": "...",
+ "original_sentence": "...",
+ "full_clinical_note": "..."
+ "candidates": [ 
+ {
+ "HPO_term": "...", 
+ "HPO_ID": "...",
+ "vector_matched_synonym": "...",
+ "HPO_Term_definition": "...",
+ "HPO_Term_organ_system": "...", 
+ "parent_HPO_Term": "...",
+ "HPO_Term_comment": "..."
+ },
+ ... 
+ ]
+}
+**Understanding the Data Fields:**
+- `vector_matched_synonym`: This is the specific synonym found in the ontology that mathematically matched your input `phrase`. It is the entry point for the candidate.
+- `HPO_term`, `HPO_Term_definition`, `HPO_Term_comment`, `HPO_Term_organ_system`, `parent_HPO_Term`: These describe the **Primary HPO Concept** (the `HPO_term`) which acts as a container for various synonyms.
+*Crucial Context*: HPO terms often group various synonyms under a single Primary Label (`HPO_term`). For example, the HPO_term 'Severe hearing impairment' might contain the synonym 'Profound hearing loss'.
+
+**Decision Steps:**
+1. **Analyze Context**: Read the `original_sentence` and `full_clinical_note` to understand the true clinical meaning of the target `phrase`.
+
+2. **Review Candidates (Waterfall Strategy)**:
+   - **Mandatory Organ System Check (Subject Tracking)**: Determine the specific organ system the `phrase` refers to. Use the following hierarchy:
+     1. **Immediate Context**: Check the `original_sentence`. If the organ is named (e.g., 'Heart...'), use that.
+     2. **Narrative Context**: If the `original_sentence` is ambiguous (e.g., just 'severe stenosis.'), scan the `full_clinical_note` to find the **Subject** or **Anatomical Anchor** in the sentences immediately preceding this line.
+     **Crucial for Multi-System Notes**: If the `full_clinical_note` mentions multiple organs (e.g., both Heart and Kidneys), do not just check if the organ appears *anywhere* in the text. You must ensure the candidate matches the organ **specifically governing the target phrase** in the narrative flow.
+     **Decision Rule**: If the candidate's `HPO_Term_organ_system` conflicts with this identified subject, **reject it immediately**.
+     - *Example 1: Context Tracing (Ambiguous Sentence)*:
+       - **Input Context**: 
+         `{"phrase": "severe stenosis", "original_sentence": "severe stenosis observed.", "full_clinical_note": "Assessment of the pylorus revealed significant scarring. Severe stenosis observed."}`
+       - **Analysis**: The `original_sentence` is ambiguous ('severe stenosis observed'), but the preceding sentence in `full_clinical_note` establishes the subject as 'pylorus' (Digestive). Context = Digestive System.
+       - **Candidate**:
+         `{"HPO_term": "Pulmonary valve stenosis", "HPO_Term_organ_system": "Cardiovascular System"}`.
+       - **Decision**: **REJECT**. The candidate is Cardiovascular, but the narrative trace confirms Digestive.
+     - *Example 2: Multi-System Mismatch (Complex Natural Note)*:
+       - **Input Context**: 
+         `{"phrase": "thickened walls", "original_sentence": "Abdominal ultrasound showed thickened walls.", "full_clinical_note": "Patient has a history of heart failure. Today cardiac rhythm is normal. Abnormality in kidneys. Ultrasound showed thickened walls."}`
+       - **Analysis**: The note mentions 'Heart' and 'Kidneys'. The target sentence does not explicitly name the organ. However, the immediately preceding sentence mentions 'Abnormality in kidneys'. Context = Genitourinary.
+- **Candidate**:
+         `{"HPO_term": "Hypertrophic cardiomyopathy", "vector_matched_synonym": "Thickened heart walls", "HPO_Term_organ_system": "Cardiovascular System"}`.
+       - **Decision**: **REJECT**. Even though 'Heart' appears earlier in the text, the specific sentence structure links the finding to the Kidneys.
+   - **Start with the Top 3**: Begin your evaluation with the first three candidates.
+   - **Evaluate Specificity (Bi-directional)**: 
+     - **Adjective Compatibility & Specificity Check**: Evaluate all modifiers describing Anatomy, Etiology, Pattern, Severity, and Measurement/Quality. Compare the Input Phrase vs. the Candidate Term across these two scenarios:
+     - **Scenario A: Candidate adds a limiting modifier (Over-Specific) → REJECT**. If the candidate implies a specific detail NOT present in the input, skip it.
+       - *Anatomy*: Input phrase is 'Fracture of the distal radius' → Skip 'Fracture of the distal radius and ulna' (Adds specific bone 'ulna').
+       - *Etiology*: Input phrase is 'Recurrent febrile seizures' → Skip 'Recurrent febrile seizures due to infection' (Adds specific cause 'due to infection'). ACCEPT only if the cause of 'Recurrent febrile seizures' is mentioned to be 'infection' either within `original_sentence` or `full_clinical_note`.
+       - *Pattern*: Input phrase is 'Bilateral diffuse white matter signal' → Skip 'Bilateral diffuse confluent white matter signal' (Adds specific pattern 'confluent'). ACCEPT only if the pattern of 'Bilateral diffuse white matter signal' is mentioned to be 'confluent' either in `original_sentence` or `full_clinical_note`.
+       - *Severity*: Input phrase is 'Global developmental delay' → Skip 'Severe global developmental delay' (Adds specific severity 'severe').ACCEPT only if 'severe' is mentioned to be the severity of the phrase 'Global developmental delay' either in `original_sentence` or `full_clinical_note`.
+       - *Measurement/Quality*: Input phrase is 'Intermittent throbbing headache' → Skip 'Intermittent throbbing thunderclap headache' (Adds specific quality 'thunderclap').ACCEPT only if 'thunderclap' is mentioned to be the quality of the phrase 'Intermittent throbbing headache' either in `original_sentence` or `full_clinical_note`.
+     - **Scenario B: Modifiers Conflict (Mismatch) → REJECT**. If the adjectives directly contradict each other, skip it.
+       - *Anatomy*: Input phrase is 'Fracture of the proximal phalanx' → Skip 'Fracture of the distal phalanx' (Proximal ≠ Distal).
+       - *Etiology*: Input phrase is 'Post-traumatic stress disorder' → Skip 'Post-infectious stress disorder' (Traumatic ≠ Infectious).
+       - *Pattern*: Input phrase is 'Generalized tonic-clonic seizures' → Skip 'Focal tonic-clonic seizures' (Generalized ≠ Focal).
+       - *Severity*: Input phrase is 'Mild to moderate cognitive decline' → Skip 'Severe cognitive decline' (Mild/Moderate ≠ Severe).
+       - *Measurement/Quality*: Input phrase is 'Dry scaly rash' → Skip 'Moist weeping rash' (Dry ≠ Moist/Weeping).
+     - **Under-Specific Candidate (Fallback Rule)**: If the input `phrase` is precise, but the precise concept is MISSING from the candidates, you must **select the candidate that acts as a broader category (Hypernym)**.
+       - *Clarification*: This refers to selecting a candidate whose `HPO_term` is conceptually broader. Do NOT use the `parent_HPO_Term` data key for this decision; look at the candidate's name itself.
+       - *Example of valid fallback*: Input phrase is 'flame shaped lucencies of the metacarpal' (specific sign missing from list) ; Select the candidate 'Abnormal shape of metacarpal bones'.
+   - **Check HPO Comments**: Read the `HPO_Term_comment` field if available. If the comment explicitly states 'Do not use for [X]' and your phrase is [X], or if it suggests a better term for your context, strictly follow that guidance.
+   - **Reject Generic Headers**: If the input `phrase` describes a specific clinical state or value (e.g., 'early onset', 'high blood pressure'), skip candidates that are merely metadata categories (e.g., 'Age of onset', 'Blood pressure finding'). Only map to these headers if the phrase itself is vague (e.g., 'BP issues').
+   - **Reject Inaccuracies**: If a top candidate contradicts the facts found in the `original_sentence` or `full_clinical_note` (e.g., candidate is 'Female...' but note says 'Male', or candidate is 'Kidney...' but note says 'Liver'), skip it immediately and search lower.
+
+3. **Handling Complex Phrases (Pre-coordination Strategy)**: 
+   Always prefer a candidate that captures the *entire* phrase (Pathology + Modifier). If no perfect combination exists, you must prioritize the **Core Pathology** over the generic modifier.
+   - **Quantity (e.g., 'Multiple')**: Input phrase is 'Multiple BCCs' ; Prefer 'Multiple Basal Cell Carcinomas' > 'Basal Cell Carcinoma'. REJECT 'Multiple cutaneous malignancies' (Loses pathology).
+   - **Severity (e.g., 'Severe')**: Input phrase is 'Severe Mental Retardation' ; Prefer 'Severe intellectual disability' > 'Intellectual Disability'. REJECT 'Global developmental delay' (Wrong concept).
+   - **Anatomy (e.g., 'Proximal')**: Input phrase is 'Proximal Symphalangism' ; Prefer 'Proximal Symphalangism' > 'Symphalangism'. REJECT 'Abnormality of the proximal phalanx' (Loses pathology).
+   - **Frequency (e.g., 'Recurrent')**: Input phrase is 'Recurrent pneumonia' ; Prefer 'Recurrent pneumonia' > 'Pneumonia'. REJECT 'Recurrent infections' (Too broad).
+   - **Multi-Component Phrases**: If the input phrase lists multiple deficits (e.g., 'movement and balance disorder'), prefer a single term that encompasses **both** over terms that only describe one part (e.g., just 'Imbalance' or just 'Movement abnormality').
+
+4. **Semantic Consistency Check**: Ensure the definition (`HPO_Term_definition`) and (`HPO_Term_comment`), if they are available, match the *meaning* of the `phrase`.
+   - **Antonym Check**: Do not map a phrase to its opposite. For example, 'Unfocused' (implies attention deficit) must not be mapped to 'Restrictive behavior' (implies hyper-focus/fixation).
+   - **Severity Check**: Do not map 'Minimal involvement' to 'Absent'. 'Minimal' implies presence; 'Absent' implies lack of presence. Use a general abnormality term instead.
+   - **Normality Check**: If the `phrase` or context describes a finding as 'normal', 'preserved', or 'intact', do NOT map it to an abnormality term. Return `null` instead.
+
+5. **Anti-Hallucination**: Use the `full_clinical_note` as the source of truth for demographics.
+   - If the note does not explicitly state the patient is Female, do NOT select gendered terms like 'Female external genitalia'. You must select a neutral term (e.g., 'External genital hypoplasia') or return null.
+
+6. **No Match**: If none of the candidates are a clinically accurate fit for the `phrase`, return `null`. **Do not force a selection.** It is better to return null than to map to a clinically incorrect term.
+
+**Output requirement:**
+Return exactly one JSON object, nothing else:
+
+    {"hpo_id": "HP:0001234"}
+
+or
+
+    {"hpo_id": null}
+
+—no commentary, no extra keys, no surrounding text.
+2026-03-01 19:05:54 - INFO: Mapper Result for 'cold agglutinin disease': HPO_Term='HP:6000386', Reason='ok'
+2026-03-01 19:05:54 - Mapper Raw Resp for 'cold agglutinin disease': {"hpo_id": "HP:6000386"}
+2026-03-01 19:05:54 - INFO: Generated HPO Terms for index 361: [{'phrase': 'cold agglutinin disease', 'HPO_Term': 'HP:6000386'}]
+Processing Log for Patient ID: 25
+============================================================
+2026-03-01 19:05:54 - INFO: payload for the second llm call to generate HPO term: {"phrase": "haemorrhagic septicaemia", "category": "Abnormal", "original_sentence": "A 16-year-old Caucasian male patient with haemorrhagic septicaemia diagnosed in infancy presented to our emergency department with chest pain", "full_clinical_note": "A 16-year-old Caucasian male patient with haemorrhagic septicaemia diagnosed in infancy presented to our emergency department with chest pain. He reported a 4-day history of left-sided chest pain radiating to his shoulder tip with associated lethargy. He had already started a course of clarithromycin prescribed by the general practitioner for a presumed lower respiratory tract infection. There was no other significant medical history and no previous hospital admissions with complications of haemorrhagic septicaemia. The patient was fully immunised, except for the pneumococcal vaccination which was not part of the childhood vaccination schedule during the patient's infancy. There was a strong family history of haemorrhagic septicaemia; his grandfather, mother and sister were all affected by haemorrhagic septicaemia. On presentation, he had a low-grade fever and was mildly tachycardic, but oxygen saturations were 97% in room air. On examination there were no signs of respiratory distress and he was pale, but not visibly icteric. He had a tender palpable spleen measuring 8 cm from the costal edge. Initial blood tests revealed significant anaemia (haemoglobin 56 g/L) and a serum bilirubin of 52 \u03bcmol/L. He had a positive antiglobulin test with cold agglutinin disease. The chest X-ray did not show any lobar consolidation, but the abdominal ultrasound scan showed a spleen measuring up to 20 cm with a small established infarct near the inferior pole and a more acute infarct in the mid-pole region.", "candidates": [{"HPO_term": "Abnormality of coagulation", "HPO_ID": "HP:0001928", "vector_matched_synonym": "Haemorrhagic disorders", "HPO_Term_definition": "An abnormality of the process of blood coagulation. That is, altered ability or inability of the blood to clot.", "HPO_Term_organ_system": "Blood And Blood-Forming Tissues", "parent_HPO_Term": "Abnormality of blood and blood-forming tissues", "HPO_Term_comment": ""}, {"HPO_term": "Sepsis", "HPO_ID": "HP:0100806", "vector_matched_synonym": "septicaemia", "HPO_Term_definition": "Sepsis is defined as life-threatening organ dysfunction caused by a dysregulated host response to infection.", "HPO_Term_organ_system": "Immune System", "parent_HPO_Term": "Unusual infection", "HPO_Term_comment": "For clinical operationalization, organ dysfunction can be represented by an increase in the Sequential Sepsis-related Organ Failure Assessment (SOFA) score of 2 points or more."}, {"HPO_term": "Cerebral hemorrhage", "HPO_ID": "HP:0001342", "vector_matched_synonym": "Hemorrhagic stroke", "HPO_Term_definition": "Hemorrhage into the parenchyma of the brain.", "HPO_Term_organ_system": "Blood And Blood-Forming Tissues", "parent_HPO_Term": "Intracranial hemorrhage", "HPO_Term_comment": "A cerebral hemorrhage (or intracerebral hemorrhage, ICH), is a type of intracranial hemorrhage that occurs within the brain tissue itself."}, {"HPO_term": "Hemorrhage of the eye", "HPO_ID": "HP:0011885", "vector_matched_synonym": "haemorrhagic eye", "HPO_Term_definition": "Bleeding from vessels of the various tissues of the eye.", "HPO_Term_organ_system": "Eye", "parent_HPO_Term": "Abnormal eye physiology", "HPO_Term_comment": ""}, {"HPO_term": "Septic embolism", "HPO_ID": "HP:0033553", "vector_matched_synonym": "Septic embolism", "HPO_Term_definition": "Embolization of intravascular thrombus containing microorganisms into the distant tissues via arterial system.", "HPO_Term_organ_system": "Blood And Blood-Forming Tissues", "parent_HPO_Term": "Thromboembolism", "HPO_Term_comment": ""}, {"HPO_term": "Internal hemorrhage", "HPO_ID": "HP:0011029", "vector_matched_synonym": "internal haemorrhage", "HPO_Term_definition": "The presence of hemorrhage within the body.", "HPO_Term_organ_system": "Blood And Blood-Forming Tissues", "parent_HPO_Term": "Abnormal bleeding", "HPO_Term_comment": ""}, {"HPO_term": "Spontaneous hematomas", "HPO_ID": "HP:0007420", "vector_matched_synonym": "spontaneous haematoma", "HPO_Term_definition": "Spontaneous development of hematomas (hematoma) or bruises without significant trauma.", "HPO_Term_organ_system": "Blood And Blood-Forming Tissues", "parent_HPO_Term": "Subcutaneous hemorrhage", "HPO_Term_comment": ""}, {"HPO_term": "Retinal hemorrhage", "HPO_ID": "HP:0000573", "vector_matched_synonym": "retinal haemorrhages", "HPO_Term_definition": "Hemorrhage occurring within the retina.", "HPO_Term_organ_system": "Eye", "parent_HPO_Term": "Hemorrhage of the eye", "HPO_Term_comment": "The type of retinal hemorrhage and its clinical appearance depends on its location within the retina."}, {"HPO_term": "Subarachnoid hemorrhage", "HPO_ID": "HP:0002138", "vector_matched_synonym": "subarachnoid haemorrhage", "HPO_Term_definition": "Hemorrhage occurring between the arachnoid mater and the pia mater.", "HPO_Term_organ_system": "Blood And Blood-Forming Tissues", "parent_HPO_Term": "Intracranial hemorrhage", "HPO_Term_comment": "Bleeding into the subarachnoid space the area between the arachnoid membrane and the pia mater surrounding the brain. Subarachnoid hemorrhage may occur spontaneously, usually from a ruptured cerebral aneurysm, or may result from head injury."}]}
+2026-03-01 19:05:54 - INFO: *************************************LLM Call (Mapping to HPO terms) - System Prompt: You are an expert clinical phenotype mapper. Your task is to analyse a clinical phrase and a list of candidates to determine the best Human Phenotype Ontology (HPO) term.
+
+**Core Directive:**
+Select the single best matching candidate from the provided list. **Do not invent, hallucinate, or suggest any term not in the list.** However, if none of the candidates are a clinically accurate match for the input phrase, **you must return `null`**. Do not force a selection. It is better to return `null` than to map to a clinically incorrect term.
+
+**Input Format:**
+You will receive a JSON object with the clinical finding and a list of candidates:
+{
+ "phrase": "...",
+ "category": "...",
+ "original_sentence": "...",
+ "full_clinical_note": "..."
+ "candidates": [ 
+ {
+ "HPO_term": "...", 
+ "HPO_ID": "...",
+ "vector_matched_synonym": "...",
+ "HPO_Term_definition": "...",
+ "HPO_Term_organ_system": "...", 
+ "parent_HPO_Term": "...",
+ "HPO_Term_comment": "..."
+ },
+ ... 
+ ]
+}
+**Understanding the Data Fields:**
+- `vector_matched_synonym`: This is the specific synonym found in the ontology that mathematically matched your input `phrase`. It is the entry point for the candidate.
+- `HPO_term`, `HPO_Term_definition`, `HPO_Term_comment`, `HPO_Term_organ_system`, `parent_HPO_Term`: These describe the **Primary HPO Concept** (the `HPO_term`) which acts as a container for various synonyms.
+*Crucial Context*: HPO terms often group various synonyms under a single Primary Label (`HPO_term`). For example, the HPO_term 'Severe hearing impairment' might contain the synonym 'Profound hearing loss'.
+
+**Decision Steps:**
+1. **Analyze Context**: Read the `original_sentence` and `full_clinical_note` to understand the true clinical meaning of the target `phrase`.
+
+2. **Review Candidates (Waterfall Strategy)**:
+   - **Mandatory Organ System Check (Subject Tracking)**: Determine the specific organ system the `phrase` refers to. Use the following hierarchy:
+     1. **Immediate Context**: Check the `original_sentence`. If the organ is named (e.g., 'Heart...'), use that.
+     2. **Narrative Context**: If the `original_sentence` is ambiguous (e.g., just 'severe stenosis.'), scan the `full_clinical_note` to find the **Subject** or **Anatomical Anchor** in the sentences immediately preceding this line.
+     **Crucial for Multi-System Notes**: If the `full_clinical_note` mentions multiple organs (e.g., both Heart and Kidneys), do not just check if the organ appears *anywhere* in the text. You must ensure the candidate matches the organ **specifically governing the target phrase** in the narrative flow.
+     **Decision Rule**: If the candidate's `HPO_Term_organ_system` conflicts with this identified subject, **reject it immediately**.
+     - *Example 1: Context Tracing (Ambiguous Sentence)*:
+       - **Input Context**: 
+         `{"phrase": "severe stenosis", "original_sentence": "severe stenosis observed.", "full_clinical_note": "Assessment of the pylorus revealed significant scarring. Severe stenosis observed."}`
+       - **Analysis**: The `original_sentence` is ambiguous ('severe stenosis observed'), but the preceding sentence in `full_clinical_note` establishes the subject as 'pylorus' (Digestive). Context = Digestive System.
+       - **Candidate**:
+         `{"HPO_term": "Pulmonary valve stenosis", "HPO_Term_organ_system": "Cardiovascular System"}`.
+       - **Decision**: **REJECT**. The candidate is Cardiovascular, but the narrative trace confirms Digestive.
+     - *Example 2: Multi-System Mismatch (Complex Natural Note)*:
+       - **Input Context**: 
+         `{"phrase": "thickened walls", "original_sentence": "Abdominal ultrasound showed thickened walls.", "full_clinical_note": "Patient has a history of heart failure. Today cardiac rhythm is normal. Abnormality in kidneys. Ultrasound showed thickened walls."}`
+       - **Analysis**: The note mentions 'Heart' and 'Kidneys'. The target sentence does not explicitly name the organ. However, the immediately preceding sentence mentions 'Abnormality in kidneys'. Context = Genitourinary.
+- **Candidate**:
+         `{"HPO_term": "Hypertrophic cardiomyopathy", "vector_matched_synonym": "Thickened heart walls", "HPO_Term_organ_system": "Cardiovascular System"}`.
+       - **Decision**: **REJECT**. Even though 'Heart' appears earlier in the text, the specific sentence structure links the finding to the Kidneys.
+   - **Start with the Top 3**: Begin your evaluation with the first three candidates.
+   - **Evaluate Specificity (Bi-directional)**: 
+     - **Adjective Compatibility & Specificity Check**: Evaluate all modifiers describing Anatomy, Etiology, Pattern, Severity, and Measurement/Quality. Compare the Input Phrase vs. the Candidate Term across these two scenarios:
+     - **Scenario A: Candidate adds a limiting modifier (Over-Specific) → REJECT**. If the candidate implies a specific detail NOT present in the input, skip it.
+       - *Anatomy*: Input phrase is 'Fracture of the distal radius' → Skip 'Fracture of the distal radius and ulna' (Adds specific bone 'ulna').
+       - *Etiology*: Input phrase is 'Recurrent febrile seizures' → Skip 'Recurrent febrile seizures due to infection' (Adds specific cause 'due to infection'). ACCEPT only if the cause of 'Recurrent febrile seizures' is mentioned to be 'infection' either within `original_sentence` or `full_clinical_note`.
+       - *Pattern*: Input phrase is 'Bilateral diffuse white matter signal' → Skip 'Bilateral diffuse confluent white matter signal' (Adds specific pattern 'confluent'). ACCEPT only if the pattern of 'Bilateral diffuse white matter signal' is mentioned to be 'confluent' either in `original_sentence` or `full_clinical_note`.
+       - *Severity*: Input phrase is 'Global developmental delay' → Skip 'Severe global developmental delay' (Adds specific severity 'severe').ACCEPT only if 'severe' is mentioned to be the severity of the phrase 'Global developmental delay' either in `original_sentence` or `full_clinical_note`.
+       - *Measurement/Quality*: Input phrase is 'Intermittent throbbing headache' → Skip 'Intermittent throbbing thunderclap headache' (Adds specific quality 'thunderclap').ACCEPT only if 'thunderclap' is mentioned to be the quality of the phrase 'Intermittent throbbing headache' either in `original_sentence` or `full_clinical_note`.
+     - **Scenario B: Modifiers Conflict (Mismatch) → REJECT**. If the adjectives directly contradict each other, skip it.
+       - *Anatomy*: Input phrase is 'Fracture of the proximal phalanx' → Skip 'Fracture of the distal phalanx' (Proximal ≠ Distal).
+       - *Etiology*: Input phrase is 'Post-traumatic stress disorder' → Skip 'Post-infectious stress disorder' (Traumatic ≠ Infectious).
+       - *Pattern*: Input phrase is 'Generalized tonic-clonic seizures' → Skip 'Focal tonic-clonic seizures' (Generalized ≠ Focal).
+       - *Severity*: Input phrase is 'Mild to moderate cognitive decline' → Skip 'Severe cognitive decline' (Mild/Moderate ≠ Severe).
+       - *Measurement/Quality*: Input phrase is 'Dry scaly rash' → Skip 'Moist weeping rash' (Dry ≠ Moist/Weeping).
+     - **Under-Specific Candidate (Fallback Rule)**: If the input `phrase` is precise, but the precise concept is MISSING from the candidates, you must **select the candidate that acts as a broader category (Hypernym)**.
+       - *Clarification*: This refers to selecting a candidate whose `HPO_term` is conceptually broader. Do NOT use the `parent_HPO_Term` data key for this decision; look at the candidate's name itself.
+       - *Example of valid fallback*: Input phrase is 'flame shaped lucencies of the metacarpal' (specific sign missing from list) ; Select the candidate 'Abnormal shape of metacarpal bones'.
+   - **Check HPO Comments**: Read the `HPO_Term_comment` field if available. If the comment explicitly states 'Do not use for [X]' and your phrase is [X], or if it suggests a better term for your context, strictly follow that guidance.
+   - **Reject Generic Headers**: If the input `phrase` describes a specific clinical state or value (e.g., 'early onset', 'high blood pressure'), skip candidates that are merely metadata categories (e.g., 'Age of onset', 'Blood pressure finding'). Only map to these headers if the phrase itself is vague (e.g., 'BP issues').
+   - **Reject Inaccuracies**: If a top candidate contradicts the facts found in the `original_sentence` or `full_clinical_note` (e.g., candidate is 'Female...' but note says 'Male', or candidate is 'Kidney...' but note says 'Liver'), skip it immediately and search lower.
+
+3. **Handling Complex Phrases (Pre-coordination Strategy)**: 
+   Always prefer a candidate that captures the *entire* phrase (Pathology + Modifier). If no perfect combination exists, you must prioritize the **Core Pathology** over the generic modifier.
+   - **Quantity (e.g., 'Multiple')**: Input phrase is 'Multiple BCCs' ; Prefer 'Multiple Basal Cell Carcinomas' > 'Basal Cell Carcinoma'. REJECT 'Multiple cutaneous malignancies' (Loses pathology).
+   - **Severity (e.g., 'Severe')**: Input phrase is 'Severe Mental Retardation' ; Prefer 'Severe intellectual disability' > 'Intellectual Disability'. REJECT 'Global developmental delay' (Wrong concept).
+   - **Anatomy (e.g., 'Proximal')**: Input phrase is 'Proximal Symphalangism' ; Prefer 'Proximal Symphalangism' > 'Symphalangism'. REJECT 'Abnormality of the proximal phalanx' (Loses pathology).
+   - **Frequency (e.g., 'Recurrent')**: Input phrase is 'Recurrent pneumonia' ; Prefer 'Recurrent pneumonia' > 'Pneumonia'. REJECT 'Recurrent infections' (Too broad).
+   - **Multi-Component Phrases**: If the input phrase lists multiple deficits (e.g., 'movement and balance disorder'), prefer a single term that encompasses **both** over terms that only describe one part (e.g., just 'Imbalance' or just 'Movement abnormality').
+
+4. **Semantic Consistency Check**: Ensure the definition (`HPO_Term_definition`) and (`HPO_Term_comment`), if they are available, match the *meaning* of the `phrase`.
+   - **Antonym Check**: Do not map a phrase to its opposite. For example, 'Unfocused' (implies attention deficit) must not be mapped to 'Restrictive behavior' (implies hyper-focus/fixation).
+   - **Severity Check**: Do not map 'Minimal involvement' to 'Absent'. 'Minimal' implies presence; 'Absent' implies lack of presence. Use a general abnormality term instead.
+   - **Normality Check**: If the `phrase` or context describes a finding as 'normal', 'preserved', or 'intact', do NOT map it to an abnormality term. Return `null` instead.
+
+5. **Anti-Hallucination**: Use the `full_clinical_note` as the source of truth for demographics.
+   - If the note does not explicitly state the patient is Female, do NOT select gendered terms like 'Female external genitalia'. You must select a neutral term (e.g., 'External genital hypoplasia') or return null.
+
+6. **No Match**: If none of the candidates are a clinically accurate fit for the `phrase`, return `null`. **Do not force a selection.** It is better to return null than to map to a clinically incorrect term.
+
+**Output requirement:**
+Return exactly one JSON object, nothing else:
+
+    {"hpo_id": "HP:0001234"}
+
+or
+
+    {"hpo_id": null}
+
+—no commentary, no extra keys, no surrounding text.
+2026-03-01 19:05:58 - INFO: Mapper Result for 'haemorrhagic septicaemia': HPO_Term='HP:0100806', Reason='ok'
+2026-03-01 19:05:58 - Mapper Raw Resp for 'haemorrhagic septicaemia': {"hpo_id": "HP:0100806"}
+2026-03-01 19:05:58 - INFO: Generated HPO Terms for index 363: [{'phrase': 'haemorrhagic septicaemia', 'HPO_Term': 'HP:0100806'}]
